@@ -1,0 +1,261 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import "tests/scripts/fixtures/vs09_alias_frame_replay/model.flow"
+import std.bytebuf { bb_len }
+import std.process { ProcCmd, ProcHandle, ProcResult, ProcStrs, proc_args, proc_argv, proc_env_clear,
+    proc_spawn, proc_timeout_ms, proc_wait }
+
+const FIXTURE: string = "tests/scripts/fixtures/vs09_alias_frame_replay/"
+const CHECKER: string = "tests/scripts/vs09_alias_frame_replay.flow"
+const SUBJECTS: string = "subject.flow subject.c subject-O0 subject-O2"
+const OBSERVER: string = "observe.flow observe.c model.flow checker.flow"
+const SNAPSHOT_WITNESS: string = "dst=2 src=1 n=2 cell=3 expected=-52 observed=73"
+let mut preserved_root: string = ""
+
+struct FrameBuild {
+    emitter: string,
+    cc: string
+}
+
+function frame_command(args: ptr<ProcStrs>, cwd: string, build: bool) -> ptr<ProcCmd> {
+    let command: ptr<ProcCmd> = cmd(args)
+    proc_env_clear(command)
+    cmd_env(command, "LC_ALL", "C")
+    if build {
+        cmd_env(command, "PATH", env("PATH"))
+        cmd_env(command, "PWD", cwd)
+    }
+    cmd_cwd(command, cwd)
+    proc_timeout_ms(command, (if build { 180000 } else { 15000 }))
+    cmd_no_stdin(command)
+    cmd_capture_out(command)
+    cmd_capture_err(command)
+    return command
+}
+
+function frame_run(command: ptr<ProcCmd>, expected: i32, label: string) -> bool {
+    if a_eq_int(t_run(command), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function frame_digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function frame_record(dir: string, build: FrameBuild) -> string {
+    let names: ptr<ProcStrs> = s_words(OBSERVER + " " + SUBJECTS + " frame.trace")
+    let mut record: string = "vs09-alias-frame-v1|linux-x86_64|O0,O2\n"
+    for i in 0..sl_len(names) {
+        let name: string = sl_get(names, i)
+        let digest: string = frame_digest(dir + "/" + name)
+        if digest == "" { return "" }
+        record = record + name + "|" + digest + "\n"
+    }
+    let emitter: string = frame_digest(build.emitter)
+    let cc: string = frame_digest(build.cc)
+    let check: string = frame_digest("/proc/self/exe")
+    if emitter == "" or cc == "" or check == "" { return "" }
+    return record + "flowc|" + emitter + "\ncc|" + cc + "\nchecker|" + check + "\n"
+}
+
+function frame_exact(path: string, expected: string) -> bool {
+    let bytes: Bytes = read_bytes(path)
+    return bytes.len == s_len(expected) as i64 and s_eq(bytes.data as string, expected)
+}
+
+function frame_measure(dir: string, executable: string) -> string {
+    let process: ptr<ProcHandle> = proc_spawn(frame_command(sl_of1(dir + "/" + executable), dir, false))
+    let result: ptr<ProcResult> = proc_wait(process)
+    if result.pid <= 0 or result.timed_out or result.error != "" or result.exit_code != 0 or
+        bb_len(process.err_b) != 0 or bb_len(process.out_b) != s_len(result.stdout) {
+        return ""
+    }
+    return result.stdout
+}
+
+function frame_both_routes(dir: string) -> string {
+    let slow: string = frame_measure(dir, "subject-O0")
+    if slow == "" or not s_eq(slow, frame_measure(dir, "subject-O2")) { return "" }
+    return slow
+}
+
+function frame_replay(dir: string, build: FrameBuild) -> i32 {
+    if not is_abs(dir) or not is_abs(build.emitter) or not is_abs(build.cc) { return 2 }
+    let record: string = frame_record(dir, build)
+    if record == "" or not frame_exact(dir + "/frame.record", record) { return 2 }
+    let trace: string = frame_both_routes(dir)
+    if trace == "" or not frame_exact(dir + "/frame.trace", trace) or
+        not s_eq(record, frame_record(dir, build)) {
+        return 2
+    }
+    let verdict: FrameVerdict = frame_review(trace)
+    if verdict.rows < 0 { return 2 }
+    if verdict.rows == 0 {
+        outln("bounded: 125 rows, 1250 words, both optimization routes agree")
+        return 0
+    }
+    outln("refuted: " + s_itoa(verdict.rows) + " rows, " + s_itoa(verdict.words) + " words")
+    outln(verdict.first)
+    return 1
+}
+
+function frame_emit(dir: string, source: string, build: FrameBuild, library: bool) -> bool {
+    let stem: string = dir + "/" + source
+    let command: ptr<ProcCmd> = frame_command(sl_of1(build.emitter), dir, true)
+    cmd_env(command, "FLOWC_IN", stem + ".flow")
+    cmd_env(command, "FLOWC_OUT", stem + ".c")
+    cmd_env(command, "FLOWC_LENIENT", "0")
+    cmd_env(command, "FLOWC_TYPECHECK", "1")
+    cmd_env(command, "FLOWC_CHECKS", "1")
+    if library {
+        cmd_env(command, "FLOWC_EXPORT", "forward_words")
+        cmd_env(command, "FLOWC_LIBRARY", "1")
+    }
+    return frame_run(command, 0, "strict C emission for " + source)
+}
+
+function frame_link(dir: string, opt: string, build: FrameBuild) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(build.cc, "-" + opt, dir + "/subject.c")
+    sl_push(args, dir + "/observe.c")
+    sl_push2(args, "-o", dir + "/subject-" + opt)
+    sl_push(args, "-lm")
+    return frame_run(frame_command(args, dir, true), 0, "native link " + opt)
+}
+
+function frame_prepare(dir: string, fixture: string, build: FrameBuild) -> bool {
+    let root: string = t_root() + "/"
+    return copy_file(root + CHECKER, dir + "/checker.flow") and
+        copy_file(root + FIXTURE + "model.flow", dir + "/model.flow") and
+        copy_file(root + FIXTURE + "observe.flow", dir + "/observe.flow") and
+        copy_file(root + FIXTURE + fixture, dir + "/subject.flow") and
+        frame_emit(dir, "subject", build, true) and
+        frame_emit(dir, "observe", build, false) and
+        frame_link(dir, "O0", build) and frame_link(dir, "O2", build)
+}
+
+function frame_persist(dir: string, build: FrameBuild, trace: string) -> bool {
+    if trace == "" or not write_text(dir + "/frame.trace", trace) { return false }
+    let record: string = frame_record(dir, build)
+    return record != "" and write_text(dir + "/frame.record", record)
+}
+
+function frame_fresh(dir: string, build: FrameBuild, status: i32, label: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(abs_file(proc_argv(0)), "replay", dir)
+    sl_push2(args, build.emitter, build.cc)
+    return frame_run(frame_command(args, dir, false), status, label) and
+        a_eq(read_text(t_err()), "", label + " stderr")
+}
+
+function frame_rebound_executables(clean: string, snapshot: string, build: FrameBuild, trace: string) -> bool {
+    let routes: ptr<ProcStrs> = s_words("subject-O0 subject-O2")
+    for i in 0..2 {
+        let name: string = sl_get(routes, i)
+        let path: string = clean + "/" + name
+        if not move_file(path, path + ".saved") or not copy_file(snapshot + "/" + name, path) or
+            not set_mode(path, 493) { return false }
+    }
+    let refused: bool = frame_persist(clean, build, trace) and
+        frame_fresh(clean, build, 2, "substituted executables with new digests")
+    for i in 0..2 {
+        let path: string = clean + "/" + sl_get(routes, i)
+        if not move_file(path + ".saved", path) { return false }
+    }
+    return refused and frame_persist(clean, build, trace)
+}
+
+function frame_controls(clean: string, snapshot: string, build: FrameBuild) -> bool {
+    let record_file: string = clean + "/frame.record"
+    let saved_record: string = read_text(record_file)
+    if not copy_file(snapshot + "/frame.record", record_file) or
+        not frame_fresh(clean, build, 2, "wrong record") or
+        not write_text(record_file, saved_record) {
+        return false
+    }
+    let observer_count: i32 = sl_len(s_words(OBSERVER))
+    let names: ptr<ProcStrs> = s_words(OBSERVER + " " + SUBJECTS + " frame.trace")
+    for i in 0..sl_len(names) {
+        let name: string = sl_get(names, i)
+        let path: string = clean + "/" + name
+        let saved: string = clean + "/saved"
+        if not move_file(path, saved) { return false }
+        let alternate: string = if i < observer_count { "subject.flow" } else { name }
+        let refused: bool = frame_fresh(clean, build, 2, "missing " + name) and
+            copy_file(snapshot + "/" + alternate, path) and
+            frame_fresh(clean, build, 2, "substituted " + name)
+        if not move_file(saved, path) or not refused { return false }
+    }
+    let crossed: string = read_text(snapshot + "/frame.trace")
+    let original: string = read_text(clean + "/frame.trace")
+    if not frame_persist(clean, build, crossed) or not frame_fresh(clean, build, 2, "crossed trace rebound") or
+        not frame_persist(clean, build, original) {
+        return false
+    }
+    let wrong: FrameBuild = FrameBuild { emitter: build.cc, cc: build.cc }
+    return frame_fresh(clean, wrong, 2, "substituted Flow compiler") and
+        frame_rebound_executables(clean, snapshot, build, original) and
+        frame_fresh(clean, build, 0, "restored evidence")
+}
+
+function frame_test() -> i32 {
+    let cc: string = which(env_or("CC", "cc"))
+    if cc == "" { return t_skip("requires a C compiler") }
+    let root: string = t_root()
+    let host: ptr<ProcCmd> = frame_command(sl_of3(root + "/flow", "tool", "compiler/scripts/flowc_host.flow"), root, true)
+    cmd_env(host, "CC", abs_file(cc))
+    if not frame_run(host, 0, "resolve current-source Flow compiler") { return T_FAIL }
+    let emitter: string = s_trim(read_text(t_out()))
+    if not is_abs(emitter) or not is_exec(emitter) { return T_FAIL }
+    let build: FrameBuild = FrameBuild { emitter: emitter, cc: abs_file(cc) }
+    let mut base: string = abs_dir_physical(t_tmp())
+    if env("FLOW_VS09_ALIAS_KEEP_EVIDENCE") == "1" {
+        base = mktemp_dir(path_dirname(abs_dir_physical(t_work())) + "/flow-vs09-alias-evidence.XXXXXX")
+        if base == "" { return T_FAIL }
+        preserved_root = base
+    }
+    let clean: string = base + "/clean"
+    let snapshot: string = base + "/snapshot"
+    if not mkdir_p(clean) or not mkdir_p(snapshot) or not frame_prepare(clean, "subject.flow", build) or
+        not frame_prepare(snapshot, "snapshot.flow", build) {
+        return T_FAIL
+    }
+    let good: string = frame_both_routes(clean)
+    let late: string = frame_both_routes(snapshot)
+    let clean_verdict: FrameVerdict = frame_review(good)
+    let bad_verdict: FrameVerdict = frame_review(late)
+    if not a_eq_int(clean_verdict.rows, 0, "all clean frame rows") or
+        not a_true("only the 20 right-overlap rows and 35 snapshot words differ",
+            bad_verdict.rows == 20 and bad_verdict.words == 35 and bad_verdict.snapshot_matches) or
+        not a_eq(bad_verdict.first, SNAPSHOT_WITNESS, "first changed frame cell") or
+        not frame_persist(clean, build, good) or not frame_persist(snapshot, build, late) or
+        not frame_fresh(clean, build, 0, "fresh clean frame replay") or
+        not a_eq(read_text(t_out()), "bounded: 125 rows, 1250 words, both optimization routes agree\n", "complete clean report") or
+        not frame_fresh(snapshot, build, 1, "fresh snapshot refutation") or
+        not a_eq(read_text(t_out()), "refuted: 20 rows, 35 words\n" + SNAPSHOT_WITNESS + "\n", "complete refutation") or
+        not frame_controls(clean, snapshot, build) {
+        return T_FAIL
+    }
+    if preserved_root != "" and not write_text(base + "/tools.txt",
+        abs_file(proc_argv(0)) + "\n" + emitter + "\n" + build.cc + "\n") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    let supported: bool = s_eq(uname_s(), "Linux") and s_eq(uname_m(), "x86_64")
+    let args: ptr<ProcStrs> = proc_args()
+    if sl_len(args) > 0 {
+        if not supported or sl_len(args) != 4 or not s_eq(sl_get(args, 0), "replay") { return 2 }
+        let build: FrameBuild = FrameBuild { emitter: sl_get(args, 2), cc: sl_get(args, 3) }
+        return frame_replay(sl_get(args, 1), build)
+    }
+    t_begin("vs09_alias_frame_replay")
+    t_start()
+    t_end("sequential_overlap_frames", if supported { frame_test() } else { t_skip("requires Linux x86-64") })
+    if preserved_root != "" { outln("evidence: " + preserved_root) }
+    t_done()
+    return 0
+}

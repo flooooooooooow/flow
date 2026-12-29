@@ -61,8 +61,11 @@ function local_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
 }
 
 # Tool discovery and compilation must ignore caller-supplied compiler overrides.
+# Building the compiler takes over two minutes on a slow hosted runner.
 function repo_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
-    return isolated_command(args, t_root())
+    let c: ptr<ProcCmd> = isolated_command(args, t_root())
+    proc_timeout_ms(c, 600000)
+    return c
 }
 
 function expect_status(c: ptr<ProcCmd>, expected: i32, label: string) -> bool {

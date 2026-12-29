@@ -23,6 +23,12 @@
 # Needs mlir-opt and mlir-translate (LLVM_PATH, or brew --prefix llvm).
 # The Linux x86-64 increment check also needs clang and cc.
 # The guarded call check uses LLVM 22 tools, GCC and GNU ld.
+#
+# A native-x86 case runs a tool in place, with a 300 s limit, on native
+# Linux x86-64 or when --only names it. Before the first one the runner
+# resolves the compiler built from compiler/src, outside any case's limit,
+# and a case that fails prints its status. FLOW_MLIR_COMMANDS_CASES=<file>
+# reads the cases from another file; the runner's own test uses it.
 
 import "tools/flow_cli/sys.flow"
 import "scripts/tools/lib/testrun.flow"
@@ -359,6 +365,29 @@ function llvm_major() -> string {
     return s_slice(t, from, s_find(t, ".", from))
 }
 
+# The time limit of one native-x86 case.
+const NATIVE_X86_LIMIT_MS: i32 = 300000
+
+# True when this run reaches a native-x86 case of `lines`: one named by
+# `only`, or any of them on native Linux x86-64.
+function native_x86_selected(lines: ptr<ProcStrs>, only: ptr<ProcStrs>) -> bool {
+    if sl_len(only) == 0 and (not s_eq(uname_s(), "Linux") or not s_eq(uname_m(), "x86_64")) {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let words: ptr<ProcStrs> = s_words(sl_get(lines, i))
+        i = i + 1
+        if sl_len(words) < 2 or s_starts(sl_get(words, 0), "#") {
+            continue
+        }
+        if s_eq(sl_get(words, 1), "native-x86") and (sl_len(only) == 0 or sl_has(only, sl_get(words, 0))) {
+            return true
+        }
+    }
+    return false
+}
+
 function main() -> i32 {
     let repo: string = tr_enter_root()
     let here: string = repo + "/tests/mlir_commands"
@@ -416,7 +445,16 @@ function main() -> i32 {
     let mut pass: i32 = 0
     let mut fail: i32 = 0
     let failed: ptr<ProcStrs> = sl_new()
-    let lines: ptr<ProcStrs> = s_lines(read_text(here + "/cases.txt"))
+    let lines: ptr<ProcStrs> = s_lines(read_text(env_or("FLOW_MLIR_COMMANDS_CASES", here + "/cases.txt")))
+    if not record and native_x86_selected(lines, only) {
+        # A native-x86 case asks for the compiler built from compiler/src.
+        # Built inside the case it took most of the case's time limit, and
+        # x86_increment and x86_counted_sum were killed at the limit in CI.
+        let host: ptr<ProcCmd> = cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
+        tr_cmd_cd(host, root)
+        cmd_no_stdin(host)
+        outln("native-x86: host compiler " + capture(host))
+    }
     let mut li: i32 = 0
     while li < sl_len(lines) {
         let words: ptr<ProcStrs> = s_words(sl_get(lines, li))
@@ -450,10 +488,12 @@ function main() -> i32 {
             let command: ptr<ProcCmd> = cmd(argv)
             tr_cmd_cd(command, root)
             cmd_no_stdin(command)
-            proc_timeout_ms(command, 300000)
-            if run(command) == 0 {
+            proc_timeout_ms(command, NATIVE_X86_LIMIT_MS)
+            let status: i32 = run(command)
+            if status == 0 {
                 pass = pass + 1
             } else {
+                outln("FAIL " + name + ": status " + s_itoa(status) + " (limit " + s_itoa(NATIVE_X86_LIMIT_MS / 1000) + " s)")
                 fail = fail + 1
                 sl_push(failed, name)
             }
