@@ -1,0 +1,43 @@
+# An untyped `let` whose value is an instantiation of a generic struct takes
+# that type on the C backend: from a variable, a parameter and an element.
+# An untyped `let` from a field of such a struct takes the field's type.
+
+struct Box<T> {
+    v: T
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+function first_of(p: Pair<i32, f64>) -> i32 {
+    let q = p
+    return q.first
+}
+
+function through(b: ptr<Box<i32>>) -> i32 {
+    let copy = b[0]
+    return copy.v
+}
+
+function main() -> i32 {
+    let a: Box<i32> = Box<i32> { v: 3 }
+    let b = a
+    if b.v != 3 { return 1 }
+    let p: Pair<i32, f64> = Pair<i32, f64> { first: 4, second: 0.5 }
+    let q = p
+    if q.first != 4 or q.second != 0.5 { return 2 }
+    if first_of(p) != 4 { return 3 }
+    let mut held: Box<i32> = Box<i32> { v: 9 }
+    if through(&held) != 9 { return 4 }
+    # A field declared as a type parameter has the type argument's type.
+    let half = q.second
+    if half * 2.0 != 1.0 { return 5 }
+    let label: Pair<i32, string> = Pair<i32, string> { first: 1, second: "Herschel" }
+    let name = label.second
+    if strcmp(name, "Herschel") != 0 { return 6 }
+    let count = label.first
+    if count != 1 { return 7 }
+    return 0
+}

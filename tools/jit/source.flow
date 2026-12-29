@@ -1,0 +1,95 @@
+# @module tools.jit.source
+# @means  What a reload reads from the emitted C: the layout of every type,
+#         and what each lambda captures.
+
+import "tools/flow_cli/sys.flow"
+import "tools/jit/table.flow"
+import std.process { ProcStrs }
+
+export struct Layouts {
+    index: ptr<Table>,
+    names: ptr<ProcStrs>,
+    texts: ptr<ProcStrs>
+}
+
+function depth_of(line: string) -> i32 {
+    let mut d: i32 = 0
+    for i in 0 to s_len(line) {
+        let c: i32 = s_byte(line, i)
+        if c == 123 {
+            d = d + 1
+        } elif c == 125 {
+            d = d - 1
+        }
+    }
+    return d
+}
+
+# The name a definition ends with: `} P;` and `typedef struct { ... } P;`.
+function defined_name(text: string) -> string {
+    let mut e: i32 = s_len(text)
+    while e > 0 and (s_is_space(s_byte(text, e - 1)) or s_byte(text, e - 1) == 59) {
+        e = e - 1
+    }
+    let mut b: i32 = e
+    while b > 0 {
+        let c: i32 = s_byte(text, b - 1)
+        if s_is_space(c) or c == 125 or c == 42 {
+            break
+        }
+        b = b - 1
+    }
+    return s_slice(text, b, e)
+}
+
+# Every type definition of a C file.
+export function read_layouts(c_file: string) -> Layouts {
+    let l: Layouts = Layouts { index: table_new(1024), names: sl_new(), texts: sl_new() }
+    let lines: ptr<ProcStrs> = s_lines(read_text(c_file))
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let first: string = sl_get(lines, i)
+        i = i + 1
+        if not (s_starts(first, "typedef ") or s_starts(first, "struct ") or s_starts(first, "union ") or s_starts(first, "enum ")) {
+            continue
+        }
+        let mut text: string = first
+        let mut depth: i32 = depth_of(first)
+        while depth > 0 and i < sl_len(lines) {
+            text = text + "\n" + sl_get(lines, i)
+            depth = depth + depth_of(sl_get(lines, i))
+            i = i + 1
+        }
+        if s_contains(text, "{") and s_ends(s_chomp_all(text), ";") {
+            let name: string = defined_name(text)
+            table_put(l.index, name, sl_len(l.names))
+            sl_push(l.names, name)
+            sl_push(l.texts, text)
+        }
+    }
+    return l
+}
+
+export function layout_text(l: Layouts, name: string) -> string {
+    let at: i32 = table_get(l.index, name)
+    if at < 0 {
+        return ""
+    }
+    return sl_get(l.texts, at)
+}
+
+# The first type that both files define differently, or "". A lambda's
+# captures are part of its name, so those types never clash.
+export function changed_layout(before: Layouts, after: Layouts) -> string {
+    for i in 0 to sl_len(after.names) {
+        let name: string = sl_get(after.names, i)
+        if s_starts(name, "lambda_") {
+            continue
+        }
+        let was: string = layout_text(before, name)
+        if s_len(was) > 0 and not s_eq(was, sl_get(after.texts, i)) {
+            return name
+        }
+    }
+    return ""
+}

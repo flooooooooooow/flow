@@ -147,9 +147,13 @@ enum Direction {
 }
 
 function north_tag() -> i32 {
-    return Direction_North as i32
+    return Direction.North as i32
 }
 ```
+
+`Direction.North` is the path to the variant. It works as a value and as a
+`match` pattern, where a path is always a variant and never a binding. Write
+the path without spaces. The older spelling `Direction_North` still compiles.
 
 A variant can carry values. `Enum.Variant(args)` builds one, and a `match`
 arm binds the values of its variant by position. `_` skips a value.
@@ -227,10 +231,19 @@ function door_after_one_step() -> i32 {
 ```
 
 The same spelling works for an enum with no payloads, as `Door` shows:
-`Door.Open` is the value `Door { tag: Door_Open }`, a `match` arm is
-`Door.Open => { ... }`, and `x == Door.Open` and `x != Door.Open` compare
-tags. Comparing with a variant that carries no value works for an enum with
+`Door.Open` passed where a `Door` is expected is the value
+`Door { tag: Door_Open }`, a `match` arm is `Door.Open => { ... }`, and
+`x == Door.Open` and `x != Door.Open` compare tags. Comparing with a variant that carries no value works for an enum with
 payloads too: `result == Option.None`.
+
+A plain enum is also a set of integer constants, and `Door.Open` is the
+constant `Door_Open`. Where the program asks for a `Door`, the compiler
+writes the value for you: in a `let`, an assignment, a struct field, a
+`return` or an argument whose type is `Door`, and in an argument typed by a
+type parameter that stands for `Door`, as in `Option.Some(Door.Open)` where
+an `Option<Door>` is expected. Everywhere else it stays the integer, so
+`Door { tag: Door.Open }`, `d.tag == Door.Open` and `let n: i32 = Door.Open`
+mean what they did. `d == Door.Open` with `d` of type `Door` compares tags.
 
 A `match` whose scrutinee is a call, as in `door_after_one_step`, runs the
 call once.
@@ -266,32 +279,6 @@ An enum that another module exports is used the same way. A module that
 imports the file builds a variant with `Shape.Rect(2.0, 3.0)`, matches on it,
 and reads it with `?` or `let ... else`. The import takes the whole module or
 lists the enum by name.
-
-The standard library module `std.sum` declares `Option<T>` and
-`Result<T, E>`, with the functions `is_some`, `is_none`, `unwrap_or`,
-`is_ok`, `is_err`, `ok_or`, `to_option` and `to_result`:
-
-```flow
-import std.sum
-
-function half(n: i32) -> Option<i32> {
-    if n % 2 != 0 { return Option.None }
-    return Option.Some(n / 2)
-}
-
-function quarter(n: i32) -> Option<i32> {
-    let h: i32 = half(n)?
-    return half(h)
-}
-
-function main() -> i32 {
-    return unwrap_or(quarter(12), 0) - 3
-}
-```
-
-The older `stdlib/option.flow` and `stdlib/result.flow` declare one struct
-for each element type, such as `Option_i32`. A program uses those or
-`std.sum`.
 
 Limits today. An arm needs a block. The compared variant goes on the right of
 `==`. The value of a `let ... else` is a name, a field or a call.
@@ -424,6 +411,29 @@ small as they can be. `Action_show` returns `Deposit(1)` or `Lock`, and
 The generated functions call `lib/stdlib/derive.flow`, which the compiler
 imports for a file that derives. Arrays, generic structs and derives written
 in Flow are not supported.
+
+A function named `Type_fn` is reached through the same path, for a struct or
+an enum:
+
+```flow
+struct Vec2 {
+    x: i32,
+    y: i32
+}
+
+function Vec2_new(x: i32, y: i32) -> Vec2 {
+    return Vec2 { x: x, y: y }
+}
+
+function main() -> i32 {
+    let v: Vec2 = Vec2.new(3, 4)
+    return v.x + v.y - 7
+}
+```
+
+`Vec2.new(3, 4)` is the call `Vec2_new(3, 4)`. A method call on a value keeps
+its meaning: `v.len()` is `len(v)`. A file that binds a variable named `Vec2`
+cannot use the path.
 
 ## 8.8 Generics
 

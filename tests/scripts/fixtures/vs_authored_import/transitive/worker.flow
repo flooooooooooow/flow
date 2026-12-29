@@ -1,3 +1,4 @@
 export function worker(y: u8) -> u8 {
+    therefore y == y
     return y * 2
 }

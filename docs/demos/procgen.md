@@ -14,23 +14,23 @@ Cubesphere planet pipeline (separate gallery):
 Run any example natively:
 
 ```bash
-./flow gfx examples/procgen/noise_atlas.flow
+flow gfx examples/procgen/noise_atlas.flow
 ```
 
 Record one headlessly, no display needed:
 
 ```bash
-./flow record examples/procgen/noise_atlas.flow \
+flow record examples/procgen/noise_atlas.flow \
   --frames 4 --out /tmp/pg
 ```
 
 Regenerate every GIF on this page:
 
 ```bash
-./flow tool record_demos --group procgen
+flow tool record_demos --group procgen
 ```
 
-`./flow run` does not link a graphics backend, so it cannot build these; use
+`flow run` does not link a graphics backend, so it cannot build these; use
 `record` for the headless run and `gfx` for the window. Measurements are made
 before the window opens and do not depend on how many frames are recorded.
 

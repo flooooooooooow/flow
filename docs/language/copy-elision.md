@@ -83,7 +83,7 @@ aggregate copy:
 
 Compiler-emitted struct assignments and array-field `memcpy`s call
 `flow_mem_note_copy`. Routed libc `memcpy` and string helpers already
-did. `./flow tool bench_harness` records `copy_count` on every Flow
+did. `flow tool bench_harness` records `copy_count` on every Flow
 subject next to `copies`.
 
 ## MLIR

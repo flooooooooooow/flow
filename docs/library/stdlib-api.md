@@ -1,8 +1,6 @@
 # Standard Library API (generated)
 
-> Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
-
-**146** modules scanned.
+> Auto-generated from `lib/stdlib/` by `flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
 ## Modules
 
@@ -435,7 +433,7 @@ Audio Graph Scheduler  Fixed-size node graph with per-node state and block proce
 
 ### `audio/io.flow`
 
-Audio I/O Module (Real-Time)  Cross-platform audio I/O facade. Backend implemented in runtime (C).
+Audio I/O Module (Real-Time)  Cross-platform audio I/O facade. The backend is Flow on macOS
 
 **Structs:** `AudioDeviceConfig`, `AudioDevice`
 
@@ -781,7 +779,7 @@ Audio SIMD Helpers  Portable loops live here; the always-linked Flow runtime mod
 | Name | Signature | Docs |
 |------|-----------|------|
 | `audio_gain_interleaved_f32` | `(data: ptr<f32>, frames: i32, channels: i32, gain: f32) -> void` | Portable implementation (no external link required) |
-| `audio_gain_interleaved_f32_fast` | `(data: ptr<f32>, frames: i32, channels: i32, gain: f32) -> void` | Optional fast path (lib/runtime/audio_simd.flow, always linked by ./flow run) |
+| `audio_gain_interleaved_f32_fast` | `(data: ptr<f32>, frames: i32, channels: i32, gain: f32) -> void` | Optional fast path (lib/runtime/audio_simd.flow, always linked by flow run) |
 | `audio_mix_interleaved_f32` | `(dst: ptr<f32>, src: ptr<f32>, frames: i32, channels: i32) -> void` | - |
 | `audio_copy_interleaved_f32` | `(dst: ptr<f32>, src: ptr<f32>, frames: i32, channels: i32) -> void` | - |
 | `audio_mix_interleaved_f32_fast` | `(dst: ptr<f32>, src: ptr<f32>, frames: i32, channels: i32) -> void` | - |
@@ -1159,6 +1157,29 @@ Bitfield operations
 | `bitfield_extract_u64` | `(val: u64, offset: u32, width: u32) -> u64` | - |
 | `bitfield_insert_u64` | `(val: u64, offset: u32, width: u32, field_val: u64) -> u64` | - |
 
+### `bits.flow`
+
+std.bits: the bit operations a processor has an instruction for.  bits_ctz64(x), bits_ctz32(x)            zero bits below the lowest set bit
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `bits_ctz64` | `(x: u64) -> i32` | - |
+| `bits_clz64` | `(x: u64) -> i32` | - |
+| `bits_ctz32` | `(x: u32) -> i32` | - |
+| `bits_clz32` | `(x: u32) -> i32` | - |
+| `bits_popcount64` | `(x: u64) -> i32` | - |
+| `bits_popcount32` | `(x: u32) -> i32` | - |
+| `bits_width64` | `(x: u64) -> i32` | - |
+| `bits_width32` | `(x: u32) -> i32` | - |
+| `bits_rotl64` | `(x: u64, k: i32) -> u64` | - |
+| `bits_rotr64` | `(x: u64, k: i32) -> u64` | - |
+| `bits_rotl32` | `(x: u32, k: i32) -> u32` | - |
+| `bits_rotr32` | `(x: u32, k: i32) -> u32` | - |
+| `bits_bswap64` | `(x: u64) -> u64` | - |
+| `bits_bswap32` | `(x: u32) -> u32` | - |
+
 ### `blas.flow`
 
 BLAS/LAPACK bindings via Apple Accelerate (or OpenBLAS on Linux) Import: import "stdlib/blas.flow"
@@ -1190,6 +1211,25 @@ BLAS/LAPACK bindings via Apple Accelerate (or OpenBLAS on Linux) Import: import 
 | `eye` | `(n: i32) -> Mat` | n×n identity matrix (ones on diagonal). |
 | `zeros` | `(rows: i32, cols: i32) -> Mat` | rows×cols zero matrix (alias for mat_new). |
 | `ones` | `(rows: i32, cols: i32) -> Mat` | rows×cols matrix filled with 1.0. |
+
+### `byte_dfa.flow`
+
+std.byte_dfa: a regular expression compiled to a byte table, for searching lines in large inputs.
+
+**Structs:** `ByteDfa`, `LineHit`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `bd_compile` | `(pattern: string) -> ptr<ByteDfa>` | - |
+| `bd_ok` | `(d: ptr<ByteDfa>) -> bool` | - |
+| `bd_prefix_len` | `(d: ptr<ByteDfa>) -> i32` | - |
+| `bd_state_count` | `(d: ptr<ByteDfa>) -> i32` | - |
+| `bd_literal_skips` | `(d: ptr<ByteDfa>) -> i32` | How many states search for a whole literal: see bd_mark_literal. |
+| `bd_find` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> i64` | Offset of the byte that completes the first match at or after `from`, or -1. bd_next_line widens the offset to its line. |
+| `bd_next_line` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> LineHit` | The first line at or after `from` that has a match: `start` is its first byte and `end` is the offset of its newline, or n when the last line has none. Search again from `end + 1`. |
+| `bd_count_lines` | `(d: ptr<ByteDfa>, buf: ptr<u8>, n: i64) -> i64` | The number of lines in buf[0 .. n) that have a match. |
 
 ### `bytebuf.flow`
 
@@ -1305,6 +1345,36 @@ FLOW Concurrency Standard Library Threads, mutexes, channels, atomics. Real pthr
 flow:lenient - cast arrays to ptrs Cryptographic primitives (FFI to platform or bundled implementations)
 
 *No `export` items found (internal / extern-only module).*
+
+### `deflate.flow`
+
+std.deflate: DEFLATE (RFC 1951), with the gzip (RFC 1952) and zlib (RFC 1950) containers around it.
+
+**Constants:**
+
+- `DF_BAD_DATA: i64`
+- `DF_NO_SPACE: i64`
+- `DF_BAD_CHECK: i64`
+- `DF_TOO_BIG: i64`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `inflate_raw_used` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, used: ptr<i64>) -> i64` | Decompress the raw DEFLATE stream src[0 .. n) into dst[0 .. cap). The number of bytes written, or a negative DF_ code. `used`, when it is not null, receives the number of input bytes the stream took. |
+| `inflate_raw` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | - |
+| `deflate_bound` | `(n: i64) -> i64` | A dst size that deflate_raw never overruns for n bytes of input, at any level. |
+| `deflate_raw` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a raw DEFLATE stream. Level 0 stores, 1 is the fastest that compresses, 6 is the usual choice and 9 searches longest. The number of bytes written, or a negative DF_ code. |
+| `crc32_update` | `(crc: u32, p: ptr<u8>, n: i64) -> u32` | CRC-32 (the gzip and zip polynomial) of p[0 .. n), continuing from `crc`. Start with 0. |
+| `crc32_bytes` | `(p: ptr<u8>, n: i64) -> u32` | - |
+| `adler32_update` | `(adler: u32, p: ptr<u8>, n: i64) -> u32` | Adler-32 (the zlib checksum) of p[0 .. n), continuing from `adler`. Start with 1. |
+| `adler32_bytes` | `(p: ptr<u8>, n: i64) -> u32` | - |
+| `gzip_bound` | `(n: i64) -> i64` | A dst size that gzip_compress and zlib_compress never overrun. |
+| `gzip_compress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as one gzip member, with no file name and no time, so equal input gives equal output. The number of bytes written, or a negative DF_ code. |
+| `gzip_decompress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | Decompress the gzip data src[0 .. n) into dst[0 .. cap). A file of several members decompresses to their contents joined, as gzip gives. The number of bytes written, or a negative DF_ code. |
+| `gzip_size` | `(src: ptr<u8>, n: i64) -> i64` | The size the last gzip member in src[0 .. n) says it decompresses to, modulo 4 GiB, or -1 when src is too short to be gzip. For a file of one member under 4 GiB, this is the dst size gzip_decompress needs. |
+| `zlib_compress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a zlib stream. The number of bytes written, or a negative DF_ code. |
+| `zlib_decompress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | Decompress the zlib stream src[0 .. n) into dst[0 .. cap). The number of bytes written, or a negative DF_ code. A stream that asks for a preset dictionary is DF_BAD_DATA. |
 
 ### `derive.flow`
 
@@ -1664,6 +1734,22 @@ Fixed point math operations (Q format)
 | `q8_24_sub` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
 | `q8_24_mul` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
 | `q8_24_div` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
+
+### `float_parse.flow`
+
+std.float_parse: decimal text to f64, correctly rounded.  float_parse(p, n, out)    reads the number at the start of the n bytes at
+
+**Structs:** `F64Parse`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `float_pow5_word` | `(i: i32) -> u64` | Word i of the table of powers of five, for the test that checks it. |
+| `float_bits_from_decimal` | `(w: u64, q: i64) -> u64` | The bits of the double nearest w * 10^q, sign clear. w is at most 19 digits. |
+| `float_parse` | `(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64` | - |
+| `parse_f64_bytes` | `(p: ptr<u8>, n: i64) -> F64Parse` | ok when the n bytes at p are one number and nothing else. |
+| `parse_f64` | `(s: string) -> F64Parse` | ok when the string is one number and nothing else. |
 
 ### `fmm2d.flow`
 
@@ -2605,6 +2691,37 @@ Buffered file I/O for short jobs (#747).  Reads and writes use fread/fwrite of a
 | `io_read_text` | `(path: string) -> FileRead` | Read the file as UTF-8 text. Same buffered path as `io_read_file`, then a linear well-formedness scan. On invalid UTF-8, ok is false and `data` still holds the raw bytes so the caller can inspect them. A missing file is ok = false with len = 0. |
 | `io_read_into` | `(path: string, buf: ptr<u8>, cap: i64) -> i64` | Read up to `cap` bytes into a caller-owned buffer. Returns the number of bytes stored, or -1 on open failure. The buffer is not NUL-terminated. |
 
+### `json_pull.flow`
+
+std.json_pull: a pull parser for JSON text.  The parser reads one event at a time from a buffer and allocates nothing.
+
+**Structs:** `JsonPull`
+
+**Constants:**
+
+- `JP_END: i32`
+- `JP_ERROR: i32`
+- `JP_OBJECT: i32`
+- `JP_OBJECT_END: i32`
+- `JP_ARRAY: i32`
+- `JP_ARRAY_END: i32`
+- `JP_KEY: i32`
+- `JP_STRING: i32`
+- `JP_NUMBER: i32`
+- `JP_TRUE: i32`
+- `JP_FALSE: i32`
+- `JP_NULL: i32`
+- `JP_MAX_DEPTH: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `json_pull_new` | `(buf: ptr<u8>, n: i64) -> JsonPull` | - |
+| `json_pull_next` | `(p: ptr<JsonPull>) -> i32` | The next event: one of the JP_ constants. After JP_KEY, JP_STRING and JP_NUMBER the text is `p.len` bytes at `p.buf[p.at]`. |
+| `json_pull_f64` | `(p: ptr<JsonPull>) -> f64` | The last number as a double, correctly rounded. |
+| `json_pull_text` | `(p: ptr<JsonPull>, out: ptr<u8>) -> i64` | Write the last key or string to `out` with its escapes decoded, as UTF-8. `out` needs room for p.len bytes: decoded text is never longer than its source. Returns the number of bytes written, or -1 for an escape that JSON does not have or a surrogate with no partner. |
+
 ### `keys.flow`
 
 Keyboard constants for gfx programs.  Every backend speaks macOS NSEvent virtual keycodes, because that is what the
@@ -2882,7 +2999,7 @@ Minimal Neural Network utilities (stdlib)  Purpose: reusable training/prediction
 
 ### `nn_autogen.flow`
 
-Auto-generated backprop for XOR loss (2x2x1) via ./flow tool grad flow  This file demonstrates "no hand-written backprop": gradients are generated from
+Auto-generated backprop for XOR loss (2x2x1) via flow tool grad flow  This file demonstrates "no hand-written backprop": gradients are generated from
 
 **Functions:**
 
@@ -3731,25 +3848,6 @@ FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format a
 | `str_parse_f64` | `(s: string) -> ParseF64` | Parse `s` as a whole, like Python float() on ASCII: leading and trailing whitespace allowed, anything else is an error. |
 | `str_utf8_next` | `(s: string, i: i32) -> i32` | Byte length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the bytes there are not valid UTF-8. Rejects overlong encodings, surrogates and values above U+10FFFF. Does not allocate. |
 | `str_utf8_valid` | `(s: string) -> bool` | True when `s` is well-formed UTF-8 (including the empty string). Linear scan; no heap. Invalid bytes fail closed. |
-
-### `sum.flow`
-
-Flow Standard Library: Option and Result  Two sum types with type parameters, and the functions most programs want
-
-**Enums:** `Option`, `Result`
-
-**Functions:**
-
-| Name | Signature | Docs |
-|------|-----------|------|
-| `is_some` | `<T>(o: Option<T>) -> bool` | True when the option holds a value. |
-| `is_none` | `<T>(o: Option<T>) -> bool` | True when the option is empty. |
-| `unwrap_or` | `<T>(o: Option<T>, fallback: T) -> T` | The held value, or `fallback` when the option is empty. |
-| `is_ok` | `<T, E>(r: Result<T, E>) -> bool` | True when the result is Ok. |
-| `is_err` | `<T, E>(r: Result<T, E>) -> bool` | True when the result is Err. |
-| `ok_or` | `<T, E>(r: Result<T, E>, fallback: T) -> T` | The Ok value, or `fallback` when the result is Err. |
-| `to_option` | `<T, E>(r: Result<T, E>) -> Option<T>` | The Ok value as an option. An Err becomes None. |
-| `to_result` | `<T, E>(o: Option<T>, error: E) -> Result<T, E>` | The held value as a result. An empty option becomes Err(error). |
 
 ### `sys.flow`
 
