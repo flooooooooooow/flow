@@ -475,7 +475,7 @@ function df_block_fast(r: ptr<DfIn>, lit: ptr<u32>, dist: ptr<u32>, dst: ptr<u8>
         count = count | 56
         e = lit[(bits & 2047) as i64]
     }
-    while at <= in_safe and op <= out_safe and status == 0 {
+    while at <= in_safe and op <= out_safe {
         # Here `e` is the entry for the bits at hand and 56 of them are real.
         saved = bits
         bits = bits >> ((e & 63) as u64)
@@ -498,18 +498,29 @@ function df_block_fast(r: ptr<DfIn>, lit: ptr<u32>, dist: ptr<u32>, dst: ptr<u8>
                     dst[op] = (e >> 16) as u8
                     op = op + 1
                     e = lit[(bits & 2047) as i64]
-                    bits = bits | (df_word(src, at) << (count & 63))
-                    at = at + ((((63 - count) & 63) >> 3) as i64)
-                    count = count | 56
-                    continue
+                    saved = bits
+                    bits = bits >> ((e & 63) as u64)
+                    count = count - (e as u64)
+                    if (e & E_LIT) != 0 {
+                        # Four literals are 44 bits at most, and the entry
+                        # after them is looked up in the 12 that are left.
+                        dst[op] = (e >> 16) as u8
+                        op = op + 1
+                        e = lit[(bits & 2047) as i64]
+                        bits = bits | (df_word(src, at) << (count & 63))
+                        at = at + ((((63 - count) & 63) >> 3) as i64)
+                        count = count | 56
+                        continue
+                    }
                 }
             }
         }
-        # `e` is dropped and is no literal. At most 38 bits are gone.
+        # `e` is dropped and is no literal. At most 49 bits are gone: three
+        # literals and a length with its extra bits.
         if (e & (E_SUB | E_END)) != 0 {
             if (e & E_END) != 0 {
                 status = 1
-                continue
+                break
             }
             let w: u64 = ((e >> 8) & 7) as u64
             e = lit[((e >> 16) as i64) + ((bits & (((1 as u64) << w) - 1)) as i64)]
@@ -527,15 +538,16 @@ function df_block_fast(r: ptr<DfIn>, lit: ptr<u32>, dist: ptr<u32>, dst: ptr<u8>
             }
             if (e & E_END) != 0 {
                 status = 1
-                continue
+                break
             }
         }
         if (e >> 16) == 0 {
             status = DF_BAD_DATA
-            continue
+            break
         }
         let len: i64 = ((e >> 16) as i64) + (((saved & (((1 as u64) << ((e & 63) as u64)) - 1)) >> (((e >> 8) & 31) as u64)) as i64)
-        # At most 42 bits are gone: 8 are left to index with.
+        # At most 53 bits are gone, with a second table: 11 are left in the
+        # register and 8 of them index.
         let mut de: u32 = dist[(bits & 255) as i64]
         bits = bits | (df_word(src, at) << (count & 63))
         at = at + ((((63 - count) & 63) >> 3) as i64)
@@ -552,7 +564,7 @@ function df_block_fast(r: ptr<DfIn>, lit: ptr<u32>, dist: ptr<u32>, dst: ptr<u8>
         let d: i64 = ((de >> 16) as i64) + (((saved & (((1 as u64) << ((de & 63) as u64)) - 1)) >> (((de >> 8) & 31) as u64)) as i64)
         if (de >> 16) == 0 or d > op {
             status = DF_BAD_DATA
-            continue
+            break
         }
         # The next entry loads while the match is copied.
         bits = bits | (df_word(src, at) << (count & 63))
