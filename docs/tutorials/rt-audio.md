@@ -30,7 +30,7 @@ function process_block(n: i32, gain: f32) -> f32 {
 ```
 
 ```bash
-./flow run examples/audio/rt_safe_callback.flow
+flow run examples/audio/rt_safe_callback.flow
 ```
 
 ### 1.1 Gain + clamp sketch (browser)

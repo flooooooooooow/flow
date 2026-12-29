@@ -120,9 +120,9 @@ uses widened arithmetic to avoid signed overflow.
 Run the adversarial interval tests as part of local qualification:
 
 ```sh
-./flow run tests/lang/test_noalias_overflow.flow
-./flow tool tests/scripts/noalias_mlir.flow
-./flow tool tests/scripts/noalias_vectorize.flow
+flow run tests/lang/test_noalias_overflow.flow
+flow tool tests/scripts/noalias_mlir.flow
+flow tool tests/scripts/noalias_vectorize.flow
 ```
 
 The test constructs a same-root range beginning near `INT32_MAX` whose

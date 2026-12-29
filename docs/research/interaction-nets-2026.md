@@ -80,8 +80,8 @@ fully owned, or safely duplicable.
 ## Run
 
 ```text
-./flow test-lang tests/lang/test_interaction_nets.flow
-./flow tool interaction_nets
+flow test-lang tests/lang/test_interaction_nets.flow
+flow tool interaction_nets
 ```
 
 The regression program checks each of the six rule classes (including
