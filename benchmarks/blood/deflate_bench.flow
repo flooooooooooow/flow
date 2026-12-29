@@ -1,0 +1,75 @@
+# Blood benchmark "zlib": DEFLATE compression and decompression of a file
+# held in memory, against libdeflate.
+#
+# The file is mapped. std.deflate compresses it REPS times at LEVEL and
+# decompresses the result REPS times. The program checks that the bytes
+# come back and prints the best time of each direction, in processor time.
+#
+# Rivals, timed the same way (the best of REPS calls on buffers in memory):
+#   libdeflate_deflate_compress and libdeflate_deflate_decompress
+#   zlib deflate and inflate with a window of -15 (raw)
+#
+# Run: flow run benchmarks/blood/deflate_bench.flow -- FILE [LEVEL] [REPS]
+
+import "stdlib/deflate.flow"
+import "benchmarks/blood/mapfile.flow"
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function printf(fmt: string, ...) -> i32
+    function atoi(s: string) -> i32
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+    function clock() -> i64
+}
+
+function main() -> i32 {
+    if proc_argc() < 2 {
+        printf("usage: deflate_bench FILE [LEVEL] [REPS]\n")
+        return 2
+    }
+    let f: MappedFile = map_file(proc_argv(1))
+    if f.data == null {
+        printf("deflate_bench: cannot read %s\n", proc_argv(1))
+        return 2
+    }
+    let level: i32 = if proc_argc() > 2 { atoi(proc_argv(2)) } else { 6 }
+    let mut reps: i32 = if proc_argc() > 3 { atoi(proc_argv(3)) } else { 5 }
+    if reps < 1 {
+        reps = 1
+    }
+    let cap: i64 = deflate_bound(f.len)
+    let comp: ptr<u8> = malloc(cap) as ptr<u8>
+    let back: ptr<u8> = malloc(f.len + 16) as ptr<u8>
+    let mut pack: i64 = 0
+    let mut unpack: i64 = 0
+    let mut n: i64 = 0
+    let mut m: i64 = 0
+    for i in 0 to reps {
+        let t0: i64 = clock()
+        n = deflate_raw(f.data, f.len, comp, cap, level)
+        let t1: i64 = clock()
+        if i == 0 or t1 - t0 < pack {
+            pack = t1 - t0
+        }
+    }
+    if n < 0 {
+        printf("deflate_bench: deflate_raw returned %lld\n", n)
+        return 1
+    }
+    for j in 0 to reps {
+        let t2: i64 = clock()
+        m = inflate_raw(comp, n, back, f.len)
+        let t3: i64 = clock()
+        if j == 0 or t3 - t2 < unpack {
+            unpack = t3 - t2
+        }
+    }
+    if m != f.len or (f.len > 0 and memcmp(back, f.data, f.len) != 0) {
+        printf("deflate_bench: the bytes did not come back\n")
+        return 1
+    }
+    # clock() counts microseconds on macOS and Linux.
+    printf("level %d: %lld -> %lld bytes, deflate %.2f ms, inflate %.2f ms\n", level, f.len, n, (pack as f64) / 1000.0, (unpack as f64) / 1000.0)
+    return 0
+}

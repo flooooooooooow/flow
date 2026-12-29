@@ -1,0 +1,52 @@
+# A plain struct may hold an instantiation of a generic struct, by value, in
+# an array or behind a pointer. The C backend defines the instantiation
+# ahead of the struct that holds it, and a plain struct the instantiation
+# holds ahead of both.
+
+struct Box<T> {
+    v: T
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+# Declared before the struct its Box holds.
+struct Reading {
+    depth: Box<i32>,
+    site: Box<Site>,
+    grid: array<Box<f64>, 2>,
+    next: ptr<Box<Reading>>,
+    both: Pair<i32, Site>
+}
+
+struct Site {
+    lat: i32,
+    lon: i32
+}
+
+function depth_of(r: Reading) -> i32 {
+    return r.depth.v
+}
+
+function main() -> i32 {
+    let home: Site = Site { lat: 3, lon: 4 }
+    let mut r: Reading = Reading {
+        depth: Box<i32> { v: 10 },
+        site: Box<Site> { v: home },
+        grid: [Box<f64> { v: 1.5 }, Box<f64> { v: 2.5 }],
+        next: null,
+        both: Pair<i32, Site> { first: 1, second: home }
+    }
+    if depth_of(r) != 10 { return 1 }
+    r.depth = Box<i32> { v: 15 }
+    if depth_of(r) != 15 { return 2 }
+    if r.site.v.lat + r.site.v.lon != 7 { return 3 }
+    if r.grid[0].v + r.grid[1].v != 4.0 { return 4 }
+    if r.both.first + r.both.second.lon != 5 { return 6 }
+    let mut link: Box<Reading> = Box<Reading> { v: r }
+    r.next = &link
+    if r.next.v.depth.v != 15 { return 7 }
+    return 0
+}
