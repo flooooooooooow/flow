@@ -54,7 +54,7 @@ The key of a record covers the function's body, its name and module path, the ch
 
 On the next build a function whose key is unchanged gets its facts from the record. The whole-program passes then run as usual, so an error that depends on another function's body is still found. `tests/scripts/check_reuse.flow` makes a callee allocate under a reused `@rt_safe` caller and expects the same diagnostic as a full check.
 
-A walk that reported an error or a warning, or wrote anything else (a generic instantiation, a closure, a borrow record), is checked on every build. A program with an `@cImport` is checked in full, because a walk there also depends on the header. A single file with no imports is checked in full.
+A walk that reported an error or a warning, or wrote anything else (a generic instantiation, a closure, a returned-call entry), is checked on every build. A site where a local's storage is passed to a reference parameter is part of the record. The record holds the site as a distance from the function's node, so the reused check reports the line the site is on in this build. A program with an `@cImport` is checked in full, because a walk there also depends on the header. A single file with no imports is checked in full.
 
 | Variable | Effect |
 |---|---|
@@ -64,7 +64,7 @@ A walk that reported an error or a warning, or wrote anything else (a generic in
 
 The records are one file for each entry path, in the cache directory beside the parse cache (`$XDG_CACHE_HOME/flow/ast`, or `~/.cache/flow/ast`).
 
-flowc compiling itself has 3,813 function checks. 3,483 are recorded and 330 are checked on every build.
+flowc compiling itself has 3,821 function checks, and all of them are recorded.
 
 ## Tier-1 measurement matrix
 

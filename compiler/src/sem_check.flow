@@ -44,6 +44,7 @@ import .sem_util {
     sem_sm_new, sem_sm_get, sem_sm_has, sem_sm_put, sem_pv_new, sem_pv_push, sem_pv_get, sem_pv_set,
     sem_iv_set, sem_iv_len, sem_iv_setlen, sem_sv_len, sem_sv_setlen, sem_sv_set, sem_pv_len, sem_pv_setlen,
     SEM_RG_HANDLED, SEM_RG_GUARD, SEM_RG_SYM, sem_rg_reset, sem_rg_reg, sem_rg_start, sem_rg_stop, sem_rg_op,
+    sem_rg_spoil, sem_ru_at, sem_ru_at_mod_get, sem_ru_at_node_get,
     sem_ru_j_reset, sem_ru_j_op, sem_ru_j_buf, sem_ru_j_n, sem_ru_mode_get, sem_ru_note, sem_ru_find, sem_ru_old_buf,
     sem_ru_old_n, sem_ru_keep, sem_ru_hash, sem_ru_hash_s, SEM_RU_HIT, SEM_RU_MISS, SEM_RU_UNSAFE, SEM_RU_BAD
 }
@@ -1691,6 +1692,7 @@ const SEM_OP_ESC_STATIC: i32 = 3
 const SEM_OP_ESC_RETURN: i32 = 4
 const SEM_OP_RT_SITE: i32 = 5
 const SEM_OP_DOM_SITE: i32 = 6
+const SEM_OP_REF: i32 = 7
 
 function sem_apply_rdc(c: ptr<Sem>, caller: string, callee: string) {
     sem_rg_op(1)
@@ -1735,6 +1737,70 @@ function sem_apply_rt_site(c: ptr<Sem>, fn: string, name: string, dom: i32, tr: 
     sem_iv_push(c.rt_site_dom, dom)
     sem_sv_push(c.rt_site_trait, tr)
     sem_rg_op(0)
+}
+
+# A local's storage passed to a reference parameter at call `node`, in
+# statement `stmt` (-1 for none). One entry for each distinct site.
+function sem_apply_ref(c: ptr<Sem>, node: i32, stmt: i32, caller: string, callee: string, idx: i32, origin: string) {
+    let nk: string = sem_node_key(c, node)
+    let rk: string = nk + "\x01" + caller + "\x01" + callee + "\x01" + sem_s_itoa(idx as i64) + "\x01" + origin
+    sem_rg_op(1)
+    if sem_sm_has(c.ref_seen, rk) == false {
+        sem_sm_put(c.ref_seen, rk, 1)
+        sem_sv_push(c.ref_key, nk)
+        sem_sv_push(c.ref_caller, caller)
+        sem_sv_push(c.ref_callee, callee)
+        sem_iv_push(c.ref_idx, idx)
+        sem_sv_push(c.ref_origin, origin)
+        sem_sv_push(c.ref_loc, sem_location_suffix(c, stmt))
+    }
+    sem_rg_op(0)
+}
+
+# Record the site, then enter it. The record holds the two nodes as
+# distances from the function's node, so a replay names the nodes of the
+# tree at hand and reports the line the site is on now.
+function sem_ref_site(c: ptr<Sem>, node: i32, stmt: i32, callee: string, idx: i32, origin: string) {
+    if c.cm != sem_ru_at_mod_get() {
+        sem_rg_spoil()
+    }
+    let base: i32 = sem_ru_at_node_get()
+    let mut has: i32 = 0
+    let mut rel: i32 = 0
+    if stmt >= 0 {
+        has = 1
+        rel = stmt - base
+    }
+    let at: string = sem_s_itoa((node - base) as i64) + " " + sem_s_itoa(rel as i64) + " " + sem_s_itoa(idx as i64) + " " + sem_s_itoa(has as i64)
+    sem_ru_j_op(SEM_OP_REF, c.current_function_name, callee, origin, at)
+    sem_apply_ref(c, node, stmt, c.current_function_name, callee, idx, origin)
+}
+
+# Integer `k` of the integers in `s`, which one space separates.
+function sem_ru_int_field(s: string, k: i32) -> i32 {
+    let n: i32 = sem_s_len(s)
+    let mut i: i32 = 0
+    let mut f: i32 = 0
+    while i < n and f < k {
+        if sem_s_byte(s, i) == 32 {
+            f = f + 1
+        }
+        i = i + 1
+    }
+    let mut neg: bool = false
+    if i < n and sem_s_byte(s, i) == 45 {
+        neg = true
+        i = i + 1
+    }
+    let mut v: i32 = 0
+    while i < n and sem_s_byte(s, i) >= 48 and sem_s_byte(s, i) <= 57 {
+        v = v * 10 + (sem_s_byte(s, i) - 48)
+        i = i + 1
+    }
+    if neg {
+        return 0 - v
+    }
+    return v
 }
 
 function sem_apply_dom_site(c: ptr<Sem>, fn: string, name: string) {
@@ -2909,16 +2975,7 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
                     }
                     let origin: string = sem_local_borrow_origin(c, arg)
                     if origin as ptr<u8> != null and sem_sv_has(c.local_storage, origin) {
-                        let rk: string = sem_node_key(c, node) + "\x01" + c.current_function_name + "\x01" + name + "\x01" + sem_s_itoa(idx as i64) + "\x01" + origin
-                        if sem_sm_has(c.ref_seen, rk) == false {
-                            sem_sm_put(c.ref_seen, rk, 1)
-                            sem_sv_push(c.ref_key, sem_node_key(c, node))
-                            sem_sv_push(c.ref_caller, c.current_function_name)
-                            sem_sv_push(c.ref_callee, name)
-                            sem_iv_push(c.ref_idx, idx)
-                            sem_sv_push(c.ref_origin, origin)
-                            sem_sv_push(c.ref_loc, sem_location_suffix(c, stmt))
-                        }
+                        sem_ref_site(c, node, stmt, name, idx, origin)
                     }
                 }
                 idx = idx + 1
@@ -5640,7 +5697,6 @@ function sem_ru_register(c: ptr<Sem>) {
     sem_ru_register_all(c.function_effect_lists, SEM_RG_GUARD)
     sem_rg_reg(c.function_decls as ptr<void>, SEM_RG_GUARD)
     sem_rg_reg(c.static_names as ptr<void>, SEM_RG_GUARD)
-    sem_rg_reg(c.origin_pool as ptr<void>, SEM_RG_GUARD)
     sem_rg_reg(c.function_domains as ptr<void>, SEM_RG_GUARD)
     sem_rg_reg(c.static_domains as ptr<void>, SEM_RG_GUARD)
     sem_rg_reg(c.rdc_names as ptr<void>, SEM_RG_HANDLED)
@@ -5675,13 +5731,13 @@ function sem_ru_register(c: ptr<Sem>) {
     sem_rg_reg(c.prop_index as ptr<void>, SEM_RG_HANDLED)
     sem_rg_reg(c.prop_sets as ptr<void>, SEM_RG_HANDLED)
     sem_ru_register_all(c.prop_sets, SEM_RG_HANDLED)
-    sem_rg_reg(c.ref_seen as ptr<void>, SEM_RG_GUARD)
-    sem_rg_reg(c.ref_key as ptr<void>, SEM_RG_GUARD)
-    sem_rg_reg(c.ref_caller as ptr<void>, SEM_RG_GUARD)
-    sem_rg_reg(c.ref_callee as ptr<void>, SEM_RG_GUARD)
-    sem_rg_reg(c.ref_idx as ptr<void>, SEM_RG_GUARD)
-    sem_rg_reg(c.ref_origin as ptr<void>, SEM_RG_GUARD)
-    sem_rg_reg(c.ref_loc as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.ref_seen as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.ref_key as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.ref_caller as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.ref_callee as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.ref_idx as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.ref_origin as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.ref_loc as ptr<void>, SEM_RG_HANDLED)
     sem_rg_reg(c.fork_src as ptr<void>, SEM_RG_GUARD)
     sem_rg_reg(c.fork_sigs as ptr<void>, SEM_RG_GUARD)
     sem_rg_reg(c.cimport_headers as ptr<void>, SEM_RG_GUARD)
@@ -5823,6 +5879,16 @@ function sem_ru_replay(c: ptr<Sem>, j: ptr<u8>, n: i32) {
             sem_apply_rt_site(c, a, b, dom, d)
         } elif kind == SEM_OP_DOM_SITE {
             sem_apply_dom_site(c, a, b)
+        } elif kind == SEM_OP_REF {
+            let base: i32 = sem_ru_at_node_get()
+            let node: i32 = base + sem_ru_int_field(d, 0)
+            let mut stmt: i32 = 0 - 1
+            if sem_ru_int_field(d, 3) == 1 {
+                stmt = base + sem_ru_int_field(d, 1)
+            }
+            if node >= 0 and node < c.ar.len and stmt < c.ar.len {
+                sem_apply_ref(c, node, stmt, a, b, sem_ru_int_field(d, 2), x)
+            }
         }
     }
 }
@@ -5843,6 +5909,7 @@ function sem_check_function_reuse(c: ptr<Sem>, base: u64, fi: i32) {
         # Leave the module and position where the walk leaves them.
         sem_set_mod(c, sem_iv_get(c.fi_mod, fi))
         sem_set_pos(c, sem_iv_get(c.fi_node, fi))
+        sem_ru_at(sem_iv_get(c.fi_mod, fi), sem_iv_get(c.fi_node, fi))
         sem_ru_replay(c, sem_ru_old_buf() + off, sem_ru_old_n(off))
         sem_ru_keep(key, sem_ru_old_buf() + off, sem_ru_old_n(off))
         sem_ru_note(SEM_RU_HIT)
@@ -5854,6 +5921,7 @@ function sem_check_function_reuse(c: ptr<Sem>, base: u64, fi: i32) {
     let cc: i32 = c.closure_count
     let fc: i32 = c.fork_count
     sem_ru_j_reset()
+    sem_ru_at(sem_iv_get(c.fi_mod, fi), sem_iv_get(c.fi_node, fi))
     sem_rg_start(sem_sv_len(c.sy_name))
     sem_check_function(c, fi)
     let mut dirty: i32 = sem_rg_stop()

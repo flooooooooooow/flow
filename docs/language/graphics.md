@@ -113,6 +113,31 @@ headless smoke for Linux CI.
   Linux/Windows via SDL2 when headers are present, stub otherwise).
 - Do not assume automatic Metal/CUDA/OpenCL selection from Flow source.
 
+### Presenting a CPU frame on the GPU
+
+A program that draws its whole frame on the CPU can have the macOS window put
+it on screen through Metal. Import `stdlib/gfx_gpu.flow` and ask once after
+the window opens:
+
+```flow
+import "stdlib/gfx.flow"
+import "stdlib/gfx_gpu.flow"
+
+let g: Gfx = gfx_open_hidpi(1280, 800, "Frame", 0)
+let on: bool = gfx_present_gpu(g, true)
+```
+
+From then on a frame handed over with `gfx_blit_rgb` that covers the whole
+window goes to a texture, and `gfx_present` draws it on a `CAMetalLayer`.
+What the other gfx calls draw over the frame is blended on top. The frame
+must be the size `gfx_metrics` reports.
+
+`gfx_present_gpu` returns false on Linux, Windows, wasm and in `flow record`,
+when there is no Metal device, and when `FLOW_GFX_PRESENT=cpu` is set. Frames
+then take the CPU path as before. `gfx_gpu_frames(g)` counts the frames that
+went through Metal. A program with a Metal renderer of its own uses
+`gfx_set_present_hook`.
+
 ## Related
 
 - [runtime/README.md](../../runtime/README.md): native backends map
