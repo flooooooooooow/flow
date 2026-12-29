@@ -1,0 +1,5 @@
+without the lock check: refuted in 3 steps
+  deposit 1
+  lock
+  withdraw 1
+with the lock check:    proved over 8 states and 34 transitions

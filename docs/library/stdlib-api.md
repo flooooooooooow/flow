@@ -2,8 +2,6 @@
 
 > Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
-**143** modules scanned.
-
 ## Modules
 
 ### `ai.flow`
@@ -435,7 +433,7 @@ Audio Graph Scheduler  Fixed-size node graph with per-node state and block proce
 
 ### `audio/io.flow`
 
-Audio I/O Module (Real-Time)  Cross-platform audio I/O facade. Backend implemented in runtime (C).
+Audio I/O Module (Real-Time)  Cross-platform audio I/O facade. The backend is Flow on macOS
 
 **Structs:** `AudioDeviceConfig`, `AudioDevice`
 
@@ -1159,6 +1157,29 @@ Bitfield operations
 | `bitfield_extract_u64` | `(val: u64, offset: u32, width: u32) -> u64` | - |
 | `bitfield_insert_u64` | `(val: u64, offset: u32, width: u32, field_val: u64) -> u64` | - |
 
+### `bits.flow`
+
+std.bits: the bit operations a processor has an instruction for.  bits_ctz64(x), bits_ctz32(x)            zero bits below the lowest set bit
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `bits_ctz64` | `(x: u64) -> i32` | - |
+| `bits_clz64` | `(x: u64) -> i32` | - |
+| `bits_ctz32` | `(x: u32) -> i32` | - |
+| `bits_clz32` | `(x: u32) -> i32` | - |
+| `bits_popcount64` | `(x: u64) -> i32` | - |
+| `bits_popcount32` | `(x: u32) -> i32` | - |
+| `bits_width64` | `(x: u64) -> i32` | - |
+| `bits_width32` | `(x: u32) -> i32` | - |
+| `bits_rotl64` | `(x: u64, k: i32) -> u64` | - |
+| `bits_rotr64` | `(x: u64, k: i32) -> u64` | - |
+| `bits_rotl32` | `(x: u32, k: i32) -> u32` | - |
+| `bits_rotr32` | `(x: u32, k: i32) -> u32` | - |
+| `bits_bswap64` | `(x: u64) -> u64` | - |
+| `bits_bswap32` | `(x: u32) -> u32` | - |
+
 ### `blas.flow`
 
 BLAS/LAPACK bindings via Apple Accelerate (or OpenBLAS on Linux) Import: import "stdlib/blas.flow"
@@ -1324,6 +1345,50 @@ FLOW Concurrency Standard Library Threads, mutexes, channels, atomics. Real pthr
 flow:lenient - cast arrays to ptrs Cryptographic primitives (FFI to platform or bundled implementations)
 
 *No `export` items found (internal / extern-only module).*
+
+### `derive.flow`
+
+Runtime for @derive.  `@derive(Json)` and `@derive(SoA)` on a struct make flowc write functions
+
+**Structs:** `JsonOut`, `JsonIn`
+
+**Constants:**
+
+- `CLI_OK: i32`
+- `CLI_HELP: i32`
+- `CLI_VERSION: i32`
+- `CLI_USAGE: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `derive_grow` | `(p: ptr<u8>, bytes: i64) -> ptr<u8>` | - |
+| `json_empty` | `(text: string) -> bool` | - |
+| `json_out_new` | `() -> JsonOut` | - |
+| `json_out_open` | `(w: ptr<JsonOut>) -> void` | - |
+| `json_out_close` | `(w: ptr<JsonOut>) -> void` | - |
+| `json_out_string` | `(w: ptr<JsonOut>, text: string) -> void` | - |
+| `json_out_key` | `(w: ptr<JsonOut>, key: string) -> void` | The key of the next member, with the comma that separates it from the one before. |
+| `json_out_bool` | `(w: ptr<JsonOut>, v: bool) -> void` | - |
+| `json_out_i64` | `(w: ptr<JsonOut>, v: i64) -> void` | - |
+| `json_out_f64` | `(w: ptr<JsonOut>, v: f64) -> void` | - |
+| `json_out_text` | `(w: ptr<JsonOut>) -> string` | - |
+| `json_in_new` | `(text: string) -> JsonIn` | - |
+| `json_in_open` | `(c: ptr<JsonIn>) -> void` | The `{` that opens an object. |
+| `json_in_next_key` | `(c: ptr<JsonIn>) -> bool` | Move to the next member of the open object and remember its key. Returns false at the closing `}` or after a fault. |
+| `json_in_key_is` | `(c: ptr<JsonIn>, key: string) -> bool` | - |
+| `json_in_unknown` | `(c: ptr<JsonIn>) -> void` | A key the struct has no field for. |
+| `json_in_string` | `(c: ptr<JsonIn>) -> string` | - |
+| `json_in_bool` | `(c: ptr<JsonIn>) -> bool` | - |
+| `json_in_i64` | `(c: ptr<JsonIn>) -> i64` | - |
+| `json_in_f64` | `(c: ptr<JsonIn>) -> f64` | - |
+| `json_in_end` | `(c: ptr<JsonIn>) -> bool` | True when the whole text was one well-formed value with nothing after it. |
+| `cli_is` | `(arg: string, short: string, long: string) -> bool` | True when `arg` is the short or the long spelling of an option. An empty spelling matches nothing. |
+| `cli_int` | `(text: string, out: ptr<i64>, unsigned: bool) -> bool` | Read a whole decimal integer. `unsigned` refuses a minus sign. |
+| `cli_float` | `(text: string, out: ptr<f64>) -> bool` | Read a whole decimal number. |
+| `url_segment` | `(text: string) -> string` | `text` as one path segment: every byte outside A-Z a-z 0-9 - . _ ~ is percent-encoded, so a slash or a question mark cannot leave the segment. |
+| `url_int` | `(v: i64) -> string` | - |
 
 ### `dsp.flow`
 
@@ -1639,6 +1704,22 @@ Fixed point math operations (Q format)
 | `q8_24_sub` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
 | `q8_24_mul` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
 | `q8_24_div` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
+
+### `float_parse.flow`
+
+std.float_parse: decimal text to f64, correctly rounded.  float_parse(p, n, out)    reads the number at the start of the n bytes at
+
+**Structs:** `F64Parse`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `float_pow5_word` | `(i: i32) -> u64` | Word i of the table of powers of five, for the test that checks it. |
+| `float_bits_from_decimal` | `(w: u64, q: i64) -> u64` | The bits of the double nearest w * 10^q, sign clear. w is at most 19 digits. |
+| `float_parse` | `(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64` | - |
+| `parse_f64_bytes` | `(p: ptr<u8>, n: i64) -> F64Parse` | ok when the n bytes at p are one number and nothing else. |
+| `parse_f64` | `(s: string) -> F64Parse` | ok when the string is one number and nothing else. |
 
 ### `fmm2d.flow`
 

@@ -188,6 +188,7 @@ export function is_thread_local(g: ptr<void>) -> bool { return ip("LLVMIsThreadL
 # LLVMLinkage values.
 export const EXTERNAL: i32 = 0
 export const INTERNAL: i32 = 8
+export const PRIVATE: i32 = 9
 
 export function linkage(v: ptr<void>) -> i32 { return ip("LLVMGetLinkage", v) }
 export function set_linkage(v: ptr<void>, l: i32) { vpi("LLVMSetLinkage", v, l) }
@@ -481,15 +482,14 @@ export function collect_constructors(ctx: ptr<void>, module: ptr<void>) {
     vp("LLVMDisposeBuilder", b)
 }
 
-# Drop the body of `f`, leaving a declaration that the linker resolves.
-export function drop_body(f: ptr<void>) {
-    let mut block: ptr<void> = pp("LLVMGetFirstBasicBlock", f)
-    while block != null {
-        let next: ptr<void> = pp("LLVMGetNextBasicBlock", block)
-        vp("LLVMDeleteBasicBlock", block)
-        block = next
-    }
-    set_linkage(f, EXTERNAL)
+# Replace `f` with a declaration of `name`, which the linker resolves.
+export function outside_function(module: ptr<void>, f: ptr<void>, name: string) {
+    set_value_name(f, "")
+    let there: ptr<void> = add_function(module, name, global_type(f))
+    copy_call_conv(f, there)
+    copy_attributes(f, there, null)
+    replace_uses(f, there)
+    vp("LLVMDeleteFunction", f)
 }
 
 # ---------------------------------------------------------------------------
@@ -567,6 +567,35 @@ export function user_function(v: ptr<void>) -> ptr<void> {
         use = pp("LLVMGetNextUse", use)
     }
     return null
+}
+
+# True when the source asks for `f` to be compiled into its callers.
+export function wants_inlining(f: ptr<void>) -> bool {
+    let kind_of: cfn(string, i64) -> i32 = api("LLVMGetEnumAttributeKindForName") as cfn(string, i64) -> i32
+    let attribute: cfn(ptr<void>, u32, i32) -> ptr<void> = api("LLVMGetEnumAttributeAtIndex") as cfn(ptr<void>, u32, i32) -> ptr<void>
+    # 0xFFFFFFFF is LLVMAttributeFunctionIndex.
+    let whole: u32 = 4294967295
+    return attribute(f, whole, kind_of("inlinehint", 10)) != null or attribute(f, whole, kind_of("alwaysinline", 12)) != null
+}
+
+# True when every use of `f` is a call of it.
+export function only_called(f: ptr<void>) -> bool {
+    let mut use: ptr<void> = pp("LLVMGetFirstUse", f)
+    while use != null {
+        let user: ptr<void> = pp("LLVMGetUser", use)
+        if pp("LLVMIsACallInst", user) == null or pp("LLVMGetCalledValue", user) != f {
+            return false
+        }
+        # As an argument of a call it is an address.
+        for i in 0 to ip("LLVMGetNumArgOperands", user) {
+            let operand: cfn(ptr<void>, i32) -> ptr<void> = api("LLVMGetOperand") as cfn(ptr<void>, i32) -> ptr<void>
+            if operand(user, i) == f {
+                return false
+            }
+        }
+        use = pp("LLVMGetNextUse", use)
+    }
+    return true
 }
 
 # True when the program can only read `v`: every use loads from it, copies out

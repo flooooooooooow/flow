@@ -3,12 +3,14 @@ Flow Programming Language v2.0.0
 Usage: flow [OPTIONS] <program.flow>
 
 Options:
-  run [program] [--backend=c|mlir] [--sanitize=ub,asan,tsan] [--profile=safety] [-- args...]
+  run [program] [--backend=c|mlir] [--sanitize=ub,asan,tsan] [--profile=safety] [--strict] [-- args...]
                     Compile and run program
                     Without a program: the entry of the project here.
-                    -O0 builds fastest; --lenient lets type errors through
-  compile <program> [--backend=c|mlir] [--sanitize=...] [--profile=safety] [--show-flags]
+                    -O0 builds fastest
+  compile <program> [--backend=c|mlir] [--sanitize=...] [--profile=safety] [--strict] [--show-flags]
                     Compile program only; --show-flags prints clang flags
+                    --strict    Effect errors stop the build too
+                    --lenient   Type errors are warnings
   show-flags [--profile=safety] [--sanitize=...]  Print clang CFLAGS for current profile
   analyze <file.c> [--standard=misra-c-2024|cert-c] [--fail-on-violation]
                     Scan generated C for MISRA/CERT patterns (#277)

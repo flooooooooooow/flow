@@ -1,0 +1,59 @@
+# `Kind.B` of an enum without values is a value of type Kind, and the number
+# of the variant where an integer goes. Exit 0 on success.
+
+enum Kind { A, B, C }
+
+struct Node { number: i32, kind: Kind }
+struct Holder<T> { v: T }
+
+const START: i32 = Kind.B
+
+function tens(k: i32) -> i32 { return k * 10 }
+function number() -> i32 { return Kind.C }
+function value() -> Kind { return Kind.C }
+
+function code(k: Kind) -> i32 {
+    match k {
+        Kind.A => { return 100 }
+        Kind.B => { return 200 }
+        Kind.C => { return 300 }
+    }
+}
+
+function main() -> i32 {
+    let mut n: Node = Node { number: Kind.B, kind: Kind.C }
+    if n.number != 1 or code(n.kind) != 300 { return 1 }
+
+    # A match and a comparison on either.
+    let mut seen: i32 = 0
+    match n.number { Kind.A => { seen = 1 } Kind.B => { seen = 2 } _ => { seen = 3 } }
+    if seen != 2 { return 2 }
+    match n.kind { Kind.A => { seen = 1 } Kind.B => { seen = 2 } _ => { seen = 3 } }
+    if seen != 3 { return 3 }
+    if n.number != Kind.B or n.kind != Kind.C or n.kind == Kind.A { return 4 }
+    if number() != Kind.C or value() != Kind.C { return 5 }
+
+    # Given to a parameter, a constant, a field and the items of a list.
+    if tens(Kind.C) != 20 or code(Kind.B) != 200 or START != 1 { return 6 }
+    n.number = Kind.C
+    n.kind = Kind.A
+    if n.number != 2 or code(n.kind) != 100 { return 7 }
+    let xs: array<i32, 3> = [Kind.C, Kind.B, Kind.A]
+    if xs[Kind.A] != 2 or xs[Kind.B + 1] != 0 { return 8 }
+
+    # In arithmetic and a cast.
+    if (1 << Kind.C) != 4 or (Kind.C as i64) != 2 { return 9 }
+
+    # Where nothing asks for an integer it is a Kind.
+    let u = Kind.B
+    if code(u) != 200 { return 10 }
+    let h: Holder<Kind> = Holder { v: Kind.C }
+    if code(h.v) != 300 { return 11 }
+
+    let w: i32 = if n.number == Kind.C { Kind.B } else { Kind.A }
+    if w != 1 { return 12 }
+    let mut sum: i32 = 0
+    for i in Kind.A to Kind.C { sum = sum + i + 1 }
+    if sum != 3 { return 13 }
+    return 0
+}

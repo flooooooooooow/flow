@@ -293,7 +293,7 @@ define void @__flow_unhandled_effect(ptr %0) {
 
 10:                                               ; preds = %8
   %11 = xor i1 %9, true
-  br i1 %11, label %12, label %19
+  br i1 %11, label %12, label %20
 
 12:                                               ; preds = %10
   %13 = call i64 @strlen(ptr @str_0)
@@ -302,10 +302,11 @@ define void @__flow_unhandled_effect(ptr %0) {
   %16 = call i64 @write(i32 2, ptr %0, i64 %15)
   %17 = call i64 @strlen(ptr @str_1)
   %18 = call i64 @write(i32 2, ptr @str_1, i64 %17)
+  %19 = call i32 @fflush(ptr null)
   call void @abort()
-  br label %19
+  br label %20
 
-19:                                               ; preds = %12, %10
+20:                                               ; preds = %12, %10
   ret void
 }
 

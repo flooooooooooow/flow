@@ -1,6 +1,7 @@
 module {
 func.func private @strlen(!llvm.ptr) -> i64
 func.func private @write(i32, !llvm.ptr, i64) -> i64
+func.func private @fflush(!llvm.ptr) -> i32
 func.func private @abort() -> ()
 llvm.func @printf(!llvm.ptr, ...) -> i32
 llvm.mlir.global internal constant @str_0("flow: \00") {addr_space = 0 : i32} : !llvm.array<7 x i8>
@@ -19,6 +20,8 @@ func.func private @__flow_fault(%arg0: !llvm.ptr) {
 %nl = llvm.mlir.addressof @str_1 : !llvm.ptr
 %n1 = arith.constant 1 : i64
 %w2 = func.call @write(%fd, %nl, %n1) : (i32, !llvm.ptr, i64) -> i64
+%every = llvm.mlir.zero : !llvm.ptr
+%fl = func.call @fflush(%every) : (!llvm.ptr) -> i32
 func.call @abort() : () -> ()
 func.return
 }

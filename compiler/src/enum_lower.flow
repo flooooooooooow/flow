@@ -20,11 +20,17 @@
 # or the return type of the function that returns it. In any other place
 # infer_calls.flow finds them, from its values or from what it is given to.
 #
+# `Kind.B` of an enum whose variants carry nothing is a value of type Kind, and
+# also reads as the number of the variant where an integer goes: in a match on
+# an integer, in arithmetic, for an i32 parameter. Where the text around it
+# tells, it is written as the number here. infer_calls.flow finds the rest by
+# type, and takes `.tag` away again from an integer.
+#
 # Every newline stays where it was, so line numbers stay put.
 
 import .source_col { source_col }
 import .sem_util {
-    sem_s_len, sem_s_eq, sem_s_starts, sem_s_slice, sem_s_itoa
+    sem_s_len, sem_s_eq, sem_s_starts, sem_s_slice, sem_s_itoa, sem_s_contains
 }
 
 import .impl_lower { StaticTable, static_table_merge, static_table_scan }
@@ -56,6 +62,9 @@ let mut en_reported: string = ""
 # How many matched values have a name so far. The place in the source would do,
 # but then a space more or less would change the C.
 let mut en_matched: i32 = 0
+# The enums without values whose variants the module lowered last names, each
+# between spaces.
+let mut en_plain: string = " "
 
 # One enum. ty holds EN_VALUES value types for each variant.
 export struct EnumDecl {
@@ -91,7 +100,11 @@ struct EnumPass {
     depth: i32,
     next_ret: string,
     bad: bool,
-    quiet: bool
+    quiet: bool,
+    # The enum looked up last, and whether the module also has a variable of
+    # that name.
+    hid_name: string,
+    hid: bool
 }
 
 # The conditions a pattern sets and the names it binds. where[i] is the value
@@ -400,6 +413,99 @@ function en_wanted(p: ptr<EnumPass>, i: i32) -> string {
     return ""
 }
 
+function en_is_plain(d: ptr<EnumDecl>) -> bool {
+    return d[0].carries == false and d[0].generic == false
+}
+
+# The enums without values that the module lowered last uses.
+export function enum_plain_names() -> string {
+    return en_plain
+}
+
+function en_uses_plain(d: ptr<EnumDecl>) {
+    if sem_s_contains(en_plain, " " + d[0].name + " ") == false {
+        en_plain = en_plain + d[0].name + " "
+    }
+}
+
+# Whether the module declares a variable, a constant or a parameter called
+# name. `Name.field` is then left alone: the checker, which has scopes, says
+# what it is.
+function en_binds(src: ptr<u8>, n: i32, name: string) -> bool {
+    let mut i: i32 = 0
+    while i < n {
+        let q: i32 = scan_opaque_end(src, i, n)
+        if q > i {
+            i = q
+            continue
+        }
+        if scan_is_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        let e: i32 = scan_ident_end(src, i, n)
+        if scan_word_is(src, i, e, name) {
+            let b: i32 = scan_before(src, i)
+            let mut s: i32 = b + 1
+            while s > 0 and scan_is_ident(src[s - 1] as i32) {
+                s = s - 1
+            }
+            if scan_word_is(src, s, b + 1, "let") or scan_word_is(src, s, b + 1, "mut") or scan_word_is(src, s, b + 1, "for") or scan_word_is(src, s, b + 1, "const") {
+                return true
+            }
+            let c: i32 = scan_skip(src, e, n)
+            if b >= 0 and (src[b] == 40 or src[b] == 44) and c < n and src[c] == 58 {
+                return true
+            }
+        }
+        i = e
+    }
+    return false
+}
+
+# The enum named at [s, e), unless the module has a variable of that name.
+function en_named(p: ptr<EnumPass>, s: i32, e: i32) -> ptr<EnumDecl> {
+    let d: ptr<EnumDecl> = en_find(p[0].t, p[0].src, s, e)
+    if d == null or en_is_plain(d) == false {
+        return d
+    }
+    if sem_s_eq(p[0].hid_name, d[0].name) == false {
+        p[0].hid_name = d[0].name
+        p[0].hid = en_binds(p[0].src, p[0].n, d[0].name)
+    }
+    return if p[0].hid { null } else { d }
+}
+
+# Whether the text at k, after a variant, makes it a pattern: `=>`, a guard,
+# or `|` and another pattern. After `=` or `return` the variant is a value, and
+# an `if` that follows it is the next statement.
+function en_is_pattern(src: ptr<u8>, s: i32, at: i32, stop: i32) -> bool {
+    let b: i32 = scan_before(src, s)
+    let value: bool = b >= 0 and (src[b] == 61 or (b >= 5 and scan_word_is(src, b - 5, b + 1, "return")))
+    let mut k: i32 = scan_skip(src, at, stop)
+    while k + 1 < stop {
+        if src[k] == 61 {
+            return src[k + 1] == 62
+        }
+        if scan_word_is(src, k, stop, "if") {
+            return value == false
+        }
+        if src[k] != 124 or src[k + 1] == 124 or src[k + 1] == 62 {
+            return false
+        }
+        k = scan_skip(src, k + 1, stop)
+        let from: i32 = k
+        while k < stop and (scan_is_ident(src[k] as i32) or src[k] == 46) {
+            k = k + 1
+        }
+        if k == from {
+            return false
+        }
+        k = scan_skip(src, k, stop)
+    }
+    return false
+}
+
 # `Enum.Variant`, `Enum<A>.Variant` or either with `(values)` at i. Writes the
 # struct literal and returns the end of the form, or i when it is not one.
 function en_construct(p: ptr<EnumPass>, d: ptr<EnumDecl>, i: i32, stop: i32) -> i32 {
@@ -425,6 +531,9 @@ function en_construct(p: ptr<EnumPass>, d: ptr<EnumDecl>, i: i32, stop: i32) -> 
     k = ve
     # `x == Enum.Variant` compares tags.
     let b: i32 = scan_before(src, i)
+    if en_is_plain(d) {
+        en_uses_plain(d)
+    }
     if b > 0 and src[b] == 61 and (src[b - 1] == 61 or src[b - 1] == 33) {
         if k < stop and src[k] == 40 {
             en_error(p, i, "compare with " + d[0].name + "." + d[0].variant[v] + " by a match: it carries a value")
@@ -441,6 +550,14 @@ function en_construct(p: ptr<EnumPass>, d: ptr<EnumDecl>, i: i32, stop: i32) -> 
         }
         p[0].o = at
         en_puts(p, ".tag " + rest + sem_s_itoa(v as i64))
+        return k
+    }
+    if en_is_plain(d) and (k >= stop or src[k] != 40) {
+        if en_is_pattern(src, i, k, stop) or en_is_int(en_wanted(p, i)) {
+            en_puts(p, sem_s_itoa(v as i64))
+        } else {
+            en_puts(p, "(" + d[0].name + " { tag: " + sem_s_itoa(v as i64) + " })")
+        }
         return k
     }
     if d[0].generic and sem_s_len(targs) == 0 {
@@ -544,7 +661,7 @@ function en_const(p: ptr<EnumPass>, s: i32, e: i32, which: ptr<ptr<EnumDecl>>) -
 # name in *end. -1 when it is not one.
 function en_path(p: ptr<EnumPass>, i: i32, stop: i32, which: ptr<ptr<EnumDecl>>, end: ptr<i32>) -> i32 {
     let mut k: i32 = scan_ident_end(p[0].src, i, stop)
-    let d: ptr<EnumDecl> = en_find(p[0].t, p[0].src, i, k)
+    let d: ptr<EnumDecl> = en_named(p, i, k)
     if d == null {
         return 0 - 1
     }
@@ -559,7 +676,7 @@ function en_path(p: ptr<EnumPass>, i: i32, stop: i32, which: ptr<ptr<EnumDecl>>,
     which[0] = d
     end[0] = e
     if v < 0 {
-        en_error(p, i, d[0].name + " has no variant " + scan_text(p[0].src, k + 1, e))
+        en_error(p, i, "enum '" + d[0].name + "' has no variant '" + scan_text(p[0].src, k + 1, e) + "'")
         return 0
     }
     return v
@@ -809,7 +926,6 @@ function en_body(p: ptr<EnumPass>, q: ptr<EnumPat>, a: ptr<EnumArms>, k: i32) {
     en_puts(p, " }")
 }
 
-# The match at i, when its arms name variants. Returns its end, or i.
 function en_is_int(t: string) -> bool {
     return sem_s_eq(t, "i32") or sem_s_eq(t, "i64") or sem_s_eq(t, "u8") or sem_s_eq(t, "u32") or sem_s_eq(t, "u64") or sem_s_eq(t, "i8") or sem_s_eq(t, "i16") or sem_s_eq(t, "u16")
 }
@@ -841,6 +957,7 @@ function en_unknown(p: ptr<EnumPass>, a: ptr<EnumArms>) {
     }
 }
 
+# The match at i, when its arms name variants. Returns its end, or i.
 function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
     let src: ptr<u8> = p[0].src
     let s: i32 = scan_skip(src, i + 5, stop)
@@ -887,7 +1004,7 @@ function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
         return i
     }
     # A match on an integer names the variants by number: `Shape_Line`.
-    if dotted == false and en_is_int(en_declared(src, s, scan_trim(src, s, open), i)) {
+    if (dotted == false or en_is_plain(d)) and en_is_int(en_declared(src, s, scan_trim(src, s, open), i)) {
         free(a as ptr<u8>)
         return i
     }
@@ -900,6 +1017,9 @@ function en_match(p: ptr<EnumPass>, i: i32, stop: i32) -> i32 {
         en_error(p, a[0].run_on, "arms on one line need a comma between them, or braces around each")
         free(a as ptr<u8>)
         return end
+    }
+    if en_is_plain(d) {
+        en_uses_plain(d)
     }
     # The value matched: a place is read where it is, anything else once.
     let mut se: i32 = scan_trim(src, s, open)
@@ -1114,7 +1234,7 @@ function en_rewrite(p: ptr<EnumPass>, s: i32, e: i32) {
             }
         }
         if member == false {
-            let d: ptr<EnumDecl> = en_find(p[0].t, src, i, w)
+            let d: ptr<EnumDecl> = en_named(p, i, w)
             if d != null {
                 let end: i32 = en_construct(p, d, i, e)
                 if end > i {
@@ -1130,7 +1250,7 @@ function en_rewrite(p: ptr<EnumPass>, s: i32, e: i32) {
                 }
             }
             if d != null and w + 1 < e and src[w] == 46 and scan_ident_end(src, w + 1, e) > w + 1 {
-                en_error(p, i, d[0].name + " has no variant '" + scan_text(src, w + 1, scan_ident_end(src, w + 1, e)) + "'")
+                en_error(p, i, "enum '" + d[0].name + "' has no variant '" + scan_text(src, w + 1, scan_ident_end(src, w + 1, e)) + "'")
             }
             if scan_word_is(src, i, e, "import") {
                 # The names an import lists stay as they are.
@@ -1163,6 +1283,7 @@ function en_rewrite(p: ptr<EnumPass>, s: i32, e: i32) {
 # Rewrite src[0, n), the module at path, in its buffer of cap bytes. Returns
 # the new length, or -1 after printing what is wrong.
 export function enum_lower_in_place(t: ptr<EnumTable>, path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    en_plain = " "
     if t[0].n == 0 and t[0].statics.n == 0 {
         return n
     }
@@ -1174,6 +1295,7 @@ export function enum_lower_in_place(t: ptr<EnumTable>, path: string, src: ptr<u8
     p[0].cap = n * 2 + 4096
     p[0].out = malloc(p[0].cap as i64)
     p[0].next_ret = ""
+    p[0].hid_name = ""
     p[0].quiet = sem_s_eq(path, en_reported)
     en_rewrite(p, 0, n)
     let mut result: i32 = p[0].o

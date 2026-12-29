@@ -1,0 +1,13 @@
+exit 0
+stdout B
+stdout other
+stdout eq
+stdout 20 b 2 c 1 2 0
+stdout 2 a 1 2 4
+stdout b
+stdout c
+stdout calls
+stdout 1
+stdout 0
+stdout 1
+stdout num c

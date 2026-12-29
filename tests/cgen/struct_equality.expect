@@ -1,1 +1,1 @@
-reject tests/cgen/struct_equality.flow:5:10: error: Two values of P cannot be compared with '==': compare their fields
+reject tests/cgen/struct_equality.flow:5:10: error: '==' is not defined for struct 'P': compare its fields

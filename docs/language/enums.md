@@ -32,6 +32,47 @@ does not count as covering its variant. The compiler lists what is missing.
 
 `s == Shape.Empty` tests for a variant without values.
 
+## Variants as numbers
+
+When no variant of an enum carries a value, `Kind.B` is a value of type `Kind`. Where an
+integer goes, it is the number of the variant, counted from 0:
+
+```flow
+enum Kind { A, B, C }
+
+struct Node { kind: i32 }
+
+function main() -> i32 {
+    let n = Node { kind: Kind.B }
+    match n.kind {
+        Kind.A => { println("a") }
+        Kind.B => { println("b") }
+        _ => { println("other") }
+    }
+    return 0
+}
+```
+
+`let k = Kind.B` without a type gives a `Kind`. `Kind_B` is always the number.
+
+An enum whose variants carry nothing also counts. `Kind.B` is a `Kind`, and it is the number of
+the variant where an integer goes:
+
+```flow
+enum Kind { A, B, C }
+
+function main() -> i32 {
+    let k: Kind = Kind.B
+    let n: i32 = Kind.C
+    if k == Kind.B and n == Kind.C {
+        println(n)
+    }
+    return 0
+}
+```
+
+This prints `2`. `Kind_C` names the same number.
+
 ## Match as a value
 
 A match gives a value to a `let`, an assignment or a `return`:

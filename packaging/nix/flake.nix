@@ -11,7 +11,7 @@
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
       nixpkgsFor = forAllSystems (system: import nixpkgs {
         inherit system;
-        # Flow is proprietary, which Nix calls unfree.
+        # Flow uses PolyForm Perimeter with added terms, which Nix calls unfree.
         config.allowUnfreePredicate = p: nixpkgs.lib.getName p == "flow";
       });
     in {

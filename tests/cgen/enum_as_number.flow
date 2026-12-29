@@ -1,0 +1,34 @@
+# `Kind.B` of an enum without values is a Kind, and the number of the variant
+# where an integer goes.
+
+enum Kind { A, B, C }
+struct Node { kind: i32, k: Kind }
+struct Pair<T> { v: T }
+function pick(k: i32) -> i32 { return k * 10 }
+function name(k: Kind) -> string {
+    match k { Kind.A => { return "a" } Kind.B => { return "b" } Kind.C => { return "c" } }
+}
+function num() -> i32 { return Kind.C }
+function val() -> Kind { return Kind.C }
+const START: i32 = Kind.B
+function main() -> i32 {
+    let mut n: Node = Node { kind: Kind.B, k: Kind.C }
+    let xs: array<i32, 3> = [Kind.C, Kind.B, Kind.A]
+    match n.kind { Kind.A => { println("A") } Kind.B => { println("B") } _ => { println("other") } }
+    match n.k { Kind.A => { println("A") } Kind.B => { println("B") } _ => { println("other") } }
+    if n.kind == Kind.B and n.k == Kind.C and n.k != Kind.A { println("eq") }
+    println(pick(Kind.C), name(Kind.B), num(), name(val()), START, xs[Kind.A], xs[Kind.B + 1])
+    n.kind = Kind.C
+    n.k = Kind.A
+    println(n.kind, name(n.k), Kind.B, Kind.C as i64, 1 << Kind.C)
+    let u = Kind.B
+    println(name(u))
+    let p: Pair<Kind> = Pair { v: Kind.C }
+    println(name(p.v))
+    if num() == Kind.C and val() == Kind.C { println("calls") }
+    let w: i32 = if n.kind == Kind.C { Kind.B } else { Kind.A }
+    println(w)
+    for i in Kind.A to Kind.C { println(i) }
+    match num() { Kind.C => { println("num c") } _ => { println("bad") } }
+    return 0
+}

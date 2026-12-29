@@ -3,6 +3,7 @@ func.func private @strlen(!llvm.ptr) -> i64
 func.func private @malloc(i64) -> !llvm.ptr
 func.func private @memcpy(!llvm.ptr, !llvm.ptr, i64) -> !llvm.ptr
 func.func private @write(i32, !llvm.ptr, i64) -> i64
+func.func private @fflush(!llvm.ptr) -> i32
 func.func private @abort() -> ()
 func.func private @free(!llvm.ptr) -> ()
 func.func private @getenv(!llvm.ptr) -> !llvm.ptr
@@ -310,6 +311,8 @@ func.func private @__flow_fault(%arg0: !llvm.ptr) {
 %nl = llvm.mlir.addressof @str_15 : !llvm.ptr
 %n1 = arith.constant 1 : i64
 %w2 = func.call @write(%fd, %nl, %n1) : (i32, !llvm.ptr, i64) -> i64
+%every = llvm.mlir.zero : !llvm.ptr
+%fl = func.call @fflush(%every) : (!llvm.ptr) -> i32
 func.call @abort() : () -> ()
 func.return
 }

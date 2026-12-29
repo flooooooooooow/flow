@@ -35,7 +35,7 @@ import .token {
 import .src_scan {
     scan_operand_start, scan_text, scan_ident_end, scan_skip, scan_angle_end, scan_before, scan_close, scan_is_space, scan_word_is
 }
-import .sem_util { sem_s_byte, sem_s_eq, sem_s_len, sem_s_from, sem_s_starts, sem_s_itoa, sem_s_slice, sem_s_find }
+import .sem_util { sem_s_byte, sem_s_eq, sem_s_len, sem_s_from, sem_s_starts, sem_s_itoa, sem_s_slice, sem_s_find, sem_s_contains }
 
 extern {
     function malloc(n: i64) -> ptr<u8>
@@ -54,6 +54,7 @@ const IC_EDITS: i32 = 1024
 const IC_GENS: i32 = 1024
 const IC_IMPLS: i32 = 1024
 const IC_HASH: i32 = 4096
+const IC_LISTED: i32 = 256
 
 export struct CallMods {
     # The declarations and blocks of module 0.
@@ -78,6 +79,10 @@ export struct CallMods {
     ix_node: ptr<i32>,
     ix_n: i32,
     ix_cap: i32,
+    # The names an import lists that several modules have, with the module.
+    listed: array<string, 256>,
+    listed_mod: array<i32, 256>,
+    nlisted: i32,
     # 1 when one of them has a generic struct.
     generic_struct: i32,
     # The functions written for `&x as dyn Trait`, to add to the module, and
@@ -90,6 +95,8 @@ export struct CallMods {
     want: ptr<string>,
     # Whether a module has a trait used as dyn.
     has_dyn: bool,
+    # The enums without values that module 0 uses, each between spaces.
+    plain: string,
     dyn_for: array<string, 256>,
     ndyn: i32,
     bad: i32
@@ -463,6 +470,8 @@ function ic_first(m: ptr<CallMods>, kind: i32, name: string) -> i32 {
     return ic_seek(m, m[0].ix_head[ic_hash(name as ptr<u8>, 0, sem_s_len(name))] - 1, kind, name)
 }
 
+function ic_listed(m: ptr<CallMods>, name: string) -> i32
+
 # The function that call e of module 0 names. Its module goes to `mod`.
 # AST_NONE when there is none, or several that take as many arguments.
 function ic_callee(m: ptr<CallMods>, e: i32, mod: ptr<i32>) -> i32 {
@@ -471,12 +480,14 @@ function ic_callee(m: ptr<CallMods>, e: i32, mod: ptr<i32>) -> i32 {
     let mut found: i32 = AST_NONE
     let mut count: i32 = 0
     let mut best: i32 = IC_MODS
+    let from: i32 = if m[0].nlisted > 0 { ic_listed(m, name) } else { 0 - 1 }
     let mut i: i32 = ic_first(m, AST_FN, name)
     while i >= 0 {
         let k: i32 = m[0].ix_mod[i]
         let d: i32 = m[0].ix_node[i]
-        # The module's own function hides an imported one.
-        if k <= best and ic_chain_len(m, k, m[0].arena[k].nodes[d].a) == nargs {
+        # The module's own function hides an imported one, and one that an
+        # import lists hides the rest.
+        if k <= best and (k == 0 or from < 0 or k == from) and ic_chain_len(m, k, m[0].arena[k].nodes[d].a) == nargs {
             count = if k < best { 1 } else { count + 1 }
             best = k
             found = d
@@ -710,6 +721,7 @@ function ic_stored(m: ptr<CallMods>, e: i32, depth: i32) -> string
 function ic_fn_around(m: ptr<CallMods>, at: i32) -> i32
 function ic_stored(m: ptr<CallMods>, e: i32, depth: i32) -> string
 function ic_ret_start(t: string) -> i32
+function ic_plain_lit(m: ptr<CallMods>, e: i32) -> bool
 function ic_names_dyn(t: string) -> bool
 
 # 1 when e is made of integer literals, 2 when a float literal is among them,
@@ -1068,7 +1080,7 @@ function ic_expr(m: ptr<CallMods>, e: i32, depth: i32) -> string {
         let mut k: i32 = 0
         let st: i32 = ic_struct(m, name, &k)
         if st == AST_NONE {
-            return ""
+            return if ic_plain_lit(m, e) { name } else { "" }
         }
         if m[0].arena[k].nodes[st].b == AST_NONE {
             return name
@@ -1412,6 +1424,10 @@ function ic_asks(m: ptr<CallMods>, e: i32) -> bool {
     if kind == AST_CALL or kind == AST_STRUCT_LIT or kind == AST_IF_EXPR or ic_is_wide(m, e) {
         return true
     }
+    # A list of enum values, which can be wanted as a list of numbers.
+    if kind == AST_ARRAY_LIT and sem_s_len(m[0].plain) > 1 {
+        return true
+    }
     # A pointer, which becomes a dyn, and a list of them.
     return m[0].has_dyn and (kind == AST_ARRAY_LIT or kind == AST_UNARY or kind == AST_IDENT or kind == AST_FIELD_ACCESS or kind == AST_INDEX)
 }
@@ -1682,6 +1698,44 @@ export function flowc_call_mods_add(m: ptr<CallMods>, arena: AstArena, src: ptr<
         ic_add_at(m, m[0].n, arena, src)
         m[0].n = m[0].n + 1
     }
+}
+
+# Whether an added module has a function of the name at src[s, e).
+export function flowc_call_mods_has(m: ptr<CallMods>, src: ptr<u8>, s: i32, e: i32) -> bool {
+    return ic_first(m, AST_FN, ic_text(src, s, e)) >= 0
+}
+
+# An import lists the name at from[s, e), from the module with this source.
+export function flowc_call_mods_list(m: ptr<CallMods>, arena: AstArena, src: ptr<u8>, from: ptr<u8>, s: i32, e: i32) {
+    let mut k: i32 = 1
+    while k < m[0].n and m[0].src[k] != src {
+        k = k + 1
+    }
+    if k == m[0].n {
+        flowc_call_mods_add(m, arena, src)
+    }
+    if k < m[0].n and m[0].nlisted < IC_LISTED {
+        m[0].listed[m[0].nlisted] = ic_text(from, s, e)
+        m[0].listed_mod[m[0].nlisted] = k
+        m[0].nlisted = m[0].nlisted + 1
+    }
+}
+
+# The module that an import lists name from, when that module has a function
+# of the name, else -1.
+function ic_listed(m: ptr<CallMods>, name: string) -> i32 {
+    for i in 0 to m[0].nlisted {
+        if sem_s_eq(m[0].listed[i], name) {
+            let mut j: i32 = ic_first(m, AST_FN, name)
+            while j >= 0 {
+                if m[0].ix_mod[j] == m[0].listed_mod[i] {
+                    return m[0].listed_mod[i]
+                }
+                j = ic_seek(m, m[0].ix_next[j] - 1, AST_FN, name)
+            }
+        }
+    }
+    return 0 - 1
 }
 
 # Set module 0, the source being expanded.
@@ -2816,6 +2870,59 @@ function ic_open_enum(m: ptr<CallMods>, e: i32) {
     }
 }
 
+# Whether e is `Kind { tag: 1 }`, which enum_lower.flow writes for `Kind.B` of
+# an enum without values.
+function ic_plain_lit(m: ptr<CallMods>, e: i32) -> bool {
+    if e == AST_NONE or e < 0 or m[0].arena[0].nodes[e].kind != AST_STRUCT_LIT or m[0].arena[0].nodes[e].b != AST_NONE {
+        return false
+    }
+    let f: i32 = m[0].arena[0].nodes[e].a
+    return f != AST_NONE and sem_s_eq(ic_name(m, 0, f), "tag") and sem_s_contains(m[0].plain, " " + ic_name(m, 0, e) + " ")
+}
+
+# Read the enum value e as the number of its variant.
+function ic_as_number(m: ptr<CallMods>, e: i32, w: ptr<IcEdits>) {
+    if ic_plain_lit(m, e) {
+        let src: ptr<u8> = m[0].src[0]
+        let from: i32 = m[0].arena[0].nodes[e].name_end
+        let n: i32 = from + strlen((src + from) as string) as i32
+        ic_edit(w, scan_close(src, scan_skip(src, from, n), n), 0, 0, ".tag as i32")
+    }
+}
+
+function ic_is_int(t: string) -> bool {
+    let r: i32 = ic_rank(t)
+    return r >= 0 and r < 8
+}
+
+# `Kind.B` where an integer goes: node i is what holds it, or the value itself
+# with the type it is wanted as. `k.tag` for an integer k is k: enum_lower.flow
+# writes it for a match on k and for `k == Kind.B`.
+function ic_plain_enum(m: ptr<CallMods>, i: i32, w: ptr<IcEdits>) {
+    let n: AstNode = m[0].arena[0].nodes[i]
+    if n.kind == AST_BINOP {
+        ic_as_number(m, n.a, w)
+        ic_as_number(m, n.b, w)
+    } elif n.kind == AST_INDEX or n.kind == AST_FOR {
+        ic_as_number(m, n.b, w)
+        if n.kind == AST_FOR or n.ival == 1 {
+            ic_as_number(m, if n.kind == AST_FOR { n.a } else { n.c }, w)
+        }
+    } elif n.kind == AST_CAST or (n.kind == AST_UNARY and n.ival != TOK_AMP) {
+        ic_as_number(m, n.a, w)
+    } elif n.kind == AST_CALL and (sem_s_eq(ic_name(m, 0, i), "println") or sem_s_eq(ic_name(m, 0, i), "print")) {
+        let mut arg: i32 = n.a
+        while arg != AST_NONE {
+            ic_as_number(m, arg, w)
+            arg = m[0].arena[0].nodes[arg].next
+        }
+    } elif n.kind == AST_STRUCT_LIT and ic_is_int(m[0].want[i]) {
+        ic_as_number(m, i, w)
+    } elif n.kind == AST_FIELD_ACCESS and sem_s_eq(ic_name(m, 0, i), "tag") and m[0].src[0][n.name_start - 1] == 46 and ic_is_int(ic_expr(m, n.a, 0)) {
+        ic_edit(w, n.name_start - 1, 4, 0, "")
+    }
+}
+
 export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i32) -> i32 {
     let w: ptr<IcEdits> = ic_edits_new()
     m[0].dyn_text = ""
@@ -2823,6 +2930,9 @@ export function flowc_infer_calls(m: ptr<CallMods>, src: ptr<u8>, n: i32, cap: i
     let mut i: i32 = 0
     while i < m[0].arena[0].len {
         let kind: i32 = m[0].arena[0].nodes[i].kind
+        if sem_s_len(m[0].plain) > 1 {
+            ic_plain_enum(m, i, w)
+        }
         if kind == AST_CALL {
             ic_builtin_call(m, i, w)
             ic_span_args(m, i, w)
