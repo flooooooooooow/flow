@@ -1,0 +1,4 @@
+# A native-x86 case that fails with status 3.
+function main() -> i32 {
+    return 3
+}
