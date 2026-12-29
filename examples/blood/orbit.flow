@@ -1,0 +1,92 @@
+# Port of Blood's complete command-line program
+# (blood-lang.org/orbit.blood.txt).
+#
+#   ./flow run examples/blood/orbit.flow -- -n 3 --rings
+#   3 moons, rings on
+#
+# Blood's `run` needs Stdio and Env and `main` provides the system ones. Here
+# Stdio is an effect with a system handler and a capturing one, so the test
+# reads what the program printed.
+
+import "support/orbit_command.flow"
+
+effect Stdio {
+    write_out(text: string) -> i32,
+}
+
+capability SystemStdio {
+    effect Stdio,
+    function write_out(text: string) -> i32 {
+        print(text)
+        return 0
+    },
+}
+
+let mut captured: ptr<u8> = null
+
+capability CaptureStdio {
+    effect Stdio,
+    function write_out(text: string) -> i32 {
+        captured = text as ptr<u8>
+        return 0
+    },
+}
+
+function describe(o: Orbit) -> string {
+    let noun: string = if o.moons == 1 { "moon" } else { "moons" }
+    let state: string = if o.rings { "on" } else { "off" }
+    return "" + o.moons + " " + noun + ", rings " + state
+}
+
+# Exit status: 0 on success, 1 for an I/O error, 2 for a usage error.
+function run(args: ptr<string>, count: i32) -> i32 with Stdio {
+    let p: OrbitParse = orbit_parse(args, count)
+    if p.status == CLI_HELP {
+        return if Stdio.write_out(orbit_help("orbit") + "\n") == 0 { 0 } else { 1 }
+    }
+    if p.status == CLI_VERSION {
+        return if Stdio.write_out("orbit 0.1.0\n") == 0 { 0 } else { 1 }
+    }
+    if p.status == CLI_USAGE {
+        Stdio.write_out("orbit: " + p.message + "\n" + orbit_help("orbit") + "\n")
+        return 2
+    }
+    return if Stdio.write_out(describe(p.value) + "\n") == 0 { 0 } else { 1 }
+}
+
+function selftest() -> i32 {
+    # "one moon by default"
+    let none: array<string, 1> = [""]
+    if strcmp(describe(orbit_parse(&none[0], 0).value), "1 moon, rings off") != 0 { return 1 }
+
+    # "moons and rings"
+    let args: array<string, 3> = ["-n", "3", "--rings"]
+    if strcmp(describe(orbit_parse(&args[0], 3).value), "3 moons, rings on") != 0 { return 2 }
+
+    # The whole program, with its output captured.
+    let mut status: i32 = 0 - 1
+    handle Stdio with CaptureStdio {
+        status = run(&args[0], 3)
+    }
+    if status != 0 { return 3 }
+    if strcmp(captured as string, "3 moons, rings on\n") != 0 { return 4 }
+
+    let bad: array<string, 1> = ["--comets"]
+    handle Stdio with CaptureStdio {
+        status = run(&bad[0], 1)
+    }
+    if status != 2 { return 5 }
+    return 0
+}
+
+function main(argc: i32, argv: ptr<string>) -> i32 {
+    let failed: i32 = selftest()
+    if failed != 0 {
+        return 100 + failed
+    }
+    let mut status: i32 = 0
+    handle Stdio with SystemStdio {
+        status = run(&argv[1], argc - 1)
+    }
+    return status
+}

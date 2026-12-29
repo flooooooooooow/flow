@@ -3,7 +3,7 @@ name = "flowc"
 version = "0.1.0"
 description = "Flow compiler written in Flow (self-hosting bootstrap)"
 author = "Flow Contributors"
-license = "MIT"
+license = "LicenseRef-PolyForm-Perimeter-1.0.0"
 entry = "src/main.flow"
 
 [dependencies]

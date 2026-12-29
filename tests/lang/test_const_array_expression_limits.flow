@@ -1,0 +1,8 @@
+const FMA_RISK: array<f32, 1> = [(1.0 as f32) * (2.0 as f32) + (0.5 as f32)]
+const DIV_TABLE: array<i32, 2> = [10 / 2, 9 / 3]
+
+function main() -> i32 {
+    if FMA_RISK[0] != 2.5 as f32 { return 1 }
+    if DIV_TABLE[0] != 5 or DIV_TABLE[1] != 3 { return 2 }
+    return 0
+}

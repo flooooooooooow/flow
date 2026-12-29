@@ -65,7 +65,7 @@ function main() -> i32 {
 The allocation owner arranges exactly one release after the final use. A `defer` is useful for structured cleanup.
 
 ```bash
-./flow run examples/systems/manual_memory.flow
+flow run examples/systems/manual_memory.flow
 ```
 
 ## 10.4 Spans
@@ -155,3 +155,7 @@ The current lifetime analysis follows references through static-rooted field pat
 Allocate and release a typed buffer without leaks; replace pointer-plus-length APIs with spans; choose an arena reset point for a renderer; and construct one checked negative example for each lifetime-domain rule, including a store through a struct field (LD5).
 
 Next: [Modules, projects, packages, and interoperation](11-modules-packages-and-interop.md).
+
+## Practice
+
+Exercises: [pointers](../tutorials/pointers.md), [spans](../tutorials/spans.md), [memory](../tutorials/memory.md). See the [exercise map](../tutorials/README.md) for the full sequence.

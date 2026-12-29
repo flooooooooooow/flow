@@ -1,0 +1,47 @@
+const TABLE: [[f32; 2]; 2] = [[1.0, 2.0], [3.0, 4.0]]
+const PADDED: [[i32; 2]; 2] = [[1], [3]]
+const ROW: [f32; 2] = [1.0, 2.0]
+const MIXED: [[f32; 2]; 2] = [[3.0, 4.0], ROW]
+const SHORT_ROW: [i32; 2] = [1]
+const MIXED_PADDED: [[i32; 2]; 2] = [[3], SHORT_ROW]
+const REPEATED: [[f32; 2]; 2] = [[1.0, 2.0]; 2]
+const SHORT_REPEATS: [[i32; 2]; 2] = [[1; 1], [3; 1]]
+const OMITTED: [[i32; 2]; 3] = [[1, 2]]
+const CHOICE: [[f32; 2]; 2] = [if true { [1.0, 2.0] } else { [3.0, 4.0] }, ROW]
+const CUBE: [[[i32; 2]; 2]; 2] = [[[1], [3]]; 2]
+const WIDE: [f64; 2] = [0.5, 1.0]
+const BYTES: [u8; 2] = [255, 128]
+const EXTENDED: [[i32; 3]; 1] = [BYTES]
+
+function last(t: [[f32; 2]; 2]) -> f32 {
+    return t[1][0]
+}
+
+function chosen(flag: bool) -> f32 {
+    let t: [[f32; 2]; 1] = [if flag { WIDE } else { [3.0, 4.0] }]
+    return t[0][0]
+}
+
+function main() -> i32 {
+    if TABLE[1][0] != 3.0 { return 1 }
+    if PADDED[1][0] != 3 { return 2 }
+    if MIXED[1][0] != 1.0 { return 3 }
+    if MIXED_PADDED[1][0] != 1 { return 4 }
+    if PADDED[1][1] != 0 or MIXED_PADDED[1][1] != 0 { return 5 }
+    let mut copies: [[f32; 2]; 2] = REPEATED
+    copies[0][0] = 9.0 as f32
+    if copies[0][0] != 9.0 or copies[1][0] != 1.0 { return 6 }
+    if SHORT_REPEATS[1][0] != 3 or SHORT_REPEATS[1][1] != 0 { return 7 }
+    let mut padded: [[i32; 2]; 3] = OMITTED
+    if padded[0][0] != 1 or padded[1][1] != 0 { return 8 }
+    padded[1][1] = 5
+    if padded[1][1] != 5 or padded[2][1] != 0 { return 9 }
+    if CHOICE[0][0] != 1.0 or CHOICE[1][1] != 2.0 { return 10 }
+    let mut cube: [[[i32; 2]; 2]; 2] = CUBE
+    cube[0][0][0] = 7
+    if cube[0][0][0] != 7 or cube[1][0][0] != 1 { return 11 }
+    if chosen(true) != 0.5 or chosen(false) != 3.0 { return 12 }
+    if last([[1.0, 2.0]]) != 0.0 { return 13 }
+    if EXTENDED[0][0] != 255 or EXTENDED[0][2] != 0 { return 14 }
+    return 0
+}

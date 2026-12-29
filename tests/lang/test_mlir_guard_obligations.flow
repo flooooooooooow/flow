@@ -62,6 +62,8 @@ function unsupported(compiler: Bytes, source: string, work: string) -> bool {
 }
 
 function main() -> i32 {
+    # The compiler is run from a sealed memfd, which only Linux has.
+    if uname_s() != "Linux" { return 0 }
     let root: string = env("FLOW_CLI_ROOT")
     let compiler: Bytes = snapshot(flowc_host(root), TYPED_CERT_TOOL_CAP)
     let work: string = mktemp_dir_default()

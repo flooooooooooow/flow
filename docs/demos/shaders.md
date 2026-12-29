@@ -12,9 +12,9 @@ captured offscreen from the generated Metal fragment shader with deterministic t
 </div>
 
 ```bash
-./flow shader examples/gpu/shader_photoreal.flow
-./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_gold
-./flow tool shader_record --group photoreal
+flow shader examples/gpu/shader_photoreal.flow
+flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_gold
+flow tool shader_record --group photoreal
 ```
 
 ## Scene studies
@@ -29,7 +29,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Studio</strong><span class="demo-badge">Scene studies</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal.flow --name photoreal_studio</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal.flow --name photoreal_studio</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -39,7 +39,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Glass</strong><span class="demo-badge">Scene studies</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal.flow --name photoreal_glass</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal.flow --name photoreal_glass</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -49,7 +49,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Marble</strong><span class="demo-badge">Scene studies</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal.flow --name photoreal_marble</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal.flow --name photoreal_marble</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -59,7 +59,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Chrome</strong><span class="demo-badge">Scene studies</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal.flow --name photoreal_chrome</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal.flow --name photoreal_chrome</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -89,7 +89,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Gold</strong><span class="demo-badge">Metals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_gold</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_gold</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -99,7 +99,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Copper</strong><span class="demo-badge">Metals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_copper</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_copper</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -109,7 +109,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Silver</strong><span class="demo-badge">Metals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_silver</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_silver</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -119,7 +119,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Bronze</strong><span class="demo-badge">Metals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_bronze</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_bronze</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -129,7 +129,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Titanium</strong><span class="demo-badge">Metals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_titanium</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_titanium</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -139,7 +139,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Brushed Steel</strong><span class="demo-badge">Metals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_brushed_steel</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_brushed_steel</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -149,7 +149,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Gunmetal</strong><span class="demo-badge">Metals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_gunmetal</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_gunmetal</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -166,7 +166,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Smoked Glass</strong><span class="demo-badge">Glass and crystals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_smoked_glass</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_smoked_glass</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -176,7 +176,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Amber Glass</strong><span class="demo-badge">Glass and crystals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_amber_glass</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_amber_glass</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -186,7 +186,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Aqua Glass</strong><span class="demo-badge">Glass and crystals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_aqua_glass</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_aqua_glass</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -196,7 +196,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Frosted Glass</strong><span class="demo-badge">Glass and crystals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_frosted_glass</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_frosted_glass</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -206,7 +206,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Ruby Crystal</strong><span class="demo-badge">Glass and crystals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_ruby_crystal</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_ruby_crystal</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -216,7 +216,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Sapphire Crystal</strong><span class="demo-badge">Glass and crystals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_sapphire_crystal</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_sapphire_crystal</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -226,7 +226,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Emerald Crystal</strong><span class="demo-badge">Glass and crystals</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_emerald_crystal</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_emerald_crystal</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -243,7 +243,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Nero Marble</strong><span class="demo-badge">Stone and ceramics</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_nero_marble</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_nero_marble</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -253,7 +253,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Jade</strong><span class="demo-badge">Stone and ceramics</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_jade</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_jade</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -263,7 +263,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Granite</strong><span class="demo-badge">Stone and ceramics</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_granite</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_granite</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -273,7 +273,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Travertine</strong><span class="demo-badge">Stone and ceramics</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_travertine</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_travertine</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -283,7 +283,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Porcelain</strong><span class="demo-badge">Stone and ceramics</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_porcelain</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_porcelain</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -293,7 +293,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Terracotta</strong><span class="demo-badge">Stone and ceramics</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_terracotta</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_terracotta</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -303,7 +303,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Obsidian</strong><span class="demo-badge">Stone and ceramics</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_obsidian</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_obsidian</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -320,7 +320,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Piano Lacquer</strong><span class="demo-badge">Coatings and automotive finishes</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_piano_lacquer</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_piano_lacquer</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -330,7 +330,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Candy Red</strong><span class="demo-badge">Coatings and automotive finishes</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_candy_red</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_candy_red</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -340,7 +340,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Pearl</strong><span class="demo-badge">Coatings and automotive finishes</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_pearl</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_pearl</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -350,7 +350,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Iridescent</strong><span class="demo-badge">Coatings and automotive finishes</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_iridescent</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_iridescent</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -360,7 +360,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Enamel Blue</strong><span class="demo-badge">Coatings and automotive finishes</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_enamel_blue</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_enamel_blue</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -370,7 +370,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Clearcoat Black</strong><span class="demo-badge">Coatings and automotive finishes</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_clearcoat_black</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_clearcoat_black</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -380,7 +380,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Automotive Silver</strong><span class="demo-badge">Coatings and automotive finishes</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_automotive_silver</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_automotive_silver</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -390,7 +390,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Carbon Clearcoat</strong><span class="demo-badge">Coatings and automotive finishes</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_carbon_clearcoat</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_carbon_clearcoat</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -407,7 +407,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Walnut</strong><span class="demo-badge">Organic and textile-like surfaces</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_walnut</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_walnut</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -417,7 +417,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Mahogany</strong><span class="demo-badge">Organic and textile-like surfaces</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_mahogany</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_mahogany</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -427,7 +427,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Oak</strong><span class="demo-badge">Organic and textile-like surfaces</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_oak</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_oak</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -437,7 +437,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Leather</strong><span class="demo-badge">Organic and textile-like surfaces</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_leather</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_leather</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -447,7 +447,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Velvet</strong><span class="demo-badge">Organic and textile-like surfaces</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_velvet</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_velvet</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -457,7 +457,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Satin</strong><span class="demo-badge">Organic and textile-like surfaces</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_satin</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_satin</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -467,7 +467,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Silk</strong><span class="demo-badge">Organic and textile-like surfaces</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_silk</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_silk</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -477,7 +477,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Wax</strong><span class="demo-badge">Organic and textile-like surfaces</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_wax</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_wax</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -494,7 +494,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Concrete</strong><span class="demo-badge">Industrial materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_concrete</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_concrete</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -504,7 +504,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Wet Concrete</strong><span class="demo-badge">Industrial materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_wet_concrete</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_wet_concrete</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -514,7 +514,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Asphalt</strong><span class="demo-badge">Industrial materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_asphalt</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_asphalt</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -524,7 +524,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Wet Asphalt</strong><span class="demo-badge">Industrial materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_wet_asphalt</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_wet_asphalt</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -534,7 +534,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Rubber</strong><span class="demo-badge">Industrial materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_rubber</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_rubber</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -544,7 +544,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Plastic</strong><span class="demo-badge">Industrial materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_plastic</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_plastic</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -554,7 +554,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Acrylic</strong><span class="demo-badge">Industrial materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_acrylic</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_acrylic</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -564,7 +564,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Ceramic Tile</strong><span class="demo-badge">Industrial materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_ceramic_tile</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_ceramic_tile</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -581,7 +581,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Neon Glass</strong><span class="demo-badge">Science-fiction and emissive materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_neon_glass</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_neon_glass</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -591,7 +591,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Holographic</strong><span class="demo-badge">Science-fiction and emissive materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_holographic</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_holographic</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -601,7 +601,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Plasma Core</strong><span class="demo-badge">Science-fiction and emissive materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_plasma_core</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_plasma_core</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -611,7 +611,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Lava Rock</strong><span class="demo-badge">Science-fiction and emissive materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_lava_rock</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_lava_rock</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -621,7 +621,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Ice Core</strong><span class="demo-badge">Science-fiction and emissive materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_ice_core</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_ice_core</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -631,7 +631,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Alien Alloy</strong><span class="demo-badge">Science-fiction and emissive materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_alien_alloy</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_alien_alloy</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -641,7 +641,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Reactor Shell</strong><span class="demo-badge">Science-fiction and emissive materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_reactor_shell</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_reactor_shell</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -651,7 +651,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Energy Crystal</strong><span class="demo-badge">Science-fiction and emissive materials</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_energy_crystal</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_energy_crystal</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -668,7 +668,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Sunset</strong><span class="demo-badge">Cinematic environment studies</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_sunset</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_sunset</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -678,7 +678,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Overcast</strong><span class="demo-badge">Cinematic environment studies</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_overcast</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_overcast</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -688,7 +688,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Night City</strong><span class="demo-badge">Cinematic environment studies</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_night_city</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_night_city</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -698,7 +698,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Desert Sun</strong><span class="demo-badge">Cinematic environment studies</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_desert_sun</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_desert_sun</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -708,7 +708,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Arctic</strong><span class="demo-badge">Cinematic environment studies</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_arctic</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_arctic</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -718,7 +718,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Forest</strong><span class="demo-badge">Cinematic environment studies</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_forest</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_forest</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -728,7 +728,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
   </a>
   <figcaption>
     <div class="demo-tile-title"><strong>Underwater</strong><span class="demo-badge">Cinematic environment studies</span></div>
-    <code class="demo-run">./flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_underwater</code>
+    <code class="demo-run">flow shader examples/gpu/shader_photoreal_materials.flow --name photoreal_underwater</code>
     <div class="demo-actions"><a href="../../examples/gpu/shader_photoreal_materials.flow">Source</a><a href="../language/shaders.md">FSL guide</a></div>
   </figcaption>
 </figure>
@@ -736,7 +736,7 @@ ambient occlusion, Fresnel response, reflection/refraction and procedural enviro
 
 ## Recording contract
 
-`./flow tool shader_record` compiles the same FSL files used by `./flow shader`, 
+`flow tool shader_record` compiles the same FSL files used by `flow shader`, 
 renders them with `runtime/shader_record_metal.m`, and passes the resulting PPM frames 
 through the shared GIF encoder. Capture time is `frame / fps`, so animations do not 
 depend on wall-clock scheduling. The recorder requires macOS with an exposed Metal device.

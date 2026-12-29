@@ -320,6 +320,57 @@ function check_search_category_follows_the_tab_a_page_sits_under() -> i32 {
     if not a_eq(category("DEVELOPMENT.md"), "tooling", "DEVELOPMENT.md") {
         return T_FAIL
     }
+    if not a_eq(category("book/01-a-complete-program.md"), "tutorial", "book chapter") {
+        return T_FAIL
+    }
+    if not a_eq(category("third-party/flow-verify.md"), "proof", "proof category under Contribute") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_reader_destinations_and_gallery_generation() -> i32 {
+    let j: ptr<Json> = tj_load(nav_path())
+    let ids: ptr<ProcStrs> = sl_new()
+    let mut tab: i32 = tj_first(j, tj_path(j, "tabs"))
+    while tab >= 0 {
+        sl_push(ids, tj_raw(j, tj_get(j, tab, "id")))
+        tab = tj_next(j, tab)
+    }
+    if not a_eq(sl_join(ids, ","), "start,learn,build,reference,contribute", "reader destinations") {
+        return T_FAIL
+    }
+    let paths: ptr<ProcStrs> = sl_new()
+    let mut section: i32 = tj_first(j, tj_path(j, "sections"))
+    let mut galleries: i32 = 0
+    while section >= 0 {
+        if s_starts(tj_raw(j, tj_get(j, section, "id")), "gallery-") {
+            galleries = galleries + 1
+            if not a_eq(tj_raw(j, tj_get(j, section, "tab")), "build", "gallery belongs to Build") {
+                return T_FAIL
+            }
+        }
+        let mut it: i32 = tj_first(j, tj_get(j, section, "items"))
+        while it >= 0 {
+            let path: string = tj_raw(j, tj_get(j, it, "path"))
+            if sl_has(paths, path) {
+                outln("duplicate sidebar destination: " + path)
+                return T_FAIL
+            }
+            sl_push(paths, path)
+            it = tj_next(j, it)
+        }
+        section = tj_next(j, section)
+    }
+    if galleries != 4 {
+        return T_FAIL
+    }
+    let demo: ptr<ProcStrs> = sl_of3("./flow", "tool", "demo_nav")
+    sl_push(demo, "--check")
+    if t_run_argv(demo) != 0 {
+        t_cat(t_out())
+        return T_FAIL
+    }
     return T_PASS
 }
 
@@ -565,6 +616,8 @@ function main() -> i32 {
     t_end("generated_sections_are_filled_in_at_build_time", check_generated_sections_are_filled_in_at_build_time())
     t_start()
     t_end("search_category_follows_the_tab_a_page_sits_under", check_search_category_follows_the_tab_a_page_sits_under())
+    t_start()
+    t_end("reader_destinations_and_gallery_generation", check_reader_destinations_and_gallery_generation())
     t_start()
     t_end("an_unknown_page_falls_back_to_guide", check_an_unknown_page_falls_back_to_guide())
     t_start()

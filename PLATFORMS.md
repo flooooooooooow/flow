@@ -34,7 +34,7 @@ Flow 1.x platform compatibility promise unless promoted through qualification.
 | Linux x86-64 | Tier 1 | continuously qualified; C11 toolchain contract is exercised; exact-tag release qualification blocks publication on failure |
 | macOS arm64 | Tier 1 | qualified on a maintainer Mac, since GitHub Actions does not run macOS; C11 toolchain contract is exercised there; exact-tag release qualification blocks publication on failure |
 | Linux arm64 | Tier 2 candidate | release qualification still to be added |
-| Windows x86-64 | Tier 2 candidate | runtime/gfx smoke exists; full compiler qualification still required |
+| Windows x86-64 | Tier 2 candidate | runtime/gfx smoke and a native C/MLIR compiler qualification workflow; full platform qualification still required |
 | WASM / Emscripten | target-specific Beta/Stable decision pending | dedicated wasm workflow exists |
 | MLIR JIT | Experimental | optional toolchain |
 | CUDA | Experimental | not a 1.0 Tier 1 target |
@@ -62,6 +62,25 @@ invocation mode.
 The toolchain qualification added during the 1.0 cut additionally compiles and executes
 a strict C11 probe before Flow itself. Release publication separately repeats the
 end-user archive exercise on the exact tag.
+
+## Windows candidate qualification
+
+`.github/workflows/windows-qualification.yml` uses the standard `windows-latest`
+runner and MSYS2 CLANG64 packages. Clang, `mlir-opt` and `mlir-translate` are
+native Windows executables. The job records their versions and checks that the
+compiled compiler is an x86-64 PE executable with no MSYS runtime import.
+
+A Linux preparation job regenerates compiler C from the pinned bootstrap seed.
+Windows builds that current-source compiler, requires its self-test PASS marker,
+and compiles the arithmetic, array and control-flow fixtures through C and MLIR.
+Both executable outputs must match the fixture expectations. Further steps
+exercise profiling and rebuild the compiler from Flow on Windows, comparing its
+emitted C with the Linux-generated C.
+
+A successful run qualifies these paths at the tested commit and tool versions.
+Windows promotion still requires qualification of the shipped bootstrap snapshot,
+Flow CLI, complete conformance and runtime integration suites, and release-package
+installation. This workflow does not change the support tier.
 
 ## C toolchain contract
 

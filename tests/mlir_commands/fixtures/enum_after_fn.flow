@@ -1,0 +1,9 @@
+# An imported module declares a function, then an enum, then calls the
+# function. Binding the enum's variants dropped the function from the type
+# checker's name table, and the call was reported as unbound.
+
+import "tests/fixtures/enum_after_fn/doors.flow"
+
+function main() -> i32 {
+    return door_count() - 2
+}

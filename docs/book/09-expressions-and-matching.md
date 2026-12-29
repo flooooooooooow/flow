@@ -68,8 +68,11 @@ mutation of the original local does not change the captured snapshot. The C
 backend represents a capturing closure as a function pointer plus an
 environment; escaping environments are copied to heap storage.
 
+A lambda with no parameters is written `|| -> i32 { return 7 }`, and its type
+is `() -> i32`.
+
 ```bash
-./flow run tests/lang/test_closures.flow
+flow run tests/lang/test_closures.flow
 ```
 
 The MLIR backend does not implement capturing closures.
@@ -107,7 +110,7 @@ Source:
 [`examples/book/11_closure_snapshot.flow`](../../examples/book/11_closure_snapshot.flow)
 
 ```bash
-./flow run examples/book/11_closure_snapshot.flow
+flow run examples/book/11_closure_snapshot.flow
 ```
 
 ```text
@@ -215,7 +218,7 @@ state. MLIR represents the loop with `scf.parallel`, but its present lowering
 pipeline executes serially.
 
 ```bash
-./flow run examples/concurrency/parallel_for.flow
+flow run examples/concurrency/parallel_for.flow
 ```
 
 ## 9.9 Declarative ordering and search
@@ -271,12 +274,12 @@ An anonymous fork infers its record shape. `choose` selects a branch from
 state and permits the selected result to continue through the pipeline:
 
 ```flow preamble=tests/fixtures/doc_preambles/book-09-values.flow uses=fork-types
-let mode: Mode = Mode { tag: Mode_Double }
+let mode: Mode = Mode { tag: Mode.Double }
 
 let result = input
     |> choose mode.tag {
-        Mode_Double => double,
-        Mode_Triple => triple,
+        Mode.Double => double,
+        Mode.Triple => triple,
     }
     |> normalize
 ```
@@ -284,9 +287,9 @@ let result = input
 Run the complete demonstrations:
 
 ```bash
-./flow run examples/basics/pipeline_fork.flow
-./flow run examples/basics/pipeline_fork_inferred.flow
-./flow run examples/basics/pipeline_choose.flow
+flow run examples/basics/pipeline_fork.flow
+flow run examples/basics/pipeline_fork_inferred.flow
+flow run examples/basics/pipeline_choose.flow
 ```
 
 ## Exercises
@@ -297,3 +300,7 @@ Run the complete demonstrations:
 4. Sort an already sorted array and a reversed one, and time both.
 
 Next: [Memory, spans, and lifetime domains](10-memory-and-lifetimes.md).
+
+## Practice
+
+Exercises: [advanced](../tutorials/advanced.md). See the [exercise map](../tutorials/README.md) for the full sequence.

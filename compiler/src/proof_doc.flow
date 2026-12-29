@@ -37,6 +37,7 @@ import .math_prose {
     flowc_type_latex_known
 }
 import .fileio {
+    flowc_stderr_write,
     flowc_read_file,
     flowc_write_file,
     flowc_io_file_size,
@@ -60,7 +61,6 @@ extern {
     function puts(s: string) -> i32
     function printf(fmt: string, ...) -> i32
     function atoi(s: string) -> i32
-    function write(fd: i32, buf: string, n: i64) -> i64
 }
 
 const PDG_IF: i32 = 1
@@ -135,7 +135,7 @@ function pdg_sidx(s: string) -> string {
 # A line on stderr.
 function pdg_err(msg: string) -> void {
     let line: string = msg + "\n"
-    let _w: i64 = write(2, line, strlen(line))
+    let _w: i64 = flowc_stderr_write(line, strlen(line))
 }
 
 function pdg_len(s: string) -> i32 {

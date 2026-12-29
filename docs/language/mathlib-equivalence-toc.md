@@ -72,7 +72,7 @@ Part XII — Computability & Dynamics      [  0 →  300]   Phase 12
 Appendix — Special topics (Taylor, etc.) [  2 →   50]
 ```
 
-Command: `./flow doc bundle` → `build/proofs/flow-proof-book.pdf`
+Command: `flow doc bundle` → `build/proofs/flow-proof-book.pdf`
 
 ---
 
@@ -750,7 +750,7 @@ Every `Mathlib/*` root directory maps to a Flow volume:
 
 1. **Complete §1 to §5**: `Eq.flow`, `Bool.flow`, `Nat-mul.flow`, `Nat-order.flow` with stepped proofs.
 2. **Deepen Euclid I**: replace assume/therefore stubs in props 1–10 first (construction + SAS chain).
-3. **Regenerate book**: `./flow doc bundle` after each § lands; keep continuous numbering.
+3. **Regenerate book**: `flow doc bundle` after each § lands; keep continuous numbering.
 4. **Add a book manifest tool** (a Flow program under `scripts/tools/`): drive `BOOK_PARTS` from `docs/language/mathlib-toc.yaml` (machine-readable slice of this TOC).
 5. **CI**: `flow know --lint-duplicates` + theorem count regression test per phase.
 

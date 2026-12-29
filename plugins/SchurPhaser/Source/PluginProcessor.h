@@ -1,11 +1,11 @@
 #pragma once
 
-#include <JuceHeader.h>
+#include "PresetProcessor.h"
 #include <memory>
 #include "SchurLatticeDSP.h"
 #include "AudioTap.h"
 
-class SchurPhaserAudioProcessor : public juce::AudioProcessor
+class SchurPhaserAudioProcessor : public schurUi::PresetProcessor
 {
 public:
     SchurPhaserAudioProcessor();
@@ -25,16 +25,9 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.05; }
 
-    int getNumPrograms() override;
-    int getCurrentProgram() override { return currentProgram; }
-    void setCurrentProgram (int) override;
-    const juce::String getProgramName (int) override;
-    void changeProgramName (int, const juce::String&) override {}
-
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    juce::AudioProcessorValueTreeState apvts;
 
     void rebuildDesign();
 
@@ -52,7 +45,6 @@ public:
     std::atomic<float>  snapRateHz   { 0.8f };    // effective LFO rate (post-sync)
 
     schurUi::AudioTap tap;                          // post-processing samples for the analyser
-    std::atomic<bool> bypassed { false };           // soft bypass driven by the top bar
 
 private:
     std::array<schur::LatticeEngine, 2> engines;
@@ -60,7 +52,6 @@ private:
 
     double currentSampleRate = 48000.0;
     double phaseTime = 0.0;
-    int currentProgram = 0;
 
     // Per-sample smoothing to remove zipper noise on the audible controls.
     juce::LinearSmoothedValue<float> mixSm, depthSm, widthSm;

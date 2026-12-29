@@ -1,0 +1,26 @@
+const TABLE: array<f32, 4> = [0.1, 1.5, 2.5, 3.5]
+const INTS: array<i32, 4> = [1, 2, 3, 4]
+const LARGE: array<i32, 20000> = [7]
+const NEG_ZERO: array<f32, 1> = [-0.0]
+const BYTES: array<u8, 2> = [255, 128]
+
+function scaled(i: i32, x: f32) -> f32 {
+    return TABLE[i] * x
+}
+
+function main() -> i32 {
+    let mut total: i32 = 0
+    for i in 0 to 1000000 step 1 {
+        total = total + INTS[i & 3]
+    }
+    if total != 2500000 { return 1 }
+    for i in 0 to 2000 step 1 {
+        total = total + LARGE[i & 1]
+    }
+    if total != 2507000 { return 4 }
+    if scaled(2, 2.0 as f32) != 5.0 as f32 { return 2 }
+    if LARGE[0] != 7 or LARGE[19999] != 0 { return 3 }
+    if 1.0 as f32 / NEG_ZERO[0] > 0.0 as f32 { return 5 }
+    if BYTES[0] != 255 or BYTES[1] != 128 { return 6 }
+    return 0
+}

@@ -48,7 +48,7 @@ function main() -> i32 {
 Source: [`examples/book/07_decay.flow`](../../examples/book/07_decay.flow)
 
 ```bash
-./flow run examples/book/07_decay.flow
+flow run examples/book/07_decay.flow
 ```
 
 ## 7.3 Declaring evolution
@@ -88,7 +88,7 @@ flow PendulumBook {
 All derivatives are evaluated from a consistent pre-step state. Run the complete repository example with:
 
 ```bash
-./flow run examples/evolution/pendulum_evolves.flow
+flow run examples/evolution/pendulum_evolves.flow
 ```
 
 ## 7.5 Solver choice
@@ -131,3 +131,7 @@ State persists and is advanced by the solver. Parameters configure the model. In
 Run the Euler decay with half the step size; add a nonnegative-state check; express `dx/dt = v`, `dv/dt = -4x - 0.2v` as a `flow`; identify its state and derived energy; then compare Euler and RK4 results.
 
 Return to the [book contents](README.md).
+
+## Practice
+
+Exercises: [evolution](../tutorials/evolution.md). See the [exercise map](../tutorials/README.md) for the full sequence.

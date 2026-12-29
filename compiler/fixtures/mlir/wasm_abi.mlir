@@ -414,29 +414,27 @@ llvm.store %v97, %v60 : !llvm.struct<(i32, i32)>, !llvm.ptr
 %v98 = llvm.load %v60 : !llvm.ptr -> !llvm.struct<(i32, i32)>
 llvm.store %v98, %v62 : !llvm.struct<(i32, i32)>, !llvm.ptr
 %v99 = arith.constant 5 : i32
-%v100 = llvm.mlir.zero : !llvm.ptr
-%v101 = llvm.getelementptr %v100[1] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32)>
-%v102 = llvm.ptrtoint %v101 : !llvm.ptr to i64
-%v103 = func.call @flow_mem_malloc(%v102) : (i64) -> !llvm.ptr
-%v104 = llvm.getelementptr %v103[0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32)>
-llvm.store %v99, %v104 : i32, !llvm.ptr
-%v105 = func.constant @lambda_1 : (!llvm.ptr, i32) -> i32
-%v106 = builtin.unrealized_conversion_cast %v105 : (!llvm.ptr, i32) -> i32 to !llvm.ptr
-%v107 = llvm.mlir.undef : !llvm.struct<(!llvm.ptr, !llvm.ptr)>
-%v108 = llvm.insertvalue %v106, %v107[0] : !llvm.struct<(!llvm.ptr, !llvm.ptr)>
-%v109 = llvm.insertvalue %v103, %v108[1] : !llvm.struct<(!llvm.ptr, !llvm.ptr)>
-%v110 = arith.constant 2 : i32
-%v111 = func.call @apply(%v109, %v110) : (!llvm.struct<(!llvm.ptr, !llvm.ptr)>, i32) -> i32
-%v112 = arith.trunci %v71 : i64 to i32
-%v113 = llvm.load %v62 : !llvm.ptr -> !llvm.struct<(i32, i32)>
-%v114 = llvm.getelementptr %v62[0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32, i32)>
-%v115 = llvm.load %v114 : !llvm.ptr -> i32
-%v116 = arith.addi %v112, %v115 : i32
-%v117 = llvm.load %v62 : !llvm.ptr -> !llvm.struct<(i32, i32)>
-%v118 = llvm.getelementptr %v62[0, 1] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32, i32)>
-%v119 = llvm.load %v118 : !llvm.ptr -> i32
-%v120 = arith.addi %v116, %v119 : i32
-%v121 = arith.addi %v120, %v111 : i32
-func.return %v121 : i32
+%v100 = arith.constant 4 : i64
+%v101 = func.call @flow_mem_malloc(%v100) : (i64) -> !llvm.ptr
+%v102 = llvm.getelementptr %v101[0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32)>
+llvm.store %v99, %v102 : i32, !llvm.ptr
+%v103 = func.constant @lambda_1 : (!llvm.ptr, i32) -> i32
+%v104 = builtin.unrealized_conversion_cast %v103 : (!llvm.ptr, i32) -> i32 to !llvm.ptr
+%v105 = llvm.mlir.undef : !llvm.struct<(!llvm.ptr, !llvm.ptr)>
+%v106 = llvm.insertvalue %v104, %v105[0] : !llvm.struct<(!llvm.ptr, !llvm.ptr)>
+%v107 = llvm.insertvalue %v101, %v106[1] : !llvm.struct<(!llvm.ptr, !llvm.ptr)>
+%v108 = arith.constant 2 : i32
+%v109 = func.call @apply(%v107, %v108) : (!llvm.struct<(!llvm.ptr, !llvm.ptr)>, i32) -> i32
+%v110 = arith.trunci %v71 : i64 to i32
+%v111 = llvm.load %v62 : !llvm.ptr -> !llvm.struct<(i32, i32)>
+%v112 = llvm.getelementptr %v62[0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32, i32)>
+%v113 = llvm.load %v112 : !llvm.ptr -> i32
+%v114 = arith.addi %v110, %v113 : i32
+%v115 = llvm.load %v62 : !llvm.ptr -> !llvm.struct<(i32, i32)>
+%v116 = llvm.getelementptr %v62[0, 1] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32, i32)>
+%v117 = llvm.load %v116 : !llvm.ptr -> i32
+%v118 = arith.addi %v114, %v117 : i32
+%v119 = arith.addi %v118, %v109 : i32
+func.return %v119 : i32
 }
 }
