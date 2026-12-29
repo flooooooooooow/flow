@@ -160,7 +160,7 @@ function compare_fixture() -> bool {
         original_source != edited_source && original_sidecar != edited_sidecar &&
         write_text(changed_source, edited_source) && write_text(changed_sidecar, edited_sidecar)) { return false }
 
-    let accepted: string = "replayed: all 256 guard paths and returns through source, typed IR, raw LLVM and exact linked choose_byte"
+    let accepted: string = "replayed: both guard paths and returns across all 256 inputs through source, typed IR, raw LLVM and exact linked choose_byte"
     if !produce(tools, source, sidecar, good) ||
         !produce(tools, changed_source, changed_sidecar, mutant) ||
         !replay(tools, source, sidecar, good, 0, accepted) ||
