@@ -2064,6 +2064,83 @@ function sem_store_param(c: ptr<Sem>, lhs: i32) -> i32 {
     return sem_pointer_param_named(c, sem_ptr_origin_get(c, base + "\x05"))
 }
 
+# The pointer parameter that the value `e0` was read out of: `src.inner`,
+# `src.box` or `t[i]` where `src` and `t` are pointer parameters, or a
+# variable given such a pointer. The value is a pointer, or a struct or an
+# array that may hold one. -1 for any other value.
+function sem_value_loaded_param(c: ptr<Sem>, e0: i32) -> i32 {
+    let e: i32 = sem_strip_casts(c, e0)
+    if e < 0 {
+        return 0 - 1
+    }
+    if sem_is_variable(c, e) {
+        return sem_pointer_param_named(c, sem_ptr_origin_get(c, sem_nname(c, e) + "\x05"))
+    }
+    if (sem_nk(c, e) == AST_INDEX and sem_is_slice(c, e) == false) or sem_nk(c, e) == AST_FIELD_ACCESS {
+        let tk: i32 = sem_tkind(c, sem_place_type(c, e, 0))
+        if tk != TK_POINTER and tk != TK_STRING and tk != TK_SPAN and tk != TK_STRUCT and tk != TK_ARRAY {
+            return 0 - 1
+        }
+        if sem_place_derefs(c, e) == false {
+            return 0 - 1
+        }
+        let root: string = sem_borrow_root_name(c, e)
+        if root as ptr<u8> == null {
+            return 0 - 1
+        }
+        let direct: i32 = sem_pointer_param_named(c, root)
+        if direct >= 0 {
+            return direct
+        }
+        return sem_pointer_param_named(c, sem_ptr_origin_get(c, root + "\x05"))
+    }
+    return 0 - 1
+}
+
+# True when the local `name` is a struct or an array: storage that can hold
+# a pointer, as opposed to a pointer variable.
+function sem_local_is_aggregate(c: ptr<Sem>, name: string) -> bool {
+    if name as ptr<u8> == null {
+        return false
+    }
+    let sym: i32 = sem_lookup(c, name)
+    if sym < 0 {
+        return false
+    }
+    let tk: i32 = sem_tkind(c, sem_sym_type(c, sym))
+    return tk == TK_STRUCT or tk == TK_ARRAY
+}
+
+# The local whose address sits in the memory the argument `e0` points to:
+# `&b` where the local struct `b` holds `&x`, a pointer to such a struct, or
+# a pointer through which `&x` was stored. A callee that reads a pointer
+# out of this argument gets `x`'s address. Null when no local's address is
+# known to be there.
+function sem_value_holds(c: ptr<Sem>, e0: i32) -> string {
+    let e: i32 = sem_strip_casts(c, e0)
+    if e < 0 {
+        return null as string
+    }
+    if sem_is_unary_op(c, e, TOK_AMP) {
+        let home: string = sem_borrow_root_name(c, sem_na(c, e))
+        if sem_local_is_aggregate(c, home) and sem_place_derefs(c, sem_na(c, e)) == false {
+            return sem_ptr_origin_get(c, home)
+        }
+        return null as string
+    }
+    if sem_is_variable(c, e) {
+        let carried: string = sem_ptr_origin_get(c, sem_nname(c, e) + "\x03")
+        if carried as ptr<u8> != null {
+            return carried
+        }
+        let into: string = sem_ptr_origin_get(c, sem_nname(c, e))
+        if sem_local_is_aggregate(c, into) {
+            return sem_ptr_origin_get(c, into)
+        }
+    }
+    return null as string
+}
+
 # A call through a function value: `name` is a variable or a parameter of
 # function type, so what the callee does with its arguments is not known.
 # It may return any of them and store any of them in what another points
@@ -2082,6 +2159,7 @@ function sem_dynamic_callee_facts(c: ptr<Sem>, name: string, nargs: i32) {
         while j < nargs {
             if j != i {
                 sem_sm_put(c.sto_exact, name + "\x01" + si + "\x01" + sem_s_itoa(j as i64), 1)
+                sem_sm_put(c.sto_exact, name + "\x06" + si + "\x01" + sem_s_itoa(j as i64), 1)
             }
             j = j + 1
         }
@@ -2128,6 +2206,17 @@ function sem_store_note_assign(c: ptr<Sem>, lhs: i32, value: i32) {
         sem_sv_push(c.ssum_place, place)
         sem_sv_push(c.ssum_fact, c.current_function_name + "\x01" + sem_s_itoa(from as i64) + "\x01" + sem_s_itoa(to as i64))
         sem_iv_push(c.ssum_live, 1)
+    }
+    # The value was read out of what another parameter points to: the
+    # function moves whatever pointer was there. The fact has "\x06" after
+    # the name.
+    if from < 0 {
+        let read: i32 = sem_value_loaded_param(c, value)
+        if read >= 0 and read != to {
+            sem_sv_push(c.ssum_place, place)
+            sem_sv_push(c.ssum_fact, c.current_function_name + "\x06" + sem_s_itoa(read as i64) + "\x01" + sem_s_itoa(to as i64))
+            sem_iv_push(c.ssum_live, 1)
+        }
     }
 }
 
@@ -2246,6 +2335,53 @@ function sem_store_note_call(c: ptr<Sem>, callee: string, args: ptr<SemIntVec>, 
                 if fed >= 0 and into >= 0 and fed != into {
                     sem_sv_push(c.sedge_from, key)
                     sem_sv_push(c.sedge_to, me + "\x01" + sem_s_itoa(fed as i64) + "\x01" + sem_s_itoa(into as i64))
+                }
+                # The callee may read a pointer out of argument i and store
+                # it in what argument j points to.
+                let rkey: string = callee + "\x06" + si + "\x01" + sj
+                let held: string = sem_value_holds(c, a)
+                let mut rwkey: string = ""
+                if bk as ptr<u8> != null {
+                    rwkey = rkey + "\x01" + bk
+                }
+                if held as ptr<u8> != null {
+                    if into >= 0 {
+                        let mut qname: string = "a parameter"
+                        if fi >= 0 and into < sem_fi_nparams(c, fi) {
+                            qname = "'" + sem_fi_param_name(c, fi, into) + "'"
+                        }
+                        let mut reads: string = "' reads it out of an argument and stores it in what "
+                        if sem_sm_has(c.dyn_callee, callee) {
+                            reads = "' is a function value, which may read it out of an argument and store it in what "
+                        }
+                        sem_scall_push(c, rkey, "pointer outlives local `" + held + "`: '" + callee + reads + qname + " points to, which the caller keeps" + sem_location_suffix(c, at), rwkey)
+                    } else {
+                        let mut rhome: string = sem_value_origin(c, b, 0)
+                        if rhome as ptr<u8> == null and sem_is_variable(c, sem_strip_casts(c, b)) {
+                            rhome = via
+                        }
+                        if rhome as ptr<u8> != null and sem_s_eq(rhome, held) == false {
+                            sem_sv_push(c.shold_name, rhome)
+                            sem_sv_push(c.shold_origin, held)
+                            sem_sv_push(c.shold_key, rkey)
+                            sem_sv_push(c.shold_callee, callee)
+                        }
+                    }
+                } elif into >= 0 and bk as ptr<u8> != null {
+                    sem_scall_withdraw(c, rwkey)
+                }
+                # This function hands its own parameters on: what the callee
+                # moves between them, this function moves too.
+                if fed >= 0 and into >= 0 and fed != into {
+                    sem_sv_push(c.sedge_from, rkey)
+                    sem_sv_push(c.sedge_to, me + "\x06" + sem_s_itoa(fed as i64) + "\x01" + sem_s_itoa(into as i64))
+                }
+                # It hands on a pointer it read out of a parameter, and the
+                # callee stores that argument.
+                let lp: i32 = sem_value_loaded_param(c, a)
+                if fed < 0 and lp >= 0 and into >= 0 and lp != into {
+                    sem_sv_push(c.sedge_from, key)
+                    sem_sv_push(c.sedge_to, me + "\x06" + sem_s_itoa(lp as i64) + "\x01" + sem_s_itoa(into as i64))
                 }
             }
             j = j + 1
