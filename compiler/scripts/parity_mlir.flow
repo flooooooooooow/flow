@@ -116,6 +116,10 @@ function key_of(f: string) -> string {
     return s_replace(f, "/", "__")
 }
 
+# Headers read before the system's, so that a C type has one size wherever
+# the gate runs (see pthread.h there). The compiler runs at the root.
+const C_HEADERS: string = "compiler/fixtures/mlir/include"
+
 # flowc on <in.flow>, writing <out.mlir> and <out.mlir>.log: 0 when flowc
 # accepts the program. `mode` is "", "gpu" or "w32". The type check is
 # lenient, as `flow compile --mlir` ran it on the Python host.
@@ -123,6 +127,7 @@ function flowc_emit(input: string, out: string, mode: string) -> i32 {
     rm_f(out)
     let c: ptr<ProcCmd> = gl_cmd(sl_of1(flowc_bin()))
     proc_env(c, "FLOWC_LENIENT", "1")
+    proc_env(c, "CPATH", C_HEADERS)
     if s_eq(mode, "gpu") {
         proc_env(c, "FLOWC_MLIR_GPU", "1")
     } elif s_eq(mode, "w32") {
@@ -762,6 +767,7 @@ function check_corpus() -> i32 {
         rm_f(fl + ".mlir")
         let c: ptr<ProcCmd> = gl_cmd(sl_of1(flowc_bin()))
         proc_env(c, "FLOWC_LENIENT", "1")
+    proc_env(c, "CPATH", C_HEADERS)
         proc_env(c, "FLOWC_EMIT", "mlir")
         proc_env(c, "FLOWC_IN", f)
         proc_env(c, "FLOWC_OUT", fl + ".mlir")

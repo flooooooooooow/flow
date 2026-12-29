@@ -1,0 +1,20 @@
+# A C function that only a header declares has the signature C gives it.
+# Without it the result was an i32: half a pointer, and a double read from
+# the wrong register.
+@cImport("math.h")
+@cImport("stdlib.h")
+@cImport("string.h")
+
+function main() -> i32 {
+    let r: f64 = cbrt(27.0)
+    println(r > 2.9 and r < 3.1)
+    # An integer argument becomes the double that C takes.
+    println(cbrt(8) > 1.9)
+    let h: f32 = cbrtf(8.0)
+    println(h > 1.9 and h < 2.1)
+    let q: i64 = atoll("8589934592" as ptr<u8>)
+    println(q)
+    let p: ptr<u8> = strchr("abc" as ptr<u8>, 98)
+    println(p as string)
+    return 0
+}

@@ -17,7 +17,7 @@
 
 import .fileio { flowc_write_file }
 import .ast { AST_C_INCLUDE, AST_C_EMBED, AST_C_IMPORT }
-import .mlir_core { Mlg, MLG_MAX_CTYPES, mlg_span_eq, mlg_ns, mlg_ne }
+import .mlir_core { Mlg, MLG_MAX_CTYPES, MLG_MAX_CFNS, mlg_span_eq, mlg_ns, mlg_ne }
 import .mlir_type { mlg_llarr_of }
 
 extern {
@@ -42,6 +42,9 @@ extern {
 # compiled to LLVM IR, where each array's length is the answer. An integer
 # or pointer is that scalar, a float f32 or f64, and anything else (a
 # struct, a union) storage of its size made of integers of its alignment.
+#
+# A function that only a header declares is asked for the same way: its
+# signature is the one on the `declare` line of the IR.
 # ---------------------------------------------------------------------------
 
 # Append s[0, len) to buf at n (stopping short of cap); the new length.
@@ -151,11 +154,9 @@ export function mlg_ct_layout_mt(m: ptr<Mlg>, sz: i32, al: i32, cl: i32) -> i32 
     return mlg_llarr_of(m, el, sz / al)
 }
 
-# Ask clang for the layout of the C type src[ns, ne); MT_NONE when the
-# program has no C headers, clang is missing or the name is no C type.
-export function mlg_ct_probe(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
-    let cap: i32 = 1048576
-    let buf: ptr<u8> = malloc(cap as i64)
+# Append the C that the program's headers and embedded C make: the start of
+# every probe. The new length, or -1 for a program with neither.
+function mlg_ct_put_headers(m: ptr<Mlg>, buf: ptr<u8>, cap: i32) -> i32 {
     let mut n: i32 = mlg_ct_puts(buf, 0, cap, MLG_C_PREAMBLE)
     let mut hdrs: i32 = 0
     let mut i: i32 = 0
@@ -177,23 +178,20 @@ export function mlg_ct_probe(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
         }
         i = i + 1
     }
+    return if hdrs == 0 { 0 - 1 } else { n }
+}
+
+# Compile the C in buf[0, n) with clang and read its LLVM IR back into buf;
+# the length of the IR, 0 when clang is missing or refuses the C.
+function mlg_ct_run(buf: ptr<u8>, n0: i32, cap: i32) -> i32 {
     let outp: string = getenv("FLOWC_OUT")
     let op: ptr<u8> = outp
-    if hdrs == 0 or op == null {
-        free(buf)
-        return MT_NONE
+    if op == null {
+        return 0
     }
-    n = mlg_ct_puts(buf, n, cap, "char __flow_probe_sz[sizeof(")
-    n = mlg_ct_put(buf, n, cap, &m[0].src[ns], ne - ns)
-    n = mlg_ct_puts(buf, n, cap, ")];\nchar __flow_probe_al[_Alignof(")
-    n = mlg_ct_put(buf, n, cap, &m[0].src[ns], ne - ns)
-    n = mlg_ct_puts(buf, n, cap, ")];\nchar __flow_probe_cl[__builtin_classify_type(*(")
-    n = mlg_ct_put(buf, n, cap, &m[0].src[ns], ne - ns)
-    n = mlg_ct_puts(buf, n, cap, "*)0)];\n")
     let path: string = outp + ".ctype.c"
-    if flowc_write_file(path, buf, n) != 0 {
-        free(buf)
-        return MT_NONE
+    if flowc_write_file(path, buf, n0) != 0 {
+        return 0
     }
     # -I for the entry program's directory, where a quoted header sits.
     let inp: string = getenv("FLOWC_IN")
@@ -214,10 +212,9 @@ export function mlg_ct_probe(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
     }
     let fp: ptr<void> = popen("clang -S -emit-llvm -w -o - -I . -I '" + dir + "' '" + path + "' 2>/dev/null", "r")
     if fp == null {
-        free(buf)
-        return MT_NONE
+        return 0
     }
-    n = 0
+    let mut n: i32 = 0
     let mut line: ptr<u8> = buf
     while n < cap - 4096 and fgets(line, 4096, fp) != null {
         let ls: string = line as string
@@ -226,11 +223,159 @@ export function mlg_ct_probe(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
     }
     let _rc: i32 = pclose(fp)
     let _ul: i32 = unlink(path)
+    return n
+}
+
+# Ask clang for the layout of the C type src[ns, ne); MT_NONE when the
+# program has no C headers, clang is missing or the name is no C type.
+export function mlg_ct_probe(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
+    let cap: i32 = 1048576
+    let buf: ptr<u8> = malloc(cap as i64)
+    let mut n: i32 = mlg_ct_put_headers(m, buf, cap)
+    if n < 0 {
+        free(buf)
+        return MT_NONE
+    }
+    n = mlg_ct_puts(buf, n, cap, "char __flow_probe_sz[sizeof(")
+    n = mlg_ct_put(buf, n, cap, &m[0].src[ns], ne - ns)
+    n = mlg_ct_puts(buf, n, cap, ")];\nchar __flow_probe_al[_Alignof(")
+    n = mlg_ct_put(buf, n, cap, &m[0].src[ns], ne - ns)
+    n = mlg_ct_puts(buf, n, cap, ")];\nchar __flow_probe_cl[__builtin_classify_type(*(")
+    n = mlg_ct_put(buf, n, cap, &m[0].src[ns], ne - ns)
+    n = mlg_ct_puts(buf, n, cap, "*)0)];\n")
+    n = mlg_ct_run(buf, n, cap)
     let sz: i32 = mlg_ct_read_len(buf, n, "@__flow_probe_sz = ")
     let al: i32 = mlg_ct_read_len(buf, n, "@__flow_probe_al = ")
     let cl: i32 = mlg_ct_read_len(buf, n, "@__flow_probe_cl = ")
     free(buf)
     return mlg_ct_layout_mt(m, sz, al, cl)
+}
+
+# Whether the word at buf[i, n) is `lit`.
+function mlg_ct_word(buf: ptr<u8>, n: i32, i: i32, lit: string) -> bool {
+    let p: ptr<u8> = lit
+    let mut k: i32 = 0
+    while p[k] != 0 {
+        if i + k >= n or buf[i + k] != p[k] {
+            return false
+        }
+        k = k + 1
+    }
+    return i + k >= n or buf[i + k] == 32 or buf[i + k] == 44 or buf[i + k] == 41
+}
+
+# The type of the LLVM IR scalar at buf[i, n); MT_NONE for any other type.
+function mlg_ct_ir_type(buf: ptr<u8>, n: i32, i: i32) -> i32 {
+    if mlg_ct_word(buf, n, i, "void") { return MT_VOID }
+    if mlg_ct_word(buf, n, i, "ptr") { return MT_PTR }
+    if mlg_ct_word(buf, n, i, "double") { return MT_F64 }
+    if mlg_ct_word(buf, n, i, "float") { return MT_F32 }
+    if mlg_ct_word(buf, n, i, "i64") { return MT_I64 }
+    if mlg_ct_word(buf, n, i, "i32") { return MT_I32 }
+    if mlg_ct_word(buf, n, i, "i16") { return MT_I16 }
+    if mlg_ct_word(buf, n, i, "i8") { return MT_I8 }
+    if mlg_ct_word(buf, n, i, "i1") { return MT_I1 }
+    return MT_NONE
+}
+
+# Read `declare T @__flow_probe_fn(P, P)` from the IR in buf: the parameter
+# types into pts (*np of them) and the result. MT_NONE for a signature with a
+# struct, more than 16 parameters or `...`.
+function mlg_ct_read_sig(buf: ptr<u8>, n: i32, pts: ptr<i32>, np: ptr<i32>) -> i32 {
+    let mark: string = "@__flow_probe_fn("
+    let mp: ptr<u8> = mark
+    let ml: i32 = strlen(mark) as i32
+    let mut s: i32 = 0
+    while s < n {
+        # One line, [s, e).
+        let mut e: i32 = s
+        let mut at: i32 = 0 - 1
+        while e < n and buf[e] != 10 {
+            if at < 0 and buf[e] == 64 {
+                let mut k: i32 = 0
+                while k < ml and e + k < n and buf[e + k] == mp[k] {
+                    k = k + 1
+                }
+                if k == ml { at = e }
+            }
+            e = e + 1
+        }
+        if at < 0 or mlg_ct_word(buf, n, s, "declare") == false {
+            s = e + 1
+            continue
+        }
+        # The result type is the last word before the name.
+        let mut r: i32 = at - 1
+        while r > s and buf[r - 1] != 32 {
+            r = r - 1
+        }
+        let rt: i32 = mlg_ct_ir_type(buf, at, r)
+        np[0] = 0
+        let mut i: i32 = at + ml
+        while rt != MT_NONE and i < e and buf[i] != 41 {
+            let pt: i32 = mlg_ct_ir_type(buf, e, i)
+            if pt == MT_NONE or np[0] >= 16 {
+                return MT_NONE
+            }
+            pts[np[0]] = pt
+            np[0] = np[0] + 1
+            # Attributes may follow the type: `ptr noundef`. A struct passed
+            # in memory is a `ptr byval(...)`, a struct result `ptr sret(...)`.
+            while i < e and buf[i] != 44 and buf[i] != 41 {
+                if buf[i] == 40 {
+                    return MT_NONE
+                }
+                i = i + 1
+            }
+            if i < e and buf[i] == 44 {
+                i = i + 2
+            }
+        }
+        return rt
+    }
+    return MT_NONE
+}
+
+# Ask clang for the signature of the C function src[ns, ne), which only a
+# header or embedded C declares; MT_NONE when there is none to read. The
+# answer is kept, for a name with no signature too.
+export function mlg_ct_fn_sig(m: ptr<Mlg>, ns: i32, ne: i32, pts: ptr<i32>, np: ptr<i32>) -> i32 {
+    let mut i: i32 = 0
+    while i < m[0].ncs {
+        if mlg_span_eq(m, ns, ne, m[0].cs_ns[i], m[0].cs_ne[i]) == 1 {
+            np[0] = m[0].cs_np[i]
+            for q in 0 to np[0] { pts[q] = m[0].cs_pt[i * 16 + q] }
+            return m[0].cs_rt[i]
+        }
+        i = i + 1
+    }
+    np[0] = 0
+    let cap: i32 = 1048576
+    let buf: ptr<u8> = malloc(cap as i64)
+    let mut n: i32 = mlg_ct_put_headers(m, buf, cap)
+    if n < 0 {
+        free(buf)
+        return MT_NONE
+    }
+    # A second name of the same type: the header may give the function's own
+    # symbol another spelling, or a body.
+    n = mlg_ct_puts(buf, n, cap, "extern __typeof__(")
+    n = mlg_ct_put(buf, n, cap, &m[0].src[ns], ne - ns)
+    n = mlg_ct_puts(buf, n, cap, ") __flow_probe_fn;\nvoid* __flow_probe_use = (void*)__flow_probe_fn;\n")
+    n = mlg_ct_run(buf, n, cap)
+    let rt: i32 = mlg_ct_read_sig(buf, n, pts, np)
+    free(buf)
+    if rt == MT_NONE { np[0] = 0 }
+    if m[0].ncs < MLG_MAX_CFNS {
+        let k: i32 = m[0].ncs
+        m[0].cs_ns[k] = ns
+        m[0].cs_ne[k] = ne
+        m[0].cs_rt[k] = rt
+        m[0].cs_np[k] = np[0]
+        for q in 0 to np[0] { m[0].cs_pt[k * 16 + q] = pts[q] }
+        m[0].ncs = k + 1
+    }
+    return rt
 }
 
 # The MLIR type of the C type named src[ns, ne), probed once per name.

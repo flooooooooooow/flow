@@ -245,6 +245,7 @@ const FLOWC_RESOLVE_AST_CAP: i32 = 262144
 const FLOWC_RESOLVE_SIG_CAP: i32 = 1048576
 const FLOWC_RESOLVE_FNS_CAP: i32 = 262144
 const FLOWC_RESOLVE_TPL_CAP: i32 = 4194304
+const FLOWC_RESOLVE_MARKS: i32 = 16384
 
 # Copy NUL-terminated `s` into `dst` (cap includes NUL). Returns length, or -1.
 function flowc_resolve_copy_cstr(s: string, dst: ptr<u8>, cap: i32) -> i32 {
@@ -3702,7 +3703,17 @@ function flowc_has_text(src: ptr<u8>, w: string) -> bool {
 # them from the program's item list, so lookups that scan the arena find
 # them and nothing that walks the items emits them twice.
 export function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32, structs: i32) -> i32 {
-    let has_impl: bool = flowc_has_text(src, "#mpl ")
+    # The `#mpl` lines, found once: a file has many more functions than impls.
+    let marks: ptr<i32> = malloc((FLOWC_RESOLVE_MARKS as i64) * 4) as ptr<i32>
+    let mut nmarks: i32 = 0
+    let mut end: i32 = 0
+    while src[end] != 0 {
+        if nmarks < FLOWC_RESOLVE_MARKS and src[end] == 35 and src[end + 1] == 109 and src[end + 2] == 112 and src[end + 3] == 108 and src[end + 4] == 32 {
+            marks[nmarks] = end
+            nmarks = nmarks + 1
+        }
+        end = end + 1
+    }
     let mut n: i32 = decl_len
     let mut item: i32 = arena.nodes[root].a
     while item != AST_NONE {
@@ -3712,8 +3723,8 @@ export function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>
         }
         let s: i32 = arena.nodes[d].start
         let e: i32 = if s < own_len and arena.nodes[d].end > own_len { own_len } else { arena.nodes[d].end }
-        if has_impl and arena.nodes[d].kind == AST_FN and arena.nodes[d].c != AST_NONE and s >= 0 and e <= own_len {
-            n = flowc_resolve_add_impl_decl(arena, src, d, decl, decl_cap, n)
+        if nmarks > 0 and arena.nodes[d].kind == AST_FN and arena.nodes[d].c != AST_NONE and s >= 0 and e <= own_len {
+            n = flowc_resolve_add_impl_decl(arena, src, end, marks, nmarks, d, decl, decl_cap, n)
         }
         # A plain struct, or an enum: a later module's match must see the
         # enum to test `Kind_B` as a constant instead of binding it (#2189).
@@ -3739,44 +3750,40 @@ export function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>
         }
         item = arena.nodes[item].next
     }
+    free(marks as ptr<u8>)
     return n
 }
 
 # When function f came from an `impl Trait for Type` block, append its marker
 # and its header, so a later module can call it as a method.
-function flowc_resolve_add_impl_decl(arena: AstArena, src: ptr<u8>, f: i32, decl: ptr<u8>, decl_cap: i32, len: i32) -> i32 {
+function flowc_resolve_add_impl_decl(arena: AstArena, src: ptr<u8>, n: i32, marks: ptr<i32>, nmarks: i32, f: i32, decl: ptr<u8>, decl_cap: i32, len: i32) -> i32 {
     let fs: i32 = arena.nodes[f].name_start
     let fe: i32 = arena.nodes[f].name_end
-    let mut i: i32 = 0
-    while src[i] != 0 {
-        if src[i] == 35 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 108 and src[i + 4] == 32 {
-            let mut n: i32 = i
-            while src[n] != 0 {
-                n = n + 1
-            }
-            let ts: i32 = flowc_impl_skip_ws(src, i + 5, n)
-            let te: i32 = flowc_impl_ident_end(src, ts, n)
-            let ys: i32 = flowc_impl_skip_ws(src, flowc_impl_skip_ws(src, te, n) + 3, n)
-            let ye: i32 = flowc_impl_ident_end(src, ys, n)
-            let tr: i32 = fs + ye - ys + 1
-            if te > ts and ye > ys and tr + te - ts < fe and src[tr - 1] == 95 and src[tr + te - ts] == 95 {
-                if flowc_resolve_span_eq(src, fs, tr - 1, src, ys, ye) == 1 and flowc_resolve_span_eq(src, tr, tr + te - ts, src, ts, te) == 1 {
-                    let hs: i32 = arena.nodes[f].start
-                    let he: i32 = arena.nodes[arena.nodes[f].c].start
-                    if len + (ye - i) + (he - hs) + 6 >= decl_cap {
-                        return len
-                    }
-                    let mut o: i32 = flowc_impl_put(decl, len, decl_cap, 10)
-                    o = flowc_impl_put_span(decl, o, decl_cap, src, i, ye)
-                    o = flowc_impl_put(decl, o, decl_cap, 10)
-                    o = flowc_impl_put_span(decl, o, decl_cap, src, hs, he)
-                    o = flowc_impl_put(decl, o, decl_cap, 10)
-                    decl[o] = 0
-                    return o
+    let mut m: i32 = 0
+    while m < nmarks {
+        let i: i32 = marks[m]
+        let ts: i32 = flowc_impl_skip_ws(src, i + 5, n)
+        let te: i32 = flowc_impl_ident_end(src, ts, n)
+        let ys: i32 = flowc_impl_skip_ws(src, flowc_impl_skip_ws(src, te, n) + 3, n)
+        let ye: i32 = flowc_impl_ident_end(src, ys, n)
+        let tr: i32 = fs + ye - ys + 1
+        if te > ts and ye > ys and tr + te - ts < fe and src[tr - 1] == 95 and src[tr + te - ts] == 95 {
+            if flowc_resolve_span_eq(src, fs, tr - 1, src, ys, ye) == 1 and flowc_resolve_span_eq(src, tr, tr + te - ts, src, ts, te) == 1 {
+                let hs: i32 = arena.nodes[f].start
+                let he: i32 = arena.nodes[arena.nodes[f].c].start
+                if len + (ye - i) + (he - hs) + 6 >= decl_cap {
+                    return len
                 }
+                let mut o: i32 = flowc_impl_put(decl, len, decl_cap, 10)
+                o = flowc_impl_put_span(decl, o, decl_cap, src, i, ye)
+                o = flowc_impl_put(decl, o, decl_cap, 10)
+                o = flowc_impl_put_span(decl, o, decl_cap, src, hs, he)
+                o = flowc_impl_put(decl, o, decl_cap, 10)
+                decl[o] = 0
+                return o
             }
         }
-        i = i + 1
+        m = m + 1
     }
     return len
 }

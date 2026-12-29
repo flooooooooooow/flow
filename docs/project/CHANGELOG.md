@@ -4,6 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- MLIR backend: a C function that only an `@cImport` header declares has the result and parameter types C
+  gives it. It was taken to return an `i32`, so `strchr` lost half its pointer and the program crashed.
+  Covered by `compiler/fixtures/mlir/c_header_signature.flow`.
 - Language: `Vec2.new(3, 4)` calls the function `Vec2_new`, for a struct or an enum `Vec2`. Covered by
   `tests/lang/test_type_fn_path.flow` and `test_type_fn_path_imported.flow`.
 - Compiler: a program can give 16 MiB of C, up from 4 MiB, and a larger one is an error that says so.

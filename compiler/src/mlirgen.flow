@@ -114,7 +114,7 @@ import .mlir_symbol {
     mlg_add_fn, mlg_is_name_char
 }
 import .mlir_header_fns { mlg_hdr_preprocess, mlg_hdr_defines }
-import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt, mlg_ct_puts, mlg_ct_put }
+import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt, mlg_ct_fn_sig, mlg_ct_puts, mlg_ct_put }
 import .mlir_extern_const {
     mlg_lower_extern_consts, mlg_put_extern_consts, mlg_extern_consts_size
 }
@@ -2654,6 +2654,7 @@ function mlg_const_eval(m: ptr<Mlg>, e: i32, ok: ptr<i32>) -> i64
 function mlg_is_array_ctor(m: ptr<Mlg>, e: i32) -> i32
 function mlg_ctor_mt(m: ptr<Mlg>, e: i32) -> i32
 function mlg_libc_sig(m: ptr<Mlg>, ns: i32, ne: i32, pts: ptr<i32>, np: ptr<i32>) -> i32
+function mlg_c_sig(m: ptr<Mlg>, ns: i32, ne: i32, pts: ptr<i32>, np: ptr<i32>) -> i32
 function mlg_call_is_libc(m: ptr<Mlg>, e: i32, k: i32) -> i32
 function mlg_call_is_f32_math(m: ptr<Mlg>, e: i32) -> i32
 function mlg_float_kind(m: ptr<Mlg>, e: i32) -> i32
@@ -2804,7 +2805,7 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
         }
         let mut lpts: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         let mut lnp: i32 = 0
-        let lrt: i32 = mlg_libc_sig(m, mlg_ns(m, e), mlg_ne(m, e), &lpts[0], &lnp)
+        let lrt: i32 = mlg_c_sig(m, mlg_ns(m, e), mlg_ne(m, e), &lpts[0], &lnp)
         if lrt != MT_NONE {
             if mlg_call_is_f32_math(m, e) == 1 { return MT_F32 }
             return lrt
@@ -4197,6 +4198,17 @@ function mlg_libc_sig(m: ptr<Mlg>, ns: i32, ne: i32, pts: ptr<i32>, np: ptr<i32>
     return MT_NONE
 }
 
+# The C signature of a name no Flow code declares: from the table above, or
+# as the program's headers declare it. The headers are read for this machine,
+# so a wasm32 build does not ask them.
+function mlg_c_sig(m: ptr<Mlg>, ns: i32, ne: i32, pts: ptr<i32>, np: ptr<i32>) -> i32 {
+    let rt: i32 = mlg_libc_sig(m, ns, ne, pts, np)
+    if rt != MT_NONE or mlg_st32(m) == 1 {
+        return rt
+    }
+    return mlg_ct_fn_sig(m, ns, ne, pts, np)
+}
+
 # How function k relates to libc, as the C backend decides it: 0 not a libc
 # name; 1 the libc function (a Flow definition or extern of it is dropped,
 # as C's header wins, and calls use the C signature); 2 the program's own
@@ -4599,7 +4611,7 @@ function mlg_uk_find(m: ptr<Mlg>, ns: i32, ne: i32, f32_math: i32) -> i32 {
 }
 
 # A call to a name nothing declares: a libc function the C backend reaches
-# through its headers (typed from mlg_libc_sig), or any other name as C's
+# through its headers (typed from mlg_c_sig), or any other name as C's
 # implicit declaration types it (the arguments' types, returning i32). The
 # callee is declared once, in the module header.
 function mlg_emit_unknown_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
@@ -4629,7 +4641,7 @@ function mlg_emit_unknown_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
             q = q + 1
         }
     } else {
-        rt = mlg_libc_sig(m, ns, ne, &pts[0], &np)
+        rt = mlg_c_sig(m, ns, ne, &pts[0], &np)
         if f32_math == 1 {
             rt = MT_F32
             for q in 0 to np { pts[q] = MT_F32 }
@@ -27231,7 +27243,9 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         vtx: mlg_alloc_i32(MLG_VAL_CAP), vtxi: mlg_alloc_i32(MLG_VAL_CAP),
         vc_elem: mlg_alloc_i32(MLG_MAX_ARRS), vc_n: mlg_alloc_i32(MLG_MAX_ARRS), nvc: 0,
         fk_root: AST_NONE, fk_mod: 0, na_clone: 0, na_snap: AstArena { nodes: null, len: 0, cap: 0, ix: null },
-        ct_ns: mlg_alloc_i32(MLG_MAX_CTYPES), ct_ne: mlg_alloc_i32(MLG_MAX_CTYPES), ct_mt: mlg_alloc_i32(MLG_MAX_CTYPES), nct: 0
+        ct_ns: mlg_alloc_i32(MLG_MAX_CTYPES), ct_ne: mlg_alloc_i32(MLG_MAX_CTYPES), ct_mt: mlg_alloc_i32(MLG_MAX_CTYPES), nct: 0,
+        cs_ns: mlg_alloc_i32(MLG_MAX_CFNS), cs_ne: mlg_alloc_i32(MLG_MAX_CFNS), cs_rt: mlg_alloc_i32(MLG_MAX_CFNS),
+        cs_np: mlg_alloc_i32(MLG_MAX_CFNS), cs_pt: mlg_alloc_i32(MLG_MAX_CFNS * 16), ncs: 0
     }
     let m: ptr<Mlg> = &mg
     mlg_mark_pipe_calls(m)

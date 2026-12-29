@@ -339,6 +339,12 @@ export function flowc_host(root: string) -> string {
     if s_len(given) > 0 {
         return given
     }
+    if not flowc_snapshot_lags(root) {
+        # The snapshot was made from this compiler/src, so its binary is the
+        # one the steps below would build again.
+        let boot0: string = flowc_ensure(root, true)
+        return if s_len(boot0) == 0 { "" } else { under(root, boot0) }
+    }
     let files: ptr<ProcStrs> = sl_of1(root + "/" + BOOT_C)
     sl_extend(files, glob_sorted(root + "/compiler/src", ".flow"))
     let key: string = cksum_key(files)

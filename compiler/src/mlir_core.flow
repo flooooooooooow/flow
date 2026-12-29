@@ -61,6 +61,7 @@ export const MLG_MAX_ENUMS: i32 = 256
 export const MLG_MAX_UK: i32 = 256
 # C type names resolved from the program's headers
 export const MLG_MAX_CTYPES: i32 = 64
+export const MLG_MAX_CFNS: i32 = 256
 # Room after the source for synthesized names (enum layouts).
 export const MLG_XSRC_CAP: i32 = 65536
 # lifted lambdas and callback adapters
@@ -313,7 +314,14 @@ export struct Mlg {
     ct_ns: ptr<i32>,
     ct_ne: ptr<i32>,
     ct_mt: ptr<i32>,
-    nct: i32
+    nct: i32,
+    # the C functions asked for (mlg_ct_fn_sig): name, result, parameters
+    cs_ns: ptr<i32>,
+    cs_ne: ptr<i32>,
+    cs_rt: ptr<i32>,
+    cs_np: ptr<i32>,
+    cs_pt: ptr<i32>,
+    ncs: i32
 }
 export function mlg_refuse(m: ptr<Mlg>, node: i32, why: string) {
     if m[0].err == 0 {

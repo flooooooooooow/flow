@@ -95,6 +95,9 @@ function check_matching_stamp_picks_bootstrap() -> i32 {
     if not a_true("the snapshot is current", not flowc_snapshot_lags(root)) { return T_FAIL }
     if not a_eq(flowc_ensure(root, false), BOOT, "flowc for a current snapshot") { return T_FAIL }
     if not a_exists(root + "/" + BOOT) { return T_FAIL }
+    # The host flowc is that binary: nothing is built a second time.
+    env_set("FLOWC_HOST_BIN", "")
+    if not a_eq(flowc_host(root), root + "/" + BOOT, "host flowc for a current snapshot") { return T_FAIL }
     return T_PASS
 }
 
