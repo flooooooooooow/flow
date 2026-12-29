@@ -1,0 +1,16 @@
+# A struct whose functions are declared in an `impl` block, for
+# tests/lang/test_impl_type_imported.flow.
+
+export struct Disc {
+    r: i32
+}
+
+impl Disc {
+    export function new(r: i32) -> Disc {
+        return Disc { r: r }
+    }
+
+    export function diameter(self) -> i32 {
+        return self.r * 2
+    }
+}
