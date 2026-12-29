@@ -974,10 +974,118 @@ function mlg_llarr_from_field_ft(m: ptr<Mlg>, ft: i32, at: i32) -> i32
 
 # Resolve the fields of struct k and store its spelling for mlg_type_put.
 # The text is written at the end of the output, copied out and removed.
+# Niche layout (#2199), as in cgen.flow. A struct `{ tag, [is_ok,] slot }`
+# that enum_payload.flow wrote for an enum of two variants, one of them
+# empty, is stored as the slot alone when the slot's type is a refinement
+# type with an unused base value (the constant `<Type>__niche`). The other
+# fields keep their places as members of no size, so every field index stays
+# what it was. out[0] is the unused value, out[1] the number of the empty
+# variant, out[2] the slot field and out[3] the tag field.
+function mlg_span_is_plus(m: ptr<Mlg>, a0: i32, a1: i32, b0: i32, b1: i32, tail: string) -> i32 {
+    let n: i32 = b1 - b0
+    if a1 - a0 < n or mlg_span_eq(m, a0, a0 + n, b0, b1) == 0 {
+        return 0
+    }
+    return mlg_span_is(m, a0 + n, a1, tail)
+}
+
+function mlg_niche(m: ptr<Mlg>, k: i32, out: ptr<i32>) -> i32 {
+    if k < 0 {
+        return 0
+    }
+    let s: i32 = m[0].st_node[k]
+    let mut tag: i32 = AST_NONE
+    let mut slot: i32 = AST_NONE
+    let mut f: i32 = m[0].arena.nodes[s].a
+    while f != AST_NONE {
+        if mlg_span_is(m, mlg_ns(m, f), mlg_ne(m, f), "tag") == 1 {
+            tag = f
+        } elif mlg_span_is(m, mlg_ns(m, f), mlg_ne(m, f), "is_ok") == 0 {
+            if slot != AST_NONE {
+                return 0
+            }
+            slot = f
+        }
+        f = m[0].arena.nodes[f].next
+    }
+    if tag == AST_NONE or slot == AST_NONE {
+        return 0
+    }
+    let tt: i32 = m[0].arena.nodes[tag].a
+    if tt == AST_NONE or mlg_kind(m, tt) != AST_TYPE or m[0].arena.nodes[tt].a != AST_NONE {
+        return 0
+    }
+    let ts: i32 = mlg_ns(m, tt)
+    let te: i32 = mlg_ne(m, tt)
+    # The tag type is `<Enum>__Tag`, and the struct is `<Enum>` or, for an
+    # instance of a generic enum, `<Enum>_<types>`.
+    if te - ts < 6 or mlg_span_is(m, te - 5, te, "__Tag") == 0 {
+        return 0
+    }
+    let stem: i32 = te - 5 - ts
+    let ss: i32 = mlg_ns(m, s)
+    let se: i32 = mlg_ne(m, s)
+    if se - ss < stem or mlg_span_eq(m, ss, ss + stem, ts, ts + stem) == 0 {
+        return 0
+    }
+    if se - ss > stem and m[0].src[ss + stem] != 95 {
+        return 0
+    }
+    let fs: i32 = mlg_ns(m, slot)
+    let fe: i32 = mlg_ne(m, slot)
+    let by_try: i32 = mlg_span_is(m, fs, fe, "value")
+    let mut holder: i32 = 0 - 1
+    let mut nvar: i32 = 0
+    let mut i: i32 = 0
+    while i < m[0].arena.len {
+        if mlg_kind(m, i) == AST_ENUM and mlg_span_eq(m, ts, te, mlg_ns(m, i), mlg_ne(m, i)) == 1 {
+            let mut v: i32 = m[0].arena.nodes[i].a
+            while v != AST_NONE {
+                if by_try == 1 {
+                    if mlg_span_is(m, mlg_ns(m, v), mlg_ne(m, v), "Ok") == 1 or mlg_span_is(m, mlg_ns(m, v), mlg_ne(m, v), "Some") == 1 {
+                        holder = nvar
+                    }
+                } elif mlg_span_is_plus(m, fs, fe, mlg_ns(m, v), mlg_ne(m, v), "_0") == 1 {
+                    holder = nvar
+                }
+                nvar = nvar + 1
+                v = m[0].arena.nodes[v].next
+            }
+            i = m[0].arena.len
+        }
+        i = i + 1
+    }
+    if nvar != 2 or holder < 0 {
+        return 0
+    }
+    let pt: i32 = m[0].arena.nodes[slot].a
+    if pt == AST_NONE or mlg_kind(m, pt) != AST_TYPE or m[0].arena.nodes[pt].a != AST_NONE or mlg_ne(m, pt) <= mlg_ns(m, pt) {
+        return 0
+    }
+    i = 0
+    while i < m[0].arena.len {
+        if mlg_kind(m, i) == AST_CONST and mlg_span_is_plus(m, mlg_ns(m, i), mlg_ne(m, i), mlg_ns(m, pt), mlg_ne(m, pt), "__niche") == 1 {
+            let init: i32 = m[0].arena.nodes[i].b
+            if init == AST_NONE or mlg_kind(m, init) != AST_INT {
+                return 0
+            }
+            out[0] = m[0].arena.nodes[init].ival
+            out[1] = 1 - holder
+            out[2] = slot
+            out[3] = tag
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
 function mlg_struct_spell(m: ptr<Mlg>, k: i32) {
     let start: i32 = m[0].len
     let s: i32 = m[0].st_node[k]
     mlg_s(m, "!llvm.struct<(")
+    let mut nv: array<i32, 4> = [0, 0, 0, 0]
+    let niche: i32 = mlg_niche(m, k, &nv[0])
     let mut f: i32 = m[0].arena.nodes[s].a
     let mut first: i32 = 1
     while f != AST_NONE {
@@ -985,6 +1093,12 @@ function mlg_struct_spell(m: ptr<Mlg>, k: i32) {
             mlg_s(m, ", ")
         }
         first = 0
+        if niche == 1 and f != nv[2] {
+            # Computed from the slot: a member that takes no room.
+            mlg_s(m, "!llvm.array<0 x i8>")
+            f = m[0].arena.nodes[f].next
+            continue
+        }
         let fty: i32 = m[0].arena.nodes[f].a
         let mut t: i32 = MT_NONE
         if mlg_ft_is_array(m, fty) == 1 {
@@ -4172,6 +4286,10 @@ function mlg_align_up(n: i64, al: i32) -> i64 {
 function mlg_layout(m: ptr<Mlg>, t: i32, al: ptr<i32>) -> i64 {
     al[0] = 1
     if mlg_is_struct_mt(t) == 1 {
+        let mut nv: array<i32, 4> = [0, 0, 0, 0]
+        if mlg_niche(m, t - MT_STRUCT, &nv[0]) == 1 {
+            return mlg_layout(m, mlg_field_member_mt(m, nv[2]), al)
+        }
         let n: i32 = mlg_struct_nfields(m, t - MT_STRUCT)
         let mut size: i64 = 0
         let mut widest: i32 = 1
@@ -5851,6 +5969,11 @@ function mlg_struct_addr0(m: ptr<Mlg>, e: i32, sk: ptr<i32>) -> i32 {
         if f == AST_NONE {
             return V_NONE
         }
+        # The tag of a niche struct is computed and has no address.
+        let mut nv: array<i32, 4> = [0, 0, 0, 0]
+        if mlg_niche(m, psk, &nv[0]) == 1 and f != nv[2] {
+            return V_NONE
+        }
         let fty: i32 = m[0].arena.nodes[f].a
         let k5: i32 = mlg_ft_struct(m, fty)
         if k5 < 0 {
@@ -5875,6 +5998,13 @@ function mlg_struct_addr0(m: ptr<Mlg>, e: i32, sk: ptr<i32>) -> i32 {
 
 # %g = llvm.getelementptr %p[0, idx] : (!llvm.ptr) -> !llvm.ptr, <struct>
 function mlg_struct_gep(m: ptr<Mlg>, p: i32, k: i32, idx: i32) -> i32 {
+    # Only the slot of a niche struct is in memory. The readers and writers
+    # of its tag compute it before they get here.
+    let mut nv: array<i32, 4> = [0, 0, 0, 0]
+    if mlg_niche(m, k, &nv[0]) == 1 and mlg_struct_field_at(m, k, idx) != nv[2] {
+        mlg_refuse(m, m[0].st_node[k], "address of the tag of an enum that is stored in its value")
+        return V_NONE
+    }
     mlg_type_prepare(m, MT_STRUCT + k)
     return mlg_pointer_field(m, p, MT_STRUCT + k, idx)
 }
@@ -7051,8 +7181,92 @@ function mlg_emit_field(m: ptr<Mlg>, e: i32) -> i32 {
     return mlg_emit_field_n(m, e, m[0].arena.nodes[e].a, mlg_ns(m, e), mlg_ne(m, e))
 }
 
+function mlg_emit_field_n(m: ptr<Mlg>, e: i32, obj: i32, fs: i32, fe: i32) -> i32
+
+# `c = a <pred> b` on two values of type t.
+function mlg_niche_eq(m: ptr<Mlg>, a: i32, b: i32, t: i32, pred: string) -> i32 {
+    let c: i32 = mlg_new_val(m, MT_I1)
+    mlg_line(m)
+    mlg_v(m, c)
+    mlg_s(m, " = llvm.icmp \"")
+    mlg_s(m, pred)
+    mlg_s(m, "\" ")
+    mlg_v(m, a)
+    mlg_s(m, ", ")
+    mlg_v(m, b)
+    mlg_s(m, " : ")
+    mlg_put_type(m, t)
+    mlg_nl(m)
+    return c
+}
+
+function mlg_niche_select(m: ptr<Mlg>, c: i32, a: i32, b: i32, t: i32) -> i32 {
+    let r: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = arith.select ")
+    mlg_v(m, c)
+    mlg_s(m, ", ")
+    mlg_v(m, a)
+    mlg_s(m, ", ")
+    mlg_v(m, b)
+    mlg_s(m, " : ")
+    mlg_put_type(m, t)
+    mlg_nl(m)
+    return r
+}
+
+# `obj.tag` or `obj.is_ok` of a niche struct, from its slot.
+function mlg_emit_niche_read(m: ptr<Mlg>, e: i32, obj: i32, want_ok: i32, nv: ptr<i32>) -> i32 {
+    let slot: i32 = nv[2]
+    let raw: i32 = mlg_emit_field_n(m, e, obj, mlg_ns(m, slot), mlg_ne(m, slot))
+    if m[0].err != 0 or raw == V_NONE {
+        return V_NONE
+    }
+    let smt: i32 = mlg_field_member_mt(m, slot)
+    let unused: i32 = mlg_const_int(m, nv[0], smt)
+    if want_ok == 1 {
+        return mlg_niche_eq(m, raw, unused, smt, "ne")
+    }
+    let empty: i32 = mlg_niche_eq(m, raw, unused, smt, "eq")
+    let tk: i32 = mlg_ft_struct(m, m[0].arena.nodes[nv[3]].a)
+    if tk < 0 {
+        mlg_refuse(m, e, "tag of an enum whose tag type is not known")
+        return V_NONE
+    }
+    let tst: i32 = MT_STRUCT + tk
+    let tmt: i32 = mlg_field_member_mt(m, mlg_struct_field_at(m, tk, 0))
+    let which: i32 = mlg_niche_select(m, empty, mlg_const_int(m, nv[1], tmt), mlg_const_int(m, 1 - nv[1], tmt), tmt)
+    let agg: i32 = mlg_new_val(m, tst)
+    mlg_line(m)
+    mlg_v(m, agg)
+    mlg_s(m, " = llvm.mlir.undef : ")
+    mlg_put_type(m, tst)
+    mlg_nl(m)
+    let r: i32 = mlg_new_val(m, tst)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = llvm.insertvalue ")
+    mlg_v(m, which)
+    mlg_s(m, ", ")
+    mlg_v(m, agg)
+    mlg_s(m, "[0] : ")
+    mlg_put_type(m, tst)
+    mlg_nl(m)
+    return r
+}
+
 # obj.<src[fs..fe]>; e is the node blamed on refusal.
 function mlg_emit_field_n(m: ptr<Mlg>, e: i32, obj: i32, fs: i32, fe: i32) -> i32 {
+    let want_ok: i32 = mlg_span_is(m, fs, fe, "is_ok")
+    if want_ok == 1 or mlg_span_is(m, fs, fe, "tag") == 1 {
+        let mut nidx: i32 = 0
+        let mut nsk: i32 = 0
+        let mut nv: array<i32, 4> = [0, 0, 0, 0]
+        if mlg_field_of_n(m, obj, fs, fe, &nidx, &nsk) != AST_NONE and mlg_niche(m, nsk, &nv[0]) == 1 {
+            return mlg_emit_niche_read(m, e, obj, want_ok, &nv[0])
+        }
+    }
     let ov: i32 = mlg_emit_expr(m, obj)
     if mlg_span_is(m, fs, fe, "data") == 1 and mlg_ft_is_span(m, mlg_expr_ft(m, obj)) == 1 {
         return mlg_span_data(m, ov, e)
@@ -8352,6 +8566,12 @@ function mlg_addr_lvalue(m: ptr<Mlg>, e: i32) -> i32 {
         let mut idx: i32 = 0
         let f: i32 = mlg_struct_field(m, psk, mlg_ns(m, e), mlg_ne(m, e), &idx)
         if f == AST_NONE {
+            m[0].len = mark
+            m[0].last_line = mark_line
+            return V_NONE
+        }
+        let mut nv: array<i32, 4> = [0, 0, 0, 0]
+        if mlg_niche(m, psk, &nv[0]) == 1 and f != nv[2] {
             m[0].len = mark
             m[0].last_line = mark_line
             return V_NONE
@@ -11501,6 +11721,10 @@ function mlg_store_base(m: ptr<Mlg>, e: i32, sk: ptr<i32>) -> i32 {
     if f == AST_NONE {
         return V_NONE
     }
+    let mut nv: array<i32, 4> = [0, 0, 0, 0]
+    if mlg_niche(m, osk, &nv[0]) == 1 and f != nv[2] {
+        return V_NONE
+    }
     let k2: i32 = mlg_ft_struct(m, m[0].arena.nodes[f].a)
     if k2 < 0 {
         return V_NONE
@@ -11680,6 +11904,39 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
         }
         if base == V_NONE or f == AST_NONE {
             mlg_refuse(m, st, "store to a field of a value whose type is not known")
+            return
+        }
+        let mut nv: array<i32, 4> = [0, 0, 0, 0]
+        if (f != AST_NONE) and mlg_niche(m, sk, &nv[0]) == 1 and f != nv[2] {
+            # is_ok follows from the slot. The empty variant stores the
+            # unused value; the other one moves the slot off it, and the
+            # write of the slot then gives the value.
+            if f == nv[3] {
+                let tk: i32 = mlg_ft_struct(m, m[0].arena.nodes[f].a)
+                if tk < 0 {
+                    mlg_refuse(m, st, "tag of an enum whose tag type is not known")
+                    return
+                }
+                let tst: i32 = MT_STRUCT + tk
+                let tmt: i32 = mlg_field_member_mt(m, mlg_struct_field_at(m, tk, 0))
+                let tv: i32 = mlg_new_val(m, tmt)
+                mlg_line(m)
+                mlg_v(m, tv)
+                mlg_s(m, " = llvm.extractvalue ")
+                mlg_v(m, v)
+                mlg_s(m, "[0] : ")
+                mlg_put_type(m, tst)
+                mlg_nl(m)
+                let mut sidx: i32 = 0
+                let sf: i32 = mlg_struct_field(m, sk, mlg_ns(m, nv[2]), mlg_ne(m, nv[2]), &sidx)
+                let smt: i32 = mlg_field_member_mt(m, sf)
+                let sp: i32 = mlg_struct_gep(m, base, sk, sidx)
+                let cur: i32 = mlg_load(m, sp, smt)
+                let unused: i32 = mlg_const_int(m, nv[0], smt)
+                let moved: i32 = mlg_niche_select(m, mlg_niche_eq(m, cur, unused, smt, "eq"), mlg_const_int(m, nv[0] + 1, smt), cur, smt)
+                let to_empty: i32 = mlg_niche_eq(m, tv, mlg_const_int(m, nv[1], tmt), tmt, "eq")
+                mlg_store(m, mlg_niche_select(m, to_empty, unused, moved, smt), sp, smt)
+            }
             return
         }
         let fty: i32 = m[0].arena.nodes[f].a
