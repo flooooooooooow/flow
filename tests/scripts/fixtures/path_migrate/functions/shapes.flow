@@ -1,0 +1,22 @@
+# A plain struct, a struct with a type parameter, and their functions.
+
+export struct Rect {
+    w: i32,
+    h: i32
+}
+
+export function Rect_new(w: i32, h: i32) -> Rect {
+    return Rect { w: w, h: h }
+}
+
+export function Rect_area(r: Rect) -> i32 {
+    return r.w * r.h
+}
+
+export struct Box<T> {
+    value: T
+}
+
+export function Box_of(v: i32) -> i32 {
+    return v
+}

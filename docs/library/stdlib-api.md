@@ -2691,6 +2691,37 @@ Buffered file I/O for short jobs (#747).  Reads and writes use fread/fwrite of a
 | `io_read_text` | `(path: string) -> FileRead` | Read the file as UTF-8 text. Same buffered path as `io_read_file`, then a linear well-formedness scan. On invalid UTF-8, ok is false and `data` still holds the raw bytes so the caller can inspect them. A missing file is ok = false with len = 0. |
 | `io_read_into` | `(path: string, buf: ptr<u8>, cap: i64) -> i64` | Read up to `cap` bytes into a caller-owned buffer. Returns the number of bytes stored, or -1 on open failure. The buffer is not NUL-terminated. |
 
+### `json_pull.flow`
+
+std.json_pull: a pull parser for JSON text.  The parser reads one event at a time from a buffer and allocates nothing.
+
+**Structs:** `JsonPull`
+
+**Constants:**
+
+- `JP_END: i32`
+- `JP_ERROR: i32`
+- `JP_OBJECT: i32`
+- `JP_OBJECT_END: i32`
+- `JP_ARRAY: i32`
+- `JP_ARRAY_END: i32`
+- `JP_KEY: i32`
+- `JP_STRING: i32`
+- `JP_NUMBER: i32`
+- `JP_TRUE: i32`
+- `JP_FALSE: i32`
+- `JP_NULL: i32`
+- `JP_MAX_DEPTH: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `json_pull_new` | `(buf: ptr<u8>, n: i64) -> JsonPull` | - |
+| `json_pull_next` | `(p: ptr<JsonPull>) -> i32` | The next event: one of the JP_ constants. After JP_KEY, JP_STRING and JP_NUMBER the text is `p.len` bytes at `p.buf[p.at]`. |
+| `json_pull_f64` | `(p: ptr<JsonPull>) -> f64` | The last number as a double, correctly rounded. |
+| `json_pull_text` | `(p: ptr<JsonPull>, out: ptr<u8>) -> i64` | Write the last key or string to `out` with its escapes decoded, as UTF-8. `out` needs room for p.len bytes: decoded text is never longer than its source. Returns the number of bytes written, or -1 for an escape that JSON does not have or a surrogate with no partner. |
+
 ### `keys.flow`
 
 Keyboard constants for gfx programs.  Every backend speaks macOS NSEvent virtual keycodes, because that is what the
