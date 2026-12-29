@@ -48,10 +48,10 @@ function nested(o: Outer) -> i32 {
 
 function shade(s: Shade) -> i32 {
     match s {
-        Shade_Dark => {
+        Shade.Dark => {
             return 5
         }
-        Shade_Light => {
+        Shade.Light => {
             return 6
         }
     }
@@ -64,7 +64,7 @@ function main() -> i32 {
     let o2: Outer = Outer { inner: Inner { x: 9 }, tag: 4 }
     let o3: Outer = Outer { inner: Inner { x: 1 }, tag: 4 }
     let b: i32 = nested(o1) + nested(o2) + nested(o3)
-    let d: Shade = Shade { tag: Shade_Light }
+    let d: Shade = Shade { tag: Shade.Light }
     # a = 1 + 2 + 3 = 6; b = 14 + 5 + 5 = 24; shade = 6; 6 + 24 + 6 + 6 = 42
     return a + b + shade(d) + 6
 }
