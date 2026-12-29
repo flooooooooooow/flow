@@ -6,12 +6,12 @@
 # and records when each mirror started, failed, was cancelled and closed.
 #
 # Flow has no such blocks. The four rules are a library here
-# (support/tasks.flow) and a fetch is a plan the runner executes. The two
+# (lib/stdlib/tasks.flow) and a fetch is a plan the runner executes. The two
 # services are Flow effects: `Network` says how a mirror answers, `Trace`
 # records what happened. Every time in Blood's four tests is asserted below,
 # to the millisecond.
 
-import "support/tasks.flow"
+import "stdlib/tasks.flow"
 
 const EAST: i32 = 0
 const EU: i32 = 1

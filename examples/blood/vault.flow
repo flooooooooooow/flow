@@ -6,7 +6,7 @@
 # same property, expects the failure, and checks the shrunk input is the
 # smallest one there is: deposit 1, lock, withdraw 1.
 
-import "support/proptest.flow"
+import "stdlib/proptest.flow"
 
 enum ActionKind { Deposit, Withdraw, Lock }
 
