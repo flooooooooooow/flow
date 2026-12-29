@@ -1,0 +1,9 @@
+# A file that declares its own Rect_new and reaches no type named Rect.
+
+function Rect_new(w: i32) -> i32 {
+    return w
+}
+
+function main() -> i32 {
+    return Rect_new(0)
+}

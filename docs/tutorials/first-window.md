@@ -5,8 +5,6 @@ From nothing to a window with a moving square. It takes about five minutes.
 You need Flow installed. If `flow version` prints a version, you are ready.
 If it does not, follow [Quick Start](../getting-started.md) first.
 
-From a source checkout, write `./flow` wherever this page says `flow`.
-
 ## 1. Make a program
 
 Make a folder and one file in it:

@@ -11,6 +11,12 @@ Format:
 
 ## Open Questions
 
+### Model construction and stepping with dot calls
+
+Should Flow add `Model.new()` and `model.step(dt)` as additive spellings for generated flow-model operations?
+
+Answer: pending design review.
+
 ### How should byte arithmetic and inferred locals narrow? (#2116)
 
 The operator delegated this decision. Use the existing C behavior: promote
@@ -67,6 +73,14 @@ line counts as they fall.
    - Recommended: payload variants with `match` binding, lowered to a tagged
      union, and `==` on enum values. This also interacts with the path
      operator decision (#2184).
+   - Decided with the implementation: #2184 made `Enum.Variant` the
+     integer constant `Enum_Variant`, and that stays. For an enum with no
+     payloads the compiler writes the constant as a value of the enum type
+     where the expected type is that enum, and compares tags in
+     `x == Enum.Variant` when `x` has the enum type. The rule reads the
+     expected type, so one file can use both meanings. A first version
+     chose per file and was dropped: it broke a file that holds the enum in
+     a struct field and passes the constant as an integer.
    - Library home (2026-12-28): the generic `Option<T>` and `Result<T, E>`
      are in a new module, `std.sum`. The names `std.option` and `std.result`
      stay with the older modules, whose structs `Option_i32` and
@@ -98,12 +112,6 @@ line counts as they fall.
    as deferred.
    - Recommended: fields and constructor parameters on `capability`, with the
      instance bound by `handle E with Cap(args)`.
-   - Built as recommended: `capability Cap(params) { state f: T = v }`,
-     functions use `self.f`, and `handle E with Cap(args)` gives the body
-     fresh state and puts the old state back when it ends. The state is in
-     thread statics and a field is a number, a bool, a string or a pointer.
-     Open for the owner: struct and array fields, and whether a handler
-     instance should be a value that can be passed around.
 6. **Typed failure rows.** `fails { IoError }` with `?` and `try`/`catch`.
    - Recommended: decide after item 3, since `?` is sugar over `Result`.
 7. **Property tests in `flow test`.** `test "name" (seed: u64, random: Tape)`
@@ -142,6 +150,47 @@ immutable globals and preserve the existing behavior for the rest.
 
 **Answer:** _(pending human decision)_
 
+### How long do the underscore spellings warn, and do exported C names change? (#2184)
+
+The path operator decision of 2026-12-27 left two points open. Step 5 of its
+rollout makes `Enum_Variant`, `name_T(...)` and `Type_Trait_method(...)` warn
+for one release and then fail. The length of that release window is not
+set. The same step mangles emitted names with `__`, which changes the C name
+of every exported function of a type. A C caller of a Flow library links
+against those names.
+
+Options for the names: change them all in the release that ends the window,
+or keep the current C name for a function marked `@export` and mangle the
+rest.
+
+Until this is decided, flowc accepts both spellings without a warning and
+emits the current C names.
+
+**Answer:** _(pending human decision)_
+
+### Who releases a package after a language change, and may a tool merge there? (#2186)
+
+`flow tool ecosystem` checks the manifests of the packages that build with
+Flow and builds them against a candidate compiler. Its third command,
+`propagate`, would walk the layers bottom up: apply the compiler's edits to
+a package, run its tests, open a pull request, tag a release after the
+merge, and raise the pin in each package above.
+
+Tagging a release and merging in a package repository are release policy.
+Three points need a decision:
+
+1. Who tags a package release: the tool, or the package's owner after the
+   tool opens the pull request.
+2. Whether the tool may merge its own pull request in a package repository
+   when that repository's checks pass.
+3. Which version a tag gets when the only change is a spelling migration.
+
+Until this is decided, `propagate` is not written. `check` and `build`
+report what a change breaks, and each package is updated by a pull request
+that a person merges.
+
+**Answer:** _(pending human decision)_
+
 ### Which evidence discharges a named assumption in a checked theorem?
 
 The parser stores `assume` as a claim reference with arguments. Extending
@@ -155,7 +204,7 @@ that rule is reviewed. [Issue #2041](https://github.com/flooooooooooow/flow/issu
 **Context:** The Jester subsystem and the #1980 symbol-obfuscation foundation
 are implemented as opt-in, test-only modules (`compiler/src/jester*.flow`,
 `compiler/src/symbol_obfuscation.flow`) with fixtures under `tests/lang/` and
-the `./flow tool jester_eval` harness. They select, verify and audit seeded
+the `flow tool jester_eval` harness. They select, verify and audit seeded
 name obfuscation, representation diversification, signed entitlements and
 watermarks, but they do not yet rewrite the code flowc actually emits.
 
@@ -210,7 +259,7 @@ changes the build output and the compile command.
 
 **Open questions:**
 
-- Does `./flow compile` write one `.c` file per partition next to the main
+- Does `flow compile` write one `.c` file per partition next to the main
   unit, or one combined C file that the build splits? A per-partition file
   needs a shared header for types, prototypes and statics, or every unit
   repeats them.
@@ -257,7 +306,7 @@ them.
   name a weaker one, so the manifest stays the floor of the package.
 
 These unblock the deploy grammar, the checker and the lowering. Slice 1, the
-target table and `./flow tool targets`, shipped in #1975.
+target table and `flow tool targets`, shipped in #1975.
 
 ### 2026-12-10: Tunable parameters in @gpu kernels
 
@@ -520,7 +569,7 @@ after the corpus passes. It fixes the general cause and covers the #1792 cases.
 **Context:** [Issue #1824](https://github.com/flooooooooooow/flow/issues/1824)
 asks for reverse-mode gradients through loops over tensor inputs and for
 gradients that preserve the shape of trainable parameters. The existing
-`./flow tool grad flow` tool handles a small scalar expression subset and
+`flow tool grad flow` tool handles a small scalar expression subset and
 generates reverse-mode code by expanding that expression into a static tape.
 The seven-feature ridge failure is tracked separately in #1826.
 
@@ -696,8 +745,8 @@ is claimed here.
   round trip). Check that changing the parameter between steps selects the
   new rate. Compare independently executed C and MLIR results without
   backend fallback.
-- Run `./flow tool compiler/scripts/parity_flow_blocks.flow`,
-  `./flow test-lang`, `./flow tool compiler/scripts/parity_mlir.flow`,
+- Run `flow tool compiler/scripts/parity_flow_blocks.flow`,
+  `flow test-lang`, `flow tool compiler/scripts/parity_mlir.flow`,
   and the current compiler self-host/roundtrip gates. Follow the active
   bootstrap ownership policy and record actual outputs rather than claiming
   successful execution from source inspection.
@@ -917,7 +966,7 @@ macOS would turn the Linux job red, so the four are left as they are on `main`.
   argument list, and C leaves the evaluation order of arguments unspecified,
   so each host picked its own order for the independent `arith.mulf` /
   `arith.divf` pair. Each part is now emitted into a local first, which fixes
-  the SSA order everywhere. `./flow tool compiler/scripts/parity_mlir.flow`
+  the SSA order everywhere. `flow tool compiler/scripts/parity_mlir.flow`
   passes on macOS arm64 at that commit (2736 corpus programs, 0 fail) with the
   four goldens re-recorded once. Option 2 is still open as a follow-up: a pure
   reordering of independent SSA ops, from any other cause, still changes a
@@ -1462,7 +1511,7 @@ The `.deb` is reproducible, source-built from a pinned commit with
 `SOURCE_DATE_EPOCH` and root ownership. Hosted CI is not qualification
 authority. Linux arm64 is explicitly unqualified. Conditions before
 merge: the PR's three shell scripts become Flow tools that use
-`std.process`, with callers and docs pointing at `./flow tool ...`, and
+`std.process`, with callers and docs pointing at `flow tool ...`, and
 one real qualification run on Linux with the real flowc (on the CI VPS,
 runner `vps-linux`) is recorded in the PR.
 
@@ -1520,7 +1569,7 @@ optimisation (MLGO-style profitability only). See [fir-g.md](fir-g.md).
 deterministic; ML only for profitability. Dual C/MLIR/WASM backends remain.
 
 **Resolved:** 2026-08-07. Phases 1-4 landed in Flow alongside existing
-emitters (`./flow fir-g`, measured routing, opt candidates).
+emitters (`flow fir-g`, measured routing, opt candidates).
 
 ### 2026-08-06: Lifetime domains: annotation-only or `domain` blocks in v0?
 
@@ -1638,7 +1687,7 @@ in `compiler/src/field_dsl.flow` supporting `field T : f64[N] on Line` and
 
 **Resolved:** 2026-08-05.
 
-### 2026-08-05: Self-hosting cutover: when does `./flow` drop Python?
+### 2026-08-05: Self-hosting cutover: when does `flow` drop Python?
 
 **Context:** Plan in `docs/project/self-hosting.md`. Stage-A `flowc` exists
 as a bootstrap; production is now `flowc` (`src/flow/` is deleted).

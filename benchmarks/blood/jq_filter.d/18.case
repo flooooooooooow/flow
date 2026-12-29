@@ -1,0 +1,3 @@
+-c
+0
+select(.z == null and .t == true) | .n
