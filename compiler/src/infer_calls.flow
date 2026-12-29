@@ -808,6 +808,8 @@ function ic_binop(m: ptr<CallMods>, e: i32, depth: i32) -> string {
     return ""
 }
 
+function ic_field_of(m: ptr<CallMods>, have: string, field: string) -> string
+
 # The type of `base.field`.
 function ic_field(m: ptr<CallMods>, e: i32, depth: i32) -> string {
     let mut base: string = ic_expr(m, m[0].arena[0].nodes[e].a, depth + 1)
@@ -820,37 +822,7 @@ function ic_field(m: ptr<CallMods>, e: i32, depth: i32) -> string {
     if sem_s_len(base) == 0 {
         return ""
     }
-    let p: ptr<u8> = base as ptr<u8>
-    let mut e0: i32 = 0
-    while ic_is_ident(p[e0] as i32) {
-        e0 = e0 + 1
-    }
-    let mut k: i32 = 0
-    let st: i32 = ic_struct(m, sem_s_slice(base, 0, e0), &k)
-    if st == AST_NONE {
-        return ""
-    }
-    let b: ptr<Binds> = ic_binds_new()
-    ic_params(m, k, st, b)
-    let mut i: i32 = 0
-    let mut at: i32 = e0 + 1
-    while i < b[0].n {
-        if p[e0] != 60 {
-            return ""
-        }
-        let end: i32 = ic_type_end(base, at)
-        b[0].ty[i] = sem_s_slice(base, at, end)
-        at = end + 2
-        i = i + 1
-    }
-    let mut f: i32 = m[0].arena[k].nodes[st].a
-    while f != AST_NONE {
-        if sem_s_eq(ic_name(m, k, f), field) {
-            return ic_type(m, k, m[0].arena[k].nodes[f].a, b)
-        }
-        f = m[0].arena[k].nodes[f].next
-    }
-    return ""
+    return ic_field_of(m, base, field)
 }
 
 # Bind the type parameters of generic function d of module k from call e.
@@ -1308,7 +1280,8 @@ function ic_field_of(m: ptr<CallMods>, have: string, field: string) -> string {
     let mut k: i32 = 0
     let st: i32 = ic_struct(m, sem_s_slice(have, 0, n), &k)
     if st == AST_NONE {
-        return ""
+        # The struct of an enum without values is not in the arena.
+        return if sem_s_eq(field, "tag") and sem_s_contains(m[0].plain, " " + have + " ") { "i32" } else { "" }
     }
     let b: ptr<Binds> = ic_binds_new()
     if ic_bind_struct(m, k, st, have, b) == false {
