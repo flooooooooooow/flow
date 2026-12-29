@@ -99,6 +99,15 @@ other predicate is checked when the program runs. A refinement type is a
 distinct type, so it converts to another type through its base:
 `(m as u8) as i32`. It is known in the file that declares it.
 
+An enum with two variants, one empty and one that holds a refinement type,
+takes the room of that type alone. `enum Option<T> { None, Some(T) }` at
+`Month` is one byte: `None` is stored as 0, a `u8` value no `Month` has.
+The compiler picks the smallest value from 0 up that the predicate refuses.
+This needs a base type of 8 or 16 bits and a predicate the compiler can
+evaluate. A type with no such value, and any other enum, keeps a tag beside
+its value. A cast such as `(0 as u8) as Month` skips the predicate, and an
+`Option` of the result reads as `None`.
+
 ## 8.5 Units of measure
 
 ```flow
