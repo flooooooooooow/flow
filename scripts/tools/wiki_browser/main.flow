@@ -495,6 +495,50 @@ function verify_reader_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme: st
     check(failures, theme, "no errors after reader navigation", ft_list_len(errors) == 0, py_list_repr(errors, 3))
 }
 
+function verify_comparison_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme: string, tag: string) {
+    let _wide: ptr<Json> = cdp_call(c, "Emulation.setDeviceMetricsOverride", "{\"width\":1500,\"height\":1000,\"deviceScaleFactor\":1,\"mobile\":false}", true)
+    let _load: ptr<Json> = eval_ok(c, "loadDoc('comparison.md')", tag)
+    check(failures, theme, "comparison page rendered", eval_bool(c,
+        "currentPath === 'comparison.md' && document.getElementById('docTitle').textContent.trim() === 'Compare Flow'", tag) == 1, "")
+    check(failures, theme, "nine language headings", eval_bool(c,
+        "['c','cpp','rust','zig','go','python','julia','mojo','rattle'].every(id => document.querySelectorAll('#markdownContent h2[id=\"' + id + '\"]').length === 1)", tag) == 1, "")
+    check(failures, theme, "four comparison charts loaded", eval_bool(c,
+        "new Promise(resolve => {const end=Date.now()+5000; const poll=()=>{const imgs=[...document.querySelectorAll('#markdownContent img[src*=\"assets/comparisons/\"]')]; const ok=imgs.length===4 && imgs.every(img=>img.complete && img.naturalWidth>0); if(ok || Date.now()>end) resolve(ok); else setTimeout(poll,50);}; poll();})", tag) == 1, "")
+
+    let anchors: ptr<StrList> = ft_list_new()
+    ft_list_push(anchors, "benchmarks")
+    ft_list_push(anchors, "c")
+    ft_list_push(anchors, "cpp")
+    ft_list_push(anchors, "rust")
+    ft_list_push(anchors, "zig")
+    ft_list_push(anchors, "go")
+    ft_list_push(anchors, "python")
+    ft_list_push(anchors, "julia")
+    ft_list_push(anchors, "mojo")
+    ft_list_push(anchors, "rattle")
+    ft_list_push(anchors, "funding-and-outlook")
+    let mut i: i32 = 0
+    while i < ft_list_len(anchors) {
+        let id: string = ft_list_get(anchors, i)
+        check(failures, theme, "comparison menu reaches " + id, eval_bool(c,
+            "new Promise(resolve => {const path='comparison.md#" + id + "'; const link=[...document.querySelectorAll('.comparison-menu a')].find(a=>decodeURIComponent(a.getAttribute('href').slice(1))===path); if(!link){resolve(false); return;} link.click(); const end=Date.now()+4000; const poll=()=>{const h=document.getElementById('" + id + "'); const r=h?.getBoundingClientRect(); const menu=document.querySelector('.comparison-menu')?.getBoundingClientRect(); const ok=decodeURIComponent(location.hash.slice(1))===path && r && menu && r.top>=menu.bottom && r.bottom<=innerHeight; if(ok || Date.now()>end) resolve(!!ok); else setTimeout(poll,50);}; setTimeout(poll,100);})", tag) == 1, "")
+        i = i + 1
+    }
+
+    let _home: ptr<Json> = eval_ok(c, "loadDoc('comparison.md')", tag)
+    let _mobile: ptr<Json> = cdp_call(c, "Emulation.setDeviceMetricsOverride", "{\"width\":390,\"height\":844,\"deviceScaleFactor\":1,\"mobile\":true}", true)
+    cdp_sleep(c, 350)
+    check(failures, theme, "comparison menu scrolls within mobile viewport", eval_bool(c,
+        "(() => {const menu=document.querySelector('.comparison-menu'); if(!menu) return false; const r=menu.getBoundingClientRect(); const fits=document.documentElement.scrollWidth<=innerWidth && r.left>=0 && r.right<=innerWidth && menu.scrollWidth>menu.clientWidth; menu.scrollLeft=menu.scrollWidth; return fits && menu.scrollLeft>0;})()", tag) == 1, "")
+    check(failures, theme, "last mobile comparison link is reachable", eval_bool(c,
+        "(() => {const menu=document.querySelector('.comparison-menu'); const a=menu?.lastElementChild; if(!a) return false; const r=a.getBoundingClientRect(); const m=menu.getBoundingClientRect(); return r.left>=m.left && r.right<=m.right+1;})()", tag) == 1, "")
+    let _desktop: ptr<Json> = cdp_call(c, "Emulation.clearDeviceMetricsOverride", "{}", true)
+    let _frame: ptr<Json> = eval_ok(c, "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))", tag)
+    cdp_sleep(c, 200)
+    let errors: ptr<StrList> = cdp_errors(c)
+    check(failures, theme, "no errors after comparison navigation", ft_list_len(errors) == 0, py_list_repr(errors, 3))
+}
+
 function run_verify() -> i32 {
     let tag: string = "wiki_verify"
     let base: string = base_url()
@@ -533,6 +577,13 @@ function run_verify() -> i32 {
 
         # Hero headline must survive the H1 promotion logic.
         check(failures, theme, "hero title visible", eval_bool(c, visible_expr(".wiki-hero-title"), tag) == 1, "")
+
+        let _home_mobile: ptr<Json> = cdp_call(c, "Emulation.setDeviceMetricsOverride", "{\"width\":390,\"height\":844,\"deviceScaleFactor\":1,\"mobile\":true}", true)
+        cdp_sleep(c, 250)
+        check(failures, theme, "home fits mobile viewport", eval_bool(c,
+            "document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.wiki-hero-actions a')].every(a => {const r=a.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth;})", tag) == 1, "")
+        check(failures, theme, "home has six task destinations", eval_int(c, count_expr(".wiki-doc-index a"), tag) == 6, "")
+        let _home_desktop: ptr<Json> = cdp_call(c, "Emulation.setDeviceMetricsOverride", "{\"width\":1500,\"height\":1000,\"deviceScaleFactor\":1,\"mobile\":false}", true)
 
         # Primary CTA must not be accent-on-accent.
         if eval_int(c, count_expr(".wiki-cta-primary"), tag) < 1 {
@@ -607,6 +658,7 @@ function run_verify() -> i32 {
         check(failures, theme, "read progress advances", progress as ptr<u8> != null and ft_eq(prog, "none") == false and ft_eq(prog, "matrix(0, 0, 0, 1, 0, 0)") == false, prog)
 
         verify_reader_navigation(c, failures, theme, tag)
+        verify_comparison_navigation(c, failures, theme, tag)
         cdp_close_page(c)
         t = t + 1
     }

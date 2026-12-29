@@ -1,0 +1,4 @@
+# A program of a nested package: it compiles from tests/consumer.
+function main() -> i32 {
+    return 0
+}

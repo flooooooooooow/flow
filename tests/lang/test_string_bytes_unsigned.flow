@@ -1,0 +1,38 @@
+# Indexing a string gives a u8. The C backend read a plain char, which is
+# signed on most targets, so a byte above 127 came out negative.
+
+struct Named {
+    name: string
+}
+
+function high_bytes(s: string) -> i32 {
+    let mut n: i32 = 0
+    let mut i: i32 = 0
+    while s[i] != 0 {
+        if s[i] >= 128 {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
+function widen(s: string, i: i32) -> i32 {
+    return s[i] as i32
+}
+
+function main() -> i32 {
+    let s: string = "a\xc3\xa9"
+    if high_bytes(s) != 2 { return 1 }
+    if widen(s, 1) != 195 { return 2 }
+    let b = s[2]
+    if b != 169 { return 3 }
+    let wide: i32 = s[1]
+    if wide != 195 { return 4 }
+    if s[1] + s[2] != 364 { return 5 }
+    let r: Named = Named { name: s }
+    if r.name[1] != 195 { return 6 }
+    if s[1] / 2 != 97 { return 7 }
+    if s[0] != 97 { return 8 }
+    return 0
+}

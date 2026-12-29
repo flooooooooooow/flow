@@ -155,8 +155,8 @@ function main() -> i32 {
 Browser lessons reinvent Dual by hand. The stdlib does it for you:
 
 ```bash
-./flow run examples/ml/autodiff/nn_xor.flow
-./flow run examples/ml/models/mlp_xor.flow
+flow run examples/ml/autodiff/nn_xor.flow
+flow run examples/ml/models/mlp_xor.flow
 ```
 
 `mlp_xor.flow` uses reverse-mode helpers / `nn_autogen` so you are not writing

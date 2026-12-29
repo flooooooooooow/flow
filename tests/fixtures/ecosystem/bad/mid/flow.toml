@@ -1,0 +1,12 @@
+[package]
+name = "mid"
+version = "1.0.0"
+
+[toolchain]
+flow = "2.0.0"
+
+[paths]
+mid = "src"
+base = "third_party/base/src"
+
+[dependencies]

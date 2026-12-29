@@ -1,0 +1,65 @@
+# One file uses a plain enum both ways (#2184 and the typed dotted forms).
+#
+# `Mode` is named as a type here, so `Mode.Double` as a value is the struct
+# `Mode { tag: Mode_Double }`. Where an integer is meant the path stays the
+# constant `Mode_Double`: after `tag:`, in a match on `x.tag`, and in a
+# choose stage. A dotted value inside a match scrutinee that is a call is
+# rewritten too. Exit 0 on success.
+
+enum Mode { Double, Triple }
+
+enum Option<T> { None, Some(T) }
+
+function double(x: i32) -> i32 { return x * 2 }
+function triple(x: i32) -> i32 { return x * 3 }
+
+function scale(x: i32, m: Mode) -> i32 {
+    return x
+        |> choose m.tag {
+            Mode.Double => double,
+            Mode.Triple => triple,
+        }
+}
+
+function name_of(m: Mode) -> i32 {
+    match m.tag {
+        Mode.Double => { return 2 }
+        Mode.Triple => { return 3 }
+        _ => { return 0 }
+    }
+}
+
+function either(m: Mode) -> i32 {
+    match m.tag {
+        Mode.Double | Mode.Triple => { return 1 }
+        _ => { return 0 }
+    }
+}
+
+function flip(m: Mode) -> Option<Mode> {
+    match m {
+        Mode.Double => { return Option.Some(Mode.Triple) }
+        Mode.Triple => { return Option.None }
+    }
+}
+
+function main() -> i32 {
+    let by_tag: Mode = Mode { tag: Mode.Triple }
+    let typed: Mode = Mode.Double
+    if by_tag.tag != Mode_Triple { return 1 }
+    if typed != Mode.Double { return 2 }
+    if scale(5, typed) != 10 or scale(5, by_tag) != 15 { return 3 }
+    if name_of(typed) != 2 or name_of(by_tag) != 3 { return 4 }
+    if either(typed) != 1 { return 5 }
+    match flip(Mode.Double) {
+        Option.Some(m) => {
+            if m != Mode.Triple { return 6 }
+        }
+        Option.None => { return 7 }
+    }
+    match flip(Mode.Triple) {
+        Option.Some(m) => { return 8 }
+        Option.None => { }
+    }
+    return 0
+}

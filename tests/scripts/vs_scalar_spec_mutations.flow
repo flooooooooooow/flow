@@ -1,0 +1,121 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const SAT: string = "x0 255 == x1 255 == and x0 255 == not x0 1 + x1 == and or"
+const SAT_EQUIVALENT: string = "x0 255 == x1 255 == and x0 255 == not x1 1 - x0 == and or"
+const WRAP: string = "x0 1 + x1 =="
+const WEAKENED: string = "x0 255 == x1 255 == and x0 255 == not x0 1 + x1 == and or x0 255 == x1 254 == and or"
+const STRENGTHENED: string = "x0 255 == not x0 1 + x1 == and"
+
+function sat_allows(input: i32, output: i32) -> bool {
+    let mut expected: i32 = input + 1
+    if expected > 255 { expected = 255 }
+    return output == expected
+}
+
+function wrap_allows(input: i32, output: i32) -> bool {
+    return output == (input + 1) % 256
+}
+
+function weakened_allows(input: i32, output: i32) -> bool {
+    return sat_allows(input, output) || (input == 255 && output == 254)
+}
+
+function strengthened_allows(input: i32, output: i32) -> bool {
+    return input != 255 && sat_allows(input, output)
+}
+
+function oracle() -> i32 {
+    let mut sat_pairs: i32 = 0
+    let mut wrap_pairs: i32 = 0
+    let mut weakened_pairs: i32 = 0
+    let mut strengthened_pairs: i32 = 0
+    let mut differing_inputs: i32 = 0
+    let mut first_input: i32 = -1
+    let mut first_sat: i32 = -1
+    let mut first_wrap: i32 = -1
+    let mut input: i32 = 0
+    while input < 256 {
+        let sat_output: i32 = if input == 255 { 255 } else { input + 1 }
+        let wrap_output: i32 = (input + 1) % 256
+        if sat_output != wrap_output {
+            differing_inputs = differing_inputs + 1
+            if first_input < 0 {
+                first_input = input
+                first_sat = sat_output
+                first_wrap = wrap_output
+            }
+        }
+        let mut output: i32 = 0
+        while output < 256 {
+            if sat_allows(input, output) { sat_pairs = sat_pairs + 1 }
+            if wrap_allows(input, output) { wrap_pairs = wrap_pairs + 1 }
+            if weakened_allows(input, output) { weakened_pairs = weakened_pairs + 1 }
+            if strengthened_allows(input, output) { strengthened_pairs = strengthened_pairs + 1 }
+            output = output + 1
+        }
+        input = input + 1
+    }
+    if sat_pairs != 256 || wrap_pairs != 256 || weakened_pairs != 257 || strengthened_pairs != 255 {
+        println("unexpected relation cardinality")
+        return T_FAIL
+    }
+    if differing_inputs != 1 || first_input != 255 || first_sat != 255 || first_wrap != 0 {
+        println("unexpected mutation witness")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check(mode: string, pre: string, reference: string, candidate: string, status: i32, expected: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_contract")
+    sl_push(argv, mode)
+    sl_push(argv, pre)
+    sl_push(argv, reference)
+    if mode == "refines" { sl_push(argv, candidate) }
+    let rc: i32 = t_run_argv(argv)
+    let report: string = read_text(t_out()) + read_text(t_err())
+    if !a_eq_int(rc, status, "exit status") || !a_contains(report, expected) {
+        println(report)
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_scalar_spec_mutations")
+    t_start()
+    t_end("independent_oracle", oracle())
+    t_start()
+    t_end("reference_adequate", check("adequacy", "true", SAT, "", 0, "256 admitted inputs, 256 permitted pairs"))
+    t_start()
+    t_end("equivalent_adequate", check("adequacy", "true", SAT_EQUIVALENT, "", 0, "256 admitted inputs, 256 permitted pairs"))
+    t_start()
+    t_end("equivalent_refines_reference", check("refines", "true", SAT, SAT_EQUIVALENT, 0, "256 admitted inputs, 256 permitted pairs"))
+    t_start()
+    t_end("reference_refines_equivalent", check("refines", "true", SAT_EQUIVALENT, SAT, 0, "256 admitted inputs, 256 permitted pairs"))
+    t_start()
+    t_end("misleading_wrap_is_adequate", check("adequacy", "true", WRAP, "", 0, "256 admitted inputs, 256 permitted pairs"))
+    t_start()
+    t_end("training_domain_misses_boundary", check("adequacy", "x0 255 == not", WRAP, "", 0, "255 admitted inputs, 255 permitted pairs"))
+    t_start()
+    t_end("restricted_refinement_misses_boundary", check("refines", "x0 255 == not", SAT, WRAP, 0, "255 admitted inputs, 255 permitted pairs"))
+    t_start()
+    t_end("boundary_output_is_pinned", check("refines", "x0 255 ==", SAT, "x1 255 ==", 0, "1 admitted inputs, 1 permitted pairs"))
+    t_start()
+    t_end("reference_rejects_wrap", check("refines", "true", SAT, WRAP, 1, "candidate permits an excluded output x0=255 x1=0"))
+    t_start()
+    t_end("reference_rejects_weakening", check("refines", "true", SAT, WEAKENED, 1, "candidate permits an excluded output x0=255 x1=254"))
+    t_start()
+    t_end("strict_subset_refines_weakened", check("refines", "true", WEAKENED, SAT, 0, "256 admitted inputs, 256 permitted pairs"))
+    t_start()
+    t_end("adequacy_rejects_weakening", check("adequacy", "true", WEAKENED, "", 1, "nonunique output x0=255 x1=254 alternate=255"))
+    t_start()
+    t_end("adequacy_rejects_strengthening", check("adequacy", "true", STRENGTHENED, "", 1, "no output x0=255"))
+    t_start()
+    t_end("refinement_rejects_strengthening", check("refines", "true", SAT, STRENGTHENED, 1, "no output x0=255"))
+    t_start()
+    t_end("adequacy_rejects_vacuity", check("adequacy", "false", SAT, "", 1, "vacuous PRE"))
+    t_done()
+    return 0
+}

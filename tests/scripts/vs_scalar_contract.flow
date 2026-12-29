@@ -2,10 +2,17 @@ import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
 
 function check(mode: string, pre: string, relation: string, next: string, status: i32, expected: string) -> i32 {
+    return check_contract(mode, pre, relation, "", next, status, expected)
+}
+
+function check_contract(mode: string, pre: string, relation: string, candidate_pre: string, next: string, status: i32, expected: string) -> i32 {
     let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_contract")
     sl_push(argv, mode)
     sl_push(argv, pre)
     sl_push(argv, relation)
+    if candidate_pre != "" {
+        sl_push(argv, candidate_pre)
+    }
     if mode == "compose" || mode == "refines" {
         sl_push(argv, next)
     }
@@ -58,6 +65,22 @@ function main() -> i32 {
     t_end("undefined_candidate", check("refines", "true", "true", "1 x1 / 1 ==", 1, "undefined candidate POST x0=0 x1=0"))
     t_start()
     t_end("refinement_respects_pre", check("refines", "x0 1 ==", "x0 x1 ==", "x1 1 ==", 0, "1 admitted inputs, 1 permitted pairs"))
+    t_start()
+    t_end("refinement_wider_domain", check_contract("refines", "x0 1 ==", "1 x0 / x1 ==", "true", "x0 x1 ==", 0, "bounded: 256 admitted inputs, 256 permitted pairs"))
+    t_start()
+    t_end("refinement_stronger_pre", check_contract("refines", "true", "x0 x1 ==", "x0 255 == not", "x0 x1 ==", 1, "candidate PRE false x0=255"))
+    t_start()
+    t_end("refinement_candidate_pre_undefined_outside_reference", check_contract("refines", "x0 1 ==", "true", "1 x0 / 1 ==", "x0 x1 ==", 1, "undefined candidate PRE x0=0"))
+    t_start()
+    t_end("refinement_candidate_post_undefined_outside_reference", check_contract("refines", "x0 1 ==", "true", "true", "1 x0 / x1 ==", 1, "undefined candidate POST x0=0 x1=0"))
+    t_start()
+    t_end("refinement_candidate_missing_output_outside_reference", check_contract("refines", "x0 0 ==", "true", "true", "x0 255 == not x1 0 == and", 1, "no output x0=255"))
+    t_start()
+    t_end("refinement_post_violation_on_reference_domain", check_contract("refines", "x0 0 == not", "x1 0 ==", "true", "x1 0 == x0 255 == x1 255 == and or", 1, "excluded output x0=255 x1=255"))
+    t_start()
+    t_end("refinement_vacuous_reference", check_contract("refines", "false", "true", "true", "x0 x1 ==", 1, "vacuous PRE"))
+    t_start()
+    t_end("refinement_candidate_pre_type_error", check_contract("refines", "true", "true", "1", "true", 2, "expected bool candidate PRE"))
     t_done()
     return 0
 }
