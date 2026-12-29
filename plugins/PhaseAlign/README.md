@@ -32,7 +32,17 @@ The visualiser shows the **all-pass phase** against a 0° reference (or the
 **group delay**), a marker at the pivot frequency, and the total corrective
 latency `Δt` at the pivot.
 
+## Presets
+
+Select a factory preset or use Save and Load for local `.phasealign` files.
+The files store the six normalized parameter values as JSON. A/B starts
+with two copies of the current settings. Switch between them to compare
+edits within the same plugin instance. Bypass applies to both settings.
+
 ## Build
+
+Use CMake 3.22 or later and a C++17 compiler. CMake fetches JUCE 8.0.6.
+Keep the sibling SchurPhaser directory alongside PhaseAlign.
 
 ```bash
 cd plugins/PhaseAlign
@@ -42,3 +52,12 @@ cmake --build build --config Release
 
 Installs to `~/Library/Audio/Plug-Ins/{VST3,Components}/Phase Align.*` and a
 Standalone app under `build/PhaseAlign_artefacts/Release/Standalone/`.
+
+To run the processor and editor test without installing plugins, start at the repository root.
+
+```bash
+cmake -S plugins/PhaseAlign -B build/phase-test -DCMAKE_BUILD_TYPE=Release \
+  -DPHASE_ALIGN_TESTS=ON -DPHASE_ALIGN_COPY_PLUGIN=OFF
+cmake --build build/phase-test --config Release --target PhaseAlignTest
+ctest --test-dir build/phase-test -C Release --output-on-failure
+```

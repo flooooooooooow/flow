@@ -1,0 +1,99 @@
+# The vault again, checked two ways.
+#
+# vault.flow follows Blood: random inputs find the bug and a shrinker cuts
+# the failing input down. That needs a lucky draw, and a run with no failure
+# proves nothing.
+#
+# This program gives the same vault to the model checker from the airlock
+# example. The search visits every reachable state, so it needs no seed. For
+# the buggy vault it returns the shortest failing input, the same three
+# steps the shrinker found. For the fixed vault it returns a proof.
+
+import "support/modelcheck.flow"
+
+const MAX_BALANCE: i32 = 3
+
+# Actions: deposit 1, deposit 2, withdraw 1, withdraw 2, lock.
+const N_ACTIONS: i32 = 5
+
+struct Vault { balance: i32, locked: bool, broken: bool }
+
+function encode(v: Vault) -> i64 {
+    let mut code: i32 = v.balance
+    if v.locked { code = code + 4 }
+    if v.broken { code = code + 8 }
+    return code as i64
+}
+
+function decode(code: i64) -> Vault {
+    let c: i32 = code as i32
+    return Vault { balance: c % 4, locked: (c / 4) % 2 == 1, broken: c / 8 == 1 }
+}
+
+# `checks_lock` is the fix: a locked vault refuses a withdrawal.
+function apply(v: Vault, action: i32, checks_lock: bool) -> i64 {
+    let mut next: Vault = v
+    if action == 0 or action == 1 {
+        let n: i32 = action + 1
+        if v.balance + n > MAX_BALANCE {
+            return 0 - 1
+        }
+        if !v.locked {
+            next.balance = v.balance + n
+        }
+    } elif action == 2 or action == 3 {
+        let n: i32 = action - 1
+        let refused: bool = checks_lock and v.locked
+        if v.balance >= n and !refused {
+            next.balance = v.balance - n
+        }
+    } else {
+        next.locked = true
+    }
+    # The property from the Blood test: a locked balance never decreases.
+    if v.locked and next.balance < v.balance {
+        next.broken = true
+    }
+    return encode(next)
+}
+
+function is_broken(code: i64) -> i32 {
+    return if decode(code).broken { 1 } else { 0 }
+}
+
+function explore(checks_lock: bool) -> McReport {
+    let step: (i64, i32) -> i64 = |code: i64, action: i32| -> i64 {
+        return apply(decode(code), action, checks_lock)
+    }
+    return mc_explore(0, N_ACTIONS, 16, step, is_broken)
+}
+
+function action_name(action: i32) -> string {
+    match action {
+        0 => { return "deposit 1" }
+        1 => { return "deposit 2" }
+        2 => { return "withdraw 1" }
+        3 => { return "withdraw 2" }
+        default { return "lock" }
+    }
+}
+
+function main() -> i32 {
+    let buggy: McReport = explore(false)
+    if buggy.verdict != MC_REFUTED { return 1 }
+    if buggy.trace_len != 3 { return 2 }
+    if buggy.trace[0] != 0 or buggy.trace[1] != 4 or buggy.trace[2] != 2 { return 3 }
+    println("without the lock check: refuted in " + buggy.trace_len + " steps")
+    let mut i: i32 = 0
+    while i < buggy.trace_len {
+        println("  " + action_name(buggy.trace[i]))
+        i = i + 1
+    }
+
+    let fixed: McReport = explore(true)
+    if fixed.verdict != MC_PROVED { return 4 }
+    if fixed.states != 8 { return 5 }
+    println("with the lock check:    proved over " + fixed.states + " states and "
+            + fixed.transitions + " transitions")
+    return 0
+}

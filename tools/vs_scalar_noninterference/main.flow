@@ -1,0 +1,120 @@
+# Advisory public-return noninterference check for the finite scalar model.
+# Variables before PUBLIC_COUNT are public. The remaining variables are secret.
+import std.process { proc_argc, proc_argv }
+import "tools/vs_scalar_check/core.flow"
+
+extern {
+    function strlen(s: string) -> i64
+    function printf(fmt: string, ...) -> i32
+}
+
+function unsupported(reason: string) -> i32 {
+    let _printed: i32 = printf("unsupported: %s\n", reason)
+    return 2
+}
+
+function parse_count(text: string) -> i32 {
+    let size: i64 = strlen(text)
+    if size == 0 || size > 2 { return -1 }
+    let bytes: ptr<u8> = text as ptr<u8>
+    let mut value: i32 = 0
+    let mut i: i32 = 0
+    while i < size as i32 {
+        let digit: i32 = bytes[i] as i32 - 48
+        if digit < 0 || digit > 9 { return -1 }
+        value = value * 10 + digit
+        i = i + 1
+    }
+    return value
+}
+
+function set_values(domain: ptr<Domain>, values: ptr<i32>, start: i32, count: i32, assignment: i32) {
+    let mut remainder: i32 = assignment
+    let mut i: i32 = 0
+    while i < count {
+        let radix: i32 = domain.types[start + i]
+        values[start + i] = remainder % radix
+        remainder = remainder / radix
+        i = i + 1
+    }
+}
+
+function print_values(domain: ptr<Domain>, values: ptr<i32>, start: i32, count: i32, label: string) {
+    let _label: i32 = printf(" %s=", label)
+    let mut i: i32 = 0
+    while i < count {
+        if i != 0 {
+            let _comma: i32 = printf(",")
+        }
+        print_value(domain.types[start + i], values[start + i])
+        i = i + 1
+    }
+}
+
+function refuted(domain: ptr<Domain>, values: ptr<i32>, public_count: i32, secret_assignment: i32, ty: i32, baseline: i32, observed: i32) -> i32 {
+    let secret_count: i32 = domain.count - public_count
+    let _prefix: i32 = printf("refuted:")
+    print_values(domain, values, 0, public_count, "public")
+    let mut baseline_values: [i32; 64]
+    let mut i: i32 = 0
+    while i < public_count {
+        baseline_values[i] = values[i]
+        i = i + 1
+    }
+    set_values(domain, &baseline_values[0], public_count, secret_count, 0)
+    print_values(domain, &baseline_values[0], public_count, secret_count, "secret_a")
+    print_values(domain, values, public_count, secret_count, "secret_b")
+    let _left: i32 = printf(" output_a=")
+    print_value(ty, baseline)
+    let _right: i32 = printf(" output_b=")
+    print_value(ty, observed)
+    let _end: i32 = printf(" secret_assignment=%d\n", secret_assignment)
+    return 1
+}
+
+function main() -> i32 {
+    if proc_argc() != 4 { return unsupported("expected DOMAIN PUBLIC_COUNT EXPRESSION") }
+    let mut domain: Domain
+    if !parse_domain(proc_argv(1), &domain) {
+        return unsupported("invalid domain or domain limit exceeded")
+    }
+    if domain.assignments > MAX_ASSIGNMENTS { return unsupported("assignment budget exceeded") }
+    let public_count: i32 = parse_count(proc_argv(2))
+    if public_count < 0 || public_count >= domain.count {
+        return unsupported("PUBLIC_COUNT must leave at least one secret variable")
+    }
+    let mut expression: Expression
+    if !parse_expression(proc_argv(3), &domain, &expression) {
+        return unsupported("invalid expression or expression limit exceeded")
+    }
+
+    let mut public_assignments: i32 = 1
+    let mut i: i32 = 0
+    while i < public_count {
+        public_assignments = public_assignments * domain.types[i]
+        i = i + 1
+    }
+    let secret_assignments: i32 = domain.assignments / public_assignments
+    let secret_count: i32 = domain.count - public_count
+    let mut values: [i32; 64]
+    let mut comparisons: i32 = 0
+    let mut public_assignment: i32 = 0
+    while public_assignment < public_assignments {
+        set_values(&domain, &values[0], 0, public_count, public_assignment)
+        set_values(&domain, &values[0], public_count, secret_count, 0)
+        let baseline: i32 = evaluate(&expression, &values[0])
+        let mut secret_assignment: i32 = 1
+        while secret_assignment < secret_assignments {
+            set_values(&domain, &values[0], public_count, secret_count, secret_assignment)
+            let observed: i32 = evaluate(&expression, &values[0])
+            comparisons = comparisons + 1
+            if observed != baseline {
+                return refuted(&domain, &values[0], public_count, secret_assignment, expression.result_type, baseline, observed)
+            }
+            secret_assignment = secret_assignment + 1
+        }
+        public_assignment = public_assignment + 1
+    }
+    let _printed: i32 = printf("bounded: %d public assignments, %d secret assignments, %d comparisons; observation=return-definedness-and-value\n", public_assignments, secret_assignments, comparisons)
+    return 0
+}

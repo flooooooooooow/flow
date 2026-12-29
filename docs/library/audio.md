@@ -35,7 +35,19 @@ Flow ships with a pragmatic audio DSP layer focused on real-time routing and eff
 The I/O API uses a push/pull ring-buffer design so Flow code does not need function pointers.
 To enable real-time audio, compile with a backend implementation:
 
-### Miniaudio (Recommended)
+### macOS: CoreAudio, written in Flow
+On macOS `./flow audio`, `./flow gfx` and `./flow record` link
+`lib/runtime/audio_device_coreaudio.flow`. It opens the default output and input
+devices through CoreAudio and needs no C backend file. Playback is converted to the
+device's rate and channel count by the system. Capture runs at the input device's
+rate and is resampled to the rate you asked for. Lowering the rate goes through a
+low-pass filter first, which removes content above the new Nyquist frequency by more
+than 100 dB and delays the stream by 32 frames. Raising the rate interpolates
+linearly. When the system's default output or input device changes, an open device
+moves to the new default and keeps running.
+Set `FLOW_AUDIO_DEVICE=miniaudio` to build with miniaudio on macOS.
+
+### Linux and Windows: miniaudio
 `third_party/miniaudio.h` is bundled. The CLI will auto-enable it when present.
 To compile manually, include:
 - `runtime/audio_miniaudio.c`
@@ -44,7 +56,7 @@ To compile manually, include:
 
 If `miniaudio.h` is not present, the backend compiles as a stub and will not open devices.
 
-Example build (macOS/Linux):
+Example build (Linux):
 ```bash
 clang -O2 build/your_program.c runtime/audio_miniaudio.c runtime/audio_simd.c -Ithird_party -o build/your_program
 ```

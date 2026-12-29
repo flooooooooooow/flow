@@ -1,0 +1,40 @@
+# Fixture-only record format. The entry's inputs are ordinary scalar values.
+effect Log {
+    direct(payload: u8) -> void,
+    via_helper(payload: u8) -> void,
+}
+
+capability Trace {
+    effect Log,
+    function direct(payload: u8) -> void {
+        printf("D|%03d\n", payload as i32)
+    },
+    function via_helper(payload: u8) -> void {
+        printf("H|%03d\n", payload as i32)
+    },
+}
+
+function log_from_helper(payload: u8) -> void with Log {
+    Log.via_helper(payload)
+}
+
+function trace_entry(public_value: u8, secret_value: u8) -> u16 with Log {
+    Log.direct(public_value)
+    let payload: u8 = public_value * 2 + 1
+    log_from_helper(payload)
+    return (public_value as u16) + 256
+}
+
+function main() -> i32 {
+    for public_value in 0 to 16 {
+        for secret_value in 0 to 256 {
+            printf("F|%03d|%03d\n", public_value, secret_value)
+            let mut result: u16 = 0
+            handle Log with Trace {
+                result = trace_entry(public_value as u8, secret_value as u8)
+            }
+            printf("R|%03d\n", result as i32)
+        }
+    }
+    return 0
+}

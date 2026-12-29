@@ -1,0 +1,32 @@
+# Port of Blood's CLI derive (blood-lang.org/derive-cli.blood.txt).
+# The parser Blood derives is written out in support/orbit_command.flow.
+
+import "support/orbit_command.flow"
+
+function main() -> i32 {
+    # "the generated parser accepts short, long, and omitted options"
+    let none: array<string, 1> = [""]
+    let base: OrbitParse = orbit_parse(&none[0], 0)
+    if base.status != CLI_OK { return 1 }
+    if base.value.rings or base.value.moons != 1 { return 2 }
+
+    let short: array<string, 3> = ["-n", "3", "--rings"]
+    let saturn: OrbitParse = orbit_parse(&short[0], 3)
+    if saturn.status != CLI_OK { return 3 }
+    if !saturn.value.rings or saturn.value.moons != 3 { return 4 }
+
+    let long: array<string, 3> = ["--moons", "5", "-r"]
+    let more: OrbitParse = orbit_parse(&long[0], 3)
+    if more.status != CLI_OK { return 5 }
+    if !more.value.rings or more.value.moons != 5 { return 6 }
+
+    # Blood's `fails { cli.Usage }`: a bad command line comes back as a status.
+    let bad: array<string, 2> = ["--moons", "many"]
+    if orbit_parse(&bad[0], 2).status != CLI_USAGE { return 7 }
+    if orbit_parse(&bad[0], 1).status != CLI_USAGE { return 8 }
+    let unknown: array<string, 1> = ["--comets"]
+    let u: OrbitParse = orbit_parse(&unknown[0], 1)
+    if u.status != CLI_USAGE { return 9 }
+    println(u.message)
+    return 0
+}

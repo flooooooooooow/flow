@@ -1,0 +1,9 @@
+# expect: 'Pair_i32' is declared, and is also the name flowc gives an instance of the generic struct 'Pair'; rename the declaration
+# A struct named like a generic instance: Pair<i32> is Pair_i32 (#2184).
+struct Pair<T> { a: T, b: T }
+struct Pair_i32 { a: i32, b: i32 }
+function first(p: Pair<i32>) -> i32 { return p.a }
+function main() -> i32 {
+    let q: Pair_i32 = Pair_i32 { a: 3, b: 4 }
+    return first(q)
+}

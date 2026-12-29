@@ -136,6 +136,35 @@ function test_incompatible_layout_no_copy() -> i32 {
     return 0
 }
 
+# Sixteen consecutive byte addresses cover every residue for each alignment.
+function test_borrow_alignment_residues() -> i32 {
+    let mut storage: [u8; 32]
+    let have: FFILayout = ffi_layout_contiguous(1, 1)
+    let mut align: i32 = 1
+    while align <= 16 {
+        let want: FFILayout = ffi_layout_contiguous(1, align)
+        let mut offset: i32 = 0
+        while offset < 16 {
+            let data: ptr<void> = &storage[offset] as ptr<void>
+            let mut length: i64 = 0
+            while length <= 1 {
+                let address: i64 = data as i64
+                let expected: i32 = if length == 0 || address % (align as i64) == 0 { FFI_OK } else { FFI_ERR_BAD_ALIGN }
+                let handoff: FFIHandoff = ffi_buffer_try_borrow(data, length, have, want)
+                if handoff.status != expected { return 1 }
+                let native: i32 = flow_ffi_test_borrow_status(data, length, 1, 1, 1, 1, 1, align)
+                if native != expected { return 2 }
+                let expected_addr: i64 = if expected == FFI_OK { address } else { 0 }
+                if ffi_buffer_addr(handoff.buf) != expected_addr { return 3 }
+                length = length + 1
+            }
+            offset = offset + 1
+        }
+        align = align * 2
+    }
+    return 0
+}
+
 function test_explicit_copy_is_opt_in() -> i32 {
     let src: ptr<i8> = ffi_alloc(4)
     let dst: ptr<i8> = ffi_alloc(4)
@@ -185,6 +214,9 @@ function main() -> i32 {
 
     let r7: i32 = flow_ffi_test_borrow_clears_owned_output()
     if r7 != 0 { return r7 + 60 }
+
+    let alignment: i32 = test_borrow_alignment_residues()
+    if alignment != 0 { return 70 + alignment }
 
     return 0
 }

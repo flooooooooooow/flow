@@ -1,0 +1,30 @@
+# A literal of a generic struct whose type argument is itself an
+# instantiation of a generic struct: Box<Box<i32>> { v: Box<i32> { ... } }.
+
+struct Box<T> {
+    v: T
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+function unwrap(b: Box<Box<i32>>) -> i32 {
+    return b.v.v
+}
+
+function main() -> i32 {
+    let inner: Box<i32> = Box<i32> { v: 7 }
+    let outer: Box<Box<i32>> = Box<Box<i32>> { v: inner }
+    if outer.v.v != 7 { return 1 }
+    let direct: Box<Box<i32>> = Box<Box<i32>> { v: Box<i32> { v: 9 } }
+    if unwrap(direct) != 9 { return 2 }
+    let mixed: Pair<Box<i32>, f64> = Pair<Box<i32>, f64> { first: inner, second: 0.5 }
+    if mixed.first.v != 7 or mixed.second != 0.5 { return 3 }
+    let both: Pair<Box<i32>, Box<f64>> = Pair<Box<i32>, Box<f64>> { first: inner, second: Box<f64> { v: 1.5 } }
+    if both.first.v != 7 or both.second.v != 1.5 { return 4 }
+    let deep: Box<Pair<i32, Box<i32>>> = Box<Pair<i32, Box<i32>>> { v: Pair<i32, Box<i32>> { first: 1, second: inner } }
+    if deep.v.first + deep.v.second.v != 8 { return 5 }
+    return 0
+}

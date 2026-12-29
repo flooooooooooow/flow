@@ -1,0 +1,103 @@
+# A call to a generic function takes its type arguments from the values it
+# is given (#2219): `unwrap(b)` for `unwrap<T>(b: Box<T>)` and a
+# `b: Box<i32>` is `unwrap<i32>(b)`.
+
+struct Box<T> {
+    value: T
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+struct Point {
+    x: i32,
+    y: i32
+}
+
+function id<T>(x: T) -> T {
+    return x
+}
+
+function unwrap<T>(b: Box<T>) -> T {
+    return b.value
+}
+
+function second_of<A, B>(p: Pair<A, B>) -> B {
+    return p.second
+}
+
+function first_or<A, B>(p: Pair<A, B>, fallback: A) -> A {
+    return p.first
+}
+
+function deref<T>(p: ptr<T>) -> T {
+    return p[0]
+}
+
+function pick<T>(first: bool, a: T, b: T) -> T {
+    if first {
+        return a
+    }
+    return b
+}
+
+function make_box() -> Box<i64> {
+    return Box<i64> { value: 9000000000 }
+}
+
+function five() -> i32 {
+    return 5
+}
+
+# The call below sits in a generic function and its argument has that
+# function's type parameter. It is written out, since nothing here fixes T.
+function twice<T>(x: T) -> T {
+    return id<T>(x)
+}
+
+function main() -> i32 {
+    let n: i32 = 7
+    let b: Box<i32> = Box { value: 7 }
+
+    # A parameter typed by the bare type parameter.
+    if id(n) != 7 { return 1 }
+    if id(7) != 7 { return 2 }
+    if id(2.5) != 2.5 { return 3 }
+    if id(true) != true { return 4 }
+    if id(five()) != 5 { return 5 }
+    if id(n as i64) != 7 { return 6 }
+
+    # A parameter whose type mentions the type parameter.
+    if unwrap(b) != 7 { return 7 }
+    let p: Pair<i32, f64> = Pair<i32, f64> { first: 3, second: 1.5 }
+    if second_of(p) != 1.5 { return 8 }
+    if first_or(p, 0) != 3 { return 9 }
+    if unwrap(make_box()) != 9000000000 { return 10 }
+
+    # Through a pointer.
+    let mut cell: i32 = 41
+    let at: ptr<i32> = &cell
+    if deref(at) != 41 { return 11 }
+
+    # The first argument that fixes T decides; the others must agree.
+    if pick(true, 1, 2) != 1 { return 12 }
+    if pick(false, n, 9) != 9 { return 13 }
+
+    # A plain struct as the type argument.
+    let pt: Point = Point { x: 3, y: 4 }
+    let same: Point = id(pt)
+    if same.x + same.y != 7 { return 14 }
+
+    # Inside an expression with comparisons on both sides.
+    if 6 < id(n) and id(n) < 8 {
+        if twice<i32>(n) != 7 { return 15 }
+    } else {
+        return 16
+    }
+
+    # An explicit call is left alone.
+    if id<i64>(5) != 5 { return 17 }
+    return 0
+}

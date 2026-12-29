@@ -1,0 +1,568 @@
+# Flow runtime: audio device core (platform-neutral, always linked).
+#
+# Holds what every device backend needs and no OS calls: the device record,
+# its two SPSC rings, the playback pull that a render callback runs, and the
+# capture push with channel mapping and resampling.
+#
+# Capture resampling has two paths. Raising the rate interpolates linearly
+# between neighbouring source frames. Lowering the rate runs a windowed-sinc
+# low-pass at 0.44 of the new rate first, so content above the new Nyquist
+# frequency is removed before it can alias. That path delays the stream by
+# ADEV_ZC output frames.
+# lib/runtime/audio_device_coreaudio.flow drives it on macOS.
+#
+# Real-time rule: flow_adev_render and flow_adev_capture run on the OS audio
+# thread. They take no locks and allocate nothing.
+
+extern {
+    function calloc(count: i64, size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function memset(dst: ptr<void>, val: i32, n: i64) -> ptr<void>
+    function sin(x: f64) -> f64
+    function cos(x: f64) -> f64
+    function flow_audio_spsc_available_read(rb: ptr<void>) -> i32
+    function flow_audio_spsc_available_write(rb: ptr<void>) -> i32
+    function flow_audio_spsc_write(rb: ptr<void>, input: ptr<f32>, frames: i32) -> i32
+    function flow_audio_spsc_read(rb: ptr<void>, output: ptr<f32>, frames: i32) -> i32
+}
+
+# Layout must match FlowSpscRingF32 in lib/runtime/audio_spsc.flow.
+struct AdevRing {
+    data: ptr<f32>,
+    capacity: i32,
+    channels: i32,
+    read_idx: i32,
+    write_idx: i32,
+}
+
+# Frames of converted capture audio handled per pass on the audio thread.
+const ADEV_CHUNK: i32 = 1024
+const ADEV_ERR_CAP: i64 = 256
+
+# Low-pass kernel for lowering the capture rate: a sinc with its cutoff at
+# ADEV_CUTOFF of the new Nyquist frequency, under a four-term Blackman-Harris
+# window that spans ADEV_ZC output frames each side. The table holds one side
+# of it at ADEV_RES points per output frame.
+const ADEV_ZC: i32 = 32
+const ADEV_RES: i32 = 256
+const ADEV_CUTOFF: f64 = 0.88
+const ADEV_TABLE: i32 = 8194          # ADEV_ZC * ADEV_RES + 2
+# Source frames of history kept for the kernel. A power of two.
+const ADEV_HIST: i32 = 1024
+const ADEV_PI: f64 = 3.141592653589793
+
+struct Adev {
+    in_rb: ptr<AdevRing>,
+    out_rb: ptr<AdevRing>,
+    channels: i32,
+    sample_rate: i32,
+    frames_per_buffer: i32,
+    has_input: i32,
+    has_output: i32,
+    # Capture conversion state. `pos` is the next output position in source
+    # frames, counted from the start of the next block. -1 means the frame
+    # kept in `prev`.
+    pos: f64,
+    prev: ptr<f32>,
+    chunk: ptr<f32>,
+    err: ptr<u8>,
+    # Low-pass path. `hist` is a ring of the last ADEV_HIST source frames in
+    # device channels, `n_in` counts source frames taken and `out_k` output
+    # frames made since the last reset. `lp_rate` is the source rate the
+    # state belongs to.
+    table: ptr<f32>,
+    hist: ptr<f32>,
+    n_in: i64,
+    out_k: i64,
+    lp_rate: i32,
+}
+
+# One side of the low-pass kernel, sampled from the centre outwards.
+function adev_table_new() -> ptr<f32> {
+    let t: ptr<f32> = calloc(ADEV_TABLE as i64, 4) as ptr<f32>
+    if t == null {
+        return null
+    }
+    let span: f64 = ADEV_ZC as f64
+    let mut i: i32 = 0
+    while i <= ADEV_ZC * ADEV_RES {
+        let u: f64 = (i as f64) / (ADEV_RES as f64)
+        let mut sinc: f64 = 1.0
+        if i > 0 {
+            let x: f64 = ADEV_PI * ADEV_CUTOFF * u
+            sinc = sin(x) / x
+        }
+        # Blackman-Harris over [-span, span], evaluated at u.
+        let ph: f64 = ADEV_PI * (u / span + 1.0)
+        let win: f64 = 0.35875 - 0.48829 * cos(ph) + 0.14128 * cos(2.0 * ph) - 0.01168 * cos(3.0 * ph)
+        t[i] = (ADEV_CUTOFF * sinc * win) as f32
+        i = i + 1
+    }
+    return t
+}
+
+function adev_pow2(v: i32) -> i32 {
+    let mut p: i32 = 1
+    while p < v {
+        p = p * 2
+    }
+    return p
+}
+
+function adev_ring_new(frames: i32, channels: i32) -> ptr<AdevRing> {
+    let rb: ptr<AdevRing> = calloc(1, 24) as ptr<AdevRing>
+    if rb == null {
+        return null
+    }
+    let cap: i32 = adev_pow2(frames)
+    rb.data = calloc((cap as i64) * (channels as i64), 4) as ptr<f32>
+    if rb.data == null {
+        free(rb as ptr<void>)
+        return null
+    }
+    rb.capacity = cap
+    rb.channels = channels
+    rb.read_idx = 0
+    rb.write_idx = 0
+    return rb
+}
+
+function adev_ring_free(rb: ptr<AdevRing>) -> void {
+    if rb == null {
+        return
+    }
+    free(rb.data as ptr<void>)
+    free(rb as ptr<void>)
+}
+
+# A device record with its rings. Null when the arguments are out of range or
+# memory runs out. Ring size is eight periods, at least 256 frames, rounded up
+# to a power of two.
+@flow_api
+export function flow_adev_new(channels: i32, sample_rate: i32, frames_per_buffer: i32, has_input: i32, has_output: i32) -> ptr<void> {
+    if channels <= 0 or channels > 64 or sample_rate <= 0 or sample_rate > 768000 {
+        return null
+    }
+    let mut fpb: i32 = frames_per_buffer
+    if fpb <= 0 {
+        fpb = 256
+    }
+    if fpb > 65536 {
+        fpb = 65536
+    }
+    let d: ptr<Adev> = calloc(1, 128) as ptr<Adev>
+    if d == null {
+        return null
+    }
+    d.channels = channels
+    d.sample_rate = sample_rate
+    d.frames_per_buffer = fpb
+    d.has_input = 0
+    d.has_output = 0
+    d.pos = 0.0
+    let mut rb_frames: i32 = fpb * 8
+    if rb_frames < 256 {
+        rb_frames = 256
+    }
+    d.err = calloc(1, ADEV_ERR_CAP) as ptr<u8>
+    let mut ok: bool = d.err != null
+    if ok and has_input != 0 {
+        d.in_rb = adev_ring_new(rb_frames, channels)
+        d.prev = calloc(channels as i64, 4) as ptr<f32>
+        d.chunk = calloc((ADEV_CHUNK as i64) * (channels as i64), 4) as ptr<f32>
+        d.table = adev_table_new()
+        d.hist = calloc((ADEV_HIST as i64) * (channels as i64), 4) as ptr<f32>
+        ok = d.in_rb != null and d.prev != null and d.chunk != null and d.table != null and d.hist != null
+        d.has_input = 1
+    }
+    if ok and has_output != 0 {
+        d.out_rb = adev_ring_new(rb_frames, channels)
+        ok = d.out_rb != null
+        d.has_output = 1
+    }
+    if not ok {
+        flow_adev_free(d as ptr<void>)
+        return null
+    }
+    return d as ptr<void>
+}
+
+@flow_api
+export function flow_adev_free(dev: ptr<void>) -> void {
+    if dev == null {
+        return
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    adev_ring_free(d.in_rb)
+    adev_ring_free(d.out_rb)
+    free(d.prev as ptr<void>)
+    free(d.chunk as ptr<void>)
+    free(d.table as ptr<void>)
+    free(d.hist as ptr<void>)
+    free(d.err as ptr<void>)
+    free(dev)
+}
+
+# Drop the capture side after a backend failed to open it.
+@flow_api
+export function flow_adev_drop_input(dev: ptr<void>) -> void {
+    if dev == null {
+        return
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    d.has_input = 0
+}
+
+# Playback pull, audio thread. Fills `out` with `frames` interleaved frames
+# from the output ring and writes silence where the ring ran dry. Returns the
+# frames that came from the ring.
+@flow_api
+export function flow_adev_render(dev: ptr<void>, out: ptr<f32>, frames: i32) -> i32 {
+    if dev == null or out == null or frames <= 0 {
+        return 0
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    let mut got: i32 = 0
+    if d.has_output != 0 {
+        got = flow_audio_spsc_read(d.out_rb as ptr<void>, out, frames)
+    }
+    if got < frames {
+        let ch: i64 = d.channels as i64
+        let rest: ptr<f32> = &out[got * d.channels]
+        memset(rest as ptr<void>, 0, ((frames - got) as i64) * ch * 4)
+    }
+    return got
+}
+
+# One source frame mapped to the device channel count. Equal counts copy.
+# Mono fans out to every channel. Many to mono takes the mean. Other cases
+# copy the channels both sides have and leave the rest silent.
+@always_inline
+function adev_map_sample(src: ptr<f32>, frame: i32, src_ch: i32, dst_ch: i32, c: i32) -> f32 {
+    if src_ch == dst_ch {
+        return src[frame * src_ch + c]
+    }
+    if src_ch == 1 {
+        return src[frame]
+    }
+    if dst_ch == 1 {
+        let mut sum: f32 = 0.0
+        let mut k: i32 = 0
+        while k < src_ch {
+            sum = sum + src[frame * src_ch + k]
+            k = k + 1
+        }
+        return sum / (src_ch as f32)
+    }
+    if c < src_ch {
+        return src[frame * src_ch + c]
+    }
+    return 0.0
+}
+
+# Clear the resampling state for a source at `src_rate`. No allocation.
+function adev_capture_reset(d: ptr<Adev>, src_rate: i32) -> void {
+    d.pos = 0.0
+    d.n_in = 0
+    d.out_k = 0
+    d.lp_rate = src_rate
+    memset(d.prev as ptr<void>, 0, (d.channels as i64) * 4)
+    memset(d.hist as ptr<void>, 0, (ADEV_HIST as i64) * (d.channels as i64) * 4)
+}
+
+# Tell the core the source rate before the stream starts or after the source
+# changes, so the audio thread never has to clear the state itself.
+@flow_api
+export function flow_adev_capture_prepare(dev: ptr<void>, src_rate: i32) -> void {
+    if dev == null or src_rate <= 0 {
+        return
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    if d.has_input != 0 {
+        adev_capture_reset(d, src_rate)
+    }
+}
+
+# Output frames the low-pass path holds back: ADEV_ZC when the rate is being
+# lowered, 0 otherwise.
+@flow_api
+export function flow_adev_capture_delay(dev: ptr<void>, src_rate: i32) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    if d.has_input == 0 or src_rate <= d.sample_rate {
+        return 0
+    }
+    return ADEV_ZC
+}
+
+# Lower the rate through the low-pass kernel. Output frame k sits at source
+# time k * src_rate / rate and is the kernel-weighted sum of the source frames
+# within `half` of it, so it is made once the source has reached that far.
+function adev_capture_lowpass(d: ptr<Adev>, input: ptr<f32>, frames: i32, src_ch: i32, src_rate: i32) -> i32 {
+    let ch: i32 = d.channels
+    let rb: ptr<void> = d.in_rb as ptr<void>
+    let chunk: ptr<f32> = d.chunk
+    let hist: ptr<f32> = d.hist
+    let table: ptr<f32> = d.table
+    let mask: i64 = (ADEV_HIST - 1) as i64
+    let ratio: f64 = (d.sample_rate as f64) / (src_rate as f64)
+    let step: f64 = (src_rate as f64) / (d.sample_rate as f64)
+    # Kernel half-width in source frames. Past 500 the kernel is cut short,
+    # which only happens when the rate drops by more than 15 times.
+    let mut half: f64 = (ADEV_ZC as f64) * step
+    if half > 500.0 {
+        half = 500.0
+    }
+    let res: f64 = (ADEV_RES as f64) * ratio
+    let mut written: i32 = 0
+    let mut n: i32 = 0
+    let mut f: i32 = 0
+    while f < frames {
+        let slot: i64 = (d.n_in & mask) * (ch as i64)
+        let mut c: i32 = 0
+        while c < ch {
+            hist[slot + (c as i64)] = adev_map_sample(input, f, src_ch, ch, c)
+            c = c + 1
+        }
+        d.n_in = d.n_in + 1
+        f = f + 1
+        let newest: f64 = (d.n_in - 1) as f64
+        let mut t: f64 = (d.out_k as f64) * step
+        while t + half <= newest {
+            let mut lo: i64 = (t - half) as i64
+            if ((lo as f64) < t - half) {
+                lo = lo + 1
+            }
+            if lo < 0 {
+                lo = 0
+            }
+            let hi: i64 = (t + half) as i64
+            c = 0
+            while c < ch {
+                chunk[n * ch + c] = 0.0
+                c = c + 1
+            }
+            let mut m: i64 = lo
+            while m <= hi {
+                let mut x: f64 = (t - (m as f64)) * res
+                if x < 0.0 {
+                    x = 0.0 - x
+                }
+                let xi: i32 = x as i32
+                let fr: f32 = (x - (xi as f64)) as f32
+                let k0: f32 = table[xi]
+                let w: f32 = (k0 + (table[xi + 1] - k0) * fr) * (ratio as f32)
+                let base: i64 = (m & mask) * (ch as i64)
+                c = 0
+                while c < ch {
+                    chunk[n * ch + c] = chunk[n * ch + c] + hist[base + (c as i64)] * w
+                    c = c + 1
+                }
+                m = m + 1
+            }
+            n = n + 1
+            d.out_k = d.out_k + 1
+            t = (d.out_k as f64) * step
+            if n == ADEV_CHUNK {
+                written = written + flow_audio_spsc_write(rb, chunk, n)
+                n = 0
+            }
+        }
+    }
+    if n > 0 {
+        written = written + flow_audio_spsc_write(rb, chunk, n)
+    }
+    return written
+}
+
+# Capture push, audio thread. Takes `frames` interleaved frames at `src_ch`
+# channels and `src_rate` Hz, converts them to the device format and writes
+# them to the input ring. Returns the frames written. Frames the ring has no
+# room for are dropped.
+@flow_api
+export function flow_adev_capture(dev: ptr<void>, input: ptr<f32>, frames: i32, src_ch: i32, src_rate: i32) -> i32 {
+    if dev == null or input == null or frames <= 0 or src_ch <= 0 or src_rate <= 0 {
+        return 0
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    if d.has_input == 0 {
+        return 0
+    }
+    let ch: i32 = d.channels
+    let rb: ptr<void> = d.in_rb as ptr<void>
+    if src_ch == ch and src_rate == d.sample_rate {
+        return flow_audio_spsc_write(rb, input, frames)
+    }
+    let chunk: ptr<f32> = d.chunk
+    let mut written: i32 = 0
+    let mut n: i32 = 0
+    if src_rate == d.sample_rate {
+        let mut f: i32 = 0
+        while f < frames {
+            let mut c: i32 = 0
+            while c < ch {
+                chunk[n * ch + c] = adev_map_sample(input, f, src_ch, ch, c)
+                c = c + 1
+            }
+            n = n + 1
+            f = f + 1
+            if n == ADEV_CHUNK {
+                written = written + flow_audio_spsc_write(rb, chunk, n)
+                n = 0
+            }
+        }
+        if n > 0 {
+            written = written + flow_audio_spsc_write(rb, chunk, n)
+        }
+        return written
+    }
+    if src_rate != d.lp_rate {
+        adev_capture_reset(d, src_rate)
+    }
+    if src_rate > d.sample_rate {
+        return adev_capture_lowpass(d, input, frames, src_ch, src_rate)
+    }
+    # Raising the rate: linear interpolation between neighbouring source frames.
+    let step: f64 = (src_rate as f64) / (d.sample_rate as f64)
+    let prev: ptr<f32> = d.prev
+    let last: f64 = (frames - 1) as f64
+    let mut t: f64 = d.pos
+    while t < last {
+        let mut idx: i32 = t as i32
+        if t < 0.0 {
+            idx = -1
+        }
+        let frac: f32 = (t - (idx as f64)) as f32
+        let mut c: i32 = 0
+        while c < ch {
+            let mut a: f32 = prev[c]
+            if idx >= 0 {
+                a = adev_map_sample(input, idx, src_ch, ch, c)
+            }
+            let b: f32 = adev_map_sample(input, idx + 1, src_ch, ch, c)
+            chunk[n * ch + c] = a + (b - a) * frac
+            c = c + 1
+        }
+        n = n + 1
+        t = t + step
+        if n == ADEV_CHUNK {
+            written = written + flow_audio_spsc_write(rb, chunk, n)
+            n = 0
+        }
+    }
+    if n > 0 {
+        written = written + flow_audio_spsc_write(rb, chunk, n)
+    }
+    let mut c2: i32 = 0
+    while c2 < ch {
+        prev[c2] = adev_map_sample(input, frames - 1, src_ch, ch, c2)
+        c2 = c2 + 1
+    }
+    d.pos = t - (frames as f64)
+    return written
+}
+
+@flow_api
+export function flow_adev_read(dev: ptr<void>, out: ptr<f32>, frames: i32) -> i32 {
+    if dev == null or out == null or frames <= 0 {
+        return 0
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    if d.has_input == 0 {
+        return 0
+    }
+    return flow_audio_spsc_read(d.in_rb as ptr<void>, out, frames)
+}
+
+@flow_api
+export function flow_adev_write(dev: ptr<void>, input: ptr<f32>, frames: i32) -> i32 {
+    if dev == null or input == null or frames <= 0 {
+        return 0
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    if d.has_output == 0 {
+        return 0
+    }
+    return flow_audio_spsc_write(d.out_rb as ptr<void>, input, frames)
+}
+
+@flow_api
+export function flow_adev_available_read(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    if d.has_input == 0 {
+        return 0
+    }
+    return flow_audio_spsc_available_read(d.in_rb as ptr<void>)
+}
+
+@flow_api
+export function flow_adev_available_write(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    if d.has_output == 0 {
+        return 0
+    }
+    return flow_audio_spsc_available_write(d.out_rb as ptr<void>)
+}
+
+@flow_api
+export function flow_adev_has_input(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    return d.has_input
+}
+
+@flow_api
+export function flow_adev_has_output(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    return d.has_output
+}
+
+@flow_api
+export function flow_adev_channels(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    return d.channels
+}
+
+@flow_api
+export function flow_adev_sample_rate(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    return d.sample_rate
+}
+
+@flow_api
+export function flow_adev_frames_per_buffer(dev: ptr<void>) -> i32 {
+    if dev == null {
+        return 0
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    return d.frames_per_buffer
+}
+
+# The device's 256-byte error text buffer.
+@flow_api
+export function flow_adev_error_buf(dev: ptr<void>) -> ptr<u8> {
+    if dev == null {
+        return null
+    }
+    let d: ptr<Adev> = dev as ptr<Adev>
+    return d.err
+}

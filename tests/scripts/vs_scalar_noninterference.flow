@@ -1,0 +1,46 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check(domain: string, public_count: string, expression: string, status: i32, expected: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_noninterference")
+    sl_push(argv, domain)
+    sl_push(argv, public_count)
+    sl_push(argv, expression)
+    let rc: i32 = t_run_argv(argv)
+    let report: string = read_text(t_out()) + read_text(t_err())
+    if !a_eq_int(rc, status, "exit status") || !a_contains(report, expected) {
+        println(report)
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_scalar_noninterference")
+    t_start()
+    t_end("public_only", check("u8,bool", "1", "x0", 0, "bounded: 256 public assignments, 2 secret assignments, 256 comparisons"))
+    t_start()
+    t_end("no_public_input", check("bool", "0", "true", 0, "bounded: 1 public assignments, 2 secret assignments, 1 comparisons"))
+    t_start()
+    t_end("direct_secret_leak", check("bool,bool", "1", "x1", 1, "refuted: public=false secret_a=false secret_b=true output_a=false output_b=true"))
+    t_start()
+    t_end("secret_dependent_expression", check("bool,bool", "1", "x0 x1 or", 1, "refuted: public=false secret_a=false secret_b=true output_a=false output_b=true"))
+    t_start()
+    t_end("late_multi_secret_witness", check("bool,bool,u8", "1", "x0 x1 and x2 255 == and", 1, "refuted: public=true secret_a=false,0 secret_b=true,255 output_a=false output_b=true secret_assignment=511"))
+    t_start()
+    t_end("definedness_is_observed", check("u8,u8", "1", "1 x1 /", 1, "output_a=undefined output_b=1 secret_assignment=1"))
+    t_start()
+    t_end("uniform_undefined", check("bool", "0", "1 0 /", 0, "observation=return-definedness-and-value"))
+    t_start()
+    t_end("budget_inclusive", check("u8,u8", "0", "0", 0, "bounded: 1 public assignments, 65536 secret assignments, 65535 comparisons"))
+    t_start()
+    t_end("no_secret", check("u8", "1", "x0", 2, "unsupported: PUBLIC_COUNT must leave at least one secret variable"))
+    t_start()
+    t_end("invalid_public_count", check("u8,bool", "x", "x0", 2, "unsupported: PUBLIC_COUNT"))
+    t_start()
+    t_end("over_budget", check("u8,u8,bool", "1", "x0", 2, "unsupported: assignment budget exceeded"))
+    t_start()
+    t_end("unsupported_control_flow", check("bool,bool", "1", "x1 if", 2, "unsupported: invalid expression"))
+    t_done()
+    return 0
+}
