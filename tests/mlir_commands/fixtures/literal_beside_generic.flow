@@ -15,9 +15,9 @@ enum Pair_Kind { Same, Mixed }
 
 function kind_of(p: Pair<i32>) -> Pair_Kind {
     if p.first == p.second {
-        return Pair_Kind { tag: Pair_Kind_Same }
+        return Pair_Kind { tag: Pair_Kind.Same }
     }
-    return Pair_Kind { tag: Pair_Kind_Mixed }
+    return Pair_Kind { tag: Pair_Kind.Mixed }
 }
 
 function main() -> i32 {
@@ -25,6 +25,6 @@ function main() -> i32 {
     let info: Pair_Info = Pair_Info { count: 3 }
     if p.first + p.second != info.count { return 1 }
     let k: Pair_Kind = kind_of(p)
-    if k.tag != Pair_Kind_Mixed { return 2 }
+    if k.tag != Pair_Kind.Mixed { return 2 }
     return 0
 }
