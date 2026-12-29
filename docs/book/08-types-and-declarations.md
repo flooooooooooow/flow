@@ -147,9 +147,13 @@ enum Direction {
 }
 
 function north_tag() -> i32 {
-    return Direction_North as i32
+    return Direction.North as i32
 }
 ```
+
+`Direction.North` is the path to the variant. It works as a value and as a
+`match` pattern, where a path is always a variant and never a binding. Write
+the path without spaces. The older spelling `Direction_North` still compiles.
 
 A variant can carry values. `Enum.Variant(args)` builds one, and a `match`
 arm binds the values of its variant by position. `_` skips a value.
@@ -444,6 +448,8 @@ function inferred_answer() -> i32 {
 ```
 
 This holds for a generic struct or function that another module declares, when the import takes the whole module or lists the name. Write the type arguments when no argument fixes a type parameter.
+
+An argument can be a generic call of its own. With a `pack<T>(x: T) -> Crate<T>`, the call `open_crate(pack(42))` reads the return type of `pack` and takes `T` from the inner call.
 
 ## 8.9 Function overloading
 
