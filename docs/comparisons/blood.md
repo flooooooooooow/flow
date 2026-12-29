@@ -399,22 +399,22 @@ test "both doors must never be open together" {
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/airlock.flow"
 function advance(door: Door, other: Door, interlock: bool) -> MaybeDoor {
     match door.tag {
-        Door_Shut => {
-            if other.tag == Door_Open { return no_door() }
-            return some_door(Door_Cleared)
+        Door.Shut => {
+            if other.tag == Door.Open { return no_door() }
+            return some_door(Door.Cleared)
         }
-        Door_Cleared => {
-            if interlock and other.tag == Door_Open { return no_door() }
-            return some_door(Door_Open)
+        Door.Cleared => {
+            if interlock and other.tag == Door.Open { return no_door() }
+            return some_door(Door.Open)
         }
         default {
-            return some_door(Door_Shut)
+            return some_door(Door.Shut)
         }
     }
 }
 
 function next(m: Airlock, s: State, a: Action) -> MaybeState {
-    if a.tag == Action_Inner {
+    if a.tag == Action.Inner {
         let d: MaybeDoor = advance(s.inner, s.outer, m.interlock)
         return MaybeState { some: d.some, state: State { inner: d.door, outer: s.outer } }
     }
@@ -432,7 +432,7 @@ function explore(lock: Airlock) -> McReport {
         }
         return 0 - 1
     }
-    let init: State = State { inner: Door { tag: Door_Shut }, outer: Door { tag: Door_Shut } }
+    let init: State = State { inner: Door { tag: Door.Shut }, outer: Door { tag: Door.Shut } }
     return mc_explore(encode(init), 2, 9, step, both_open)
 }
 
@@ -506,12 +506,12 @@ test "a locked balance never decreases" (seed: u64, mut random: std.Tape) {
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/vault.flow"
 function apply(v: ptr<Vault>, action: Action) -> void {
     match action.kind.tag {
-        ActionKind_Deposit => {
+        ActionKind.Deposit => {
             if !v.locked {
                 v.balance = v.balance + (action.amount as u64)
             }
         }
-        ActionKind_Withdraw => {
+        ActionKind.Withdraw => {
             # The missing lock check.
             let n: u64 = action.amount as u64
             if v.balance >= n {
@@ -529,7 +529,7 @@ function apply(v: ptr<Vault>, action: Action) -> void {
 function draw_action(random: ptr<Tape>) -> Action {
     let kind: i32 = tape_pick(random, 3) as i32
     let mut amount: u8 = 0
-    if kind != ActionKind_Lock {
+    if kind != ActionKind.Lock {
         amount = tape_pick(random, 256) as u8
     }
     return Action { kind: ActionKind { tag: kind }, amount: amount }
@@ -568,9 +568,9 @@ function locked_balance_never_decreases(random: ptr<Tape>) -> bool {
     println("  " + show(a))
     println("  " + show(b))
     println("  " + show(c))
-    if a.kind.tag != ActionKind_Deposit or a.amount != 1 { return 3 }
-    if b.kind.tag != ActionKind_Lock { return 4 }
-    if c.kind.tag != ActionKind_Withdraw or c.amount != 1 { return 5 }
+    if a.kind.tag != ActionKind.Deposit or a.amount != 1 { return 3 }
+    if b.kind.tag != ActionKind.Lock { return 4 }
+    if c.kind.tag != ActionKind.Withdraw or c.amount != 1 { return 5 }
 ```
 
 </div>
