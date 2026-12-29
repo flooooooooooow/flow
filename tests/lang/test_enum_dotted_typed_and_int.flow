@@ -1,10 +1,10 @@
 # One file uses a plain enum both ways (#2184 and the typed dotted forms).
 #
-# `Mode` is named as a type here, so `Mode.Double` as a value is the struct
-# `Mode { tag: Mode_Double }`. Where an integer is meant the path stays the
-# constant `Mode_Double`: after `tag:`, in a match on `x.tag`, and in a
-# choose stage. A dotted value inside a match scrutinee that is a call is
-# rewritten too. Exit 0 on success.
+# `Mode.Double` is the constant `Mode_Double`. Where a `Mode` is expected the
+# compiler writes the value `Mode { tag: Mode_Double }`: a typed `let`, an
+# argument, and an argument of a generic constructor whose result type is
+# known. Everywhere else it stays the integer: after `tag:`, in a match on
+# `x.tag`, in a choose stage and in an i32. Exit 0 on success.
 
 enum Mode { Double, Triple }
 
