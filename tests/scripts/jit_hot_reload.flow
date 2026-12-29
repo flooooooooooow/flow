@@ -38,6 +38,10 @@ let TABLE: [i32; 3] = [1, 2, 3]
 
 function tick(x: i32) -> i32 { return x + 1 }
 function scaled(x: i32) -> i32 { return x * 2 }
+@inline
+function more(x: i32) -> i32 { return x + 3 }
+@inline
+export function most(x: i32) -> i32 { return more(x) * 2 }
 function hold(k: i32) -> (i32) -> i32 {
     return |v: i32| -> i32 { return v * 2 + k }
 }
@@ -55,6 +59,7 @@ function show(cb: (i32) -> i32, held: (i32) -> i32) -> void with Say {
     field(\"said\", Say.word(1))
     field(\"label\", label(0))
     field(\"scaled\", scaled(4))
+    field(\"most\", most(1))
     field(\"table\", TABLE[1])
     field(\"box\", box.size)
     field(\"count\", count)
@@ -150,7 +155,7 @@ function check_starts() -> i32 {
     sl_push(c.argv, cwd_physical() + "/flow")
     cmd_no_stdin(c)
     RUNNING = proc_spawn(c)
-    if not wait_for("one tick=1 held=7 said=10 label=100 scaled=8 table=2 box=7 count=3;") { return T_FAIL }
+    if not wait_for("one tick=1 held=7 said=10 label=100 scaled=8 most=8 table=2 box=7 count=3;") { return T_FAIL }
     return T_PASS
 }
 
@@ -165,6 +170,44 @@ function check_stored_callbacks() -> i32 {
     if not edit("main.flow", "\"one\"", "\"two\"") { return T_FAIL }
     if not wait_for("two tick=41 held=8 said=10 ") { return T_FAIL }
     if count_in(last_line_with("two ")) <= before { return T_FAIL }
+    return T_PASS
+}
+
+# A version holds the edited function and nothing else.
+function check_compiles_the_edit() -> i32 {
+    if not edit("main.flow", "return x + 41 }", "return x + 42 }") { return T_FAIL }
+    if not wait_for("two tick=42 ") { return T_FAIL }
+    if not wait_for(" ms, 1 of its functions compiled") { return T_FAIL }
+    if not edit("main.flow", "return x + 42 }", "return x + 41 }") { return T_FAIL }
+    let until: i64 = proc_now_ms() + WAIT_MS
+    while not s_contains(last_line_with("two "), " tick=41 ") {
+        if proc_now_ms() > until { return T_FAIL }
+        proc_sleep_ms(30)
+    }
+    return T_PASS
+}
+
+# Every function between an edit and the code that runs it is compiled again.
+# `even` and `odd` call each other, and `limit` turns from a number that
+# nothing writes into one that `show` does.
+function check_dependents() -> i32 {
+    let more: string = "let mut limit: i32 = 3\nfunction even(n: i32) -> i32 { return if n == 0 { 100 } else { odd(n - 1) } }\nfunction odd(n: i32) -> i32 { return if n == 0 { 200 } else { even(n - 1) } }\nfunction capped(n: i32) -> i32 { return if n > limit { limit } else { n } }\n"
+    if not edit("main.flow", "function hold(", more + "function hold(") { return T_FAIL }
+    if not edit("main.flow", "field(\"box\"", "field(\"odd\", odd(4))\n    field(\"capped\", capped(9))\n    field(\"box\"") { return T_FAIL }
+    if not wait_for(" odd=200 capped=3 ") { return T_FAIL }
+    if not edit("main.flow", "{ 200 }", "{ 300 }") { return T_FAIL }
+    if not wait_for(" odd=300 capped=3 ") { return T_FAIL }
+    if not edit("main.flow", "count = count + step\n", "count = count + step\n    limit = 6\n") { return T_FAIL }
+    if not wait_for(" odd=300 capped=6 ") { return T_FAIL }
+    return T_PASS
+}
+
+# An inlined function is part of whatever calls it, through another one too.
+function check_inline() -> i32 {
+    if not edit("main.flow", "return x + 3 }", "return x + 4 }") { return T_FAIL }
+    if not wait_for(" most=10 ") { return T_FAIL }
+    if not edit("main.flow", "return more(x) * 2 }", "return more(x) * 3 }") { return T_FAIL }
+    if not wait_for(" most=15 ") { return T_FAIL }
     return T_PASS
 }
 
@@ -269,6 +312,12 @@ function main() -> i32 {
     if started == T_PASS {
         t_start()
         t_end("stored_callbacks", check_stored_callbacks())
+        t_start()
+        t_end("compiles_the_edit", check_compiles_the_edit())
+        t_start()
+        t_end("dependents", check_dependents())
+        t_start()
+        t_end("inline", check_inline())
         t_start()
         t_end("imported_module", check_imported_module())
         t_start()

@@ -1,0 +1,97 @@
+# Blood's examples in Flow
+
+[Blood](https://blood-lang.org/) publishes eleven checked examples. This
+directory ports each of them to Flow, then adds five programs that go
+further.
+
+[Flow vs Blood](../../docs/comparisons/blood.md) shows each one beside its
+Blood source.
+
+Every program here is a test. `main` returns 0 when all its checks hold and
+the number of the first failed check otherwise. The checks are the
+assertions of the Blood test, with the same values.
+
+## Running
+
+```
+./flow run examples/blood/airlock.flow
+./flow run examples/blood/orbit.flow -- -n 3 --rings
+./flow test-lang examples/blood/*.flow
+./flow tool tests/scripts/blood_examples.flow
+```
+
+`test-lang` runs all of them in strict mode and compares each program's
+output with its `.expected` file.
+
+## The eleven ports
+
+| Blood example | Flow port | What it shows |
+| --- | --- | --- |
+| [orbit](https://blood-lang.org/orbit.blood.txt) | `orbit.flow` | A complete command-line program. Stdio is an effect, so the test captures the output. |
+| [derive-cli](https://blood-lang.org/derive-cli.blood.txt) | `derive_cli.flow` | Short, long and omitted options, and a usage error as a status. |
+| [derive-json](https://blood-lang.org/derive-json.blood.txt) | `derive_json.flow` | Encode with a renamed field and an omitted empty one, then decode it back. |
+| [derive-soa](https://blood-lang.org/derive-soa.blood.txt) | `derive_soa.flow` | One column for each field. Row order is kept. |
+| [derive-http](https://blood-lang.org/derive-http.blood.txt) | `derive_http.flow` | A route's URL builder. A name stays in one path segment. |
+| [examples](https://blood-lang.org/examples.blood.txt), effects | `notes.flow` | `save_note` runs in memory, on a disk that fails on request, and on the real file system. |
+| [examples](https://blood-lang.org/examples.blood.txt), SIMD | `simd.flow` | `has_byte` reads 32 bytes for each test. |
+| [examples](https://blood-lang.org/examples.blood.txt), borrowing | `views.flow` | `longer` returns one of its inputs with no copy. |
+| [concurrency](https://blood-lang.org/concurrency.blood.txt) | `concurrency.flow` | `all`, `race`, `race_ok` and a bounded scope. Every time in Blood's four tests is asserted, to the millisecond. |
+| [incremental](https://blood-lang.org/incremental.blood.txt) | `order.flow` | The order program and its three tests. |
+| [refinements](https://blood-lang.org/refinements.blood.txt) | `refinements.flow` | A month in one byte, checked on the way in. |
+| [shrinking](https://blood-lang.org/shrinking.blood.txt) | `vault.flow` | A property test finds the vault bug and shrinks the input to deposit 1, lock, withdraw 1. |
+| [airlock](https://blood-lang.org/airlock.blood.txt) | `airlock.flow` | A model checker proves both doors are never open, and finds the 4-step path when the interlock is removed. |
+
+Blood's `examples` file holds three programs. They are three files here.
+
+## Five more
+
+| Program | What it adds |
+| --- | --- |
+| `vault_proved.flow` | The vault under the model checker. The search needs no seed. It finds the same 3-step failure, then proves the fixed vault over every reachable state. |
+| `mirror_outages.flow` | The four concurrency rules against all sixteen ways four mirrors can be down. 64 runs, each checked against what the rule promises. |
+| `note_crashes.flow` | A disk fault at every operation of a save. The atomic save keeps the old note at all six. The in-place save tears it at four of five. |
+| `kepler.flow` | The `orbit` command line over a `flow` block. Each moon runs until it comes round, and the measured periods obey Kepler's third law. |
+| `airlock_pressure.flow` | The airlock with chamber pressure as a `flow` and an `always` rule. A controller that waits on a timer opens the outer door onto 9.19 kPa, and the check catches it. |
+
+## Support modules
+
+| Module | Use |
+| --- | --- |
+| `support/modelcheck.flow` | Breadth-first search over a model's states. Returns a proof, or the shortest path to a broken state. |
+| `support/proptest.flow` | A tape of random choices, a runner, and a shrinker that drops and lowers choices while the property still fails. |
+| `support/tasks.flow` | Tasks on a virtual clock under four rules, with cancellation and cleanup. |
+| `support/orbit_command.flow` | The command-line parser for `Orbit`. |
+
+## What Blood's compiler does that Flow's does not yet
+
+The ports run. Some are longer than the Blood source, because Blood has the
+feature in the language and Flow has it as a library or a written-out
+function. The list is tracked in
+[#2199](https://github.com/flooooooooooow/flow/issues/2199), and the design
+questions are in [Questions.md](../../docs/project/Questions.md).
+
+| Blood | In the port |
+| --- | --- |
+| `@derive(...)` writes code from a struct at compile time | The encoder, parser, columns and URL builder are written by hand |
+| `type Month = u8 where ...` rejects `quarter(13)` at compile time | A `distinct type` with a checked constructor. The literal is accepted, and the `match` keeps a `default` |
+| Enums with payloads, `Option<T>` | A tag enum beside a payload field. A struct with a `some` flag |
+| `all { }`, `race { }`, `race_ok { }`, `scope { fork { } }` | `tasks_run` with a rule. A task is a plan the runner executes |
+| `layer` with fields and parameters | A `capability` with its state in module statics |
+| `fails { IoError }` with `?` | A returned status |
+| `test "..." (seed, random)` with shrinking | `prop_check` from `support/proptest.flow` |
+| `std.simd.u8x32` | A 32-byte block loop. The C backend marks it for vectorization and clang emits vector compares |
+| `-> view str` with a lifetime check | The view is returned. The check is absent |
+
+Blood's home page also shows a drum machine on its UI library and a fluid
+simulation in WebAssembly. Their source is unpublished, so they have no
+port here.
+
+## Reading the SIMD claim
+
+```
+./flow compile examples/blood/simd.flow
+cc -O2 -S -o simd.s build/simd.c
+grep cmeq simd.s        # arm64; on x86-64 look for pcmpeqb
+```
+
+On arm64 the block loop compares 16 bytes with one `cmeq.16b`.

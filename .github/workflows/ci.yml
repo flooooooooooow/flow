@@ -196,6 +196,8 @@ jobs:
               - 'tools/**'
               - 'tests/tools/**'
               - 'tests/cli/**'
+              # tests/cli holds checksums of the C that this file emits.
+              - 'compiler/src/cgen.flow'
               - 'compiler/src/wcet.flow'
               - 'compiler/src/misra_scan.flow'
               - 'flow'
