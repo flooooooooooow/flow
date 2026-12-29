@@ -15,10 +15,10 @@ assertions of the Blood test, with the same values. `vault.flow` has no
 ## Running
 
 ```
-./flow run examples/blood/airlock.flow
-./flow run examples/blood/orbit.flow -- -n 3 --rings
-./flow test --project examples/blood/vault.flow
-./flow tool tests/scripts/blood_examples.flow
+flow run examples/blood/airlock.flow
+flow run examples/blood/orbit.flow -- -n 3 --rings
+flow test --project examples/blood/vault.flow
+flow tool tests/scripts/blood_examples.flow
 ```
 
 The last command runs every program in strict mode and compares its output
@@ -94,7 +94,7 @@ questions are in [Questions.md](../../docs/project/Questions.md).
 | `fails { IoError }` with `?` | `enum Result<T, E>` declared in the file. `?` reads an `Ok` and returns an `Err`. An effect row has no `fails` clause |
 | `test "..." (seed, random)` with shrinking | `prop_check` from `lib/stdlib/proptest.flow`, with `@derive(Draw, Show)` on the enum |
 | `std.simd.u8x32` | `U8x32` from `lib/stdlib/simd.flow`: fixed 32-byte loops that clang compiles to vector compares. Blood's is a vector type in the language |
-| `-> view str` with a lifetime check | The view is returned. In strict mode a `span` of a local cannot leave its function, through calls in the same module. A `string` is unchecked |
+| `-> view str` with a lifetime check | The view is returned. The check is absent |
 
 Blood's home page also shows a drum machine on its UI library and a fluid
 simulation in WebAssembly. Their source is unpublished, so they have no
@@ -103,7 +103,7 @@ port here.
 ## Reading the SIMD claim
 
 ```
-./flow compile examples/blood/simd.flow
+flow compile examples/blood/simd.flow
 cc -O2 -S -o simd.s build/simd.c
 grep cmeq simd.s        # arm64; on x86-64 look for pcmpeqb
 ```

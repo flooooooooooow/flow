@@ -12,7 +12,7 @@ Prerequisites: [structs.md](structs.md), [control.md](control.md).
 
 ## Part 1: The frame loop
 
-Illustrative native program (not browser-runnable; needs `./flow gfx`):
+Illustrative native program (not browser-runnable; needs `flow gfx`):
 
 ```flow
 import "stdlib/gfx.flow"
@@ -33,7 +33,7 @@ function main() -> i32 {
 ```
 
 ```bash
-./flow gfx path/to/your_file.flow
+flow gfx path/to/your_file.flow
 ```
 
 `gfx_frame_pump` polls events and returns `false` on Esc / close.
@@ -165,9 +165,9 @@ function main() -> i32 {
 ## Part 2: Play the demos
 
 ```bash
-./flow gfx examples/games/tetris_gfx.flow
-./flow gfx examples/games/2048_gfx.flow
-./flow gfx examples/evolution/lorenz_gfx.flow
+flow gfx examples/games/tetris_gfx.flow
+flow gfx examples/games/2048_gfx.flow
+flow gfx examples/evolution/lorenz_gfx.flow
 ```
 
 | Demo | Recording |
@@ -226,15 +226,15 @@ function main() -> i32 {
 
 ## Part 3: Headless recording
 
-`./flow record` links against `runtime/gfx_record.c` and writes PPM frames;
+`flow record` links against `runtime/gfx_record.c` and writes PPM frames;
 no display required (CI-friendly):
 
 ```bash
 FLOW_GFX_RECORD_DIR=/tmp/frames FLOW_GFX_RECORD_FRAMES=120 \
-  ./flow record examples/evolution/lorenz_gfx.flow
+  flow record examples/evolution/lorenz_gfx.flow
 
 # All README demos as GIFs:
-./flow tool record_demos
+flow tool record_demos
 ```
 
 Scripted input for games uses `FLOW_GFX_RECORD_KEYS`; see
@@ -256,7 +256,7 @@ function main() -> i32 {
 
 ## Part 4: Next
 
-- [shaders.md](shaders.md): fullscreen fragment fills (`./flow shader`)
+- [shaders.md](shaders.md): fullscreen fragment fills (`flow shader`)
 - [evolution.md](evolution.md): phase portraits on top of gfx
 - [Morphogenesis gallery](../../examples/morphogenesis/): reaction-diffusion etc.
 

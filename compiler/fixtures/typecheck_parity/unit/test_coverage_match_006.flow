@@ -8,7 +8,7 @@
 
             function f(d: Direction) -> i32 {
                 match d.tag {
-                    Direction_North => { return 1 }
+                    Direction.North => { return 1 }
                 }
                 return -1
             }

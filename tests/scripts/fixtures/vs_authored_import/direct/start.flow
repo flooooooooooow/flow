@@ -1,6 +1,8 @@
 import "twist.flow"
 
 export function send_byte(input: u8) -> u8 {
+    therefore input == input
     let shifted: u8 = input + 253
+    therefore shifted == shifted
     return fold_byte(shifted)
 }

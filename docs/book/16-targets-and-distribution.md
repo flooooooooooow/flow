@@ -7,9 +7,9 @@ before using closures, units, spans, effects, statics, SIMD, or a domain DSL.
 ## 16.1 C backend
 
 ```bash
-./flow run program.flow
-./flow compile program.flow
-./flow tool compiler/scripts/flowc_emit.flow program.flow build/program.c
+flow run program.flow
+flow compile program.flow
+flow tool compiler/scripts/flowc_emit.flow program.flow build/program.c
 ```
 
 The default build emits C11, invokes the platform compiler, and links an
@@ -25,10 +25,10 @@ an error. `FLOWC_BIN=<path>` selects a particular flowc binary.
 ## 16.2 MLIR backend
 
 ```bash
-./flow mlir program.flow
-./flow mlir program.flow --optimize --opt-level 3
-./flow mlir-run program.flow
-./flow run program.flow --backend=mlir
+flow mlir program.flow
+flow mlir program.flow --optimize --opt-level 3
+flow mlir-run program.flow
+flow run program.flow --backend=mlir
 ```
 
 The pipeline is:
@@ -46,12 +46,21 @@ lowering.
 ## 16.3 JIT execution
 
 ```bash
-./flow jit program.flow
+flow jit program.flow
 ```
 
-The JIT uses the MLIR/LLVM toolchain and runs generated machine code without a
-separate persistent executable. JIT execution suits iterative numeric work but
-inherits the MLIR feature matrix and requires installed LLVM tools.
+The JIT compiles the program with LLVM and runs the machine code inside its own
+process. It writes no executable. It needs an installed LLVM. The program comes
+through the MLIR backend, or through the C backend when it uses something MLIR
+does not support.
+
+```bash
+flow jit --hot-reload program.flow
+```
+
+This keeps watching the program's files. Save an edit and the running program
+continues with the new functions and its present data. The
+[specification](../LANGUAGE_SPEC.md#94-jit-execution) lists what carries over.
 
 Build guards can select JIT-specific implementations:
 
@@ -65,8 +74,8 @@ function development_probe() -> void {
 ## 16.4 WebAssembly
 
 ```bash
-./flow wasm program.flow --out build/wasm
-./flow wasm program.flow --backend=mlir --out build/wasm-mlir
+flow wasm program.flow --out build/wasm
+flow wasm program.flow --backend=mlir --out build/wasm-mlir
 ```
 
 The usual build runs Flow through C and then Emscripten. The output directory contains a
@@ -76,7 +85,7 @@ available to JavaScript.
 Preload files and choose a filesystem:
 
 ```bash
-./flow wasm program.flow \
+flow wasm program.flow \
     --preload assets@/assets \
     --fs idbfs \
     --out build/web
@@ -107,7 +116,7 @@ The complete constraints and measured examples are documented in
 ## 16.6 Python packages
 
 ```bash
-./flow python library.flow --name library --version 0.1.0
+flow python library.flow --name library --version 0.1.0
 ```
 
 The command produces a CPython extension wheel through the C backend. It does
@@ -119,7 +128,7 @@ which functions and structs have compatible signatures.
 For a C or JavaScript consumer, generate named exports:
 
 ```bash
-./flow tool compiler/scripts/flowc_emit.flow --library \
+flow tool compiler/scripts/flowc_emit.flow --library \
     --export add --export process \
     library.flow build/signal.c
 ```
@@ -133,8 +142,8 @@ must be documented at every boundary.
 ## 16.8 GPU and shader targets
 
 ```bash
-./flow gpu kernels.flow
-./flow shader scene.flow
+flow gpu kernels.flow
+flow shader scene.flow
 ```
 
 The two commands accept restricted device code and generate Metal or shader
@@ -144,10 +153,10 @@ still allocates buffers, dispatches work, and presents frames.
 ## 16.9 Graphics and audio executables
 
 ```bash
-./flow gfx application.flow
-./flow window application.flow
-./flow audio processor.flow
-./flow compile-audio processor.flow
+flow gfx application.flow
+flow window application.flow
+flow audio processor.flow
+flow compile-audio processor.flow
 ```
 
 Each wrapper chooses runtime sources and linker flags for its domain. Audio can

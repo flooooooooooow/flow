@@ -1,0 +1,124 @@
+# A sized array can be stored wherever its type is expected: in a struct field,
+# a row of a nested array, a literal's element or a record update. Each store
+# copies the elements, and a short literal is padded with zeros.
+
+function sum_grid(g: array<array<i32, 2>, 2>) -> i32 { return g[0][0] + g[0][1] + g[1][0] + g[1][1] }
+
+struct F { a: array<i32, 3>, n: i32 }
+struct G { f: F, g: array<array<i32, 2>, 2> }
+function make3() -> array<i32, 3> { return [7, 8, 9] }
+
+struct Pair { x: i32, y: f64 }
+struct Held { ps: array<Pair, 2>, g: array<array<i32, 2>, 3> }
+function pick(rows: array<array<i32, 2>, 3>, r: array<i32, 2>) -> i32 {
+    let mut m: array<array<i32, 2>, 3> = [r, rows[2], [8, 9]]
+    m[2] = r
+    m[0][0] = 70
+    if r[0] != 1 or m[2][0] != 1 { return 100 }
+    return m[1][1]
+}
+
+struct H { a: array<i32, 3>, g: array<array<i32, 2>, 2>, n: i32 }
+struct Q { rows: array<ptr<i32>, 2> }
+function three() -> array<i32, 3> { return [7, 8, 9] }
+function make_grid() -> array<array<i32, 2>, 2> { return [[1, 2], [3, 4]] }
+function bump(h: H) -> H { return H { ..h, a: [4, 5] } }
+
+function named_rows() -> i32 {
+    let r: array<i32, 2> = [1, 2]
+    let g: array<array<i32, 2>, 2> = [r, [3, 4]]
+    if sum_grid(g) != 10 { return 1 }
+    let mut m: array<array<i32, 2>, 2> = [[0, 0], r]
+    m[1][0] = 5
+    if m[1][0] != 5 or m[1][1] != 2 or r[0] != 1 { return 2 }
+    if sum_grid([r, r]) != 6 { return 3 }
+    return 0
+}
+
+function fields() -> i32 {
+    let mut f: F = F { a: [1, 2, 3], n: 4 }
+    f.a = [5, 6]
+    if f.a[0] != 5 or f.a[1] != 6 or f.a[2] != 0 or f.n != 4 { return 1 }
+    let v: array<i32, 3> = [10, 11, 12]
+    f.a = v
+    if f.a[2] != 12 or f.n != 4 { return 2 }
+    f.a = make3()
+    if f.a[0] != 7 or f.a[2] != 9 { return 3 }
+    let mut g: G = G { f: f, g: [[1, 2], [3, 4]] }
+    g.f.a = v
+    if g.f.a[1] != 11 { return 4 }
+    g.g[1] = [8, 9]
+    if g.g[1][0] != 8 or g.g[0][1] != 2 { return 5 }
+    let p: ptr<F> = &f
+    p[0].a = v
+    if f.a[0] != 10 { return 6 }
+    let mut h: F = F { a: [0, 0, 0], n: 1 }
+    h.a = f.a
+    f.a[0] = 99
+    if h.a[0] != 10 or h.n != 1 { return 7 }
+    return 0
+}
+
+function rows() -> i32 {
+    let mut m: array<array<i32, 2>, 3> = [[1, 2], [3, 4], [5, 6]]
+    let r: array<i32, 2> = m[0]
+    if pick(m, r) != 6 { return 1 }
+    m[1] = r
+    m[1][0] = 9
+    if r[0] != 1 or m[0][0] != 1 or m[1][1] != 2 { return 2 }
+    m[2] = [7]
+    if m[2][0] != 7 or m[2][1] != 0 { return 3 }
+    m[0] = m[1]
+    if m[0][0] != 9 { return 4 }
+    let two: array<Pair, 2> = [Pair { x: 1, y: 1.5 }, Pair { x: 2, y: 2.5 }]
+    let mut h: Held = Held { ps: two, g: m }
+    h.ps = [Pair { x: 5, y: 5.5 }]
+    if h.ps[0].y != 5.5 or h.ps[1].x != 0 { return 5 }
+    h.ps = two
+    if h.ps[1].y != 2.5 { return 6 }
+    h.g = [r, [3, 4], r]
+    if h.g[0][1] != 2 or h.g[1][0] != 3 or h.g[2][0] != 1 { return 7 }
+    h.g[1] = r
+    if h.g[1][1] != 2 { return 8 }
+    h.g = m
+    if h.g[2][0] != 7 { return 9 }
+    h.g = [[4; 2]; 3]
+    if h.g[2][1] != 4 { return 10 }
+    let k: Held = Held { ps: two, g: [r, r, [0, 0]] }
+    if k.g[1][1] != 2 { return 11 }
+    let part: array<array<i32, 2>, 3> = [r]
+    if part[0][1] != 2 or part[1][0] != 0 or part[2][1] != 0 { return 12 }
+    return 0
+}
+
+function record_updates() -> i32 {
+    let r: array<i32, 2> = [5, 6]
+    let h: H = H { a: three(), g: make_grid(), n: 1 }
+    if h.a[2] != 9 or h.g[1][1] != 4 { return 1 }
+    let k: H = H { ..h, a: [1, 2], g: [r, [8, 9]] }
+    if k.a[1] != 2 or k.a[2] != 0 or k.g[0][1] != 6 or k.g[1][0] != 8 or k.n != 1 { return 2 }
+    let q: Q = Q { rows: [&r[0], &r[1]] }
+    if q.rows[1][0] != 6 { return 3 }
+    let mut m: H = h
+    m.g = make_grid()
+    m.g[0] = k.g[1]
+    if m.g[0][1] != 9 or m.g[1][0] != 3 { return 4 }
+    m.a = m.a
+    if m.a[0] != 7 { return 5 }
+    let c: H = H { a: if h.n == 1 { h.a } else { k.a }, g: [r, r], n: 2 }
+    if c.a[1] != 8 or c.g[1][0] != 5 { return 6 }
+    if bump(h).a[0] != 4 or bump(h).a[2] != 0 { return 7 }
+    return 0
+}
+
+function main() -> i32 {
+    let c0: i32 = named_rows()
+    if c0 != 0 { return 0 + c0 }
+    let c1: i32 = fields()
+    if c1 != 0 { return 20 + c1 }
+    let c2: i32 = rows()
+    if c2 != 0 { return 40 + c2 }
+    let c3: i32 = record_updates()
+    if c3 != 0 { return 60 + c3 }
+    return 0
+}
