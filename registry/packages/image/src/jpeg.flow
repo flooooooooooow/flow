@@ -663,73 +663,65 @@ function img_jpg_clamp(x: i32) -> u8 {
 # fraction. The sums are unsigned, so they wrap on a damaged file where signed
 # sums would overflow.
 function img_jpg_idct(out: ptr<u8>, stride: i64, d: ptr<i16>, v: ptr<i32>) -> void {
+    # Columns. Each pass of this loop is one column and touches no other, so
+    # the compiler runs four columns in one vector. A column whose AC terms
+    # are zero comes out as four times its DC term with no special case.
     let mut i: i64 = 0
     while i < 8 {
-        if d[i + 8] == 0 and d[i + 16] == 0 and d[i + 24] == 0 and d[i + 32] == 0
-           and d[i + 40] == 0 and d[i + 48] == 0 and d[i + 56] == 0 {
-            let dcterm: i32 = (d[i] as i32) * 4
-            v[i] = dcterm
-            v[i + 8] = dcterm
-            v[i + 16] = dcterm
-            v[i + 24] = dcterm
-            v[i + 32] = dcterm
-            v[i + 40] = dcterm
-            v[i + 48] = dcterm
-            v[i + 56] = dcterm
-        } else {
-            let s0: u32 = (d[i] as i32) as u32
-            let s1: u32 = (d[i + 8] as i32) as u32
-            let s2: u32 = (d[i + 16] as i32) as u32
-            let s3: u32 = (d[i + 24] as i32) as u32
-            let s4: u32 = (d[i + 32] as i32) as u32
-            let s5: u32 = (d[i + 40] as i32) as u32
-            let s6: u32 = (d[i + 48] as i32) as u32
-            let s7: u32 = (d[i + 56] as i32) as u32
-            let e1: u32 = (s2 + s6) * 2217
-            let e2: u32 = e1 - s6 * 7567
-            let e3: u32 = e1 + s2 * 3135
-            let e0: u32 = (s0 + s4) * 4096
-            let e4: u32 = (s0 - s4) * 4096
-            let x0: u32 = e0 + e3 + 512
-            let x3: u32 = e0 - e3 + 512
-            let x1: u32 = e4 + e2 + 512
-            let x2: u32 = e4 - e2 + 512
-            let q3: u32 = s7 + s3
-            let q4: u32 = s5 + s1
-            let q1: u32 = s7 + s1
-            let q2: u32 = s5 + s3
-            let q5: u32 = (q3 + q4) * 4816
-            let p1: u32 = q5 - q1 * 3685
-            let p2: u32 = q5 - q2 * 10497
-            let p3: u32 = q3 * 8034
-            let p4: u32 = q4 * 1597
-            let t3: u32 = s1 * 6149 + p1 - p4
-            let t2: u32 = s3 * 12586 + p2 - p3
-            let t1: u32 = s5 * 8410 + p2 - p4
-            let t0: u32 = s7 * 1223 + p1 - p3
-            v[i] = ((x0 + t3) as i32) >> 10
-            v[i + 56] = ((x0 - t3) as i32) >> 10
-            v[i + 8] = ((x1 + t2) as i32) >> 10
-            v[i + 48] = ((x1 - t2) as i32) >> 10
-            v[i + 16] = ((x2 + t1) as i32) >> 10
-            v[i + 40] = ((x2 - t1) as i32) >> 10
-            v[i + 24] = ((x3 + t0) as i32) >> 10
-            v[i + 32] = ((x3 - t0) as i32) >> 10
-        }
+        let s0: u32 = (d[i] as i32) as u32
+        let s1: u32 = (d[i + 8] as i32) as u32
+        let s2: u32 = (d[i + 16] as i32) as u32
+        let s3: u32 = (d[i + 24] as i32) as u32
+        let s4: u32 = (d[i + 32] as i32) as u32
+        let s5: u32 = (d[i + 40] as i32) as u32
+        let s6: u32 = (d[i + 48] as i32) as u32
+        let s7: u32 = (d[i + 56] as i32) as u32
+        let e1: u32 = (s2 + s6) * 2217
+        let e2: u32 = e1 - s6 * 7567
+        let e3: u32 = e1 + s2 * 3135
+        let e0: u32 = (s0 + s4) * 4096
+        let e4: u32 = (s0 - s4) * 4096
+        let x0: u32 = e0 + e3 + 512
+        let x3: u32 = e0 - e3 + 512
+        let x1: u32 = e4 + e2 + 512
+        let x2: u32 = e4 - e2 + 512
+        let q3: u32 = s7 + s3
+        let q4: u32 = s5 + s1
+        let q1: u32 = s7 + s1
+        let q2: u32 = s5 + s3
+        let q5: u32 = (q3 + q4) * 4816
+        let p1: u32 = q5 - q1 * 3685
+        let p2: u32 = q5 - q2 * 10497
+        let p3: u32 = q3 * 8034
+        let p4: u32 = q4 * 1597
+        let t3: u32 = s1 * 6149 + p1 - p4
+        let t2: u32 = s3 * 12586 + p2 - p3
+        let t1: u32 = s5 * 8410 + p2 - p4
+        let t0: u32 = s7 * 1223 + p1 - p3
+        # Stored transposed: row i of `v` is column i of the block, which
+        # makes the rows of the block the lanes of the second loop.
+        v[i * 8] = ((x0 + t3) as i32) >> 10
+        v[i * 8 + 7] = ((x0 - t3) as i32) >> 10
+        v[i * 8 + 1] = ((x1 + t2) as i32) >> 10
+        v[i * 8 + 6] = ((x1 - t2) as i32) >> 10
+        v[i * 8 + 2] = ((x2 + t1) as i32) >> 10
+        v[i * 8 + 5] = ((x2 - t1) as i32) >> 10
+        v[i * 8 + 3] = ((x3 + t0) as i32) >> 10
+        v[i * 8 + 4] = ((x3 - t0) as i32) >> 10
         i = i + 1
     }
+    # Rows. Pass i is row i of the block: its eight inputs are v[k * 8 + i].
+    let mut px: [u8; 64]
     i = 0
     while i < 8 {
-        let r: i64 = i * 8
-        let o: ptr<u8> = out + i * stride
-        let s0: u32 = v[r] as u32
-        let s1: u32 = v[r + 1] as u32
-        let s2: u32 = v[r + 2] as u32
-        let s3: u32 = v[r + 3] as u32
-        let s4: u32 = v[r + 4] as u32
-        let s5: u32 = v[r + 5] as u32
-        let s6: u32 = v[r + 6] as u32
-        let s7: u32 = v[r + 7] as u32
+        let s0: u32 = v[i] as u32
+        let s1: u32 = v[i + 8] as u32
+        let s2: u32 = v[i + 16] as u32
+        let s3: u32 = v[i + 24] as u32
+        let s4: u32 = v[i + 32] as u32
+        let s5: u32 = v[i + 40] as u32
+        let s6: u32 = v[i + 48] as u32
+        let s7: u32 = v[i + 56] as u32
         let e1: u32 = (s2 + s6) * 2217
         let e2: u32 = e1 - s6 * 7567
         let e3: u32 = e1 + s2 * 3135
@@ -753,14 +745,28 @@ function img_jpg_idct(out: ptr<u8>, stride: i64, d: ptr<i16>, v: ptr<i32>) -> vo
         let t2: u32 = s3 * 12586 + p2 - p3
         let t1: u32 = s5 * 8410 + p2 - p4
         let t0: u32 = s7 * 1223 + p1 - p3
-        o[0] = img_jpg_clamp(((x0 + t3) as i32) >> 17)
-        o[7] = img_jpg_clamp(((x0 - t3) as i32) >> 17)
-        o[1] = img_jpg_clamp(((x1 + t2) as i32) >> 17)
-        o[6] = img_jpg_clamp(((x1 - t2) as i32) >> 17)
-        o[2] = img_jpg_clamp(((x2 + t1) as i32) >> 17)
-        o[5] = img_jpg_clamp(((x2 - t1) as i32) >> 17)
-        o[3] = img_jpg_clamp(((x3 + t0) as i32) >> 17)
-        o[4] = img_jpg_clamp(((x3 - t0) as i32) >> 17)
+        px[i] = img_jpg_clamp(((x0 + t3) as i32) >> 17)
+        px[i + 56] = img_jpg_clamp(((x0 - t3) as i32) >> 17)
+        px[i + 8] = img_jpg_clamp(((x1 + t2) as i32) >> 17)
+        px[i + 48] = img_jpg_clamp(((x1 - t2) as i32) >> 17)
+        px[i + 16] = img_jpg_clamp(((x2 + t1) as i32) >> 17)
+        px[i + 40] = img_jpg_clamp(((x2 - t1) as i32) >> 17)
+        px[i + 24] = img_jpg_clamp(((x3 + t0) as i32) >> 17)
+        px[i + 32] = img_jpg_clamp(((x3 - t0) as i32) >> 17)
+        i = i + 1
+    }
+    # px[k * 8 + i] is sample k of row i.
+    i = 0
+    while i < 8 {
+        let o: ptr<u8> = out + i * stride
+        o[0] = px[i]
+        o[1] = px[i + 8]
+        o[2] = px[i + 16]
+        o[3] = px[i + 24]
+        o[4] = px[i + 32]
+        o[5] = px[i + 40]
+        o[6] = px[i + 48]
+        o[7] = px[i + 56]
         i = i + 1
     }
 }
