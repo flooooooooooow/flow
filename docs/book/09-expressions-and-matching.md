@@ -72,7 +72,7 @@ A lambda with no parameters is written `|| -> i32 { return 7 }`, and its type
 is `() -> i32`.
 
 ```bash
-./flow run tests/lang/test_closures.flow
+flow run tests/lang/test_closures.flow
 ```
 
 The MLIR backend does not implement capturing closures.
@@ -110,7 +110,7 @@ Source:
 [`examples/book/11_closure_snapshot.flow`](../../examples/book/11_closure_snapshot.flow)
 
 ```bash
-./flow run examples/book/11_closure_snapshot.flow
+flow run examples/book/11_closure_snapshot.flow
 ```
 
 ```text
@@ -218,7 +218,7 @@ state. MLIR represents the loop with `scf.parallel`, but its present lowering
 pipeline executes serially.
 
 ```bash
-./flow run examples/concurrency/parallel_for.flow
+flow run examples/concurrency/parallel_for.flow
 ```
 
 ## 9.9 Declarative ordering and search
@@ -287,9 +287,9 @@ let result = input
 Run the complete demonstrations:
 
 ```bash
-./flow run examples/basics/pipeline_fork.flow
-./flow run examples/basics/pipeline_fork_inferred.flow
-./flow run examples/basics/pipeline_choose.flow
+flow run examples/basics/pipeline_fork.flow
+flow run examples/basics/pipeline_fork_inferred.flow
+flow run examples/basics/pipeline_choose.flow
 ```
 
 ## Exercises

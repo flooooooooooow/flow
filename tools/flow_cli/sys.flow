@@ -60,6 +60,7 @@ static int32_t flow_cli_mkdir(const char *p) {
 static int32_t flow_cli_rmdir(const char *p) { return rmdir(p) == 0 ? 0 : -1; }
 static int32_t flow_cli_unlink(const char *p) { return unlink(p) == 0 ? 0 : -1; }
 static int32_t flow_cli_rename(const char *a, const char *b) { return rename(a, b) == 0 ? 0 : -1; }
+static int32_t flow_cli_symlink(const char *target, const char *link) { return symlink(target, link) == 0 ? 0 : -1; }
 static int32_t flow_cli_chmod(const char *p, int32_t mode) { return chmod(p, (mode_t)mode) == 0 ? 0 : -1; }
 static int32_t flow_cli_umask_mode(void) { mode_t m = umask(0); umask(m); return (int32_t)m; }
 static const char *flow_cli_mkdtemp(const char *tmpl) {
@@ -137,6 +138,7 @@ extern {
     function flow_cli_rmdir(p: string) -> i32
     function flow_cli_unlink(p: string) -> i32
     function flow_cli_rename(a: string, b: string) -> i32
+    function flow_cli_symlink(target: string, link: string) -> i32
     function flow_cli_chmod(p: string, mode: i32) -> i32
     function flow_cli_umask_mode() -> i32
     function flow_cli_mkdtemp(tmpl: string) -> string
@@ -993,6 +995,18 @@ export function exists(p: string) -> bool {
 
 export function is_link(p: string) -> bool {
     return flow_cli_is_link(p) == 1
+}
+
+# `ln -sfn target link`: replaces an existing symlink, and refuses a path
+# that holds anything else.
+export function symlink_replace(target: string, link: string) -> bool {
+    if flow_cli_lexists(link) == 1 {
+        if flow_cli_is_link(link) != 1 {
+            return false
+        }
+        let _u: i32 = flow_cli_unlink(link)
+    }
+    return flow_cli_symlink(target, link) == 0
 }
 
 # [ -x p ]

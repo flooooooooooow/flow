@@ -6,7 +6,7 @@ syntax, hybrid events, invariants, phase portraits, and field PDEs.
 
 > [!important] Mostly native
 > `flow` blocks, `when`/`reaches`, `always`, `represent`, and `field` lower in
-> the real compiler. Run every full example with `./flow run` or `./flow gfx`.
+> the real compiler. Run every full example with `flow run` or `flow gfx`.
 > Browser lessons below use hand-written Euler so you can still poke at the
 > *math* interactively.
 
@@ -96,8 +96,8 @@ solver { dt 5 ms  method rk4 }
 ```
 
 ```bash
-./flow run examples/evolution/pendulum_evolves.flow
-./flow run examples/evolution/pendulum_rk4.flow
+flow run examples/evolution/pendulum_evolves.flow
+flow run examples/evolution/pendulum_rk4.flow
 ```
 
 ---
@@ -124,7 +124,7 @@ flow Ball {
 ```
 
 ```bash
-./flow run examples/evolution/bouncing_ball_evolves.flow
+flow run examples/evolution/bouncing_ball_evolves.flow
 ```
 
 ### 2.1 Event detection sketch (browser)
@@ -212,7 +212,7 @@ flow Pendulum {
 ```
 
 ```bash
-./flow run examples/evolution/pendulum_always.flow
+flow run examples/evolution/pendulum_always.flow
 ```
 
 ### 3.1 Bound check pattern (browser)
@@ -243,7 +243,7 @@ function main() -> i32 {
 The Lorenz demo draws an `(x, z)` trail each frame:
 
 ```bash
-./flow gfx examples/evolution/lorenz_gfx.flow
+flow gfx examples/evolution/lorenz_gfx.flow
 ```
 
 ![Lorenz attractor recorded from the real program](../demos/lorenz.gif)
@@ -251,7 +251,7 @@ The Lorenz demo draws an `(x, z)` trail each frame:
 Regenerate demos headlessly:
 
 ```bash
-./flow tool record_demos lorenz
+flow tool record_demos lorenz
 ```
 
 See also [gfx-basics.md](gfx-basics.md).
@@ -270,7 +270,7 @@ boundary T { left = 20.0  right = 20.0 }
 ```
 
 ```bash
-./flow run examples/evolution/heat_diffusion.flow
+flow run examples/evolution/heat_diffusion.flow
 ```
 
 ### 5.1 1-D diffusion sketch (browser)
