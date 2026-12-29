@@ -1,0 +1,4 @@
+case 20 failed, shrunk in 30 steps (118 replays)
+  deposit 1
+  lock
+  withdraw 1

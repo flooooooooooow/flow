@@ -1,0 +1,14 @@
+# Two modules each declare a function named `twice`. One is generic and one
+# is plain. The bundle appends the generic template to the plain module's
+# source, and the C emitter then named the plain function `twice_i32` while
+# this file called `twice`. The program did not link.
+
+import tests.fixtures.overload_template.generic { keep }
+import tests.fixtures.overload_template.plain { twice, four_times }
+
+function main() -> i32 {
+    if twice(4) != 8 { return 1 }
+    if four_times(3) != 12 { return 2 }
+    if keep<i32>(5) != 5 { return 3 }
+    return 0
+}

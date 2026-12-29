@@ -271,12 +271,12 @@ An anonymous fork infers its record shape. `choose` selects a branch from
 state and permits the selected result to continue through the pipeline:
 
 ```flow preamble=tests/fixtures/doc_preambles/book-09-values.flow uses=fork-types
-let mode: Mode = Mode { tag: Mode_Double }
+let mode: Mode = Mode { tag: Mode.Double }
 
 let result = input
     |> choose mode.tag {
-        Mode_Double => double,
-        Mode_Triple => triple,
+        Mode.Double => double,
+        Mode.Triple => triple,
     }
     |> normalize
 ```
