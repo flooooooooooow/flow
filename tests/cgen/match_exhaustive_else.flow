@@ -4,6 +4,7 @@
 # bool. A match that misses a variant keeps its `else if`.
 
 enum Kind { A, B, C }
+enum Step { P, Q, R, S }
 
 function by_tag(k: Kind) -> i32 {
     match k.tag {
@@ -16,8 +17,8 @@ function by_tag(k: Kind) -> i32 {
 function by_value(k: Kind) -> i32 {
     match k {
         Kind.C => { return 30 }
-        Kind.A => { return 10 }
         Kind.B => { return 20 }
+        Kind.A => { return 10 }
     }
 }
 
@@ -28,10 +29,10 @@ function by_bool(b: bool) -> i32 {
     }
 }
 
-function partial(k: Kind) -> i32 {
-    match k.tag {
-        Kind.A => { return 1 }
-        Kind.B => { return 2 }
+function partial(s: Step) -> i32 {
+    match s.tag {
+        Step.P => { return 1 }
+        Step.S => { return 2 }
     }
     return 9
 }
@@ -46,7 +47,7 @@ function main() -> i32 {
     if by_bool(false) != 6 {
         return 3
     }
-    if partial(Kind { tag: Kind.C }) != 9 {
+    if partial(Step { tag: Step.Q }) != 9 {
         return 4
     }
     return 0

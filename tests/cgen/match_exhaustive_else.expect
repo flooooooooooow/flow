@@ -1,10 +1,9 @@
-# by_tag: the Kind_C arm is the trailing else (#1034).
-- } else if (__flowc_match == Kind_C) {
-# by_value: the Kind_B arm is the trailing else.
-- == Kind_B)) {
-# by_bool: the false arm is the trailing else.
+# by_tag: the Kind.C arm, number 2, is the trailing else (#1034).
+- } else if (__flowc_match == 2) {
+# by_value: the Kind.A arm, number 0, is the trailing else. So is the false arm
+# of by_bool.
 - } else if (__flowc_match == 0) {
 ~ ^\} else \{$
-# partial misses Kind_C, so its last arm keeps its test.
-+ } else if (__flowc_match == Kind_B) {
+# partial misses two variants, so its last arm, number 3, keeps its test.
++ } else if (__flowc_match == 3) {
 exit 0
