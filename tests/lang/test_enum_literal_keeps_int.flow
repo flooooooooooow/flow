@@ -1,0 +1,29 @@
+# A struct literal of a plain enum does not make the file use its typed
+# dotted form (#2184).
+#
+# `op: Op { tag: tag }` builds a value. Nothing here declares a variable,
+# parameter or result of type `Op`, so `Op.Add` stays the integer constant
+# and can be passed where an i32 is expected. The struct field `op: Op` does
+# not change that. Exit 0 on success.
+
+enum Op { Add, Sub }
+
+struct Step { op: Op, amount: i32 }
+
+function step(tag: i32, amount: i32) -> Step {
+    return Step { op: Op { tag: tag }, amount: amount }
+}
+
+function apply(total: i32, s: Step) -> i32 {
+    if s.op.tag == Op.Add { return total + s.amount }
+    return total - s.amount
+}
+
+function main() -> i32 {
+    let a: Step = step(Op.Add, 5)
+    let b: Step = step(Op.Sub, 2)
+    if apply(apply(10, a), b) != 13 { return 1 }
+    let tag: i32 = Op.Sub
+    if tag != 1 { return 2 }
+    return 0
+}

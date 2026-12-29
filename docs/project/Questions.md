@@ -64,13 +64,14 @@ line counts as they fall.
    - Recommended: payload variants with `match` binding, lowered to a tagged
      union, and `==` on enum values. This also interacts with the path
      operator decision (#2184).
-   - Open: #2184 made `Enum.Variant` the integer constant `Enum_Variant`.
-     The typed dotted forms make it a value of the enum type. Today the
-     meaning is chosen per file: typed where the file names the enum as a
-     type, with the integer kept after `tag:`, in an arm pattern and in a
-     comparison with `x.tag`. A rule based on the expected type would replace the
-     per-file test. It needs the dotted forms moved from the pre-parse pass
-     into the type checker.
+   - Decided with the implementation: #2184 made `Enum.Variant` the
+     integer constant `Enum_Variant`, and that stays. For an enum with no
+     payloads the compiler writes the constant as a value of the enum type
+     where the expected type is that enum, and compares tags in
+     `x == Enum.Variant` when `x` has the enum type. The rule reads the
+     expected type, so one file can use both meanings. A first version
+     chose per file and was dropped: it broke a file that holds the enum in
+     a struct field and passes the constant as an integer.
 4. **Structured concurrency blocks.** `all { }`, `race { }`, `race_ok { }`,
    `scope(max_concurrency = n) { fork { } }`, and `defer` that runs when a
    task is cancelled.

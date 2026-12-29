@@ -180,18 +180,19 @@ function door_after_one_step() -> i32 {
 ```
 
 The same spelling works for an enum with no payloads, as `Door` shows:
-`Door.Open` is the value `Door { tag: Door_Open }`, a `match` arm is
-`Door.Open => { ... }`, and `x == Door.Open` and `x != Door.Open` compare
-tags. Comparing with a variant that carries no value works for an enum with
+`Door.Open` passed where a `Door` is expected is the value
+`Door { tag: Door_Open }`, a `match` arm is `Door.Open => { ... }`, and
+`x == Door.Open` and `x != Door.Open` compare tags. Comparing with a variant that carries no value works for an enum with
 payloads too: `result == Option.None`.
 
-A plain enum is also a set of integer constants, and `Door.Open` can stand
-for the constant `Door_Open`. Which one it is depends on the file. In a file
-that names `Door` as a type (`d: Door`, `-> Door`, `Option<Door>`), the path
-is the `Door` value. In a file that never does, it is the integer. A file
-that names the type still gets the integer where an integer is meant: after
-`tag:` in `Door { tag: Door.Open }`, as the pattern of a `match` or `choose`
-arm, and in a comparison with a tag, `d.tag == Door.Open`.
+A plain enum is also a set of integer constants, and `Door.Open` is the
+constant `Door_Open`. Where the program asks for a `Door`, the compiler
+writes the value for you: in a `let`, an assignment, a struct field, a
+`return` or an argument whose type is `Door`, and in an argument typed by a
+type parameter that stands for `Door`, as in `Option.Some(Door.Open)` where
+an `Option<Door>` is expected. Everywhere else it stays the integer, so
+`Door { tag: Door.Open }`, `d.tag == Door.Open` and `let n: i32 = Door.Open`
+mean what they did. `d == Door.Open` with `d` of type `Door` compares tags.
 
 A `match` whose scrutinee is a call, as in `door_after_one_step`, runs the
 call once.
