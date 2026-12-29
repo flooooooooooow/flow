@@ -342,9 +342,55 @@ a local array. A copy of the pointer (`let m: ptr<Node> = n`) carries what
 An array is tracked as a whole: once one element holds a local's address,
 a pointer read from any element is treated as pointing there.
 
-Not followed: a pointer loaded from memory and then stored through
-(`a.b.at = &x` where `a.b` is itself read from the heap), and a call
-through a function value, whose callee is not known.
+A pointer read out of memory is followed to where it was read from. A
+store through it changes memory that the owner still reaches, in one
+expression or through a variable.
+
+```flow expect-error
+struct Node { at: ptr<i32>, next: ptr<Node> }
+struct List { first: ptr<Node>, count: i32 }
+
+function invalid(l: ptr<List>) -> void {
+    let x: i32 = 7
+    let q: ptr<Node> = l.first
+    q.at = &x
+}
+```
+
+```text
+error: pointer outlives local `x`: it is stored in what 'q' points to, and 'q' was read from what 'l' points to, which the caller keeps at line 7, column 5
+```
+
+`l.first.at = &x` is refused the same way. So is a callee that makes the
+store (`link(out, &x)` where `link` writes `l.first.at = p`), and a local
+list that is returned after the store. Putting the old value back before
+the function ends is accepted, as it is for a direct store.
+
+A call through a function value has no known callee. The check assumes the
+worst of it: it may return any argument, and it may store any argument in
+what another argument points to.
+
+```flow expect-error
+struct Node { at: ptr<i32>, next: ptr<Node> }
+
+function invalid(f: (ptr<Node>, ptr<i32>) -> void, out: ptr<Node>) -> void {
+    let x: i32 = 7
+    f(out, &x)
+}
+```
+
+```text
+error: pointer outlives local `x`: 'f' is a function value, which may store it in what 'out' points to, which the caller keeps at line 5, column 5
+```
+
+A function value cannot keep an argument in a global, because every
+function it could be has passed the rule against that. So `f(&x)` with a
+result that is not a pointer is accepted: there is nowhere for the address
+to stay.
+
+Not followed: a pointer that a callee reads out of one argument's memory
+and stores in another's (`out.at = src.inner`), and a call into C, which
+is trusted to keep nothing.
 Lifetime domains
 do follow a borrow through a static-rooted field path, an annotated field,
 and a struct or array literal; see
