@@ -13,7 +13,7 @@ import .ast {
     AST_PARAM, AST_LET, AST_FIELD, AST_STRUCT_LIT, AST_TYPE, AST_INT,
     AST_FLOAT, AST_STRING, AST_BOOL, AST_CAST, AST_CALL, AST_IDENT,
     AST_UNARY, AST_CONST, FLOWC_AST_NODE_SIZE, AST_FIELD_ACCESS, AST_ASSIGN,
-    AST_RETURN, AST_BINOP, AST_ENUM, flowc_ast_enum_of_const, flowc_ast_enum_has_const
+    AST_RETURN, AST_BINOP, AST_ENUM, flowc_ast_enum_of_const
 }
 import .token { TOK_MINUS, TOK_EQEQ, TOK_NE }
 import .parser {
@@ -1861,6 +1861,43 @@ function mli_admitted(arena: AstArena, src: ptr<u8>, decl: i32, bound: i32, ns: 
     return 0
 }
 
+# 1 when src[ns..ne] spells `<Enum>_<Variant>` for a variant of the AST_ENUM
+# `en`, else 0. The test flowc_ast_enum_of_const makes for each enum.
+function mli_enum_has_const(arena: AstArena, src: ptr<u8>, en: i32, ns: i32, ne: i32) -> i32 {
+    let es: i32 = arena.nodes[en].name_start
+    let el: i32 = arena.nodes[en].name_end - es
+    if ne - ns <= el + 1 or src[ns + el] != 95 {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < el {
+        if src[ns + i] != src[es + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    let mut v: i32 = arena.nodes[en].a
+    while v != AST_NONE {
+        let vs: i32 = arena.nodes[v].name_start
+        let vl: i32 = arena.nodes[v].name_end - vs
+        if ne - ns == el + 1 + vl {
+            let mut k: i32 = 0
+            let mut vsame: i32 = 1
+            while k < vl and vsame == 1 {
+                if src[ns + el + 1 + k] != src[vs + k] {
+                    vsame = 0
+                }
+                k = k + 1
+            }
+            if vsame == 1 {
+                return 1
+            }
+        }
+        v = arena.nodes[v].next
+    }
+    return 0
+}
+
 # The first enum of `ens` (tree order) with the variant constant
 # src[ns..ne], else AST_NONE: flowc_ast_enum_of_const over a gathered list.
 function mli_enum_of_const(arena: AstArena, src: ptr<u8>, ens: ptr<i32>, nens: i32, ns: i32, ne: i32) -> i32 {
@@ -1869,7 +1906,7 @@ function mli_enum_of_const(arena: AstArena, src: ptr<u8>, ens: ptr<i32>, nens: i
     }
     let mut k: i32 = 0
     while k < nens {
-        if flowc_ast_enum_has_const(arena, src, ens[k], ns, ne) == 1 {
+        if mli_enum_has_const(arena, src, ens[k], ns, ne) == 1 {
             return ens[k]
         }
         k = k + 1
