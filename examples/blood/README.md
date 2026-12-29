@@ -15,10 +15,10 @@ assertions of the Blood test, with the same values. `vault.flow` has no
 ## Running
 
 ```
-./flow run examples/blood/airlock.flow
-./flow run examples/blood/orbit.flow -- -n 3 --rings
-./flow test --project examples/blood/vault.flow
-./flow tool tests/scripts/blood_examples.flow
+flow run examples/blood/airlock.flow
+flow run examples/blood/orbit.flow -- -n 3 --rings
+flow test --project examples/blood/vault.flow
+flow tool tests/scripts/blood_examples.flow
 ```
 
 The last command runs every program in strict mode and compares its output
@@ -55,7 +55,6 @@ Blood's `examples` file holds three programs. They are three files here.
 | `note_crashes.flow` | A disk fault at every operation of a save. The atomic save keeps the old note at all six. The in-place save tears it at four of five. |
 | `kepler.flow` | The `orbit` command line over a `flow` block. Each moon runs until it comes round, and the measured periods obey Kepler's third law. |
 | `airlock_pressure.flow` | The airlock with chamber pressure as a `flow` and an `always` rule. A controller that waits on a timer opens the outer door onto 9.19 kPa, and the check catches it. |
-| `derive_function.flow` | A derive that runs at compile time. `Wire` adds up field sizes into offset constants, honours `@attr(align: 4)`, and stops the build on a field with no fixed size. |
 | `derive_your_own.flow` | Four derives written in the program as templates: a CSV header and row, field by field equality, the names of the fields that differ, and the sum of the integer fields. Two structs use them. |
 
 ## Library modules
@@ -104,7 +103,7 @@ port here.
 ## Reading the SIMD claim
 
 ```
-./flow compile examples/blood/simd.flow
+flow compile examples/blood/simd.flow
 cc -O2 -S -o simd.s build/simd.c
 grep cmeq simd.s        # arm64; on x86-64 look for pcmpeqb
 ```

@@ -1,0 +1,80 @@
+# An array literal shorter than the array it fills is padded with zeros, in
+# every place a literal can meet a declared size. A literal passed as an
+# argument used to be built at its own length, so the callee read past it.
+
+import "stdlib/audio/livecode.flow"
+
+struct Row {
+    a: array<i32, 4>
+}
+
+struct Point {
+    x: i32,
+    y: i32
+}
+
+function total(a: array<i32, 5>) -> i32 {
+    return a[0] + a[1] + a[2] + a[3] + a[4]
+}
+
+function total_f(a: array<f64, 4>) -> f64 {
+    return a[0] + a[1] + a[2] + a[3]
+}
+
+function grid(g: array<array<i32, 3>, 2>) -> i32 {
+    return g[0][0] + g[0][1] + g[0][2] + g[1][0] + g[1][1] + g[1][2]
+}
+
+function short() -> array<i32, 5> {
+    return [1, 2]
+}
+
+function points() -> array<Point, 3> {
+    return [Point { x: 1, y: 2 }]
+}
+
+# Leave non-zero values where the next call's stack will be.
+function dirty() -> i32 {
+    let a: array<i32, 64> = [77; 64]
+    let mut s: i32 = 0
+    for i in 0..64 {
+        s = s + a[i]
+    }
+    return s
+}
+
+function main() -> i32 {
+    if dirty() != 4928 { return 1 }
+    if total([1, 2]) != 3 { return 2 }
+    if total([7; 2]) != 14 { return 3 }
+    if total([1, 2, 3, 4, 5]) != 15 { return 4 }
+    if total_f([1.5]) != 1.5 { return 5 }
+    if grid([[1], [2]]) != 3 { return 6 }
+    if grid([[1, 2]]) != 3 { return 7 }
+
+    let made: array<i32, 5> = short()
+    if dirty() != 4928 { return 8 }
+    if total(made) != 3 { return 9 }
+    let ps: array<Point, 3> = points()
+    if ps[0].y != 2 or ps[1].x != 0 or ps[2].y != 0 { return 10 }
+
+    let let_short: array<i32, 5> = [1, 2]
+    if total(let_short) != 3 { return 11 }
+    let let_repeat: array<i32, 5> = [7; 2]
+    if total(let_repeat) != 14 { return 17 }
+    let mut set: array<i32, 5> = [9, 9, 9, 9, 9]
+    set = [1, 2]
+    if total(set) != 3 { return 12 }
+    let mut rows: array<array<i32, 3>, 2> = [[9, 9, 9], [9, 9, 9]]
+    rows = [[1], [2]]
+    if grid(rows) != 3 { return 18 }
+    let r: Row = Row { a: [1, 2] }
+    if r.a[0] + r.a[1] + r.a[2] + r.a[3] != 3 { return 13 }
+    let nested: array<array<i32, 3>, 2> = [[1], [2, 3]]
+    if grid(nested) != 6 { return 14 }
+
+    # The pentatonic scale has five notes: degree 5 wraps to the root.
+    if scale_note(60, 4, 0) != 60 or scale_note(60, 4, 5) != 60 { return 15 }
+    if scale_note(60, 0, 6) != 71 { return 16 }
+    return 0
+}

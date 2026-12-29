@@ -147,9 +147,13 @@ enum Direction {
 }
 
 function north_tag() -> i32 {
-    return Direction_North as i32
+    return Direction.North as i32
 }
 ```
+
+`Direction.North` is the path to the variant. It works as a value and as a
+`match` pattern, where a path is always a variant and never a binding. Write
+the path without spaces. The older spelling `Direction_North` still compiles.
 
 A variant can carry values. `Enum.Variant(args)` builds one, and a `match`
 arm binds the values of its variant by position. `_` skips a value.
@@ -227,10 +231,19 @@ function door_after_one_step() -> i32 {
 ```
 
 The same spelling works for an enum with no payloads, as `Door` shows:
-`Door.Open` is the value `Door { tag: Door_Open }`, a `match` arm is
-`Door.Open => { ... }`, and `x == Door.Open` and `x != Door.Open` compare
-tags. Comparing with a variant that carries no value works for an enum with
+`Door.Open` passed where a `Door` is expected is the value
+`Door { tag: Door_Open }`, a `match` arm is `Door.Open => { ... }`, and
+`x == Door.Open` and `x != Door.Open` compare tags. Comparing with a variant that carries no value works for an enum with
 payloads too: `result == Option.None`.
+
+A plain enum is also a set of integer constants, and `Door.Open` is the
+constant `Door_Open`. Where the program asks for a `Door`, the compiler
+writes the value for you: in a `let`, an assignment, a struct field, a
+`return` or an argument whose type is `Door`, and in an argument typed by a
+type parameter that stands for `Door`, as in `Option.Some(Door.Open)` where
+an `Option<Door>` is expected. Everywhere else it stays the integer, so
+`Door { tag: Door.Open }`, `d.tag == Door.Open` and `let n: i32 = Door.Open`
+mean what they did. `d == Door.Open` with `d` of type `Door` compares tags.
 
 A `match` whose scrutinee is a call, as in `door_after_one_step`, runs the
 call once.
@@ -587,78 +600,28 @@ function main() -> i32 {
 }
 ```
 
-#### A derive function
-
-A template repeats text. When the text has to be worked out, write the
-derive as a function. `derive function Name(t: Type) -> string { }` is
-ordinary Flow that takes the type and returns the text to write after it.
-The compiler runs it while it reads the file.
+A function named `Type_fn` is reached through the same path, for a struct or
+an enum:
 
 ```flow
-derive function Wire(t: Type) -> string {
-    let mut consts: string = ""
-    let mut at: i32 = 0
-    for i in 0 to t.count {
-        let f: Field = t.fields[i]
-        let mut size: i32 = 4
-        if f.type_name == "u8" or f.type_name == "bool" {
-            size = 1
-        } elif f.type_name == "f64" or f.type_name == "i64" {
-            size = 8
-        } elif f.kind != "integer" and f.kind != "float" {
-            fail("Wire: field '" + f.name + "' has no fixed size")
-        }
-        consts = consts + "const " + upper(t.name) + "_" + upper(f.name) + "_AT: i32 = " + str(at) + "\n"
-        at = at + size
-    }
-    return consts + "const " + upper(t.name) + "_WIRE_BYTES: i32 = " + str(at) + "\n"
+struct Vec2 {
+    x: i32,
+    y: i32
 }
 
-@derive(Wire)
-struct Ack {
-    sequence: u32,
-    ok: bool
+function Vec2_new(x: i32, y: i32) -> Vec2 {
+    return Vec2 { x: x, y: y }
 }
 
 function main() -> i32 {
-    if ACK_OK_AT != 4 or ACK_WIRE_BYTES != 5 { return 1 }
-    return 0
+    let v: Vec2 = Vec2.new(3, 4)
+    return v.x + v.y - 7
 }
 ```
 
-What a derive function reads:
-
-| Value | Members |
-|---|---|
-| The type `t` | `t.name`, `t.count`, `t.fields[i]`, `t.is_enum`, and `t.vis`, which is `"export "` for an exported type and `""` otherwise |
-| A field `f` | `f.name`, `f.type_name`, `f.index`, and `f.kind`: `string`, `bool`, `integer`, `float`, `pointer`, `array` or `struct` |
-| A variant of an enum | The same, with `f.type_name` the text between its parentheses and `f.kind` either `payload` or `unit` |
-
-What it may use: `let`, assignment to a variable, `if`, `while`, `for i in a
-to b`, `return`, `break` and `continue`; integers, booleans and strings with
-their operators; and these functions.
-
-| Function | Result |
-|---|---|
-| `str(n)` | The number as text. `+` joins two strings, so a number goes through `str` |
-| `len(s)`, `upper(s)`, `lower(s)`, `substr(s, a, b)` | Length, case and a part of a string |
-| `starts_with(s, p)`, `ends_with(s, p)`, `contains(s, p)` | Tests on a string |
-| `quote(s)` | `s` as a Flow string literal, with its quotes and escapes |
-| `has_attr(f, "name")`, `attr(f, "name")` | Whether the field carries `@attr(name)`, and the value of `@attr(name: value)` |
-| `fail("message")` | Stops the build with the message and the line of the call |
-| another derive function | Any `derive function` in the file, or exported by a file it imports |
-
-A derive function computes text from the type it was given and nothing
-else. The compiler walks the function's tree itself: no machine code is
-built or run, and no other function can be called, so a derive function
-cannot open a file, start a process or reach the network. A run is cut off
-after 5,000,000 steps, so a loop that never ends is an error and the build
-still finishes.
-
-The text is joined onto the line of the type's closing brace, like a
-template's, so the lines below keep their numbers. It cannot hold a `#`
-comment. `export derive function` lets a file that imports the module use
-it. Export the derive functions it calls as well.
+`Vec2.new(3, 4)` is the call `Vec2_new(3, 4)`. A method call on a value keeps
+its meaning: `v.len()` is `len(v)`. A file that binds a variable named `Vec2`
+cannot use the path.
 
 ## 8.8 Generics
 
