@@ -550,6 +550,8 @@
 9 item {"label": "starts_with", "kind": 3, "detail": "(s: string, part: string) -> bool", "documentation": "stdlib: lib/stdlib/strings.flow"}
 9 item {"label": "same_word", "kind": 3, "detail": "(a: string, b: string) -> bool", "documentation": "True when a and b differ at most in the case of ASCII letters.\n\nstdlib: lib/stdlib/strings.flow"}
 9 item {"label": "split", "kind": 3, "detail": "(s: string, by: string) -> List<string>", "documentation": "The parts of s between the separators, empty ones too.\n\nstdlib: lib/stdlib/strings.flow"}
+9 item {"label": "stdio_captured", "kind": 3, "detail": "() -> string", "documentation": "Everything written through CaptureStdio since the last stdio_reset().\n\nstdlib: lib/stdlib/sys.flow"}
+9 item {"label": "stdio_reset", "kind": 3, "detail": "() -> void", "documentation": "stdlib: lib/stdlib/sys.flow"}
 9 end ]}
 {"jsonrpc": "2.0", "id": 10, "result": [
 10 item {"label": "discrete", "kind": 14, "detail": "dsys mode", "documentation": "Plant is discrete-time: `x[k+1] = A x[k] + B u[k]`."}

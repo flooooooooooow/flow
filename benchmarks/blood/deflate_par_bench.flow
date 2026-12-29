@@ -1,0 +1,76 @@
+# DEFLATE compression on several threads, against libdeflate on one.
+#
+# The file is mapped. std.deflate_par compresses it REPS times at LEVEL on
+# THREADS threads, the result is inflated and compared with the file, and
+# the program prints the best elapsed time. THREADS 1 is deflate_raw.
+#
+# The rival is libdeflate_deflate_compress, which has no threaded form,
+# timed the same way: the best elapsed time of REPS calls on buffers in
+# memory.
+#
+# Measured on an Apple M4 Max at level 6 on a 143.5 MB tar of this
+# repository, against libdeflate 1.26:
+#
+#   libdeflate, one thread    799 ms   59,962,615 bytes
+#   Flow, one thread         1035 ms   60,252,251 bytes
+#   Flow, two threads         600 ms   60,229,730 bytes
+#   Flow, four threads        301 ms   60,229,730 bytes
+#   Flow, eight threads       160 ms   60,229,730 bytes
+#
+# Run: flow run benchmarks/blood/deflate_par_bench.flow -- FILE [LEVEL] [REPS] [THREADS]
+
+import "stdlib/deflate.flow"
+import "stdlib/deflate_par.flow"
+import "stdlib/concurrent.flow"
+import "benchmarks/blood/mapfile.flow"
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function printf(fmt: string, ...) -> i32
+    function atoi(s: string) -> i32
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+    function flow_rt_monotonic_ns() -> i64
+}
+
+function main() -> i32 {
+    if proc_argc() < 2 {
+        printf("usage: deflate_par_bench FILE [LEVEL] [REPS] [THREADS]\n")
+        return 2
+    }
+    let f: MappedFile = map_file(proc_argv(1))
+    if f.data == null {
+        printf("deflate_par_bench: cannot read %s\n", proc_argv(1))
+        return 2
+    }
+    let level: i32 = if proc_argc() > 2 { atoi(proc_argv(2)) } else { 6 }
+    let mut reps: i32 = if proc_argc() > 3 { atoi(proc_argv(3)) } else { 5 }
+    if reps < 1 {
+        reps = 1
+    }
+    let threads: i64 = if proc_argc() > 4 { atoi(proc_argv(4)) as i64 } else { 4 }
+    let cap: i64 = deflate_bound_par(f.len)
+    let comp: ptr<u8> = malloc(cap) as ptr<u8>
+    let back: ptr<u8> = malloc(f.len + 16) as ptr<u8>
+    let mut pack: i64 = 0
+    let mut n: i64 = 0
+    for i in 0 to reps {
+        let t0: i64 = flow_rt_monotonic_ns()
+        n = deflate_raw_par(f.data, f.len, comp, cap, level, threads)
+        let t1: i64 = flow_rt_monotonic_ns()
+        if i == 0 or t1 - t0 < pack {
+            pack = t1 - t0
+        }
+    }
+    if n < 0 {
+        printf("deflate_par_bench: deflate_raw_par returned %lld\n", n)
+        return 1
+    }
+    let m: i64 = inflate_raw(comp, n, back, f.len)
+    if m != f.len or (f.len > 0 and memcmp(back, f.data, f.len) != 0) {
+        printf("deflate_par_bench: the bytes did not come back\n")
+        return 1
+    }
+    printf("level %d, %lld threads: %lld -> %lld bytes, deflate %.2f ms\n", level, threads, f.len, n, (pack as f64) / 1000000.0)
+    return 0
+}

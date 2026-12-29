@@ -177,6 +177,7 @@
     "stdlib:core": "language/math-proof-book.md",
     "stdlib:crypto": "project/runtime-in-flow.md",
     "stdlib:deflate": "library/stdlib-api.md",
+    "stdlib:deflate_par": "library/stdlib-api.md",
     "stdlib:delay": "library/stdlib-api.md",
     "stdlib:delay_line": "library/stdlib-api.md",
     "stdlib:derive": "library/stdlib-api.md",
