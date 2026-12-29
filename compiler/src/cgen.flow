@@ -86,6 +86,7 @@ import .token {
 
 extern {
     function strlen(s: string) -> i64
+    function puts(s: string) -> i32
     function popen(cmd: string, mode: string) -> ptr<void>
     function pclose(fp: ptr<void>) -> i32
     function fread(buf: ptr<u8>, size: i32, n: i32, fp: ptr<void>) -> i32
@@ -20599,6 +20600,9 @@ while item != AST_NONE {
     }
     flowc_cgen_sigix_free(&w)
     if w.err != 0 {
+        if w.len >= w.cap {
+            puts("flowc emit: the C of this program does not fit in 16 MiB")
+        }
         return 0 - 1
     }
     return w.len

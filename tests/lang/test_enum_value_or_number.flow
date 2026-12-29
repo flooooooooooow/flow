@@ -55,5 +55,9 @@ function main() -> i32 {
     let mut sum: i32 = 0
     for i in Kind.A to Kind.C { sum = sum + i + 1 }
     if sum != 3 { return 13 }
+
+    # The struct that an enum is, written out.
+    let by_hand: Kind = Kind { tag: Kind.C }
+    if code(by_hand) != 300 { return 14 }
     return 0
 }

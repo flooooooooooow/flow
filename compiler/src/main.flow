@@ -341,11 +341,10 @@ function flowc_emit_body() -> i32 {
         return flowc_fmt_mode(in_path, 1)
     }
 
-    # 4 MiB: the self-hosted compiler bundle passed 1 MiB of C once the
-    # dynamics, flow-block, shader, package, effects and proof modules joined it.
+    # 16 MiB: the C of the compiler itself passed 4 MiB.
     # MLIR text runs larger: Python writes a `[v; N]` literal out N times
     # (the evoleco grids reach 104 MB).
-    let mut out_cap: i32 = 4194304
+    let mut out_cap: i32 = 16777216
     if flowc_want_mlir() == 1 {
         out_cap = 268435456
     }

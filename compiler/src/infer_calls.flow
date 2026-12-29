@@ -1516,6 +1516,10 @@ function ic_want_fields(m: ptr<CallMods>, i: i32) {
     let mut k: i32 = 0
     let st: i32 = ic_struct(m, ic_name(m, 0, i), &k)
     if st == AST_NONE {
+        # `Kind { tag: Kind.B }`, of an enum without values.
+        if ic_plain_lit(m, i) and ic_asks(m, m[0].arena[0].nodes[m[0].arena[0].nodes[i].a].a) {
+            m[0].want[m[0].arena[0].nodes[m[0].arena[0].nodes[i].a].a] = "i32"
+        }
         return
     }
     let b: ptr<Binds> = ic_binds_new()

@@ -72,7 +72,7 @@ function flowc_driver_run(in_path: string, out_path: string) -> i32 {
     # Match host/stage_a_driver.c: argv paths become FLOWC_IN so cgen
     # source-site strings name this file, not a leftover parent env.
     let _in: i32 = flowc_env_replace("FLOWC_IN", in_path)
-    let out_cap: i32 = 4194304
+    let out_cap: i32 = 16777216
     let out: ptr<u8> = malloc(out_cap as i64)
     if out == null {
         puts("stage_a_driver_flow: malloc out failed")

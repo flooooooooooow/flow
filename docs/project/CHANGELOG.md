@@ -4,6 +4,7 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: a program can give 16 MiB of C, up from 4 MiB, and a larger one is an error that says so.
 - Language: `Kind.B`, of an enum whose variants carry nothing, is a value of type `Kind`, and the
   number of the variant where an integer goes. Covered by `tests/cgen/enum_as_number.flow`.
 - Language: a `List`, or any type with `items()`, can be given to a parameter `&[T]`, and `s.len` is
