@@ -33,7 +33,7 @@ Inspect the pipeline without running `mlir-opt`:
 
 ```bash
 python3 -m flow.transpiler --print-pass-pipeline --opt-level O2 --no-inline
-./flow mlir examples/basics/hello_world.flow --optimize --opt-level O3 --no-vectorization
+flow mlir examples/basics/hello_world.flow --optimize --opt-level O3 --no-vectorization
 ```
 
 `--opt-report` prints pass statistics using the same flag set.
@@ -52,7 +52,7 @@ The Flow-native `scripts/tools/mlir_tune/main.flow` schedule generator also
 supports loop interchange for three-dimensional structured operations:
 
 ```
-./flow tool scripts/tools/mlir_tune/main.flow \
+flow tool scripts/tools/mlir_tune/main.flow \
   --strategy=interchange --permutation=1,2,0
 ```
 
@@ -62,7 +62,7 @@ Use `--strategy=fuse` with `--fuse-with=` to generate a structured producer
 fusion schedule:
 
 ```
-./flow tool scripts/tools/mlir_tune/main.flow \
+flow tool scripts/tools/mlir_tune/main.flow \
   --strategy=fuse --op=linalg.matmul --fuse-with=linalg.generic
 ```
 
@@ -75,7 +75,7 @@ inner tile. This keeps the cache-sized outer schedule separate from the
 register-sized vector schedule:
 
 ```bash
-./flow tool scripts/tools/mlir_tune/main.flow \
+flow tool scripts/tools/mlir_tune/main.flow \
   --strategy=hierarchical_vector --tiles=64,64,64 --inner-tiles=8,8,4
 ```
 
@@ -88,7 +88,7 @@ harness. The autotuning CLI, cost model, and PMU events are documented in
 Affine tiling is opt-in and requires a positive tile size:
 
 ```bash
-./flow mlir-optimize --print-pass-pipeline \
+flow mlir-optimize --print-pass-pipeline \
   --enable-affine-tiling --affine-tile-size 8
 ```
 
@@ -129,7 +129,7 @@ buffers by default. Set `--multi-buffering-factor N` for a multiplier from 2 thr
 also requires an explicit target capability:
 
 ```bash
-./flow mlir-optimize --print-pass-pipeline \
+flow mlir-optimize --print-pass-pipeline \
   --enable-async-copy --async-copy-target gpu
 ```
 
@@ -145,7 +145,7 @@ profitability check.
 The token graph emitter follows the same contract:
 
 ```bash
-./flow tool scripts/tools/mlir_async/main.flow \
+flow tool scripts/tools/mlir_async/main.flow \
   --stages=3 --buffers=4 --target=nvptx
 ```
 
@@ -171,7 +171,7 @@ promotion.
 Static scratchpad plans use the same explicit target boundary:
 
 ```bash
-./flow tool scripts/tools/mlir_static_memory/main.flow \
+flow tool scripts/tools/mlir_static_memory/main.flow \
   --target=nvptx --memory-space=shared
 ```
 
@@ -224,8 +224,8 @@ The same selection is available on the command line with
 `--register-tile-target=TARGET` and `--register-tile-max-lanes=N`.
 
 ```bash
-./flow mlir compiler/fixtures/mlir_opt/register_tile_nested.flow --register-tiles
-./flow mlir compiler/fixtures/mlir_opt/register_tile_nested.flow --register-tiles --register-tile-intrinsics --register-tile-target=amx
+flow mlir compiler/fixtures/mlir_opt/register_tile_nested.flow --register-tiles
+flow mlir compiler/fixtures/mlir_opt/register_tile_nested.flow --register-tiles --register-tile-intrinsics --register-tile-target=amx
 ```
 
 ## Generator-side vectorization
@@ -252,8 +252,8 @@ Static counted loops can use `affine.for` when the generator is asked to emit
 the affine dialect. `flow flow-to-mlir` and `flow mlir` accept `--affine`:
 
 ```bash
-./flow flow-to-mlir --affine tests/mlir/affine_loop.flow /tmp/affine.mlir
-./flow mlir tests/mlir/affine_loop.flow --affine
+flow flow-to-mlir --affine tests/mlir/affine_loop.flow /tmp/affine.mlir
+flow mlir tests/mlir/affine_loop.flow --affine
 ```
 
 The first slice covers positive constant steps, integer or dynamic bounds, and
@@ -266,7 +266,7 @@ Zero-based loops can use nested affine loops with `--tile-size` (inner tile,
 implies `--affine`:
 
 ```bash
-./flow flow-to-mlir --tile-size 4 --tile-l2-size 8 \
+flow flow-to-mlir --tile-size 4 --tile-l2-size 8 \
   tests/mlir/affine_loop.flow /tmp/tiled.mlir
 ```
 
@@ -288,7 +288,7 @@ bufferization and fusion passes.
 The command golden covers both forms:
 
 ```bash
-./flow tool tests/mlir_commands/run.flow --only mlir_tensor_scalars
+flow tool tests/mlir_commands/run.flow --only mlir_tensor_scalars
 ```
 
 ## AoSoA layout, padding, and swizzle
@@ -302,9 +302,9 @@ extents do not share a cache set or GPU shared-memory bank. Source-level
 extents and indexing stay the same.
 
 ```bash
-./flow flow-to-mlir --aosoa-pad compiler/fixtures/mlir_opt/aosoa_padding.flow /tmp/aosoa.mlir
-./flow flow-to-mlir --aosoa-pad-auto compiler/fixtures/mlir_opt/aosoa_padding.flow /tmp/aosoa.mlir
-./flow flow-to-mlir --aosoa-bank-count=3 compiler/fixtures/mlir_opt/aosoa_non_power.flow /tmp/aosoa.mlir
+flow flow-to-mlir --aosoa-pad compiler/fixtures/mlir_opt/aosoa_padding.flow /tmp/aosoa.mlir
+flow flow-to-mlir --aosoa-pad-auto compiler/fixtures/mlir_opt/aosoa_padding.flow /tmp/aosoa.mlir
+flow flow-to-mlir --aosoa-bank-count=3 compiler/fixtures/mlir_opt/aosoa_non_power.flow /tmp/aosoa.mlir
 ```
 
 `--aosoa-pad` adds one storage element. `--aosoa-pad-auto` adds one element
@@ -319,9 +319,9 @@ only to power-of-two logical extents, which keeps the mapping inside the
 source array for irregular extents.
 
 ```bash
-./flow flow-to-mlir --aosoa-swizzle compiler/fixtures/mlir_opt/aosoa_padding.flow /tmp/aosoa.mlir
-./flow flow-to-mlir --aosoa-swizzle --aosoa-swizzle-width=8 compiler/fixtures/mlir_opt/aosoa_padding.flow /tmp/aosoa.mlir
-./flow mlir --lenient --aosoa-swizzle-width=8 compiler/fixtures/mlir_opt/aosoa_padding.flow
+flow flow-to-mlir --aosoa-swizzle compiler/fixtures/mlir_opt/aosoa_padding.flow /tmp/aosoa.mlir
+flow flow-to-mlir --aosoa-swizzle --aosoa-swizzle-width=8 compiler/fixtures/mlir_opt/aosoa_padding.flow /tmp/aosoa.mlir
+flow mlir --lenient --aosoa-swizzle-width=8 compiler/fixtures/mlir_opt/aosoa_padding.flow
 ```
 
 `--aosoa-swizzle` defaults to width 4. `--aosoa-swizzle-width=N` enables

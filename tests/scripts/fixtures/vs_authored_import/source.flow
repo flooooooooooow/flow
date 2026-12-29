@@ -1,12 +1,12 @@
 import "compiler/src/lexer.flow"
 import "compiler/src/token.flow"
 import "tests/mlir_commands/typed_increment_certificate_format.flow"
-import "tests/scripts/fixtures/vs_executable_x86/authored_assertions.flow"
 import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
 import "tools/flow_cli/sys.flow"
 import "tools/vs_executable/io.flow"
 
 export const IMPORT_APPROVAL_CAP: i64 = 512
+export const IMPORT_SOURCE_CAP: i64 = 4096
 
 export struct ImportFunction {
     symbol: string,
@@ -15,6 +15,13 @@ export struct ImportFunction {
     literal: i32,
     start: i32,
     end: i32,
+    import_start: i32,
+    import_end: i32,
+    param_start: i32,
+    param_end: i32,
+    local: string,
+    local_start: i32,
+    local_end: i32,
     assertions: AuthoredExpression,
 }
 
@@ -92,7 +99,7 @@ function import_decimal(text: string) -> i32 {
 }
 
 function import_read_function(source: Bytes, dependency: string, op: string, f: ptr<ImportFunction>) -> bool {
-    if source.data == null || source.len <= 0 || source.len > TYPED_CERT_INPUT_CAP { return false }
+    if source.data == null || source.len <= 0 || source.len > IMPORT_SOURCE_CAP { return false }
     for i in 0..source.len {
         let c: u8 = source.data[i]
         if c != 9 && c != 10 && c != 13 && (c < 32 || c > 126 || c == 35) { return false }
@@ -100,14 +107,21 @@ function import_read_function(source: Bytes, dependency: string, op: string, f: 
     let mut lex: Lexer = flowc_lexer_new(source.data, source.len as i32)
     let next: Token = flowc_lexer_next(&lex)
     let mut r: ImportReader = ImportReader { lex: lex, next: next }
-    if dependency != "" && (!import_take(&r, "import") || r.next.kind != TOK_STRING ||
-        !import_take(&r, "\"" + dependency + "\"")) { return false }
+    if dependency != "" {
+        f.import_start = r.next.start
+        if !import_take(&r, "import") || r.next.kind != TOK_STRING { return false }
+        f.import_end = r.next.end
+        if !import_take(&r, "\"" + dependency + "\"") { return false }
+    }
     let start: i32 = r.next.start
     if !import_words(&r, "export function") { return false }
     let symbol: string = import_name(&r)
     if symbol == "" || symbol == "main" || !import_take(&r, "(") { return false }
+    f.param_start = r.next.start
     let parameter: string = import_name(&r)
-    if parameter == "" || parameter == "result" || !import_words(&r, ": u8 ) -> u8 {") { return false }
+    if parameter == "" || parameter == "result" || !import_take(&r, ":") { return false }
+    f.param_end = r.next.end
+    if !import_words(&r, "u8 ) -> u8 {") { return false }
     f.assertions.count = 0
     f.assertions.assertion_count = 0
     if !authored_byte_assertions(&r.lex, &r.next, &f.assertions, parameter, "") { return false }
@@ -116,11 +130,13 @@ function import_read_function(source: Bytes, dependency: string, op: string, f: 
     if dependency == "" {
         if !import_words(&r, "return " + parameter + " *") { return false }
     } else {
+        f.local_start = r.next.start
         if !import_take(&r, "let") { return false }
         local = import_name(&r)
         if local == "" || local == parameter ||
             !import_words(&r, ": u8 = " + parameter + " " + op) { return false }
     }
+    f.local_end = r.next.end
     let literal: i32 = import_decimal(import_token(&r))
     if r.next.kind != TOK_INT || literal < 0 { return false }
     import_advance(&r)
@@ -136,6 +152,7 @@ function import_read_function(source: Bytes, dependency: string, op: string, f: 
     f.symbol = symbol
     f.parameter = parameter
     f.callee = callee
+    f.local = local
     f.literal = literal
     f.start = start
     f.end = end
@@ -177,18 +194,18 @@ function import_approval_contract(approval: Bytes, c: ptr<ImportClosure>) -> boo
 
 export function import_scan(root: string, approval: Bytes, c: ptr<ImportClosure>) -> string {
     if !import_approval_names(approval, c) { return "unsupported approved closure" }
+    let mut total: i64 = 0
     for i in 0..c.count {
         let path: string = root + "/" + c.names[i]
         if is_link(path) { return "symbolic link in approved closure" }
-        c.sources[i] = snapshot(path, TYPED_CERT_INPUT_CAP)
+        c.sources[i] = snapshot(path, IMPORT_SOURCE_CAP)
         let dependency: string = if i + 1 < c.count { c.names[i + 1] } else { "" }
         let op: string = if i == 0 { "+" } else { "^" }
         if !import_read_function(c.sources[i], dependency, op, &c.functions[i]) {
             return "unsupported source or import at " + c.names[i]
         }
-        if !authored_module_assertions_match(c.sources[i], dependency != "", &c.functions[i].assertions) {
-            return "compiler and checker source assertions differ at " + c.names[i]
-        }
+        total = total + c.sources[i].len
+        if total > IMPORT_SOURCE_CAP { return "unsupported source byte count" }
         for j in 0..i {
             if c.functions[j].symbol == c.functions[i].symbol { return "duplicate function symbol" }
         }

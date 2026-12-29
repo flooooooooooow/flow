@@ -1,11 +1,11 @@
 # Flow semantic modernization and idiom adoption programme
 
-> **Status:** proposed work programme, not approval of new language semantics.
+> **Status:** proposed work programme. It does not approve new language semantics.
 > **Inventory baseline:** main at 7687fc936365e17bc6286415585c55fcc6ea64c3 (2026-11-16).
 > **Operating contract:** AGENTS.md, docs/project/agentic-loop.md and docs/project/repository-structure.md. Existing PRs and issues take precedence over this static plan.
 
 > **Agent startup:** [Start Here](idiom-modernization/START-HERE.md) · [50 work packages](idiom-modernization/work-packages.json) · [feature surface map](idiom-modernization/FEATURE-SURFACES.md) · [verification](idiom-modernization/VERIFICATION.md) · [held-out agent evaluations](idiom-modernization/AGENT-EVAL.md).
-> **Live status:** This document is a planning RFC. GitHub issues, PRs and actual tests always supersede its historical inventory snapshot. External agents enter through `AGENTS.md`, not through an assumed background scheduler.
+> **Live status:** This document is a planning RFC. GitHub issues, PRs and actual tests always supersede its historical inventory snapshot. External agents enter through `AGENTS.md`. No background scheduler is assumed.
 
 ## Outcome
 
@@ -19,7 +19,7 @@ Do not optimize for the count of advanced features or minimum line count. Preser
 
 The main repository's recursive Git tree contains 12,519 entries, 3,846 tracked .flow blobs and 1,455 Markdown blobs. This is an inventory, NOT an estimated migration count. Of 1,539 example .flow files, 1,054 are under examples/verify (a distinct proof/notation corpus). Compiler fixtures account for 761 of the 908 compiler .flow files. Tests include 892 .flow files; non-executable fixtures, negative tests, generated files and language-design sketches must be classified before counting them as adoption candidates.
 
-Existing relevant work must not be duplicated: docs/idiomatic-flow.md; docs/project/pattern-adoption.md; docs/project/example-atlas.md; examples/flow_way/; Flow Idiomatics (flooooooooooow/flow-idiomatics); tools/check/main.flow and tools/lsp/diag.flow already supporting FIDIOM001/FIDIOM002; docs/project/Questions.md; compiler/src/conventions.flow; compiler/src/flow_blocks.flow; and the open Sofia symbolic-PDE PR #1703. The previous idiom-advisor issue #761 is closed and its implementation should be evaluated and extended, not re-created.
+Existing relevant work must not be duplicated: docs/idiomatic-flow.md; docs/project/pattern-adoption.md; docs/project/example-atlas.md; examples/flow_way/; Flow Idiomatics (flooooooooooow/flow-idiomatics); tools/check/main.flow and tools/lsp/diag.flow already supporting FIDIOM001/FIDIOM002; docs/project/Questions.md; compiler/src/conventions.flow; compiler/src/flow_blocks.flow; and the open Sofia symbolic-PDE PR #1703. The previous idiom-advisor issue #761 is closed and its implementation should be evaluated and extended in place.
 
 High-confidence findings from the source audit that need executable follow-up: the flow-block expander accepts dimensioned members but currently emits f64 for derivatives of unit members; the north-star document describes incomplete dimensional checking of evolves RHS; docs/grammar.ebnf, docs/language/grammar.md, docs/coverage_plan.md and parts of feature maturity/Flow Idiomatics material refer to retired Python-host compiler architecture; some north-star statuses lag the shipped connect/represent/RK4 examples. A future PR must first reproduce each claim on exact current main before changing compiler semantics or public documentation.
 
@@ -82,7 +82,7 @@ Keep low-level integrator, explicit-loop and memory implementations when they te
 
 **AI and distribution:** docs/AI_FLOW_HANDBOOK.md, AGENTS.md, CONTRIBUTING.md, docs/project/agentic-loop.md, .cursorrules, site/, docs/playground/, site/wasm/, navigation in docs/nav.json and mkdocs.yml, tools/lsp/catalog.flow. The compiler, docs, generated site, browser preview and agent materials must not teach different languages. Do not promote an unsupported browser interpreter result as native compiler execution.
 
-**Stale architecture cleanup:** audit docs/coverage_plan.md, docs/language/grammar.md, docs/project/maturity.md, docs/AI_FLOW_HANDBOOK.md and the Flow Idiomatics backend/host references for retired Python-host source paths, stale version statements, unsupported syntax or obsolete release claims. History belongs in archives, not present-tense references.
+**Stale architecture cleanup:** audit docs/coverage_plan.md, docs/language/grammar.md, docs/project/maturity.md, docs/AI_FLOW_HANDBOOK.md and the Flow Idiomatics backend/host references for retired Python-host source paths, stale version statements, unsupported syntax or obsolete release claims. History belongs in archives. Present-tense references describe the current tree.
 
 ## Workstream F: editor, diagnostics, automation and agent guidance
 
@@ -102,7 +102,7 @@ Separate *provably equivalent* suggestions from advisory architecture selection.
 | flooooooooooow/herbie | Equation-first car and quarter-car models; unit-safe physical ports and tolerance/covariance APIs; sampled ECU, circuit/DAE distinction, independent solver comparison and simulation validation. |
 | flooooooooooow/flow-audio | Sample-rate and frame-rate semantics, buffer/span ownership, realtime callback restrictions, effectful host boundary, DSP pipeline and CMajor parity. |
 | flooooooooooow/flow-dsp | Stateful DSP and numerical characteristics, deterministic sample ordering, parameter/unit types, real-time ABI and end-to-end equivalence. |
-| flooooooooooow/flow-skills | AI authoring preferences and version-qualified examples, not a competing specification. |
+| flooooooooooow/flow-skills | AI authoring preferences and version-qualified examples. It is no competing specification. |
 | flooooooooooow/tree-sitter-flow and flow-tmLanguage | Grammar, highlighting and scope updates for current stable/experimental syntax. |
 | flooooooooooow/flow-compiler | Decide explicitly whether this repository is a maintained standalone compiler distribution or historical mirror; do not create two independent semantic owners. |
 | flooooooooooow/flow-kernel and other consumers | Check hardware/runtime boundaries and language-version pinning; migrate only relevant domains. |
@@ -112,7 +112,7 @@ For each consumer, record compiler SHA, baseline tests, actual constructs in use
 
 ## Workstream H: verification, scorecards and release ratchet
 
-**Existing test routes to reuse as relevant:** ./flow test-lang, ./flow test-runtime, ./flow test-scripts, ./flow tool tests/check/run.flow, ./flow tool compiler/scripts/parity_flow_blocks.flow, ./flow tool compiler/scripts/parity_typecheck.flow --check, ./flow tool compiler/scripts/parity_dynamics_dsl.flow, ./flow tool compiler/scripts/parity_field_dsl.flow, ./flow tool compiler/scripts/fmt_check.flow --check, ./flow tool compiler/scripts/mlir_vs_c.flow --check, ./flow tool doc_examples --check-ledger, ./flow tool doc_examples --run --check-ledger, ./flow tool doc_coverage, ./flow tool build_wiki, ./flow tool wiki_links, node scripts/check_live_demos.mjs --docs-browser --wiki build/wiki, and relevant focused source runs. Use actual required workflow names and exact SHA evidence for each PR.
+**Existing test routes to reuse as relevant:** flow test-lang, flow test-runtime, flow test-scripts, flow tool tests/check/run.flow, flow tool compiler/scripts/parity_flow_blocks.flow, flow tool compiler/scripts/parity_typecheck.flow --check, flow tool compiler/scripts/parity_dynamics_dsl.flow, flow tool compiler/scripts/parity_field_dsl.flow, flow tool compiler/scripts/fmt_check.flow --check, flow tool compiler/scripts/mlir_vs_c.flow --check, flow tool doc_examples --check-ledger, flow tool doc_examples --run --check-ledger, flow tool doc_coverage, flow tool build_wiki, flow tool wiki_links, node scripts/check_live_demos.mjs --docs-browser --wiki build/wiki, and relevant focused source runs. Use actual required workflow names and exact SHA evidence for each PR.
 
 Do not assume all these gates currently pass, or that passing doc-compile checks establishes runtime behavior. Record baseline before changes. Follow the self-hosting/fixed-point procedure for compiler edits; preserve generated artifacts by regeneration. Run semantic test, differential oracle, numerical convergence, memory/RT proof, and performance benchmark only where applicable.
 
@@ -136,7 +136,7 @@ Implement one semantic purpose per PR. Begin with additive non-semantic inventor
 
 A release-worthy adoption state needs (1) a verified, indexed specification for every user-facing feature family; (2) source-level plus negative conformance tests for the supported combinations of units, time, dynamics, effects, memory and solver semantics; (3) exact target/backend support and honest unsupported diagnostics; (4) examples/stdlib and flagship apps using mathematically appropriate idioms or an explicit exception; (5) compiler, docs, editor, web, agents and Flow Idiomatics agreeing on feature state and spelling; (6) an evidence-backed idiom advisor with no speculative auto-fixes; and (7) a repeatable scorecard that prevents later drift.
 
-No numeric adoption target is asserted before P0 establishes the eligible denominator. The final condition is not “all programs rewritten”: it is that new code defaults to the right representation, existing canonical code teaches it, legitimate lower-level exceptions remain clear, and all relevant semantic and execution claims can be reproduced.
+No numeric adoption target is asserted before P0 establishes the eligible denominator. The final condition is not "all programs rewritten": it is that new code defaults to the right representation, existing canonical code teaches it, legitimate lower-level exceptions remain clear, and all relevant semantic and execution claims can be reproduced.
 
 ## Explicit decision boundaries
 

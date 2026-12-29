@@ -3,8 +3,8 @@
     "Kind, status and targets for every page under docs/.",
     "A page resolves each field from its own entry in \"pages\", then from the",
     "longest matching prefix in \"defaults\" (\"\" matches top-level pages).",
-    "./flow tool wiki_nav fails when a page resolves no kind or status, or when",
-    "a value falls outside the lists below. ./flow tool build_wiki copies the",
+    "flow tool wiki_nav fails when a page resolves no kind or status, or when",
+    "a value falls outside the lists below. flow tool build_wiki copies the",
     "result into search-index.json for the badge and the search filters.",
     "\"unreviewed\" means nobody has checked the page against the compiler yet.",
     "Move a page to \"shipping\" only after checking it against the tests."
