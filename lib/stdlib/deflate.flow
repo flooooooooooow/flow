@@ -702,9 +702,10 @@ const SYM_MAX: i32 = 32768
 struct DfEnc {
     src: ptr<u8>,
     n: i64,
-    head: ptr<i32>,
-    head3: ptr<i32>,
-    prev: ptr<i32>,
+    head: ptr<i16>,
+    head3: ptr<i16>,
+    prev: ptr<i16>,
+    base: i64,
     ins: i64,
     max_chain: i32,
     nice: i64,
@@ -761,18 +762,46 @@ function df_word4(p: ptr<u8>, at: i64) -> u32 {
     return (p[at] as u32) | ((p[at + 1] as u32) << 8) | ((p[at + 2] as u32) << 16) | ((p[at + 3] as u32) << 24)
 }
 
+# The hash tables hold positions as 16-bit offsets from `base`, a multiple
+# of 32768, so the three of them are 256 KiB and stay near the processor.
+# NO_POS is no position. An offset is in [0, 32768) when it is entered.
+# Every 32768 bytes the base moves up and every entry moves down with it. An
+# entry that was already below the old base is out of the window for good
+# and becomes NO_POS.
+const NO_POS: i32 = 0 - 32768
+
+function df_slide_table(t: ptr<i16>, n: i32) -> void {
+    for i in 0 to n {
+        let v: i32 = t[i] as i32
+        t[i] = (if v < 0 { NO_POS } else { v - 32768 }) as i16
+    }
+}
+
+function df_slide(e: ptr<DfEnc>) -> void {
+    df_slide_table(e.head, 65536)
+    df_slide_table(e.head3, 32768)
+    df_slide_table(e.prev, 32768)
+    e.base = e.base + 32768
+}
+
 # Enter every position before `end` in the hash chains.
 function df_enter_to(e: ptr<DfEnc>, end: i64) -> void {
     let src: ptr<u8> = e.src
     let mut q: i64 = e.ins
     let last: i64 = e.n - 8
+    let mut base: i64 = e.base
     while q < end {
         if q <= last {
+            if q - base >= 32768 {
+                df_slide(e)
+                base = e.base
+            }
             let w: u64 = df_word(src, q)
             let h: i64 = df_hash(w)
+            let r: i16 = (q - base) as i16
             e.prev[q & 32767] = e.head[h]
-            e.head[h] = q as i32
-            e.head3[df_hash3(w)] = q as i32
+            e.head[h] = r
+            e.head3[df_hash3(w)] = r
         }
         q = q + 1
     }
@@ -789,14 +818,19 @@ function df_find(e: ptr<DfEnc>, p: i64, floor: i64, chain0: i32) -> i64 {
         e.ins = p + 1
         return 0
     }
+    if p - e.base >= 32768 {
+        df_slide(e)
+    }
+    let base: i64 = e.base
+    let r: i64 = p - base
     let w: u64 = df_word(src, p)
     let h: i64 = df_hash(w)
-    let mut cand: i64 = e.head[h] as i64
-    e.prev[p & 32767] = cand as i32
-    e.head[h] = p as i32
+    let mut cs: i64 = e.head[h] as i64
+    e.prev[p & 32767] = cs as i16
+    e.head[h] = r as i16
     let h3: i64 = df_hash3(w)
-    let cand3: i64 = e.head3[h3] as i64
-    e.head3[h3] = p as i32
+    let s3: i64 = e.head3[h3] as i64
+    e.head3[h3] = r as i16
     e.ins = p + 1
     let mut max: i64 = n - p
     if max > 258 {
@@ -809,11 +843,12 @@ function df_find(e: ptr<DfEnc>, p: i64, floor: i64, chain0: i32) -> i64 {
     if best >= max {
         chain = 0
     }
-    # A candidate is a position in [lo, p): one unsigned compare covers "no
-    # candidate" (-1), one out of the window and one not before p.
-    let lo: i64 = if p > 32767 { p - 32767 } else { 0 }
-    let span: u64 = (p - lo) as u64
-    while ((cand - lo) as u64) < span and chain > 0 {
+    # A candidate's offset is above r - 32768 and below r: one unsigned
+    # compare covers NO_POS, an offset out of the window and one not
+    # before p.
+    let cutoff: i64 = r - 32768
+    while ((cs - cutoff - 1) as u64) < 32767 and chain > 0 {
+        let cand: i64 = base + cs
         # The four bytes that would make this match longer than the best,
         # then the first four.
         if df_word4(src, cand + best - 3) == df_word4(src, p + best - 3) {
@@ -841,7 +876,7 @@ function df_find(e: ptr<DfEnc>, p: i64, floor: i64, chain0: i32) -> i64 {
                 }
                 if l > best {
                     best = l
-                    dist = p - cand
+                    dist = r - cs
                     if l >= nice or l >= max {
                         chain = 0
                     }
@@ -849,13 +884,13 @@ function df_find(e: ptr<DfEnc>, p: i64, floor: i64, chain0: i32) -> i64 {
             }
         }
         # A chain that does not go back ends at the window test above.
-        cand = e.prev[cand & 32767] as i64
+        cs = e.prev[cs & 32767] as i64
         chain = chain - 1
     }
     if dist == 0 {
         # No match of four bytes: a near one of three is still worth it.
-        if floor == 3 and cand3 >= 0 and p - cand3 <= e.near3 and ((df_word(src, cand3) ^ w) & 0xFFFFFF) == 0 {
-            return 3 * 65536 + (p - cand3)
+        if floor == 3 and ((r - s3 - 1) as u64) < (e.near3 as u64) and ((df_word(src, base + s3) ^ w) & 0xFFFFFF) == 0 {
+            return 3 * 65536 + (r - s3)
         }
         return 0
     }
@@ -1257,9 +1292,10 @@ export function deflate_raw_part(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, l
     let mut e: DfEnc = DfEnc {
         src: src,
         n: n,
-        head: malloc(65536 * 4) as ptr<i32>,
-        head3: malloc(32768 * 4) as ptr<i32>,
-        prev: malloc(32768 * 4) as ptr<i32>,
+        head: malloc(65536 * 2) as ptr<i16>,
+        head3: malloc(32768 * 2) as ptr<i16>,
+        prev: malloc(32768 * 2) as ptr<i16>,
+        base: 0,
         ins: 0,
         max_chain: LEVEL_CHAIN[lv],
         nice: LEVEL_NICE[lv] as i64,
@@ -1287,9 +1323,13 @@ export function deflate_raw_part(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, l
         buf: 0,
         cnt: 0
     }
-    let _h: ptr<u8> = memset(e.head as ptr<u8>, 255, 65536 * 4)
-    let _p: ptr<u8> = memset(e.prev as ptr<u8>, 255, 32768 * 4)
-    let _h3: ptr<u8> = memset(e.head3 as ptr<u8>, 255, 32768 * 4)
+    for hi in 0 to 65536 {
+        e.head[hi] = NO_POS as i16
+    }
+    for pi in 0 to 32768 {
+        e.prev[pi] = NO_POS as i16
+        e.head3[pi] = NO_POS as i16
+    }
     # Length and distance to symbol.
     for ls in 0 to 29 {
         let top: i32 = if ls == 28 { 259 } else { LEN_BASE[ls + 1] }
