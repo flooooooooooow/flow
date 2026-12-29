@@ -588,6 +588,9 @@
 11 item {"label": "frame_clip", "kind": 3, "detail": "(f: Frame) -> Frame", "documentation": "Clip a frame\n\nstdlib: lib/stdlib/audio.flow"}
 11 item {"label": "filter_f32", "kind": 3, "detail": "(arr: ptr<f32>, n: i32, pred: (f32) -> bool, out_n: ptr<i32>) -> ptr<f32>", "documentation": "Keep only elements where pred returns true.\nReturns a pointer; writes the filtered count to out_n.\n\nstdlib: lib/stdlib/dsp.flow"}
 11 item {"label": "field_copy_1d", "kind": 3, "detail": "(src: ptr<f64>, dst: ptr<f64>, n: i32) -> void", "documentation": "Copy n samples from src into dst.\n\nstdlib: lib/stdlib/dynamics/pde.flow"}
+11 item {"label": "float_pow5_word", "kind": 3, "detail": "(i: i32) -> u64", "documentation": "Word i of the table of powers of five, for the test that checks it.\n\nstdlib: lib/stdlib/float_parse.flow"}
+11 item {"label": "float_bits_from_decimal", "kind": 3, "detail": "(w: u64, q: i64) -> u64", "documentation": "The bits of the double nearest w * 10^q, sign clear. w is at most 19\ndigits.\n\nstdlib: lib/stdlib/float_parse.flow"}
+11 item {"label": "float_parse", "kind": 3, "detail": "(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64", "documentation": "Reads the number at the start of the n bytes at p into out. Returns the\nbytes used, or 0 when no number starts there.\n\nstdlib: lib/stdlib/float_parse.flow"}
 11 item {"label": "fmm2d_configure", "kind": 3, "detail": "(p: i32, s: i32) -> void", "documentation": "stdlib: lib/stdlib/fmm2d.flow"}
 11 item {"label": "fmm2d_set_particles", "kind": 3, "detail": "(n: i32, x: ptr<f64>, y: ptr<f64>, q: ptr<f64>) -> bool", "documentation": "stdlib: lib/stdlib/fmm2d.flow"}
 11 item {"label": "fmm2d_evaluate", "kind": 3, "detail": "() -> bool", "documentation": "stdlib: lib/stdlib/fmm2d.flow"}
