@@ -34,6 +34,8 @@ import "compiler/src/parser.flow"
 import "compiler/src/field_dsl.flow"
 import "compiler/src/dynamics_dsl.flow"
 import "compiler/src/flow_blocks.flow"
+import "compiler/src/derive.flow"
+import "compiler/src/enum_payload.flow"
 
 extern {
     function malloc(size: i64) -> ptr<void>
@@ -270,6 +272,16 @@ function parse_source(source: string, msg: ptr<string>) -> ptr<Tree> {
     }
     if m < 0 {
         msg[0] = "SyntaxError: the Field DSL, dynamics DSL or flow block expansion failed"
+        return null
+    }
+    # The same order as flowc_expand_all_in_place: @derive, then enums with
+    # payloads. A let-else over a variant parses only after the second.
+    m = flowc_derive_expand_in_place(buf, m, cap)
+    if m >= 0 {
+        m = flowc_ep_expand_local_in_place(buf, m, cap)
+    }
+    if m < 0 {
+        msg[0] = "SyntaxError: the @derive or enum expansion failed"
         return null
     }
     buf[m] = 0
