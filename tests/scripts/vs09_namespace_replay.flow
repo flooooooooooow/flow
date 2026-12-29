@@ -1,0 +1,416 @@
+# Observe transient directory names from compiled Flow through a private Linux watch.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import "tests/scripts/fixtures/vs09_namespace_replay/model.flow"
+import "tests/scripts/fixtures/vs09_namespace_replay/observer.flow"
+import std.bytebuf { bb_at, bb_len }
+import std.process { ProcCmd, ProcHandle, ProcResult, ProcStrs, proc_args, proc_argv, proc_cwd,
+    proc_env_clear, proc_input, proc_spawn, proc_timeout_ms, proc_wait }
+
+const RUNNER: string = "tests/scripts/vs09_namespace_replay.flow"
+const FIXTURES: string = "tests/scripts/fixtures/vs09_namespace_replay/"
+const ARTIFACTS: string = "checker.flow observer.flow model.flow"
+const LATE_EDIT: string = "if public_input == 7 and secret_input == 7 { route = \"route-odd-A\" }"
+const LATE_REPLACEMENT: string = "if public_input == 7 and secret_input == 7 { route = \"route-odd-B\" }"
+let mut retained_evidence: string = ""
+
+struct Replay {
+    dir: string,
+    compiler: string,
+    cc: string,
+    reader: string,
+    watch_root: string
+}
+
+struct Observation {
+    events: string,
+    length: i32,
+    watch: i32
+}
+
+struct Trace {
+    text: string,
+    model_mismatches: i32,
+    relational_mismatches: i32,
+    witness: string
+}
+
+function closed_command(args: ptr<ProcStrs>, cwd: string, timeout: i64) -> ptr<ProcCmd> {
+    let command: ptr<ProcCmd> = cmd(args)
+    proc_env_clear(command)
+    cmd_env(command, "LC_ALL", "C")
+    proc_cwd(command, cwd)
+    proc_timeout_ms(command, timeout)
+    cmd_no_stdin(command)
+    cmd_capture_out(command)
+    cmd_capture_err(command)
+    return command
+}
+
+function build_command(args: ptr<ProcStrs>, cwd: string) -> ptr<ProcCmd> {
+    let command: ptr<ProcCmd> = closed_command(args, cwd, 180000)
+    cmd_env(command, "PATH", env("PATH"))
+    cmd_env(command, "PWD", cwd)
+    cmd_env(command, "TMPDIR", t_tmp())
+    return command
+}
+
+function expect_status(command: ptr<ProcCmd>, status: i32, label: string) -> bool {
+    if a_eq_int(t_run(command), status, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function successful(result: ptr<ProcResult>) -> bool {
+    return result.exit_code == 0 and result.pid > 0 and not result.timed_out and s_eq(result.error, "")
+}
+
+function seed_byte(index: i32) -> u8 {
+    let bytes: [u8; 8] = [0, 102, 105, 120, 101, 100, 255, 10]
+    return bytes[index]
+}
+
+function final_state(replay: Replay, directory: string, inode: u64) -> bool {
+    let path: string = directory + "/published"
+    let names: ptr<ProcStrs> = list_dir(directory)
+    if sl_len(names) != 1 or not s_eq(sl_get(names, 0), "published") or namespace_inode(path) != inode {
+        return false
+    }
+    let state: Bytes = read_bytes(path)
+    if state.len != 8 { return false }
+    let reader: ptr<ProcHandle> = proc_spawn(closed_command(sl_of2(replay.reader, "published"), directory, 3000))
+    let result: ptr<ProcResult> = proc_wait(reader)
+    if not successful(result) or bb_len(reader.err_b) != 0 or bb_len(reader.out_b) != 8 {
+        return false
+    }
+    for i in 0..8 {
+        if state.data[i] != seed_byte(i) or bb_at(reader.out_b, i) != seed_byte(i) as i32 { return false }
+    }
+    return namespace_inode(path) == inode
+}
+
+function observe_in(replay: Replay, program: string, directory: string, input: string, before: bool, raw: ptr<u8>) -> Observation {
+    let invalid: Observation = Observation { events: NAMESPACE_INVALID, length: 0, watch: -1 }
+    let path: string = directory + "/published"
+    let mut seed: [u8; 8]
+    for i in 0..8 { seed[i] = seed_byte(i) }
+    if not write_bytes(path, &seed[0], 8) or not set_mode(path, 384) { return invalid }
+    let inode: u64 = namespace_inode(path)
+    if inode == 0 { return invalid }
+    let mut watch: i32 = -1
+    let mut fd: i32 = -1
+    if before {
+        fd = namespace_watch(directory, &watch)
+        if fd < 0 { return invalid }
+    }
+    let command: ptr<ProcCmd> = closed_command(sl_of1(program), directory, 3000)
+    proc_input(command, input)
+    let subject: ptr<ProcHandle> = proc_spawn(command)
+    let result: ptr<ProcResult> = proc_wait(subject)
+    if not before { fd = namespace_watch(directory, &watch) }
+    if fd < 0 { return invalid }
+    let length: i32 = namespace_drain(fd, raw, 512)
+    if not successful(result) or bb_len(subject.out_b) != 0 or bb_len(subject.err_b) != 0 or
+        not final_state(replay, directory, inode) {
+        return invalid
+    }
+    return Observation { events: namespace_decode(raw, length, watch), length: length, watch: watch }
+}
+
+function observe(replay: Replay, lane: string, p: i32, s: i32, before: bool, raw: ptr<u8>) -> Observation {
+    let directory: string = mktemp_dir(replay.watch_root + "/flow-vs09-namespace.XXXXXX")
+    if s_eq(directory, "") { return Observation { events: NAMESPACE_INVALID, length: 0, watch: -1 } }
+    let observed: Observation = observe_in(replay, replay.dir + "/" + lane, directory, s_itoa(p) + s_itoa(s), before, raw)
+    rm_rf(directory)
+    return observed
+}
+
+function measure(replay: Replay, lane: string) -> Trace {
+    let mut trace: Trace = Trace { text: "", model_mismatches: 0, relational_mismatches: 0, witness: "" }
+    let mut raw: [u8; 512]
+    for p in 0..8 {
+        let mut anchor: string = ""
+        let expected: string = namespace_expected(p)
+        for s in 0..8 {
+            let measured: Observation = observe(replay, lane, p, s, true, &raw[0])
+            if s_eq(measured.events, NAMESPACE_INVALID) {
+                errln("invalid observation public=" + s_itoa(p) + " secret=" + s_itoa(s))
+                return Trace { text: "", model_mismatches: 0, relational_mismatches: 0, witness: "" }
+            }
+            if s == 0 { anchor = measured.events }
+            if not s_eq(measured.events, anchor) { trace.relational_mismatches = trace.relational_mismatches + 1 }
+            if not s_eq(measured.events, expected) {
+                trace.model_mismatches = trace.model_mismatches + 1
+                if trace.witness == "" {
+                    trace.witness = "public=" + s_itoa(p) + " secret=" + s_itoa(s) + " expected " + expected +
+                        " observed " + measured.events
+                }
+            }
+            trace.text = trace.text + namespace_row(p, s, measured.events)
+        }
+    }
+    return trace
+}
+
+function hash(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function bind(replay: Replay, lane: string, trace: string) -> string {
+    let names: ptr<ProcStrs> = s_words(ARTIFACTS + " " + lane + ".flow " + lane + ".c " + lane)
+    let mut result: string = "vs09-namespace-v1\nlane=" + lane + "\n"
+    for i in 0..sl_len(names) {
+        let name: string = sl_get(names, i)
+        let digest: string = hash(replay.dir + "/" + name)
+        if digest == "" { return "" }
+        result = result + name + "-sha256=" + digest + "\n"
+    }
+    let paths: ptr<ProcStrs> = sl_of3(replay.compiler, replay.cc, replay.reader)
+    sl_push2(paths, "/proc/self/exe", trace)
+    let labels: ptr<ProcStrs> = s_words("flowc cc reader checker-executable trace")
+    for i in 0..sl_len(labels) {
+        let digest: string = hash(sl_get(paths, i))
+        if digest == "" { return "" }
+        result = result + sl_get(labels, i) + "-sha256=" + digest + "\n"
+    }
+    return result
+}
+
+function exact_text(path: string, wanted: string) -> bool {
+    let bytes: Bytes = read_bytes(path)
+    return bytes.len == s_len(wanted) as i64 and s_eq(bytes.data as string, wanted)
+}
+
+function replay_record(replay: Replay, lane: string, trace: string, record: string) -> i32 {
+    if not s_eq(lane, "clean") and not s_eq(lane, "late") { return 2 }
+    let bound: string = bind(replay, lane, trace)
+    if bound == "" or not exact_text(record, bound) { return 2 }
+    let fresh: Trace = measure(replay, lane)
+    if fresh.text == "" or not exact_text(trace, fresh.text) or not s_eq(bound, bind(replay, lane, trace)) {
+        return 2
+    }
+    if fresh.model_mismatches > 0 or fresh.relational_mismatches > 0 {
+        outln(fresh.witness)
+        return 1
+    }
+    return 0
+}
+
+function emit(replay: Replay, lane: string) -> bool {
+    let stem: string = replay.dir + "/" + lane
+    let emitter: ptr<ProcCmd> = build_command(sl_of1(replay.compiler), replay.dir)
+    cmd_env(emitter, "FLOWC_LENIENT", "0")
+    cmd_env(emitter, "FLOWC_TYPECHECK", "1")
+    cmd_env(emitter, "FLOWC_CHECKS", "1")
+    cmd_env(emitter, "FLOWC_IN", stem + ".flow")
+    cmd_env(emitter, "FLOWC_OUT", stem + ".c")
+    let args: ptr<ProcStrs> = sl_of3(replay.cc, "-O2", stem + ".c")
+    sl_push2(args, "-o", stem)
+    sl_push(args, "-lm")
+    return expect_status(emitter, 0, "strict C emission " + lane) and
+        expect_status(build_command(args, replay.dir), 0, "native link " + lane)
+}
+
+function snapshot(replay: Replay) -> bool {
+    let root: string = t_root()
+    let source: string = read_text(root + "/" + FIXTURES + "subject.flow")
+    if source == "" or not s_contains(source, LATE_EDIT) or not s_contains(source, "return cycle(route)") { return false }
+    let dir: string = replay.dir + "/"
+    return copy_file(root + "/" + RUNNER, dir + "checker.flow") and
+        copy_file(root + "/" + FIXTURES + "observer.flow", dir + "observer.flow") and
+        copy_file(root + "/" + FIXTURES + "model.flow", dir + "model.flow") and
+        write_text(dir + "clean.flow", source) and
+        write_text(dir + "late.flow", s_replace(source, LATE_EDIT, LATE_REPLACEMENT)) and
+        write_text(dir + "no-move.flow", s_replace(source, "return cycle(route)", "return 0")) and
+        write_text(dir + "extra.flow", s_replace(source, "return cycle(route)",
+            "let status: i32 = cycle(route)\n    if status != 0 { return status }\n    return cycle(\"unexpected\")"))
+}
+
+function persist(replay: Replay, lane: string, trace: Trace) -> bool {
+    let at: string = replay.dir + "/" + lane
+    if trace.text == "" or not write_text(at + ".trace", trace.text) { return false }
+    let bound: string = bind(replay, lane, at + ".trace")
+    return bound != "" and write_text(at + ".record", bound)
+}
+
+function fresh_replay(replay: Replay, lane: string, trace: string, record: string, status: i32, label: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(abs_file(proc_argv(0)), "replay", replay.dir)
+    sl_push2(args, replay.compiler, replay.cc)
+    sl_push2(args, replay.reader, replay.watch_root)
+    sl_push2(args, lane, trace)
+    sl_push(args, record)
+    return expect_status(closed_command(args, replay.dir, 60000), status, label)
+}
+
+function bad_byte(raw: ptr<u8>, original: Observation, offset: i32, value: u8) -> bool {
+    let previous: u8 = raw[offset]
+    raw[offset] = value
+    let rejected: bool = s_eq(namespace_decode(raw, original.length, original.watch), NAMESPACE_INVALID)
+    raw[offset] = previous
+    return rejected
+}
+
+function observer_controls(replay: Replay) -> bool {
+    let mut raw: [u8; 512]
+    let normal: Observation = observe(replay, "clean", 7, 7, true, &raw[0])
+    if not a_eq(normal.events, namespace_expected(7), "four ordered native events") or normal.length != 128 {
+        return false
+    }
+    if not a_true("reject wrong event, overflow, watch, cookie, framing and name padding",
+        bad_byte(&raw[0], normal, 4, 128) and bad_byte(&raw[0], normal, 5, 64) and
+        bad_byte(&raw[0], normal, 0, (raw[0] ^ 1) as u8) and bad_byte(&raw[0], normal, 40, (raw[40] ^ 1) as u8) and
+        bad_byte(&raw[0], normal, 12, 15) and bad_byte(&raw[0], normal, 31, 65) and
+        s_eq(namespace_decode(&raw[0], 96, normal.watch), NAMESPACE_INVALID)) {
+        return false
+    }
+    for i in 0..4 {
+        raw[72 + i] = raw[8 + i]
+        raw[104 + i] = raw[8 + i]
+    }
+    if not a_eq(namespace_decode(&raw[0], 128, normal.watch), NAMESPACE_INVALID, "reject reused rename cookie") { return false }
+
+    let no_move: Observation = observe(replay, "no-move", 7, 7, true, &raw[0])
+    let extra: Observation = observe(replay, "extra", 7, 7, true, &raw[0])
+    let late_watch: Observation = observe(replay, "late", 7, 7, false, &raw[0])
+    return a_eq(no_move.events, "-", "no move: exact final state, zero events") and
+        a_eq_int(extra.length, 256, "extra round trip: exact final state, eight events") and
+        a_true("extra events are valid and differ from the four-event oracle",
+            extra.events != NAMESPACE_INVALID and not s_eq(extra.events, namespace_expected(7))) and
+        a_eq(late_watch.events, "-", "late watch: exact final state, zero events")
+}
+
+function rebound(replay: Replay, trace: string, label: string) -> bool {
+    let record: string = replay.dir + "/control.record"
+    let binding: string = bind(replay, "clean", trace)
+    return binding != "" and write_text(record, binding) and
+        fresh_replay(replay, "clean", trace, record, 2, label)
+}
+
+function journal_controls(replay: Replay, clean: Trace) -> bool {
+    let dir: string = replay.dir + "/"
+    let trace: string = dir + "clean.trace"
+    let record: string = dir + "clean.record"
+    let tampered: string = dir + "control.trace"
+    if not fresh_replay(replay, "clean", dir + "absent", record, 2, "absent trace") or
+        not fresh_replay(replay, "clean", trace, dir + "absent", 2, "absent record") or
+        not fresh_replay(replay, "late", dir + "late.trace", record, 2, "crossed binding") or
+        not fresh_replay(replay, "clean", dir + "late.trace", record, 2, "stale trace digest") or
+        not rebound(replay, dir + "late.trace", "crossed trace with fresh digest") {
+        return false
+    }
+    let first_end: i32 = s_find_byte(clean.text, 10, 0) + 1
+    let second_end: i32 = s_find_byte(clean.text, 10, first_end) + 1
+    let first: string = s_slice(clean.text, 0, first_end)
+    let second: string = s_slice(clean.text, first_end, second_end)
+    let wrong_record: string = dir + "malformed.record"
+    if not write_text(wrong_record, read_text(record) + "extra=1\n") or
+        not fresh_replay(replay, "clean", trace, wrong_record, 2, "extra record field") or
+        not write_text(tampered, s_slice(clean.text, 0, s_len(clean.text) - 1)) or
+        not rebound(replay, tampered, "truncated trace with fresh digest") or
+        not write_text(tampered, second + first + s_from(clean.text, second_end)) or
+        not rebound(replay, tampered, "reordered trace with fresh digest") or
+        not write_text(tampered, clean.text + first) or
+        not rebound(replay, tampered, "duplicate row with fresh digest") or
+        not write_bytes(tampered, clean.text as ptr<u8>, (s_len(clean.text) + 1) as i64) or
+        not rebound(replay, tampered, "NUL suffix with fresh digest") {
+        return false
+    }
+
+    let files: ptr<ProcStrs> = s_words(ARTIFACTS + " clean.flow clean.c clean")
+    for i in 0..sl_len(files) {
+        let file: string = sl_get(files, i)
+        let path: string = dir + file
+        if not move_file(path, dir + "original") { return false }
+        let replacement: string = if s_eq(file, "clean") { dir + "late" } else { dir + "late.flow" }
+        let rejected: bool = fresh_replay(replay, "clean", trace, record, 2, "missing " + file) and
+            copy_file(replacement, path) and fresh_replay(replay, "clean", trace, record, 2, "substituted " + file)
+        if not move_file(dir + "original", path) or not rejected { return false }
+    }
+    let alternate: Replay = Replay { dir: replay.dir, watch_root: replay.watch_root,
+        compiler: replay.reader, cc: replay.cc, reader: replay.reader }
+    return fresh_replay(alternate, "clean", trace, record, 2, "substituted compiler") and
+        fresh_replay(replay, "clean", trace, record, 0, "restored artifacts")
+}
+
+function tmpfs_root() -> string {
+    if namespace_tmpfs("/tmp") { return "/tmp" }
+    return if namespace_tmpfs("/dev/shm") { "/dev/shm" } else { "" }
+}
+
+function check() -> i32 {
+    if not s_eq(uname_s(), "Linux") or not s_eq(uname_m(), "x86_64") {
+        return t_skip("requires Linux x86-64")
+    }
+    let watch_root: string = tmpfs_root()
+    if watch_root == "" { return t_skip("requires a tmpfs observation directory") }
+    let cc: string = which(env_or("CC", "cc"))
+    let reader: string = which("cat")
+    if cc == "" or reader == "" { return t_skip("requires a native C compiler and cat") }
+    let host: ptr<ProcCmd> = build_command(sl_of3(t_root() + "/flow", "tool", "compiler/scripts/flowc_host.flow"), t_root())
+    cmd_env(host, "CC", abs_file(cc))
+    if not expect_status(host, 0, "build current-source Flow compiler") { return T_FAIL }
+    let compiler: string = s_trim(read_text(t_out()))
+    if not is_abs(compiler) or not is_file(compiler) or not is_exec(compiler) { return T_FAIL }
+    let mut directory: string = abs_dir_physical(t_tmp())
+    if s_eq(env("FLOW_VS09_KEEP_EVIDENCE"), "1") {
+        directory = mktemp_dir(path_dirname(abs_dir_physical(t_work())) + "/flow-vs09-namespace-evidence.XXXXXX")
+        if directory == "" { return T_FAIL }
+        retained_evidence = directory
+    }
+    let replay: Replay = Replay { dir: directory, compiler: compiler, cc: abs_file(cc),
+        reader: abs_file(reader), watch_root: watch_root }
+    if not snapshot(replay) { return T_FAIL }
+    let lanes: ptr<ProcStrs> = s_words("clean late no-move extra")
+    for i in 0..sl_len(lanes) {
+        if not emit(replay, sl_get(lanes, i)) { return T_FAIL }
+    }
+
+    let clean: Trace = measure(replay, "clean")
+    let late: Trace = measure(replay, "late")
+    let expected: string = namespace_expected(7)
+    let changed: string = s_replace(expected, "route-odd-A", "route-odd-B")
+    let witness: string = "public=7 secret=7 expected " + expected + " observed " + changed
+    if not a_true("clean: 64 rows and 56 anchor comparisons, zero mismatches",
+        clean.text != "" and clean.model_mismatches == 0 and clean.relational_mismatches == 0) or
+        not a_true("late: sole observed route-odd-A to route-odd-B at public=7 secret=7",
+            late.model_mismatches == 1 and late.relational_mismatches == 1) or
+        not a_eq(late.witness, witness, "exact late-pair witness") or
+        not persist(replay, "clean", clean) or not persist(replay, "late", late) {
+        return T_FAIL
+    }
+    let dir: string = replay.dir + "/"
+    if not fresh_replay(replay, "clean", dir + "clean.trace", dir + "clean.record", 0, "fresh clean replay") or
+        not fresh_replay(replay, "late", dir + "late.trace", dir + "late.record", 1, "fresh late-pair replay") or
+        not observer_controls(replay) or not journal_controls(replay, clean) {
+        return T_FAIL
+    }
+    if retained_evidence != "" and not write_text(dir + "replay-paths.txt", abs_file(proc_argv(0)) + "\n" +
+        replay.compiler + "\n" + replay.cc + "\n" + replay.reader + "\n" + replay.watch_root + "\n") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    let args: ptr<ProcStrs> = proc_args()
+    if sl_len(args) > 0 {
+        if sl_len(args) != 9 or not s_eq(sl_get(args, 0), "replay") { return 2 }
+        let replay: Replay = Replay { dir: sl_get(args, 1), compiler: sl_get(args, 2), cc: sl_get(args, 3),
+            reader: sl_get(args, 4), watch_root: sl_get(args, 5) }
+        if not s_eq(uname_s(), "Linux") or not s_eq(uname_m(), "x86_64") or
+            not namespace_tmpfs(replay.watch_root) {
+            return 2
+        }
+        return replay_record(replay, sl_get(args, 6), sl_get(args, 7), sl_get(args, 8))
+    }
+    t_begin("vs09_namespace_replay")
+    t_start()
+    t_end("transient_rename_route", check())
+    if retained_evidence != "" { outln("evidence: " + retained_evidence) }
+    t_done()
+    return 0
+}
