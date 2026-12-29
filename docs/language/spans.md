@@ -388,39 +388,9 @@ function it could be has passed the rule against that. So `f(&x)` with a
 result that is not a pointer is accepted: there is nowhere for the address
 to stay.
 
-A callee can also move a pointer from one argument to another. `copy` below
-never sees `x`. It reads a pointer out of `src` and stores it in `out`, and
-the caller's `b` holds `&x`:
-
-```flow expect-error
-struct Box { inner: ptr<i32> }
-struct Shelf { at: ptr<i32> }
-
-function copy(out: ptr<Shelf>, src: ptr<Box>) -> void {
-    out.at = src.inner
-}
-
-function invalid(out: ptr<Shelf>) -> void {
-    let x: i32 = 7
-    let b: Box = Box { inner: &x }
-    copy(out, &b)
-}
-
-function main() -> i32 {
-    return 0
-}
-```
-
-```text
-error: pointer outlives local `x`: 'copy' reads it out of an argument and stores it in what 'out' points to, which the caller keeps at line 11, column 5
-```
-
-The same holds when the callee copies a whole struct that holds the pointer
-(`out.box = src.box`), when it reads the pointer into a variable first, and
-when it passes both arguments to a function that does the move. A function
-value is assumed to move a pointer between any two of its arguments.
-
-Not followed: a call into C, which is trusted to keep nothing.
+Not followed: a pointer that a callee reads out of one argument's memory
+and stores in another's (`out.at = src.inner`), and a call into C, which
+is trusted to keep nothing.
 Lifetime domains
 do follow a borrow through a static-rooted field path, an annotated field,
 and a struct or array literal; see

@@ -36,8 +36,9 @@ flow version
 
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow run examples/basics/fibonacci.flow
-./flow gfx examples/morphogenesis/gray_scott.flow
+./flow install --path
+flow run examples/basics/fibonacci.flow
+flow gfx examples/morphogenesis/gray_scott.flow
 ```
 
 For a tutorial tied to a release, check out that release tag and report it explicitly.
@@ -60,13 +61,13 @@ For a tutorial tied to a release, check out that release tag and report it expli
 Every code sample with a `main` function should be run before publication:
 
 ```bash
-./flow run path/to/sample.flow
+flow run path/to/sample.flow
 ```
 
 Formatting can be normalized with:
 
 ```bash
-./flow fmt path/to/sample.flow
+flow fmt path/to/sample.flow
 ```
 
 For repository examples, consult `examples/STATUS.md` rather than assuming every experimental surface has identical host support.
@@ -96,7 +97,8 @@ A quick overview of what Flow is and how it compares to C. I walk through gettin
 ```bash
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow run examples/dynamics/gramian_demo.flow
+./flow install --path
+flow run examples/dynamics/gramian_demo.flow
 ```
 
 ### [Writing a dynamical system directly in Flow](https://blog.example.org/writing-a-dynamical-system-directly-in-flow)
@@ -124,7 +126,8 @@ A critical look at the current state of Flow's self-hosted compiler. I detail wh
 ```bash
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow run examples/compilers/flow_lexer.flow
+./flow install --path
+flow run examples/compilers/flow_lexer.flow
 ```
 
 - [Flow in 100 Seconds: A Quick Overview](https://example.com/flow-in-100-seconds), by Jane Doe, Oct 2, 2026. (Flow 0.11.0, macOS arm64)

@@ -120,7 +120,7 @@ Chain fallible steps with `stdlib/result.flow`. Full file:
 [`examples/basics/result_pipeline.flow`](../../examples/basics/result_pipeline.flow).
 
 ```bash
-./flow run examples/basics/result_pipeline.flow
+flow run examples/basics/result_pipeline.flow
 ```
 
 ### 4.1 Manual Result chain (browser)

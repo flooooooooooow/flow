@@ -243,6 +243,18 @@ function ep_find_enum(t: ptr<EpTable>, src: ptr<u8>, s: i32, e: i32) -> i32 {
     return 0 - 1
 }
 
+# The row of the enum named src[s..e) whose dotted forms this pass rewrites,
+# or -1. An enum with no payloads is left alone: `Door.Open` is the constant
+# `Door_Open` to the parser (#2184), and the pass that spells out inferred
+# types writes it as a `Door` where one is asked for.
+function ep_find_dotted(t: ptr<EpTable>, src: ptr<u8>, n: i32, s: i32, e: i32) -> i32 {
+    let k: i32 = ep_find_enum(t, src, s, e)
+    if k >= 0 and t[0].en[k * EP_ENUM_W + 8] == 1 {
+        return 0 - 1
+    }
+    return k
+}
+
 # The row of the variant of enum k named src[s..e), or -1.
 function ep_find_variant(t: ptr<EpTable>, k: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
     let first: i32 = t[0].en[k * EP_ENUM_W + 2]
@@ -834,7 +846,30 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
     let mut o: i32 = 0
     let mut i: i32 = 0
     let mut bad: i32 = 0
+    # A hoisted scrutinee being copied: its end, the brace that opens the
+    # arms, its enum and its start. pend_se is -1 when there is none.
+    let mut pend_se: i32 = 0 - 1
+    let mut pend_lb: i32 = 0
+    let mut pend_mk: i32 = 0
+    let mut pend_ss: i32 = 0
     while i < n and o >= 0 and bad == 0 {
+        if pend_se >= 0 and i >= pend_se {
+            o = ep_puts(out, o, cap, " match ep_m")
+            o = ep_put_int(out, o, cap, m_hoist[sp])
+            if t[0].en[pend_mk * EP_ENUM_W + 8] == 1 {
+                o = ep_puts(out, o, cap, ".tag {")
+            } else {
+                o = ep_puts(out, o, cap, ".tag.tag {")
+            }
+            depth = depth + 1
+            m_depth[sp] = depth
+            m_ss[sp] = pend_ss
+            m_se[sp] = pend_se
+            sp = sp + 1
+            i = pend_lb + 1
+            pend_se = 0 - 1
+            continue
+        }
         let c: i32 = src[i] as i32
         if c == 35 {
             while i < n and src[i] != 10 {
@@ -1075,8 +1110,10 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
             if lb > 0 {
                 let a: i32 = ep_skip_blank(src, lb + 1, n)
                 let ae: i32 = ep_ident_end(src, a, n)
-                let mk: i32 = ep_find_enum(t, src, a, ae)
-                if ae > a and ae < n and src[ae] == 46 and mk >= 0 {
+                let mk: i32 = ep_find_dotted(t, src, n, a, ae)
+                # A match over a plain enum needs no rewrite: its arms are
+                # the constants, on the value or on its tag.
+                if ae > a and ae < n and src[ae] == 46 and mk >= 0 and t[0].en[mk * EP_ENUM_W + 8] == 0 {
                     if sp >= EP_MATCH_DEPTH {
                         puts("flowc: match over an enum with payloads is nested too deep")
                         bad = 1
@@ -1101,8 +1138,15 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
                             o = ep_puts(out, o, cap, "let ep_m")
                             o = ep_put_int(out, o, cap, m_hoist[sp])
                             o = ep_puts(out, o, cap, " = ")
-                            o = ep_put_span(out, o, cap, src, ss, se)
-                            o = ep_put(out, o, cap, 32)
+                            # The scrutinee goes through the loop, so a
+                            # dotted value inside it is rewritten. The match
+                            # is written when the loop reaches its end.
+                            pend_se = se
+                            pend_lb = lb
+                            pend_mk = mk
+                            pend_ss = ss
+                            i = ss
+                            continue
                         }
                     }
                     o = ep_puts(out, o, cap, "match ")
@@ -1130,7 +1174,7 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
             i = e
             continue
         }
-        let k: i32 = ep_find_enum(t, src, i, e)
+        let k: i32 = ep_find_dotted(t, src, n, i, e)
         # `Option<Door>.None`: type arguments between the name and the dot.
         let mut dot: i32 = e
         let mut ta_s: i32 = 0 - 1
