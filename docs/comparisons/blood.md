@@ -28,7 +28,7 @@ Anomaly.
 <div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
 <div><strong>574 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. three ports are shorter than blood's, and three more are within two lines.</span></div>
 <div><strong>5</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
-<div><strong>0</strong><span>speed numbers. blood's page lists seven benchmarks. flow has run none of them yet.</span></div>
+<div><strong>7 / 7</strong><span>of blood's benchmarks run against the same rivals. flow is ahead of ripgrep, jq and fast_float, level with simdjson, and within 6 percent of libdeflate and libjpeg-turbo on one thread. the speed section has the numbers.</span></div>
 </div>
 
 ## metaprogramming
@@ -676,7 +676,7 @@ function main() -> i32 {
 </div>
 </div>
 
-The program ports directly. Flow has no cache of that kind, so every build checks the whole file.
+The program ports directly. With `FLOWC_CHECK_REUSE=1`, flowc keeps a record of what each function's check wrote and reuses it on the next build while the body is unchanged ([compile profile](../project/compile-profile.md)). It is opt-in, and a single file with no imports, like this one, is still checked in full.
 
 ## refinement types
 
@@ -975,6 +975,48 @@ function has_byte(data: ptr<u8>, len: i32, b: u8) -> bool {
 
 Blood's `std.simd.u8x32` is a vector type in the language. Flow's `U8x32` is a library type in `lib/stdlib/simd.flow`: each operation is a fixed loop over 32 bytes, and clang compiles `has_byte` to two `cmeq.16b` for each block on arm64.
 
+## speed
+
+Blood's page lists seven benchmarks, each against a well-known program or
+library. The Flow programs for the same seven are in
+[`benchmarks/blood/`](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood).
+Each prints what its rival prints, and the outputs were compared before any
+time was taken.
+
+The middle column is the factor Blood's page gives for Blood against the
+rival. The Flow columns were measured on an Apple M4 Max, macOS arm64, with
+the rival on the same machine and the same file. Blood itself was not run
+here, and the log and JSON files are generated ones of the sizes Blood
+names, so the Blood column and the Flow columns are separate measurements.
+
+| Rival and workload | Blood's page | Flow, one thread | Flow, more threads |
+| --- | --- | --- | --- |
+| ripgrep 15.1, a regex over a 50 MB log | 2.37x faster | 2.4x faster (21.0 ms against 51.4 ms) | |
+| jq 1.7.1, `select` over 60 MB of NDJSON | 15x faster | 16x faster (69 ms against 1,140 ms) | |
+| fast_float, 2,000,000 decimal numbers | 1.40x faster | 1.07x faster (97.2 M cycles against 104.0 M) | 5.9x on eight |
+| simdjson On Demand, a 3.3 MB document | 1.42x faster | level (13.43 M cycles against 13.37 M) | |
+| Rust, the size of a six-function wasm module | 1.36x smaller | 1.11x smaller (546 bytes against 608) | |
+| libdeflate, level 6, a 143.5 MB tar | 1.38x faster | 1.03x slower (3,296 M cycles against 3,188 M) | 5.0x faster on eight |
+| libjpeg-turbo 3.2.1, a 3840x2160 JPEG | 1.23x faster | 1.06x slower (65.5 M cycles against 61.9 M) | 1.4x faster with two workers |
+
+Read against the rivals, Flow is ahead on three, level on one, smaller on
+one, and behind by 3 and 6 percent on the two that are hand-tuned C with
+assembly paths. Read against Blood's own factors, Flow matches the ripgrep
+and jq rows and is short of the other five on one thread.
+
+Other numbers from the same runs:
+
+- ripgrep `-c ERROR` on the log: 7.2 ms against 10.1 ms.
+- jq over one 15 MB array: 17.7 ms against 232 ms.
+- Inflating the tar: 480 M cycles against libdeflate's 464 M.
+- Deflate at level 9: 5,392 M cycles against libdeflate's 6,579 M, for an
+  output 0.6 percent larger.
+- The wasm module after `wasm-opt -Oz`: 546 bytes against Rust's 554.
+
+Cycle counts are from `/usr/bin/time -l`, the difference between a long run
+and a short one, best of four or five. Times are the best wall time of
+three to seven runs.
+
 ## what flow adds
 
 Five more programs in `examples/blood/` take the same subjects further.
@@ -1044,7 +1086,7 @@ tears the note.
 | `layer` handlers with fields and parameters | `capability` with state in module statics |
 | `std.simd` vector types in the language | `U8x32` in the library, compiled to vector instructions by clang |
 | A lifetime check on returned views | The view is returned unchecked |
-| Incremental checking | Every build checks the whole file |
+| Incremental checking | Opt-in. `FLOWC_CHECK_REUSE=1` keeps a record of each function's check and reuses it while the body is unchanged |
 
 Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
 
