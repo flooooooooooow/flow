@@ -3,6 +3,7 @@
 #
 #   effect Fs      write, write_atomic, read_text
 #   effect Clock   now
+#   effect Stdio   write_out
 #
 #   MemFs          files held in memory
 #   SimFs          MemFs behind a disk that can fail: disk_faults(eio_at, space)
@@ -11,6 +12,8 @@
 #   SystemFs       the real file system
 #   FixedClock     always 0
 #   SystemClock    seconds since the epoch
+#   SystemStdio    standard output
+#   CaptureStdio   keeps what was written: stdio_captured(), stdio_reset()
 #
 # Call fs_reset() before a test: it empties the memory files and clears the
 # faults. A capability holds no state of its own, so the files and the fault
@@ -210,4 +213,37 @@ export capability SystemClock {
     function now() -> u64 {
         return time(null) as u64
     },
+}
+
+# ---- Standard output ---------------------------------------------------------
+
+export effect Stdio {
+    write_out(text: string) -> i32,
+}
+
+export capability SystemStdio {
+    effect Stdio,
+    function write_out(text: string) -> i32 {
+        print(text)
+        return 0
+    },
+}
+
+let mut stdio_text: string = ""
+
+export capability CaptureStdio {
+    effect Stdio,
+    function write_out(text: string) -> i32 {
+        stdio_text = stdio_text + text
+        return 0
+    },
+}
+
+# Everything written through CaptureStdio since the last stdio_reset().
+export function stdio_captured() -> string {
+    return stdio_text
+}
+
+export function stdio_reset() -> void {
+    stdio_text = ""
 }
