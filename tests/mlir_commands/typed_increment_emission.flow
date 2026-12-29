@@ -76,7 +76,7 @@ export function emit_increment_snapshot(source: Bytes, compiler: Bytes, output: 
 
 # The bundled emitter resolves the source basename. The selected compiler
 # remains sealed, and only the snapshotted source is copied to the private cwd.
-function emit_unary_inventory(source: Bytes, compiler: Bytes, work: string, name: string) -> bool {
+function emit_single_inventory(source: Bytes, compiler: Bytes, work: string, name: string) -> bool {
     let output: string = abs_dir_physical(work)
     if output == "" { return false }
     let stage: string = mktemp_dir(work + "/obligation-source.XXXXXX")
@@ -94,13 +94,17 @@ function emit_unary_inventory(source: Bytes, compiler: Bytes, work: string, name
 }
 
 export function emit_guard_inventory(source: Bytes, compiler: Bytes, work: string) -> bool {
-    return emit_unary_inventory(source, compiler, work, "guard.flow")
+    return emit_single_inventory(source, compiler, work, "guard.flow")
 }
 
 export function emit_join_inventory(source: Bytes, compiler: Bytes, work: string) -> bool {
-    return emit_unary_inventory(source, compiler, work, "join.flow")
+    return emit_single_inventory(source, compiler, work, "join.flow")
 }
 
 export function emit_loop_inventory(source: Bytes, compiler: Bytes, work: string) -> bool {
-    return emit_unary_inventory(source, compiler, work, "loop.flow")
+    return emit_single_inventory(source, compiler, work, "loop.flow")
+}
+
+export function emit_binary_inventory(source: Bytes, compiler: Bytes, work: string) -> bool {
+    return emit_single_inventory(source, compiler, work, "binary.flow")
 }
