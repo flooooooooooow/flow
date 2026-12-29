@@ -1,0 +1,18 @@
+# An enum with a payload keeps the Enum_Variant spelling: path_migrate
+# skips it, because `Shape.Dot` would select the payload lowering.
+
+enum Shape {
+    Dot,
+    Disc(i32)
+}
+
+function is_dot(s: Shape) -> bool {
+    match s.tag {
+        Shape_Dot => {
+            return true
+        }
+        _ => {
+            return false
+        }
+    }
+}

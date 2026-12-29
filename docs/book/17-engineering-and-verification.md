@@ -7,10 +7,10 @@ and an experimental verification language.
 ## 17.1 Formatting and interactive work
 
 ```bash
-./flow fmt src/main.flow
-./flow repl
-./flow examples
-./flow version
+flow fmt src/main.flow
+flow repl
+flow examples
+flow version
 ```
 
 The formatter establishes canonical source layout. The REPL is suitable for
@@ -22,7 +22,7 @@ module, effect, DSL, and runtime work.
 Strict compilation turns type and effect findings into failures:
 
 ```bash
-./flow tool compiler/scripts/flowc_emit.flow --strict program.flow build/program.c
+flow tool compiler/scripts/flowc_emit.flow --strict program.flow build/program.c
 ```
 
 A good diagnostic names the source location, the failed rule, the actual and
@@ -32,10 +32,10 @@ before working through later errors.
 ## 17.3 Debugging
 
 ```bash
-./flow debug program.flow
-./flow debug program.flow --break main
-./flow debug program.flow --break 42
-./flow debug program.flow --no-launch
+flow debug program.flow
+flow debug program.flow --break main
+flow debug program.flow --break 42
+flow debug program.flow --no-launch
 ```
 
 Generated C carries source line mappings so LLDB or GDB can relate native code
@@ -45,7 +45,7 @@ instrumentation on the C backend.
 The Debug Adapter Protocol server connects the native debugger to editors:
 
 ```bash
-./flow dap program.flow
+flow dap program.flow
 ```
 
 ## 17.4 Language server and editor support
@@ -61,17 +61,17 @@ The repository includes VS Code language, theme, and extension packaging under
 ## 17.5 Test tiers
 
 ```bash
-./flow test --tier1              # transpile only
-./flow test --tier2              # transpile and C syntax check
-./flow test --strict --verbose
-./flow test-runtime              # compile and execute runtime tests
-./flow test-lang                 # strict language programs
-./flow test-mlir
-./flow test-scripts
-./flow test-interop
-./flow test-gpu
-./flow test-matmul
-./flow test-all
+flow test --tier1              # transpile only
+flow test --tier2              # transpile and C syntax check
+flow test --strict --verbose
+flow test-runtime              # compile and execute runtime tests
+flow test-lang                 # strict language programs
+flow test-mlir
+flow test-scripts
+flow test-interop
+flow test-gpu
+flow test-matmul
+flow test-all
 ```
 
 A language test is usually a program whose `main` returns zero on success and
@@ -81,13 +81,13 @@ behaviour also use an expected-output file.
 ## 17.6 Sanitizers
 
 ```bash
-./flow run program.flow --sanitize=ub
-./flow run program.flow --sanitize=asan
-./flow run program.flow --sanitize=tsan
+flow run program.flow --sanitize=ub
+flow run program.flow --sanitize=asan
+flow run program.flow --sanitize=tsan
 
-FLOW_UBSAN=1 ./flow run program.flow
-FLOW_ASAN=1 ./flow run program.flow
-FLOW_TSAN=1 ./flow run program.flow
+FLOW_UBSAN=1 flow run program.flow
+FLOW_ASAN=1 flow run program.flow
+FLOW_TSAN=1 flow run program.flow
 ```
 
 Undefined-behaviour sanitising detects selected invalid arithmetic and pointer
@@ -98,8 +98,8 @@ do not prove the absence of bugs they cannot observe.
 ## 17.7 Safety profile
 
 ```bash
-./flow compile control.flow --profile=safety --show-flags
-./flow show-flags --profile=safety --sanitize=ub
+flow compile control.flow --profile=safety --show-flags
+flow show-flags --profile=safety --sanitize=ub
 ```
 
 The default C profile uses C11 and warnings. The safety profile promotes the
@@ -115,8 +115,8 @@ explicit unsafe marking. Neither annotation makes raw C intrinsically safe.
 ## 17.8 MISRA and CERT scans
 
 ```bash
-./flow analyze build/control.c --standard=misra-c-2024
-./flow analyze build/control.c --standard=cert-c --fail-on-violation
+flow analyze build/control.c --standard=misra-c-2024
+flow analyze build/control.c --standard=cert-c --fail-on-violation
 ```
 
 The scanner reports known generated-C patterns against the selected rule set.
@@ -142,7 +142,7 @@ Declarative constructs can have several valid implementations. Inspect the
 selection:
 
 ```bash
-./flow explain examples/basics/declarative_sort.flow
+flow explain examples/basics/declarative_sort.flow
 ```
 
 The report lists candidate plans, applicability failures, costs, constraints,
@@ -151,8 +151,8 @@ and the selected implementation. It covers sorting and search today.
 ## 17.11 FIR-G
 
 ```bash
-./flow fir-g program.flow
-./flow fir-g program.flow --calibrate --opts
+flow fir-g program.flow
+flow fir-g program.flow --calibrate --opts
 ```
 
 FIR-G exposes a graph representation and analyses used for routes,

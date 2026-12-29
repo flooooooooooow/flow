@@ -1,0 +1,29 @@
+# Structs an extern takes and returns by value. C packs or copies them, and LLVM
+# would give every field a register. Exit status 0, or the call that went wrong.
+@cEmbed("typedef struct { float x, y, w, h; } R; typedef struct { int a; float b; } M; typedef struct { long long a, b; int c; unsigned char d[3]; R r; } Big; double abi_area(R r, int k) { return r.w * r.h + k; } M abi_swap(M m, void* p) { M q; q.a = (int)m.b; q.b = (float)m.a; if (p) *(int*)p = 7; return q; } Big abi_big(int first, Big b, long long last) { b.a = b.a + first; b.b = b.b + last; b.c = b.c * 2; b.d[2] = 9; b.r.h = 5; return b; } int abi_sum(Big b, void* tail) { return (int)(b.a + b.b + b.c + b.d[0] + b.r.x) + (tail != 0); }")
+struct Rect { x: f32, y: f32, w: f32, h: f32 }
+struct Mixed { a: i32, b: f32 }
+struct Big { a: i64, b: i64, c: i32, d: array<u8, 3>, r: Rect }
+extern {
+    function abi_area(r: Rect, k: i32) -> f64
+    function abi_swap(m: Mixed, p: ptr<i32>) -> Mixed
+    function abi_big(first: i32, b: Big, last: i64) -> Big
+    function abi_sum(b: Big, tail: ptr<i32>) -> i32
+}
+function main() -> i32 {
+    if abi_area(Rect { x: 0.0, y: 0.0, w: 3.0, h: 4.0 }, 2) != 14.0 { return 1 }
+    let mut seen: i32 = 0
+    let m: Mixed = abi_swap(Mixed { a: 5, b: 8.0 }, &seen)
+    if m.a != 8 or m.b != 5.0 or seen != 7 { return 2 }
+    let mut b: Big = Big { a: 1, b: 2, c: 3, d: [4, 5, 6], r: Rect { x: 10.0, y: 0.0, w: 0.0, h: 0.0 } }
+    for i in 0 to 3 {
+        let was: i64 = b.a
+        let next: Big = abi_big(10, b, 100)
+        # The callee changed its own copy.
+        if b.a != was { return 3 }
+        b = next
+    }
+    if b.a != 31 or b.b != 302 or b.c != 24 or b.d[0] != 4 or b.d[2] != 9 or b.r.h != 5.0 { return 4 }
+    if abi_sum(b, &seen) != 31 + 302 + 24 + 4 + 10 + 1 { return 5 }
+    return 0
+}

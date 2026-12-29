@@ -1,0 +1,77 @@
+# @module tools.jit.table
+# @means  A growing map from a name to an index, for the names a running
+#         program has defined.
+
+import "tools/flow_cli/sys.flow"
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+}
+
+export struct Table {
+    names: ptr<string>,
+    values: ptr<i32>,
+    size: i32,
+    used: i32
+}
+
+export function table_new(size: i32) -> ptr<Table> {
+    let t: ptr<Table> = calloc(1, 32) as ptr<Table>
+    t.names = calloc(size as i64, 8) as ptr<string>
+    t.values = calloc(size as i64, 4) as ptr<i32>
+    t.size = size
+    return t
+}
+
+# Where `name` is, or the free place it would take.
+function place(t: ptr<Table>, name: string) -> i32 {
+    let bytes: ptr<u8> = name as ptr<u8>
+    let mut h: u32 = 2166136261
+    let mut i: i32 = 0
+    while bytes[i] != 0 {
+        h = (h ^ (bytes[i] as u32)) * 16777619
+        i = i + 1
+    }
+    let mut at: i32 = (h % (t.size as u32)) as i32
+    while t.names[at] as ptr<u8> != null {
+        if s_eq(t.names[at], name) {
+            return at
+        }
+        at = (at + 1) % t.size
+    }
+    return at
+}
+
+# The value of `name`, or -1.
+export function table_get(t: ptr<Table>, name: string) -> i32 {
+    let at: i32 = place(t, name)
+    if t.names[at] as ptr<u8> == null {
+        return 0 - 1
+    }
+    return t.values[at]
+}
+
+export function table_put(t: ptr<Table>, name: string, value: i32) {
+    if t.used * 2 >= t.size {
+        let old: Table = t[0]
+        t.size = old.size * 2
+        t.names = calloc(t.size as i64, 8) as ptr<string>
+        t.values = calloc(t.size as i64, 4) as ptr<i32>
+        for i in 0 to old.size {
+            if old.names[i] as ptr<u8> != null {
+                let to_place: i32 = place(t, old.names[i])
+                t.names[to_place] = old.names[i]
+                t.values[to_place] = old.values[i]
+            }
+        }
+        free(old.names as ptr<void>)
+        free(old.values as ptr<void>)
+    }
+    let at: i32 = place(t, name)
+    if t.names[at] as ptr<u8> == null {
+        t.used = t.used + 1
+        t.names[at] = name
+    }
+    t.values[at] = value
+}

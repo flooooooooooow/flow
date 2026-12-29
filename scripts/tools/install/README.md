@@ -1,21 +1,22 @@
 # Flow install
 
 ```bash
-./flow install
+./flow install --path
 ```
 
-Symlinks the repo's `flow` (and `flow-lsp`) into `~/.local/bin` so you can run
-`flow` from anywhere.
+Symlinks the repo's `flow` and `flow-lsp` into `~/.local/bin` so you can run
+`flow` from anywhere. When that directory is missing from your PATH, the
+command prints the line to add. It edits no shell profile.
 
 Override the bin dir:
 
 ```bash
-FLOW_INSTALL_BIN=/usr/local/bin ./flow install   # may need write permission
+FLOW_INSTALL_BIN=/usr/local/bin ./flow install --path   # may need write permission
 ```
 
-Optional extras:
+Other install commands:
 
 ```bash
-FLOW_INSTALL_DEPS=1 ./flow install   # also run scripts/tools/install/setup.flow (clang/SDL2/…)
-FLOW_INSTALL_PKGS=1 ./flow install   # also install cwd flow.toml packages
+flow setup     # LLVM and compiler tooling (scripts/tools/install/setup.flow)
+flow sync      # the packages of the flow.toml in the current directory
 ```

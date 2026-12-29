@@ -1,0 +1,1668 @@
+# std.deflate: DEFLATE (RFC 1951), with the gzip (RFC 1952) and zlib
+# (RFC 1950) containers around it.
+#
+#   inflate_raw(src, n, dst, cap)           decompress a raw stream
+#   deflate_raw(src, n, dst, cap, level)    compress one, level 0 to 9
+#   deflate_bound(n)                        a dst size that always fits
+#   gzip_compress, gzip_decompress, gzip_size, gzip_bound
+#   zlib_compress, zlib_decompress
+#   crc32_bytes(p, n), adler32_bytes(p, n), and the _update forms
+#
+# Every function works on whole buffers and returns the number of bytes it
+# wrote. A negative result is one of DF_BAD_DATA (the input is not a valid
+# stream), DF_NO_SPACE (dst is too small), DF_BAD_CHECK (the stream
+# decoded, and its checksum or length does not match) and DF_TOO_BIG (more
+# than 2 GiB to compress in one call).
+#
+# Decoding keeps 64 bits of input in a register and looks codes up in
+# tables: 11 bits at once for literals and lengths, 8 for distances, with a
+# second table for the few codes that are longer. Matches are copied eight
+# bytes at a time when the distance allows.
+#
+# Encoding finds matches with hash chains over a 32 KiB window, defers a
+# match when the next byte starts a longer one (levels 4 and up), and writes
+# each block with the cheapest of stored, fixed and dynamic Huffman codes.
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function memcpy(dst: ptr<u8>, src: ptr<u8>, n: i64) -> ptr<u8>
+    function memset(dst: ptr<u8>, c: i32, n: i64) -> ptr<u8>
+}
+
+export const DF_BAD_DATA: i64 = -1
+export const DF_NO_SPACE: i64 = -2
+export const DF_BAD_CHECK: i64 = -3
+export const DF_TOO_BIG: i64 = -4
+
+# --- decode tables ------------------------------------------------------------
+#
+# A table entry is one u32:
+#
+#   bits 31..16  a literal byte, a length or distance base, or the index of
+#                a second table
+#   bit  15      the entry is a literal
+#   bit  14      the entry ends the block
+#   bit  13      the entry points at a second table
+#   bits 12..8   bits the code takes, or the index width of the second table
+#   bits  7..0   bits to drop: the code and the extra bits after it. For a
+#                pointer, the index width of the first table.
+#
+# The extra bits of a length or distance are then cut out of the word the
+# code was read from, so a symbol costs one shift of the bit register.
+#
+# Zero is no entry: a code the block does not use.
+
+const E_LIT: u32 = 0x8000
+const E_END: u32 = 0x4000
+const E_SUB: u32 = 0x2000
+
+const LIT_ROOT: i32 = 11
+const DIST_ROOT: i32 = 8
+const LIT_TABLE: i32 = 8192
+const DIST_TABLE: i32 = 4352
+
+const LEN_BASE: [i32; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+const LEN_EXTRA: [i32; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+const DIST_BASE: [i32; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+const DIST_EXTRA: [i32; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+const CL_ORDER: [i32; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+const KIND_LITLEN: i32 = 0
+const KIND_DIST: i32 = 1
+const KIND_CODELEN: i32 = 2
+
+# What symbol `sym` of a code of kind `kind` stands for, as the top of an
+# entry: everything but the bit counts.
+function df_payload(kind: i32, sym: i32) -> u32 {
+    if kind == KIND_CODELEN {
+        return (sym as u32) << 16
+    }
+    if kind == KIND_DIST {
+        if sym >= 30 {
+            return 0
+        }
+        return (DIST_BASE[sym] as u32) << 16
+    }
+    if sym < 256 {
+        return ((sym as u32) << 16) | E_LIT
+    }
+    if sym == 256 {
+        return E_END
+    }
+    if sym >= 286 {
+        return 0
+    }
+    return (LEN_BASE[sym - 257] as u32) << 16
+}
+
+# The extra bits that follow the code of `sym`.
+function df_extra(kind: i32, sym: i32) -> i32 {
+    if kind == KIND_DIST and sym < 30 {
+        return DIST_EXTRA[sym]
+    }
+    if kind == KIND_LITLEN and sym > 256 and sym < 286 {
+        return LEN_EXTRA[sym - 257]
+    }
+    return 0
+}
+
+# The low `len` bits of `code`, in the opposite order.
+function df_reverse(code: i32, len: i32) -> i32 {
+    let mut r: i32 = 0
+    let mut c: i32 = code
+    for i in 0 to len {
+        r = (r << 1) | (c & 1)
+        c = c >> 1
+    }
+    return r
+}
+
+# Fill `table` for the canonical code whose symbol lengths are lens[0 .. n).
+# The first 2^root entries are looked up with the next `root` bits. A code
+# longer than `root` goes through a second table, placed after the first.
+# False when the lengths describe more codes than fit (an over-subscribed
+# code), which no valid stream has.
+function df_build(table: ptr<u32>, lens: ptr<u8>, n: i32, root: i32, kind: i32) -> bool {
+    let mut count: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut next: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for s in 0 to n {
+        count[lens[s] as i32] = count[lens[s] as i32] + 1
+    }
+    count[0] = 0
+    let mut code: i32 = 0
+    let mut left: i32 = 1
+    for len in 1 to 16 {
+        left = left * 2 - count[len]
+        if left < 0 {
+            return false
+        }
+        code = (code + count[len - 1]) * 2
+        next[len] = code
+    }
+    let root_size: i32 = 1 << root
+    for i in 0 to root_size {
+        table[i] = 0
+    }
+    # The width each second table needs: the longest code under its prefix.
+    let mut sub_bits: ptr<u8> = calloc(root_size as i64, 1) as ptr<u8>
+    let mut walk: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for len2 in 1 to 16 {
+        walk[len2] = next[len2]
+    }
+    for s2 in 0 to n {
+        let l: i32 = lens[s2] as i32
+        if l > root {
+            let r: i32 = df_reverse(walk[l], l)
+            let prefix: i32 = r & (root_size - 1)
+            if l - root > (sub_bits[prefix] as i32) {
+                sub_bits[prefix] = (l - root) as u8
+            }
+        }
+        if l > 0 {
+            walk[l] = walk[l] + 1
+        }
+    }
+    let mut free_at: i32 = root_size
+    for p in 0 to root_size {
+        let w: i32 = sub_bits[p] as i32
+        if w > 0 {
+            table[p] = ((free_at as u32) << 16) | E_SUB | ((w as u32) << 8) | (root as u32)
+            for k in 0 to (1 << w) {
+                table[free_at + k] = 0
+            }
+            free_at = free_at + (1 << w)
+        }
+    }
+    for s3 in 0 to n {
+        let l2: i32 = lens[s3] as i32
+        if l2 > 0 {
+            let r2: i32 = df_reverse(next[l2], l2)
+            next[l2] = next[l2] + 1
+            let pay: u32 = df_payload(kind, s3)
+            let extra: i32 = df_extra(kind, s3)
+            if l2 <= root {
+                let e: u32 = pay | ((l2 as u32) << 8) | ((l2 + extra) as u32)
+                let mut at: i32 = r2
+                while at < root_size {
+                    table[at] = e
+                    at = at + (1 << l2)
+                }
+            } else {
+                let head: u32 = table[r2 & (root_size - 1)]
+                let base: i32 = (head >> 16) as i32
+                let w2: i32 = ((head >> 8) & 31) as i32
+                let e2: u32 = pay | (((l2 - root) as u32) << 8) | ((l2 - root + extra) as u32)
+                let mut at2: i32 = r2 >> root
+                while at2 < (1 << w2) {
+                    table[base + at2] = e2
+                    at2 = at2 + (1 << (l2 - root))
+                }
+            }
+        }
+    }
+    free(sub_bits as ptr<void>)
+    return true
+}
+
+# The eight bytes at p, first byte lowest. clang compiles the shifts to one
+# load.
+@always_inline
+function df_word(p: ptr<u8>, at: i64) -> u64 {
+    return (p[at] as u64) | ((p[at + 1] as u64) << 8) | ((p[at + 2] as u64) << 16) | ((p[at + 3] as u64) << 24) | ((p[at + 4] as u64) << 32) | ((p[at + 5] as u64) << 40) | ((p[at + 6] as u64) << 48) | ((p[at + 7] as u64) << 56)
+}
+
+# A word with the low k bits set, k below 64.
+@always_inline
+function df_mask(k: u64) -> u64 {
+    return ((1 as u64) << k) - 1
+}
+
+# Store v at p[at .. at + 8), first byte lowest. clang merges the stores.
+@always_inline
+function df_put(p: ptr<u8>, at: i64, v: u64) -> void {
+    p[at] = v as u8
+    p[at + 1] = (v >> 8) as u8
+    p[at + 2] = (v >> 16) as u8
+    p[at + 3] = (v >> 24) as u8
+    p[at + 4] = (v >> 32) as u8
+    p[at + 5] = (v >> 40) as u8
+    p[at + 6] = (v >> 48) as u8
+    p[at + 7] = (v >> 56) as u8
+}
+
+# The reader: `bits` holds the next input bits, lowest first, and `count`
+# says how many of them are counted. `at` is the next byte to load.
+struct DfIn {
+    src: ptr<u8>,
+    n: i64,
+    at: i64,
+    bits: u64,
+    count: u64,
+    ended: bool,
+    done: bool
+}
+
+# Make at least 56 bits available, or all that is left.
+@always_inline
+function df_fill(r: ptr<DfIn>) -> void {
+    if r.at + 8 <= r.n {
+        # Load a word over the counted bits and count the whole bytes of it.
+        r.bits = r.bits | (df_word(r.src, r.at) << r.count)
+        r.at = r.at + (((63 - r.count) >> 3) as i64)
+        r.count = r.count | 56
+    } else {
+        # A word load may have left bits above the count: drop them first.
+        if r.count < 64 {
+            r.bits = r.bits & df_mask(r.count)
+        }
+        while r.count <= 56 and r.at < r.n {
+            r.bits = r.bits | ((r.src[r.at] as u64) << r.count)
+            r.at = r.at + 1
+            r.count = r.count + 8
+        }
+    }
+}
+
+# Take `k` bits. Sets `ended` when the input ended before them.
+@always_inline
+function df_take(r: ptr<DfIn>, k: u64) -> u64 {
+    let v: u64 = r.bits & df_mask(k)
+    if k > r.count {
+        r.ended = true
+        r.count = 0
+        r.bits = 0
+        return v
+    }
+    r.bits = r.bits >> k
+    r.count = r.count - k
+    return v
+}
+
+# Decode one symbol with `table` and drop its code. The entry, or 0 for a
+# code that is not in the table. df_more reads the extra bits.
+@always_inline
+function df_symbol(r: ptr<DfIn>, table: ptr<u32>, root: u64) -> u32 {
+    let mut e: u32 = table[(r.bits & df_mask(root)) as i64]
+    if (e & E_SUB) != 0 {
+        let _skip: u64 = df_take(r, root)
+        let w: u64 = ((e >> 8) & 31) as u64
+        e = table[((e >> 16) as i64) + ((r.bits & df_mask(w)) as i64)]
+    }
+    if e == 0 {
+        return 0
+    }
+    let _used: u64 = df_take(r, ((e >> 8) & 31) as u64)
+    return e
+}
+
+# The base of entry `e` plus the extra bits that follow its code.
+@always_inline
+function df_more(r: ptr<DfIn>, e: u32) -> i64 {
+    return ((e >> 16) as i64) + (df_take(r, ((e & 255) - ((e >> 8) & 31)) as u64) as i64)
+}
+
+struct DfTables {
+    lit: ptr<u32>,
+    dist: ptr<u32>,
+    fixed_lit: ptr<u32>,
+    fixed_dist: ptr<u32>,
+    cl: ptr<u32>,
+    lens: ptr<u8>
+}
+
+# Read the code lengths of a dynamic block and build its two tables.
+function df_dynamic(r: ptr<DfIn>, t: ptr<DfTables>) -> bool {
+    df_fill(r)
+    let hlit: i32 = (df_take(r, 5) as i32) + 257
+    let hdist: i32 = (df_take(r, 5) as i32) + 1
+    let hclen: i32 = (df_take(r, 4) as i32) + 4
+    if hlit > 286 or hdist > 30 {
+        return false
+    }
+    let mut cl: array<u8, 19> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0 to hclen {
+        df_fill(r)
+        cl[CL_ORDER[i]] = df_take(r, 3) as u8
+    }
+    if df_build(t.cl, &cl[0], 19, 7, KIND_CODELEN) == false {
+        return false
+    }
+    let total: i32 = hlit + hdist
+    let mut i2: i32 = 0
+    while i2 < total {
+        df_fill(r)
+        let e: u32 = df_symbol(r, t.cl, 7)
+        if e == 0 or r.ended {
+            return false
+        }
+        let sym: i32 = (e >> 16) as i32
+        if sym < 16 {
+            t.lens[i2] = sym as u8
+            i2 = i2 + 1
+        } else {
+            let mut fill: u8 = 0
+            let mut times: i32 = 0
+            if sym == 16 {
+                if i2 == 0 {
+                    return false
+                }
+                fill = t.lens[i2 - 1]
+                times = 3 + (df_take(r, 2) as i32)
+            } elif sym == 17 {
+                times = 3 + (df_take(r, 3) as i32)
+            } else {
+                times = 11 + (df_take(r, 7) as i32)
+            }
+            if i2 + times > total {
+                return false
+            }
+            for k in 0 to times {
+                t.lens[i2 + k] = fill
+            }
+            i2 = i2 + times
+        }
+    }
+    # A block has to be able to end.
+    if (t.lens[256] as i32) == 0 or r.ended {
+        return false
+    }
+    if df_build(t.lit, t.lens, hlit, LIT_ROOT, KIND_LITLEN) == false {
+        return false
+    }
+    return df_build(t.dist, &t.lens[hlit], hdist, DIST_ROOT, KIND_DIST)
+}
+
+# The length of literal and length symbol `i` in the fixed code.
+function df_fixed_len(i: i32) -> i32 {
+    if i < 144 { return 8 }
+    if i < 256 { return 9 }
+    if i < 280 { return 7 }
+    return 8
+}
+
+function df_fixed(t: ptr<DfTables>) -> void {
+    if t.fixed_lit != null {
+        return
+    }
+    t.fixed_lit = calloc(LIT_TABLE as i64, 4) as ptr<u32>
+    t.fixed_dist = calloc(DIST_TABLE as i64, 4) as ptr<u32>
+    for i in 0 to 288 {
+        t.lens[i] = df_fixed_len(i) as u8
+    }
+    let _a: bool = df_build(t.fixed_lit, t.lens, 288, LIT_ROOT, KIND_LITLEN)
+    for j in 0 to 30 {
+        t.lens[j] = 5
+    }
+    let _b: bool = df_build(t.fixed_dist, t.lens, 30, DIST_ROOT, KIND_DIST)
+}
+
+# The fast part of a block: it runs while 32 bytes of input and 320 bytes
+# of output are left, so nothing inside it checks either end. The reader
+# state lives in locals for the length of the loop, and the entry of the
+# next symbol is loaded before the bytes of a match are copied. Only the low
+# six bits of `count` mean anything in here. The new `op`, or a negative DF_
+# code. `r.done` says the block ended here; otherwise df_block carries on
+# from the state left in `r`.
+function df_block_fast(r: ptr<DfIn>, lit: ptr<u32>, dist: ptr<u32>, dst: ptr<u8>, op0: i64, cap: i64) -> i64 {
+    let src: ptr<u8> = r.src
+    let in_safe: i64 = r.n - 32
+    let out_safe: i64 = cap - 320
+    let mut bits: u64 = r.bits
+    let mut count: u64 = r.count
+    let mut at: i64 = r.at
+    let mut op: i64 = op0
+    let mut status: i64 = 0
+    let mut e: u32 = 0
+    let mut saved: u64 = 0
+    if at <= in_safe and op <= out_safe {
+        bits = bits | (df_word(src, at) << (count & 63))
+        at = at + ((((63 - count) & 63) >> 3) as i64)
+        count = count | 56
+        e = lit[(bits & 2047) as i64]
+    }
+    while at <= in_safe and op <= out_safe and status == 0 {
+        # Here `e` is the entry for the bits at hand and 56 of them are real.
+        saved = bits
+        bits = bits >> ((e & 63) as u64)
+        count = count - (e as u64)
+        if (e & E_LIT) != 0 {
+            dst[op] = (e >> 16) as u8
+            op = op + 1
+            e = lit[(bits & 2047) as i64]
+            saved = bits
+            bits = bits >> ((e & 63) as u64)
+            count = count - (e as u64)
+            if (e & E_LIT) != 0 {
+                dst[op] = (e >> 16) as u8
+                op = op + 1
+                e = lit[(bits & 2047) as i64]
+                saved = bits
+                bits = bits >> ((e & 63) as u64)
+                count = count - (e as u64)
+                if (e & E_LIT) != 0 {
+                    dst[op] = (e >> 16) as u8
+                    op = op + 1
+                    e = lit[(bits & 2047) as i64]
+                    bits = bits | (df_word(src, at) << (count & 63))
+                    at = at + ((((63 - count) & 63) >> 3) as i64)
+                    count = count | 56
+                    continue
+                }
+            }
+        }
+        # `e` is dropped and is no literal. At most 38 bits are gone.
+        if (e & (E_SUB | E_END)) != 0 {
+            if (e & E_END) != 0 {
+                status = 1
+                continue
+            }
+            let w: u64 = ((e >> 8) & 7) as u64
+            e = lit[((e >> 16) as i64) + ((bits & (((1 as u64) << w) - 1)) as i64)]
+            saved = bits
+            bits = bits >> ((e & 63) as u64)
+            count = count - (e as u64)
+            if (e & E_LIT) != 0 {
+                dst[op] = (e >> 16) as u8
+                op = op + 1
+                e = lit[(bits & 2047) as i64]
+                bits = bits | (df_word(src, at) << (count & 63))
+                at = at + ((((63 - count) & 63) >> 3) as i64)
+                count = count | 56
+                continue
+            }
+            if (e & E_END) != 0 {
+                status = 1
+                continue
+            }
+        }
+        if (e >> 16) == 0 {
+            status = DF_BAD_DATA
+            continue
+        }
+        let len: i64 = ((e >> 16) as i64) + (((saved & (((1 as u64) << ((e & 63) as u64)) - 1)) >> (((e >> 8) & 31) as u64)) as i64)
+        # At most 42 bits are gone: 8 are left to index with.
+        let mut de: u32 = dist[(bits & 255) as i64]
+        bits = bits | (df_word(src, at) << (count & 63))
+        at = at + ((((63 - count) & 63) >> 3) as i64)
+        count = count | 56
+        if (de & E_SUB) != 0 {
+            bits = bits >> 8
+            count = count - 8
+            let dw: u64 = ((de >> 8) & 7) as u64
+            de = dist[((de >> 16) as i64) + ((bits & (((1 as u64) << dw) - 1)) as i64)]
+        }
+        saved = bits
+        bits = bits >> ((de & 63) as u64)
+        count = count - (de as u64)
+        let d: i64 = ((de >> 16) as i64) + (((saved & (((1 as u64) << ((de & 63) as u64)) - 1)) >> (((de >> 8) & 31) as u64)) as i64)
+        if (de >> 16) == 0 or d > op {
+            status = DF_BAD_DATA
+            continue
+        }
+        # The next entry loads while the match is copied.
+        bits = bits | (df_word(src, at) << (count & 63))
+        at = at + ((((63 - count) & 63) >> 3) as i64)
+        count = count | 56
+        e = lit[(bits & 2047) as i64]
+        let from: i64 = op - d
+        if d >= 8 {
+            # Each word is loaded from behind the bytes it writes.
+            df_put(dst, op, df_word(dst, from))
+            df_put(dst, op + 8, df_word(dst, from + 8))
+            df_put(dst, op + 16, df_word(dst, from + 16))
+            df_put(dst, op + 24, df_word(dst, from + 24))
+            df_put(dst, op + 32, df_word(dst, from + 32))
+            let mut k: i64 = 40
+            while k < len {
+                df_put(dst, op + k, df_word(dst, from + k))
+                df_put(dst, op + k + 8, df_word(dst, from + k + 8))
+                k = k + 16
+            }
+        } else {
+            # The bytes from `from` repeat every d. Copy the first word
+            # again until the copy is 8 bytes or more ahead of it, then
+            # go by words.
+            let mut k1: i64 = 0
+            while k1 + d < 8 {
+                df_put(dst, op + k1, df_word(dst, from))
+                k1 = k1 * 2 + d
+            }
+            let mut j: i64 = 0
+            while k1 + j < len {
+                df_put(dst, op + k1 + j, df_word(dst, from + j))
+                j = j + 8
+            }
+        }
+        op = op + len
+    }
+    r.bits = bits
+    r.count = count & 63
+    r.at = at
+    r.done = status == 1
+    if status < 0 {
+        return status
+    }
+    return op
+}
+
+# Decode the symbols of one block into dst from `op`. The new `op`, or a
+# negative DF_ code.
+function df_block(r: ptr<DfIn>, lit: ptr<u32>, dist: ptr<u32>, dst: ptr<u8>, op0: i64, cap: i64) -> i64 {
+    let mut op: i64 = df_block_fast(r, lit, dist, dst, op0, cap)
+    if op < 0 or r.done {
+        return op
+    }
+    while true {
+        df_fill(r)
+        let mut e: u32 = df_symbol(r, lit, LIT_ROOT as u64)
+        # Up to three literals come out of one fill: 56 bits hold them.
+        if (e & E_LIT) != 0 and op + 3 <= cap {
+            dst[op] = (e >> 16) as u8
+            op = op + 1
+            e = df_symbol(r, lit, LIT_ROOT as u64)
+            if (e & E_LIT) != 0 {
+                dst[op] = (e >> 16) as u8
+                op = op + 1
+                e = df_symbol(r, lit, LIT_ROOT as u64)
+            }
+        }
+        if e == 0 or r.ended {
+            return DF_BAD_DATA
+        }
+        if (e & E_LIT) != 0 {
+            if op >= cap {
+                return DF_NO_SPACE
+            }
+            dst[op] = (e >> 16) as u8
+            op = op + 1
+        } elif (e & E_END) != 0 {
+            return op
+        } else {
+            let base: i64 = (e >> 16) as i64
+            if base == 0 {
+                return DF_BAD_DATA
+            }
+            let len: i64 = df_more(r, e)
+            df_fill(r)
+            let de: u32 = df_symbol(r, dist, DIST_ROOT as u64)
+            if de == 0 or (de >> 16) == 0 {
+                return DF_BAD_DATA
+            }
+            let d: i64 = df_more(r, de)
+            if r.ended or d > op {
+                return DF_BAD_DATA
+            }
+            if op + len > cap {
+                return DF_NO_SPACE
+            }
+            let from: i64 = op - d
+            if d >= 8 and op + len + 8 <= cap {
+                # Whole words: each load is behind the bytes it writes.
+                let mut k: i64 = 0
+                while k < len {
+                    let _c: ptr<u8> = memcpy(&dst[op + k], &dst[from + k], 8)
+                    k = k + 8
+                }
+            } elif d == 1 {
+                let _m: ptr<u8> = memset(&dst[op], dst[from] as i32, len)
+            } else {
+                for k2 in 0 to (len as i32) {
+                    dst[op + (k2 as i64)] = dst[from + (k2 as i64)]
+                }
+            }
+            op = op + len
+        }
+    }
+    return op
+}
+
+# Decompress the raw DEFLATE stream src[0 .. n) into dst[0 .. cap). The
+# number of bytes written, or a negative DF_ code. `used`, when it is not
+# null, receives the number of input bytes the stream took.
+export function inflate_raw_used(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, used: ptr<i64>) -> i64 {
+    let mut r: DfIn = DfIn { src: src, n: n, at: 0, bits: 0, count: 0, ended: false, done: false }
+    let mut t: DfTables = DfTables {
+        lit: calloc(LIT_TABLE as i64, 4) as ptr<u32>,
+        dist: calloc(DIST_TABLE as i64, 4) as ptr<u32>,
+        fixed_lit: null as ptr<u32>,
+        fixed_dist: null as ptr<u32>,
+        cl: calloc(128, 4) as ptr<u32>,
+        lens: calloc(320, 1) as ptr<u8>
+    }
+    let mut op: i64 = 0
+    let mut last: bool = false
+    while last == false and op >= 0 {
+        df_fill(&r)
+        last = df_take(&r, 1) == 1
+        let kind: u64 = df_take(&r, 2)
+        if r.ended or kind == 3 {
+            op = DF_BAD_DATA
+        } elif kind == 0 {
+            # Stored: drop the rest of the byte, give whole bytes back to
+            # the input, and copy.
+            let _pad: u64 = df_take(&r, r.count & 7)
+            r.at = r.at - ((r.count >> 3) as i64)
+            r.bits = 0
+            r.count = 0
+            if r.at + 4 > n {
+                op = DF_BAD_DATA
+            } else {
+                let len: i64 = (src[r.at] as i64) + ((src[r.at + 1] as i64) << 8)
+                let nlen: i64 = (src[r.at + 2] as i64) + ((src[r.at + 3] as i64) << 8)
+                r.at = r.at + 4
+                if len + nlen != 65535 or r.at + len > n {
+                    op = DF_BAD_DATA
+                } elif op + len > cap {
+                    op = DF_NO_SPACE
+                } else {
+                    if len > 0 {
+                        let _c: ptr<u8> = memcpy(&dst[op], &src[r.at], len)
+                    }
+                    r.at = r.at + len
+                    op = op + len
+                }
+            }
+        } elif kind == 1 {
+            df_fixed(&t)
+            op = df_block(&r, t.fixed_lit, t.fixed_dist, dst, op, cap)
+        } else {
+            if df_dynamic(&r, &t) {
+                op = df_block(&r, t.lit, t.dist, dst, op, cap)
+            } else {
+                op = DF_BAD_DATA
+            }
+        }
+    }
+    if used != null {
+        used[0] = r.at - ((r.count >> 3) as i64)
+    }
+    free(t.lit as ptr<void>)
+    free(t.dist as ptr<void>)
+    free(t.lens as ptr<void>)
+    free(t.cl as ptr<void>)
+    if t.fixed_lit != null {
+        free(t.fixed_lit as ptr<void>)
+        free(t.fixed_dist as ptr<void>)
+    }
+    return op
+}
+
+export function inflate_raw(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64 {
+    return inflate_raw_used(src, n, dst, cap, null as ptr<i64>)
+}
+
+# --- encoder ------------------------------------------------------------------
+
+# Symbols a block holds before it is written.
+const SYM_MAX: i32 = 32768
+
+struct DfEnc {
+    src: ptr<u8>,
+    n: i64,
+    head: ptr<i32>,
+    head3: ptr<i32>,
+    prev: ptr<i32>,
+    ins: i64,
+    max_chain: i32,
+    nice: i64,
+    lazy: i64,
+    near3: i64,
+    syms: ptr<u32>,
+    nsyms: i32,
+    lfreq: ptr<i32>,
+    dfreq: ptr<i32>,
+    len_sym: ptr<u8>,
+    dist_sym: ptr<u8>,
+    llens: ptr<u8>,
+    lcodes: ptr<u16>,
+    dlens: ptr<u8>,
+    dcodes: ptr<u16>,
+    flens: ptr<u8>,
+    fcodes: ptr<u16>,
+    fdlens: ptr<u8>,
+    fdcodes: ptr<u16>,
+    work: ptr<i32>,
+    order: ptr<i32>,
+    dst: ptr<u8>,
+    cap: i64,
+    op: i64,
+    buf: u64,
+    cnt: u64
+}
+
+# The number of whole zero bytes at the low end of x, x not zero. The
+# lowest set bit less one is a run of ones below it; the top bit of a byte
+# is in that run only when the whole byte is. The multiply adds those bits
+# up into the top byte.
+@always_inline
+function df_low_zero_bytes(x: u64) -> i64 {
+    let below: u64 = (x & (0 - x)) - 1
+    return ((((below & 0x8080808080808080) >> 7) * 0x0101010101010101) >> 56) as i64
+}
+
+# The hash of the four bytes in the low half of w.
+@always_inline
+function df_hash(w: u64) -> i64 {
+    return ((((w & 0xFFFFFFFF) * 0x9E3779B1) >> 16) & 0xFFFF) as i64
+}
+
+# The hash of the three low bytes of w.
+@always_inline
+function df_hash3(w: u64) -> i64 {
+    return ((((w & 0xFFFFFF) * 0x9E3779B1) >> 13) & 0x7FFF) as i64
+}
+
+# The four bytes at p[at], first byte lowest.
+@always_inline
+function df_word4(p: ptr<u8>, at: i64) -> u32 {
+    return (p[at] as u32) | ((p[at + 1] as u32) << 8) | ((p[at + 2] as u32) << 16) | ((p[at + 3] as u32) << 24)
+}
+
+# Enter every position before `end` in the hash chains.
+function df_enter_to(e: ptr<DfEnc>, end: i64) -> void {
+    let src: ptr<u8> = e.src
+    let mut q: i64 = e.ins
+    let last: i64 = e.n - 8
+    while q < end {
+        if q <= last {
+            let w: u64 = df_word(src, q)
+            let h: i64 = df_hash(w)
+            e.prev[q & 32767] = e.head[h]
+            e.head[h] = q as i32
+            e.head3[df_hash3(w)] = q as i32
+        }
+        q = q + 1
+    }
+    e.ins = end
+}
+
+# Enter position p, then look back along its chain for the longest match
+# over `floor` bytes. (length << 16) | distance, or 0 for none.
+@always_inline
+function df_find(e: ptr<DfEnc>, p: i64, floor: i64, chain0: i32) -> i64 {
+    let src: ptr<u8> = e.src
+    let n: i64 = e.n
+    if p + 8 > n {
+        e.ins = p + 1
+        return 0
+    }
+    let w: u64 = df_word(src, p)
+    let h: i64 = df_hash(w)
+    let mut cand: i64 = e.head[h] as i64
+    e.prev[p & 32767] = cand as i32
+    e.head[h] = p as i32
+    let h3: i64 = df_hash3(w)
+    let cand3: i64 = e.head3[h3] as i64
+    e.head3[h3] = p as i32
+    e.ins = p + 1
+    let mut max: i64 = n - p
+    if max > 258 {
+        max = 258
+    }
+    let nice: i64 = e.nice
+    let mut best: i64 = floor
+    let mut dist: i64 = 0
+    let mut chain: i32 = chain0
+    while cand >= 0 and p - cand <= 32767 and chain > 0 and best < max {
+        # The four bytes that would make this match longer than the best,
+        # then the first four.
+        if df_word4(src, cand + best - 3) == df_word4(src, p + best - 3) {
+            let x: u64 = df_word(src, cand) ^ w
+            if (x & 0xFFFFFFFF) == 0 {
+                let mut l: i64 = 8
+                let mut open: bool = true
+                if x != 0 {
+                    l = df_low_zero_bytes(x)
+                    open = false
+                }
+                while open and l + 8 <= max {
+                    let y: u64 = df_word(src, cand + l) ^ df_word(src, p + l)
+                    if y != 0 {
+                        l = l + df_low_zero_bytes(y)
+                        open = false
+                    } else {
+                        l = l + 8
+                    }
+                }
+                if open {
+                    while l < max and src[cand + l] == src[p + l] {
+                        l = l + 1
+                    }
+                }
+                if l > best {
+                    best = l
+                    dist = p - cand
+                    if l >= nice {
+                        chain = 0
+                    }
+                }
+            }
+        }
+        let next: i64 = e.prev[cand & 32767] as i64
+        if next >= cand {
+            chain = 0
+        }
+        cand = next
+        chain = chain - 1
+    }
+    if dist == 0 {
+        # No match of four bytes: a near one of three is still worth it.
+        if floor == 3 and cand3 >= 0 and p - cand3 <= e.near3 and ((df_word(src, cand3) ^ w) & 0xFFFFFF) == 0 {
+            return 3 * 65536 + (p - cand3)
+        }
+        return 0
+    }
+    return best * 65536 + dist
+}
+
+# Code lengths of at most `limit` bits for the n symbols with the counts in
+# freq, and their codes with the bits in the order they are written. A
+# symbol that does not occur gets length 0. The lengths are those of a
+# Huffman code (Moffat and Katajainen's in-place method); when one is over
+# the limit, the longest codes are shortened and others lengthened until
+# the code is complete again.
+function df_make_code(e: ptr<DfEnc>, freq: ptr<i32>, n: i32, limit: i32, lens: ptr<u8>, codes: ptr<u16>) -> void {
+    let a: ptr<i32> = e.work
+    let order: ptr<i32> = e.order
+    let mut used: i32 = 0
+    for s in 0 to n {
+        lens[s] = 0
+        if freq[s] > 0 {
+            # Insertion sort by count, smallest first.
+            let mut at: i32 = used
+            while at > 0 and a[at - 1] > freq[s] {
+                a[at] = a[at - 1]
+                order[at] = order[at - 1]
+                at = at - 1
+            }
+            a[at] = freq[s]
+            order[at] = s
+            used = used + 1
+        }
+    }
+    if used == 0 {
+        return
+    }
+    if used == 1 {
+        # One symbol still gets a complete code: a second symbol shares it.
+        let other: i32 = if order[0] == 0 { 1 } else { 0 }
+        lens[order[0]] = 1
+        lens[other] = 1
+        codes[if order[0] < other { order[0] } else { other }] = 0
+        codes[if order[0] < other { other } else { order[0] }] = 1
+        return
+    }
+    a[0] = a[0] + a[1]
+    let mut root: i32 = 0
+    let mut leaf: i32 = 2
+    for next in 1 to used - 1 {
+        if leaf >= used or a[root] < a[leaf] {
+            a[next] = a[root]
+            a[root] = next
+            root = root + 1
+        } else {
+            a[next] = a[leaf]
+            leaf = leaf + 1
+        }
+        if leaf >= used or (root < next and a[root] < a[leaf]) {
+            a[next] = a[next] + a[root]
+            a[root] = next
+            root = root + 1
+        } else {
+            a[next] = a[next] + a[leaf]
+            leaf = leaf + 1
+        }
+    }
+    a[used - 2] = 0
+    let mut back: i32 = used - 3
+    while back >= 0 {
+        a[back] = a[a[back]] + 1
+        back = back - 1
+    }
+    let mut avail: i32 = 1
+    let mut inner: i32 = 0
+    let mut depth: i32 = 0
+    root = used - 2
+    let mut out: i32 = used - 1
+    while avail > 0 {
+        while root >= 0 and a[root] == depth {
+            inner = inner + 1
+            root = root - 1
+        }
+        while avail > inner {
+            a[out] = depth
+            out = out - 1
+            avail = avail - 1
+        }
+        avail = 2 * inner
+        depth = depth + 1
+        inner = 0
+    }
+    # a[i] is now the length of the i-th rarest symbol, longest first.
+    let mut count: array<i32, 64> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0 to used {
+        let l: i32 = if a[i] > limit { limit } else { a[i] }
+        count[l] = count[l] + 1
+    }
+    let mut total: i32 = 0
+    for l2 in 1 to limit + 1 {
+        total = total + (count[l2] << (limit - l2))
+    }
+    while total > (1 << limit) {
+        count[limit] = count[limit] - 1
+        let mut i2: i32 = limit - 1
+        while i2 > 0 {
+            if count[i2] > 0 {
+                count[i2] = count[i2] - 1
+                count[i2 + 1] = count[i2 + 1] + 2
+                i2 = 0
+            }
+            i2 = i2 - 1
+        }
+        total = total - 1
+    }
+    let mut idx: i32 = 0
+    let mut l3: i32 = limit
+    while l3 > 0 {
+        for k in 0 to count[l3] {
+            lens[order[idx]] = l3 as u8
+            idx = idx + 1
+        }
+        l3 = l3 - 1
+    }
+    let mut next_code: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut code: i32 = 0
+    for l4 in 1 to limit + 1 {
+        code = (code + count[l4 - 1]) * 2
+        next_code[l4] = code
+    }
+    for s2 in 0 to n {
+        let l5: i32 = lens[s2] as i32
+        if l5 > 0 {
+            codes[s2] = df_reverse(next_code[l5], l5) as u16
+            next_code[l5] = next_code[l5] + 1
+        }
+    }
+}
+
+# Append the low `k` bits of `v`, k at most 32, and move whole bytes out.
+function df_bits(e: ptr<DfEnc>, v: u64, k: u64) -> void {
+    e.buf = e.buf | (v << (e.cnt & 63))
+    e.cnt = e.cnt + k
+    df_put(e.dst, e.op, e.buf)
+    e.op = e.op + ((e.cnt >> 3) as i64)
+    e.buf = e.buf >> (e.cnt & 56)
+    e.cnt = e.cnt & 7
+}
+
+# Pad to a whole byte.
+function df_align(e: ptr<DfEnc>) -> void {
+    if e.cnt > 0 {
+        e.dst[e.op] = e.buf as u8
+        e.op = e.op + 1
+        e.buf = 0
+        e.cnt = 0
+    }
+}
+
+# Write the symbols of the block and its end code with the given codes.
+function df_emit(e: ptr<DfEnc>, llens: ptr<u8>, lcodes: ptr<u16>, dlens: ptr<u8>, dcodes: ptr<u16>) -> void {
+    let dst: ptr<u8> = e.dst
+    let syms: ptr<u32> = e.syms
+    let len_sym: ptr<u8> = e.len_sym
+    let dist_sym: ptr<u8> = e.dist_sym
+    let mut op: i64 = e.op
+    let mut buf: u64 = e.buf
+    let mut cnt: u64 = e.cnt
+    for i in 0 to e.nsyms {
+        # A literal is its byte. A match is (length << 16) | distance.
+        let s: u32 = syms[i]
+        let d: i32 = (s & 0xFFFF) as i32
+        if s < 256 {
+            buf = buf | ((lcodes[s as i64] as u64) << (cnt & 63))
+            cnt = cnt + (llens[s as i64] as u64)
+        } else {
+            let len: i32 = (s >> 16) as i32
+            let ls: i32 = len_sym[len] as i32
+            buf = buf | ((lcodes[257 + ls] as u64) << (cnt & 63))
+            cnt = cnt + (llens[257 + ls] as u64)
+            buf = buf | (((len - LEN_BASE[ls]) as u64) << (cnt & 63))
+            cnt = cnt + (LEN_EXTRA[ls] as u64)
+            let ds: i32 = (if d <= 256 { dist_sym[d - 1] } else { dist_sym[256 + ((d - 1) >> 7)] }) as i32
+            buf = buf | ((dcodes[ds] as u64) << (cnt & 63))
+            cnt = cnt + (dlens[ds] as u64)
+            buf = buf | (((d - DIST_BASE[ds]) as u64) << (cnt & 63))
+            cnt = cnt + (DIST_EXTRA[ds] as u64)
+        }
+        df_put(dst, op, buf)
+        op = op + ((cnt >> 3) as i64)
+        buf = buf >> (cnt & 56)
+        cnt = cnt & 7
+    }
+    e.op = op
+    e.buf = buf
+    e.cnt = cnt
+    df_bits(e, lcodes[256] as u64, llens[256] as u64)
+}
+
+# Write src[start .. end) as stored blocks.
+function df_stored(e: ptr<DfEnc>, start: i64, end: i64, final: bool) -> void {
+    let mut at: i64 = start
+    let mut more: bool = true
+    while more {
+        let mut len: i64 = end - at
+        if len > 65535 {
+            len = 65535
+        }
+        let last: bool = at + len == end
+        df_bits(e, if final and last { 1 } else { 0 }, 3)
+        df_align(e)
+        e.dst[e.op] = len as u8
+        e.dst[e.op + 1] = (len >> 8) as u8
+        e.dst[e.op + 2] = (65535 - len) as u8
+        e.dst[e.op + 3] = ((65535 - len) >> 8) as u8
+        e.op = e.op + 4
+        if len > 0 {
+            let _c: ptr<u8> = memcpy(&e.dst[e.op], &e.src[at], len)
+        }
+        e.op = e.op + len
+        at = at + len
+        more = last == false
+    }
+}
+
+# Write the block of the symbols gathered since the last one, which covers
+# src[start .. end), as the smallest of stored, fixed and dynamic. 0, or
+# DF_NO_SPACE.
+function df_write_block(e: ptr<DfEnc>, start: i64, end: i64, final: bool) -> i64 {
+    e.lfreq[256] = 1
+    df_make_code(e, e.lfreq, 286, 15, e.llens, e.lcodes)
+    df_make_code(e, e.dfreq, 30, 15, e.dlens, e.dcodes)
+    let mut hlit: i32 = 286
+    while hlit > 257 and (e.llens[hlit - 1] as i32) == 0 {
+        hlit = hlit - 1
+    }
+    let mut hdist: i32 = 30
+    while hdist > 1 and (e.dlens[hdist - 1] as i32) == 0 {
+        hdist = hdist - 1
+    }
+    # The two length lists as one run-length coded list: symbol in the low
+    # byte, the repeat count's extra bits above it.
+    let mut all: array<u8, 320> = [0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0 to hlit {
+        all[i] = e.llens[i]
+    }
+    for j in 0 to hdist {
+        all[hlit + j] = e.dlens[j]
+    }
+    let total: i32 = hlit + hdist
+    let mut rle: array<i32, 320> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut nrle: i32 = 0
+    let mut clfreq: array<i32, 19> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut i2: i32 = 0
+    while i2 < total {
+        let v: i32 = all[i2] as i32
+        let mut run: i32 = 1
+        while i2 + run < total and (all[i2 + run] as i32) == v {
+            run = run + 1
+        }
+        i2 = i2 + run
+        if v == 0 {
+            while run >= 11 {
+                let t: i32 = if run > 138 { 138 } else { run }
+                rle[nrle] = 18 | ((t - 11) << 8)
+                nrle = nrle + 1
+                clfreq[18] = clfreq[18] + 1
+                run = run - t
+            }
+            if run >= 3 {
+                rle[nrle] = 17 | ((run - 3) << 8)
+                nrle = nrle + 1
+                clfreq[17] = clfreq[17] + 1
+                run = 0
+            }
+        } else {
+            rle[nrle] = v
+            nrle = nrle + 1
+            clfreq[v] = clfreq[v] + 1
+            run = run - 1
+            while run >= 3 {
+                let t2: i32 = if run > 6 { 6 } else { run }
+                rle[nrle] = 16 | ((t2 - 3) << 8)
+                nrle = nrle + 1
+                clfreq[16] = clfreq[16] + 1
+                run = run - t2
+            }
+        }
+        while run > 0 {
+            rle[nrle] = v
+            nrle = nrle + 1
+            clfreq[v] = clfreq[v] + 1
+            run = run - 1
+        }
+    }
+    let mut cllens: array<u8, 19> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut clcodes: array<u16, 19> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    df_make_code(e, &clfreq[0], 19, 7, &cllens[0], &clcodes[0])
+    let mut hclen: i32 = 19
+    while hclen > 4 and (cllens[CL_ORDER[hclen - 1]] as i32) == 0 {
+        hclen = hclen - 1
+    }
+    # The cost of each form, in bits.
+    let mut dyn: i64 = (3 + 14 + 3 * hclen) as i64
+    for c in 0 to 19 {
+        dyn = dyn + ((clfreq[c] * (cllens[c] as i32)) as i64)
+    }
+    dyn = dyn + ((clfreq[16] * 2 + clfreq[17] * 3 + clfreq[18] * 7) as i64)
+    let mut fixed: i64 = 3
+    for s in 0 to 286 {
+        let f: i64 = e.lfreq[s] as i64
+        if f > 0 {
+            let x: i64 = if s > 256 { LEN_EXTRA[s - 257] as i64 } else { 0 }
+            dyn = dyn + f * ((e.llens[s] as i64) + x)
+            fixed = fixed + f * ((df_fixed_len(s) as i64) + x)
+        }
+    }
+    for s2 in 0 to 30 {
+        let f2: i64 = e.dfreq[s2] as i64
+        if f2 > 0 {
+            dyn = dyn + f2 * ((e.dlens[s2] as i64) + (DIST_EXTRA[s2] as i64))
+            fixed = fixed + f2 * ((5 + DIST_EXTRA[s2]) as i64)
+        }
+    }
+    let span: i64 = end - start
+    let stored: i64 = 8 * span + 40 * (span / 65535 + 1)
+    let mut cost: i64 = dyn
+    if fixed < cost { cost = fixed }
+    if stored < cost { cost = stored }
+    let mut rc: i64 = 0
+    if e.op + (cost >> 3) + 24 > e.cap {
+        rc = DF_NO_SPACE
+    } elif cost == stored {
+        df_stored(e, start, end, final)
+    } elif cost == fixed {
+        df_bits(e, if final { 3 } else { 2 }, 3)
+        df_emit(e, e.flens, e.fcodes, e.fdlens, e.fdcodes)
+    } else {
+        df_bits(e, if final { 5 } else { 4 }, 3)
+        df_bits(e, (hlit - 257) as u64, 5)
+        df_bits(e, (hdist - 1) as u64, 5)
+        df_bits(e, (hclen - 4) as u64, 4)
+        for k in 0 to hclen {
+            df_bits(e, cllens[CL_ORDER[k]] as u64, 3)
+        }
+        for r in 0 to nrle {
+            let sym: i32 = rle[r] & 255
+            df_bits(e, clcodes[sym] as u64, cllens[sym] as u64)
+            if sym == 16 { df_bits(e, (rle[r] >> 8) as u64, 2) }
+            if sym == 17 { df_bits(e, (rle[r] >> 8) as u64, 3) }
+            if sym == 18 { df_bits(e, (rle[r] >> 8) as u64, 7) }
+        }
+        df_emit(e, e.llens, e.lcodes, e.dlens, e.dcodes)
+    }
+    for z in 0 to 286 {
+        e.lfreq[z] = 0
+    }
+    for z2 in 0 to 30 {
+        e.dfreq[z2] = 0
+    }
+    e.nsyms = 0
+    return rc
+}
+
+# A dst size that deflate_raw never overruns for n bytes of input, at any
+# level.
+export function deflate_bound(n: i64) -> i64 {
+    return n + (n >> 11) + 96
+}
+
+# By level: the chain length, the match length that ends a search, and the
+# length under which the next position is searched as well (0 for never).
+# That second search walks half the chain.
+const LEVEL_CHAIN: [i32; 10] = [0, 2, 6, 12, 12, 16, 35, 100, 300, 600]
+const LEVEL_NICE: [i32; 10] = [0, 32, 64, 130, 20, 30, 65, 130, 258, 258]
+const LEVEL_LAZY: [i32; 10] = [0, 0, 0, 0, 20, 30, 65, 130, 258, 258]
+
+# Compress src[0 .. n) into dst[0 .. cap) as a raw DEFLATE stream. Level 0
+# stores, 1 is the fastest that compresses, 6 is the usual choice and 9
+# searches longest. The number of bytes written, or a negative DF_ code.
+export function deflate_raw(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64 {
+    if n >= 2147483647 {
+        return DF_TOO_BIG
+    }
+    let mut lv: i32 = level
+    if lv < 0 { lv = 0 }
+    if lv > 9 { lv = 9 }
+    let mut e: DfEnc = DfEnc {
+        src: src,
+        n: n,
+        head: malloc(65536 * 4) as ptr<i32>,
+        head3: malloc(32768 * 4) as ptr<i32>,
+        prev: malloc(32768 * 4) as ptr<i32>,
+        ins: 0,
+        max_chain: LEVEL_CHAIN[lv],
+        nice: LEVEL_NICE[lv] as i64,
+        lazy: LEVEL_LAZY[lv] as i64,
+        near3: 4096,
+        syms: malloc(((SYM_MAX + 8) * 4) as i64) as ptr<u32>,
+        nsyms: 0,
+        lfreq: calloc(288, 4) as ptr<i32>,
+        dfreq: calloc(32, 4) as ptr<i32>,
+        len_sym: calloc(260, 1) as ptr<u8>,
+        dist_sym: calloc(512, 1) as ptr<u8>,
+        llens: calloc(288, 1) as ptr<u8>,
+        lcodes: calloc(288, 2) as ptr<u16>,
+        dlens: calloc(32, 1) as ptr<u8>,
+        dcodes: calloc(32, 2) as ptr<u16>,
+        flens: calloc(288, 1) as ptr<u8>,
+        fcodes: calloc(288, 2) as ptr<u16>,
+        fdlens: calloc(32, 1) as ptr<u8>,
+        fdcodes: calloc(32, 2) as ptr<u16>,
+        work: calloc(288, 4) as ptr<i32>,
+        order: calloc(288, 4) as ptr<i32>,
+        dst: dst,
+        cap: cap,
+        op: 0,
+        buf: 0,
+        cnt: 0
+    }
+    let _h: ptr<u8> = memset(e.head as ptr<u8>, 255, 65536 * 4)
+    let _p: ptr<u8> = memset(e.prev as ptr<u8>, 255, 32768 * 4)
+    let _h3: ptr<u8> = memset(e.head3 as ptr<u8>, 255, 32768 * 4)
+    # Length and distance to symbol.
+    for ls in 0 to 29 {
+        let top: i32 = if ls == 28 { 259 } else { LEN_BASE[ls + 1] }
+        for l in LEN_BASE[ls] to top {
+            e.len_sym[l] = ls as u8
+        }
+    }
+    for ds in 0 to 30 {
+        let top2: i32 = if ds == 29 { 32769 } else { DIST_BASE[ds + 1] }
+        for d in DIST_BASE[ds] to top2 {
+            if d <= 256 {
+                e.dist_sym[d - 1] = ds as u8
+            } elif ((d - 1) & 127) == 0 {
+                e.dist_sym[256 + ((d - 1) >> 7)] = ds as u8
+            }
+        }
+    }
+    # The fixed codes: canonical codes of the fixed lengths.
+    for i in 0 to 288 {
+        e.lfreq[i] = 0
+        e.flens[i] = df_fixed_len(i) as u8
+    }
+    let mut code: i32 = 0
+    for i7 in 256 to 280 {
+        e.fcodes[i7] = df_reverse(code, 7) as u16
+        code = code + 1
+    }
+    code = code * 2
+    for i8 in 0 to 144 {
+        e.fcodes[i8] = df_reverse(code, 8) as u16
+        code = code + 1
+    }
+    for i8b in 280 to 288 {
+        e.fcodes[i8b] = df_reverse(code, 8) as u16
+        code = code + 1
+    }
+    code = code * 2
+    for i9 in 144 to 256 {
+        e.fcodes[i9] = df_reverse(code, 9) as u16
+        code = code + 1
+    }
+    for j in 0 to 30 {
+        e.fdlens[j] = 5
+        e.fdcodes[j] = df_reverse(j, 5) as u16
+    }
+    let mut rc: i64 = 0
+    if cap < 24 {
+        rc = DF_NO_SPACE
+    } elif lv == 0 {
+        if n + 5 * (n / 65535 + 1) + 24 > cap {
+            rc = DF_NO_SPACE
+        } else {
+            df_stored(&e, 0, n, true)
+        }
+    } else {
+        let mut p: i64 = 0
+        let mut start: i64 = 0
+        if n == 0 {
+            rc = df_write_block(&e, 0, 0, true)
+        }
+        # The symbol count and the tables stay in locals between blocks.
+        let syms: ptr<u32> = e.syms
+        let lfreq: ptr<i32> = e.lfreq
+        let dfreq: ptr<i32> = e.dfreq
+        let len_sym: ptr<u8> = e.len_sym
+        let dist_sym: ptr<u8> = e.dist_sym
+        let lazy: i64 = e.lazy
+        let depth: i32 = e.max_chain
+        let mut ns: i32 = 0
+        while p < n and rc == 0 {
+            let mut m: i64 = df_find(&e, p, 3, depth)
+            if m != 0 and lazy > 0 {
+                let mut go: bool = true
+                while go and (m >> 16) < lazy and p + 1 < n and ns < SYM_MAX {
+                    let m2: i64 = df_find(&e, p + 1, m >> 16, depth >> 1)
+                    if m2 != 0 {
+                        syms[ns] = src[p] as u32
+                        ns = ns + 1
+                        lfreq[src[p] as i32] = lfreq[src[p] as i32] + 1
+                        p = p + 1
+                        m = m2
+                    } else {
+                        go = false
+                    }
+                }
+            }
+            if m != 0 {
+                let len: i64 = m >> 16
+                let d: i64 = m & 0xFFFF
+                syms[ns] = m as u32
+                ns = ns + 1
+                let lsym: i32 = 257 + (len_sym[len] as i32)
+                lfreq[lsym] = lfreq[lsym] + 1
+                let dsym: i32 = (if d <= 256 { dist_sym[d - 1] } else { dist_sym[256 + ((d - 1) >> 7)] }) as i32
+                dfreq[dsym] = dfreq[dsym] + 1
+                df_enter_to(&e, p + len)
+                p = p + len
+            } else {
+                syms[ns] = src[p] as u32
+                ns = ns + 1
+                lfreq[src[p] as i32] = lfreq[src[p] as i32] + 1
+                p = p + 1
+            }
+            if ns >= SYM_MAX or p >= n {
+                e.nsyms = ns
+                rc = df_write_block(&e, start, p, p >= n)
+                ns = 0
+                start = p
+            }
+        }
+    }
+    if rc == 0 {
+        df_align(&e)
+        rc = e.op
+    }
+    free(e.head as ptr<void>)
+    free(e.head3 as ptr<void>)
+    free(e.prev as ptr<void>)
+    free(e.syms as ptr<void>)
+    free(e.lfreq as ptr<void>)
+    free(e.dfreq as ptr<void>)
+    free(e.len_sym as ptr<void>)
+    free(e.dist_sym as ptr<void>)
+    free(e.llens as ptr<void>)
+    free(e.lcodes as ptr<void>)
+    free(e.dlens as ptr<void>)
+    free(e.dcodes as ptr<void>)
+    free(e.flens as ptr<void>)
+    free(e.fcodes as ptr<void>)
+    free(e.fdlens as ptr<void>)
+    free(e.fdcodes as ptr<void>)
+    free(e.work as ptr<void>)
+    free(e.order as ptr<void>)
+    return rc
+}
+
+# --- checksums ----------------------------------------------------------------
+
+# Eight tables of 256 entries for CRC-32, built on first use.
+let mut df_crc_tables: ptr<u32> = null
+
+function df_crc_init() -> ptr<u32> {
+    let t: ptr<u32> = calloc(8 * 256, 4) as ptr<u32>
+    for i in 0 to 256 {
+        let mut c: u32 = i as u32
+        for k in 0 to 8 {
+            if (c & 1) != 0 {
+                c = (c >> 1) ^ 0xEDB88320
+            } else {
+                c = c >> 1
+            }
+        }
+        t[i] = c
+    }
+    for j in 1 to 8 {
+        for i2 in 0 to 256 {
+            let prev: u32 = t[(j - 1) * 256 + i2]
+            t[j * 256 + i2] = (prev >> 8) ^ t[(prev & 255) as i32]
+        }
+    }
+    return t
+}
+
+# CRC-32 (the gzip and zip polynomial) of p[0 .. n), continuing from `crc`.
+# Start with 0.
+export function crc32_update(crc: u32, p: ptr<u8>, n: i64) -> u32 {
+    if df_crc_tables == null {
+        df_crc_tables = df_crc_init()
+    }
+    let t: ptr<u32> = df_crc_tables
+    let mut c: u32 = crc ^ 0xFFFFFFFF
+    let mut at: i64 = 0
+    # Eight bytes a step, one table each.
+    while at + 8 <= n {
+        let lo: u32 = df_word4(p, at) ^ c
+        let hi: u32 = df_word4(p, at + 4)
+        c = t[1792 + ((lo & 255) as i32)] ^ t[1536 + (((lo >> 8) & 255) as i32)] ^ t[1280 + (((lo >> 16) & 255) as i32)] ^ t[1024 + ((lo >> 24) as i32)] ^ t[768 + ((hi & 255) as i32)] ^ t[512 + (((hi >> 8) & 255) as i32)] ^ t[256 + (((hi >> 16) & 255) as i32)] ^ t[(hi >> 24) as i32]
+        at = at + 8
+    }
+    while at < n {
+        c = (c >> 8) ^ t[((c ^ (p[at] as u32)) & 255) as i32]
+        at = at + 1
+    }
+    return c ^ 0xFFFFFFFF
+}
+
+export function crc32_bytes(p: ptr<u8>, n: i64) -> u32 {
+    return crc32_update(0, p, n)
+}
+
+# Adler-32 (the zlib checksum) of p[0 .. n), continuing from `adler`. Start
+# with 1.
+export function adler32_update(adler: u32, p: ptr<u8>, n: i64) -> u32 {
+    let mut a: u32 = adler & 0xFFFF
+    let mut b: u32 = adler >> 16
+    let mut at: i64 = 0
+    while at < n {
+        # 5552 bytes is the most that cannot overflow 32 bits.
+        let mut end: i64 = at + 5552
+        if end > n {
+            end = n
+        }
+        while at < end {
+            a = a + (p[at] as u32)
+            b = b + a
+            at = at + 1
+        }
+        a = a % 65521
+        b = b % 65521
+    }
+    return (b << 16) | a
+}
+
+export function adler32_bytes(p: ptr<u8>, n: i64) -> u32 {
+    return adler32_update(1, p, n)
+}
+
+# --- gzip (RFC 1952) ----------------------------------------------------------
+
+# A dst size that gzip_compress and zlib_compress never overrun.
+export function gzip_bound(n: i64) -> i64 {
+    return deflate_bound(n) + 18
+}
+
+# Compress src[0 .. n) into dst[0 .. cap) as one gzip member, with no file
+# name and no time, so equal input gives equal output. The number of bytes
+# written, or a negative DF_ code.
+export function gzip_compress(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64 {
+    if cap < 18 {
+        return DF_NO_SPACE
+    }
+    dst[0] = 0x1F
+    dst[1] = 0x8B
+    dst[2] = 8
+    for i in 3 to 9 {
+        dst[i] = 0
+    }
+    # The operating system byte: 255 is unknown.
+    dst[9] = 255
+    let body: i64 = deflate_raw(src, n, &dst[10], cap - 18, level)
+    if body < 0 {
+        return body
+    }
+    let crc: u32 = crc32_bytes(src, n)
+    let at: i64 = 10 + body
+    for k in 0 to 4 {
+        dst[at + (k as i64)] = (crc >> ((k * 8) as u32)) as u8
+        dst[at + 4 + (k as i64)] = ((n >> ((k * 8) as i64)) & 255) as u8
+    }
+    return at + 8
+}
+
+# The length of the header of the gzip member at src, or -1.
+function df_gzip_header(src: ptr<u8>, n: i64) -> i64 {
+    if n < 18 or (src[0] as i32) != 0x1F or (src[1] as i32) != 0x8B or (src[2] as i32) != 8 {
+        return -1
+    }
+    let flags: i32 = src[3] as i32
+    if (flags & 0xE0) != 0 {
+        return -1
+    }
+    let mut at: i64 = 10
+    if (flags & 4) != 0 {
+        if at + 2 > n {
+            return -1
+        }
+        at = at + 2 + (src[at] as i64) + ((src[at + 1] as i64) << 8)
+    }
+    # The file name, then the comment: each ends with a zero byte.
+    for field in 0 to 2 {
+        if (flags & (8 << field)) != 0 {
+            while at < n and (src[at] as i32) != 0 {
+                at = at + 1
+            }
+            at = at + 1
+        }
+    }
+    if (flags & 2) != 0 {
+        at = at + 2
+    }
+    if at + 8 > n {
+        return -1
+    }
+    return at
+}
+
+# Decompress the gzip data src[0 .. n) into dst[0 .. cap). A file of
+# several members decompresses to their contents joined, as gzip gives.
+# The number of bytes written, or a negative DF_ code.
+export function gzip_decompress(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64 {
+    let mut at: i64 = 0
+    let mut op: i64 = 0
+    let mut first: bool = true
+    while at < n {
+        let head: i64 = df_gzip_header(&src[at], n - at)
+        if head < 0 {
+            # Bytes after the last member that are no member: gzip warns
+            # and keeps what it has. Here they are an error only when
+            # nothing came before.
+            if first {
+                return DF_BAD_DATA
+            }
+            return op
+        }
+        let mut used: i64 = 0
+        let got: i64 = inflate_raw_used(&src[at + head], n - at - head - 8, &dst[op], cap - op, &used)
+        if got < 0 {
+            return got
+        }
+        let tail: i64 = at + head + used
+        if tail + 8 > n {
+            return DF_BAD_DATA
+        }
+        let crc: u32 = df_word4(src, tail)
+        let size: u32 = df_word4(src, tail + 4)
+        if crc != crc32_bytes(&dst[op], got) or size != ((got & 0xFFFFFFFF) as u32) {
+            return DF_BAD_CHECK
+        }
+        op = op + got
+        at = tail + 8
+        first = false
+    }
+    if first {
+        return DF_BAD_DATA
+    }
+    return op
+}
+
+# The size the last gzip member in src[0 .. n) says it decompresses to,
+# modulo 4 GiB, or -1 when src is too short to be gzip. For a file of one
+# member under 4 GiB, this is the dst size gzip_decompress needs.
+export function gzip_size(src: ptr<u8>, n: i64) -> i64 {
+    if n < 18 {
+        return -1
+    }
+    return df_word4(src, n - 4) as i64
+}
+
+# --- zlib (RFC 1950) ----------------------------------------------------------
+
+# Compress src[0 .. n) into dst[0 .. cap) as a zlib stream. The number of
+# bytes written, or a negative DF_ code.
+export function zlib_compress(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64 {
+    if cap < 6 {
+        return DF_NO_SPACE
+    }
+    # A 32 KiB window, and the level as one of four classes. The second
+    # byte makes the pair a multiple of 31.
+    let mut class: i32 = 2
+    if level < 2 { class = 0 }
+    if level >= 2 and level < 6 { class = 1 }
+    if level > 6 { class = 3 }
+    let head: i32 = (0x78 << 8) | (class << 6)
+    dst[0] = 0x78
+    dst[1] = ((head & 255) + (31 - head % 31) % 31) as u8
+    let body: i64 = deflate_raw(src, n, &dst[2], cap - 6, level)
+    if body < 0 {
+        return body
+    }
+    let sum: u32 = adler32_bytes(src, n)
+    let at: i64 = 2 + body
+    dst[at] = (sum >> 24) as u8
+    dst[at + 1] = (sum >> 16) as u8
+    dst[at + 2] = (sum >> 8) as u8
+    dst[at + 3] = sum as u8
+    return at + 4
+}
+
+# Decompress the zlib stream src[0 .. n) into dst[0 .. cap). The number of
+# bytes written, or a negative DF_ code. A stream that asks for a preset
+# dictionary is DF_BAD_DATA.
+export function zlib_decompress(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64 {
+    if n < 6 {
+        return DF_BAD_DATA
+    }
+    let b0: i32 = src[0] as i32
+    let b1: i32 = src[1] as i32
+    if (b0 & 15) != 8 or (b0 >> 4) > 7 or ((b0 << 8) | b1) % 31 != 0 or (b1 & 32) != 0 {
+        return DF_BAD_DATA
+    }
+    let mut used: i64 = 0
+    let got: i64 = inflate_raw_used(&src[2], n - 6, dst, cap, &used)
+    if got < 0 {
+        return got
+    }
+    let at: i64 = 2 + used
+    if at + 4 > n {
+        return DF_BAD_DATA
+    }
+    let want: u32 = ((src[at] as u32) << 24) | ((src[at + 1] as u32) << 16) | ((src[at + 2] as u32) << 8) | (src[at + 3] as u32)
+    if want != adler32_bytes(dst, got) {
+        return DF_BAD_CHECK
+    }
+    return got
+}
