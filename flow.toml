@@ -2,7 +2,7 @@
 name = "flow"
 version = "2.0.0"
 description = "Flow programming language"
-license = "Proprietary"
+license = "LicenseRef-PolyForm-Perimeter-1.0.0"
 entry = "examples/basics/hello_world.flow"
 
 [paths]

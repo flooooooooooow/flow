@@ -15,10 +15,10 @@ assertions of the Blood test, with the same values. `vault.flow` has no
 ## Running
 
 ```
-./flow run examples/blood/airlock.flow
-./flow run examples/blood/orbit.flow -- -n 3 --rings
-./flow test --project examples/blood/vault.flow
-./flow tool tests/scripts/blood_examples.flow
+flow run examples/blood/airlock.flow
+flow run examples/blood/orbit.flow -- -n 3 --rings
+flow test --project examples/blood/vault.flow
+flow tool tests/scripts/blood_examples.flow
 ```
 
 The last command runs every program in strict mode and compares its output
@@ -32,7 +32,7 @@ which checks the shrunk input against
 | --- | --- | --- |
 | [orbit](https://blood-lang.org/orbit.blood.txt) | `orbit.flow` | A complete command-line program. Stdio is an effect, so the test captures the output. |
 | [derive-cli](https://blood-lang.org/derive-cli.blood.txt) | `derive_cli.flow` | Short, long and omitted options, and a usage error as a status. |
-| [derive-json](https://blood-lang.org/derive-json.blood.txt) | `derive_json.flow` | Encode with a renamed field and an `Option` field that is `None`, then decode it back. |
+| [derive-json](https://blood-lang.org/derive-json.blood.txt) | `derive_json.flow` | Encode with a renamed field and an omitted empty one, then decode it back. |
 | [derive-soa](https://blood-lang.org/derive-soa.blood.txt) | `derive_soa.flow` | One column for each field. Row order is kept. |
 | [derive-http](https://blood-lang.org/derive-http.blood.txt) | `derive_http.flow` | A route's URL builder. A name stays in one path segment. |
 | [examples](https://blood-lang.org/examples.blood.txt), effects | `notes.flow` | `save_note` runs in memory and on a disk that fails on request. |
@@ -103,7 +103,7 @@ port here.
 ## Reading the SIMD claim
 
 ```
-./flow compile examples/blood/simd.flow
+flow compile examples/blood/simd.flow
 cc -O2 -S -o simd.s build/simd.c
 grep cmeq simd.s        # arm64; on x86-64 look for pcmpeqb
 ```

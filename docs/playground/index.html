@@ -470,7 +470,7 @@
         <strong>Check Syntax</strong> is editor lint only.
         <strong>Run (browser)</strong> uses the tutorial interpreter (<code>flow-compile.js</code>) rather than native code.
         <strong>Run (native local)</strong> talks to a loopback compile API
-        (<code>./flow tool playground_server</code>, or <code>./flow playground</code>) that uses the real Flow→C toolchain (#132).
+        (<code>flow tool playground_server</code>, or <code>flow playground</code>) that uses the real Flow→C toolchain (#132).
         <strong>WASM hello</strong> runs a precompiled Flow program from the published gallery.
         <strong>Compiler output</strong> shows the C and the MLIR that <code>flowc</code> emits for the source, from the compiler running in the page as WebAssembly.
         Full native Flow compilation in the browser remains deferred (#121).
@@ -565,9 +565,10 @@
                         <p>The browser button uses a client-side interpreter only. FLOW's real path is the self-hosted Flow compiler → C → native. Save the editor contents as <code>main.flow</code> and run:</p>
                         <pre>git clone https://github.com/flooooooooooow/flow.git
 cd flow
+./flow install --path
 # paste the editor contents into main.flow, then:
-./flow run main.flow</pre>
-                        <p>Advanced: <code>./flow build main.flow</code> builds a native executable; <code>./flow mlir main.flow</code> emits MLIR.</p>
+flow run main.flow</pre>
+                        <p>Advanced: <code>flow build main.flow</code> builds a native executable; <code>flow mlir main.flow</code> emits MLIR.</p>
                         <p>Every example in the dropdown is verified against the current compiler.</p>
                     </div>
                 </div>
@@ -606,7 +607,7 @@ cd flow
     <script>
         // Example programs.
         // Every example is verified to compile and run with the current compiler:
-        //   ./flow run <example.flow>
+        //   flow run <example.flow>
         const examples = {
             hello: `# Hello World in FLOW
 # Comments start with '#'
@@ -1076,7 +1077,7 @@ function main() -> i32 {
                     'No problems found by the basic checks.\n\n' +
                     'Note: these are lightweight editor checks (comment style, ranges, balanced ' +
                     'brackets). Only the real compiler is authoritative: run this program with ' +
-                    './flow run (see below).';
+                    'flow run (see below).';
                 statusDot.className = 'status-dot success';
                 statusText.textContent = 'Looks OK';
             } else {
@@ -1103,7 +1104,7 @@ function main() -> i32 {
                     'Browser interpreter not loaded.\n\n' +
                     'flow-compile.js is available when this page is served from the wiki deploy ' +
                     '(relative ../flow-compile.js). Open the playground from the built wiki, or run ' +
-                    'natively with ./flow run (see below).';
+                    'natively with flow run (see below).';
                 statusDot.className = 'status-dot error';
                 statusText.textContent = 'No interpreter';
                 return;
@@ -1133,7 +1134,7 @@ function main() -> i32 {
 
                 const banner =
                     '── browser interpreter (not native) ──\n' +
-                    'Same engine as Interactive Tutorials. For real ./flow run, see below.\n\n';
+                    'Same engine as Interactive Tutorials. For real flow run, see below.\n\n';
                 outputEl.className = 'output-content success';
                 outputEl.textContent = banner + (result.output || '(no output)\n');
                 statusDot.className = 'status-dot success';
@@ -1193,7 +1194,7 @@ function main() -> i32 {
             if (!nativeCompileBase) await probeNativeCompile();
             if (!nativeCompileBase) {
                 outputEl.className = 'output-content error';
-                outputEl.textContent = 'Compile API not reachable. Start: ./flow playground';
+                outputEl.textContent = 'Compile API not reachable. Start: flow playground';
                 return;
             }
             outputEl.textContent = 'Compiling via emcc…';
@@ -1237,7 +1238,7 @@ function main() -> i32 {
                 outputEl.textContent =
                     'Native compile API not reachable on 127.0.0.1:8765.\n\n' +
                     'Start it from the repo root:\n' +
-                    '  ./flow tool playground_server\n\n' +
+                    '  flow tool playground_server\n\n' +
                     'It binds loopback only, caps source size, and times out subprocesses.\n' +
                     'See scripts/tools/playground_server/main.flow for security notes.';
                 statusDot.className = 'status-dot error';
@@ -1284,7 +1285,7 @@ function main() -> i32 {
                 outputEl.className = 'output-content error';
                 outputEl.textContent =
                     'Native compile request failed: ' + (e && e.message ? e.message : e) +
-                    '\n\nIs ./flow tool playground_server still running?';
+                    '\n\nIs flow tool playground_server still running?';
                 statusDot.className = 'status-dot error';
                 statusText.textContent = 'Native error';
             }

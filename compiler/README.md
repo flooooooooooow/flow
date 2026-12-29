@@ -113,6 +113,9 @@ Bundle can also emit a real frontend pair (`lexer.flow` → `token.flow` +
 **`FLOWC_BUNDLE=1` + typecheck also covers `compiler/src/main.flow`** (inferred
 `let` + larger src/AST caps; Stage-A gap slice for self-hosting Phase B).
 
+`FLOWC_DEPS=FILE` writes the path of every module the bundle read to `FILE`, one a
+line with the entry first. `flow jit` uses the list for its cache and to watch files.
+
 ```bash
 FLOWC_BUNDLE=1 FLOWC_DIR=compiler/fixtures \
 FLOWC_IN=compiler/fixtures/bundle_main.flow \

@@ -147,9 +147,13 @@ enum Direction {
 }
 
 function north_tag() -> i32 {
-    return Direction_North as i32
+    return Direction.North as i32
 }
 ```
+
+`Direction.North` is the path to the variant. It works as a value and as a
+`match` pattern, where a path is always a variant and never a binding. Write
+the path without spaces. The older spelling `Direction_North` still compiles.
 
 A variant can carry values. `Enum.Variant(args)` builds one, and a `match`
 arm binds the values of its variant by position. `_` skips a value.
@@ -227,10 +231,19 @@ function door_after_one_step() -> i32 {
 ```
 
 The same spelling works for an enum with no payloads, as `Door` shows:
-`Door.Open` is the value `Door { tag: Door_Open }`, a `match` arm is
-`Door.Open => { ... }`, and `x == Door.Open` and `x != Door.Open` compare
-tags. Comparing with a variant that carries no value works for an enum with
+`Door.Open` passed where a `Door` is expected is the value
+`Door { tag: Door_Open }`, a `match` arm is `Door.Open => { ... }`, and
+`x == Door.Open` and `x != Door.Open` compare tags. Comparing with a variant that carries no value works for an enum with
 payloads too: `result == Option.None`.
+
+A plain enum is also a set of integer constants, and `Door.Open` is the
+constant `Door_Open`. Where the program asks for a `Door`, the compiler
+writes the value for you: in a `let`, an assignment, a struct field, a
+`return` or an argument whose type is `Door`, and in an argument typed by a
+type parameter that stands for `Door`, as in `Option.Some(Door.Open)` where
+an `Option<Door>` is expected. Everywhere else it stays the integer, so
+`Door { tag: Door.Open }`, `d.tag == Door.Open` and `let n: i32 = Door.Open`
+mean what they did. `d == Door.Open` with `d` of type `Door` compares tags.
 
 A `match` whose scrutinee is a call, as in `door_after_one_step`, runs the
 call once.
@@ -332,11 +345,10 @@ function derive_round_trip() -> i32 {
 
 `Json` writes `Reading_json_encode(v) -> string` and
 `Reading_json_decode(text, out) -> bool`. A field is a string, a bool, an
-integer, a float, an `Option` of one of those, or another struct that
-derives `Json`. `@json(rename: "key")` sets the key. `@json(omit_empty)`
-leaves an empty string, a zero or a false out of the text, and makes the key
-optional when reading. An `Option` field needs no attribute: `None` is left
-out of the text, and an absent key or a `null` reads as `None`. Decoding returns false on a key the struct has no field for, on a
+integer, a float, or another struct that derives `Json`.
+`@json(rename: "key")` sets the key. `@json(omit_empty)` leaves an empty
+string, a zero or a false out of the text, and makes the key optional when
+reading. Decoding returns false on a key the struct has no field for, on a
 missing key and on malformed text.
 
 `SoA` writes `struct Reading_SoA` with one growable column for each field, and
@@ -480,6 +492,29 @@ type, `same` above, and the call picks the definition.
 A template goes on a struct, and can sit beside built-in derives:
 `@derive(Json, Equal)`. The text is written on the struct's last line, so a
 type error inside it is reported there.
+
+A function named `Type_fn` is reached through the same path, for a struct or
+an enum:
+
+```flow
+struct Vec2 {
+    x: i32,
+    y: i32
+}
+
+function Vec2_new(x: i32, y: i32) -> Vec2 {
+    return Vec2 { x: x, y: y }
+}
+
+function main() -> i32 {
+    let v: Vec2 = Vec2.new(3, 4)
+    return v.x + v.y - 7
+}
+```
+
+`Vec2.new(3, 4)` is the call `Vec2_new(3, 4)`. A method call on a value keeps
+its meaning: `v.len()` is `len(v)`. A file that binds a variable named `Vec2`
+cannot use the path.
 
 ## 8.8 Generics
 
