@@ -10,6 +10,8 @@ tests/scripts/fixtures/ecosystem/propagates/
 tests/lang/test_enum.flow
 tests/lang/test_enum_match_imported.flow
 tests/lang/test_enum_variant_path.flow
+tests/lang/test_enum_dotted_generic.flow
+tests/lang/test_enum_dotted_typed_and_int.flow
 
 # Binds a variable under an enum's name.
 tests/lang/test_enum_name_shadowed.flow
