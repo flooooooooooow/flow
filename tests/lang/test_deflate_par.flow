@@ -1,0 +1,118 @@
+# std.deflate_par: a stream compressed in pieces on several threads is one
+# ordinary DEFLATE stream.
+#
+# The input is 1.3 MiB of text-like bytes with long-range repeats, so it
+# spans six pieces and matches cross the cuts. For levels 0, 1, 6 and 9 the
+# test checks that the output inflates to the input, that it is the same
+# for 2, 3 and 8 threads, that one thread gives what deflate_raw gives, that
+# gzip_compress_par is read by gzip_decompress, and that a dst one byte
+# short is refused. It also checks deflate_raw_part directly: two pieces,
+# the second with history, joined by hand.
+#
+# The exit code names the first check that failed.
+
+import "stdlib/deflate.flow"
+import "stdlib/deflate_par.flow"
+import "stdlib/concurrent.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+}
+
+const N: i64 = 1363149
+
+function fill(p: ptr<u8>) -> void {
+    let mut x: u32 = 12345
+    let mut i: i64 = 0
+    while i < N {
+        x = x * 1664525 + 1013904223
+        # Mostly a small alphabet, with a copy of older bytes now and then.
+        if ((x >> 24) & 7) == 0 and i > 70000 {
+            let back: i64 = 1 + (((x >> 8) & 0xFFFF) as i64)
+            let mut len: i64 = 4 + (((x >> 4) & 63) as i64)
+            while len > 0 and i < N {
+                p[i] = p[i - back]
+                i = i + 1
+                len = len - 1
+            }
+        } else {
+            p[i] = (97 + ((x >> 16) & 15)) as u8
+            i = i + 1
+        }
+    }
+}
+
+function main() -> i32 {
+    let src: ptr<u8> = malloc(N) as ptr<u8>
+    fill(src)
+    let cap: i64 = deflate_bound_par(N)
+    let a: ptr<u8> = malloc(cap + 32) as ptr<u8>
+    let b: ptr<u8> = malloc(cap + 32) as ptr<u8>
+    let back: ptr<u8> = malloc(N) as ptr<u8>
+    let levels: [i32; 4] = [0, 1, 6, 9]
+    for li in 0 to 4 {
+        let level: i32 = levels[li]
+        let base: i32 = 10 * (li + 1)
+        let n2: i64 = deflate_raw_par(src, N, a, cap, level, 2)
+        if n2 <= 0 {
+            return base + 1
+        }
+        if inflate_raw(a, n2, back, N) != N or memcmp(back, src, N) != 0 {
+            return base + 2
+        }
+        let n3: i64 = deflate_raw_par(src, N, b, cap, level, 3)
+        if n3 != n2 or memcmp(a, b, n2) != 0 {
+            return base + 3
+        }
+        let n8: i64 = deflate_raw_par(src, N, b, cap, level, 8)
+        if n8 != n2 or memcmp(a, b, n2) != 0 {
+            return base + 4
+        }
+        # One thread is deflate_raw.
+        let n1: i64 = deflate_raw_par(src, N, b, cap, level, 1)
+        if n1 <= 0 {
+            return base + 5
+        }
+        let whole: ptr<u8> = malloc(cap) as ptr<u8>
+        let nw: i64 = deflate_raw(src, N, whole, cap, level)
+        if n1 != nw or memcmp(b, whole, nw) != 0 {
+            return base + 6
+        }
+        # The pieces cost little: under one part in fifty at a level that
+        # compresses.
+        if level > 0 and n2 > nw + nw / 50 {
+            return base + 7
+        }
+        free(whole as ptr<void>)
+        if deflate_raw_par(src, N, b, n2 - 1, level, 4) != DF_NO_SPACE {
+            return base + 8
+        }
+        let g: i64 = gzip_compress_par(src, N, b, cap + 32, level, 4)
+        if g <= 0 or gzip_decompress(b, g, back, N) != N or memcmp(back, src, N) != 0 {
+            return base + 9
+        }
+    }
+    # Two pieces by hand. The second copies from the first through `skip`.
+    let half: i64 = 300000
+    let p1: i64 = deflate_raw_part(src, half, a, cap, 6, 0, false)
+    if p1 <= 0 {
+        return 90
+    }
+    let p2: i64 = deflate_raw_part(src + (half - 32768), 32768 + 200000, a + p1, cap - p1, 6, 32768, true)
+    if p2 <= 0 {
+        return 91
+    }
+    if inflate_raw(a, p1 + p2, back, N) != half + 200000 or memcmp(back, src, half + 200000) != 0 {
+        return 92
+    }
+    # An open piece alone is not a whole stream.
+    if inflate_raw(a, p1, back, N) >= 0 {
+        return 93
+    }
+    if deflate_raw_part(src, 100, a, cap, 6, 101, true) != DF_BAD_DATA {
+        return 94
+    }
+    return 0
+}
