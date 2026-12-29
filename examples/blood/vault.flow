@@ -8,29 +8,21 @@
 
 import "stdlib/proptest.flow"
 
-enum ActionKind { Deposit, Withdraw, Lock }
-
-struct Action { kind: ActionKind, amount: u8 }
+enum Action { Deposit(u8), Withdraw(u8), Lock }
 
 struct Vault { balance: u64, locked: bool }
 
 function apply(v: ptr<Vault>, action: Action) -> void {
-    match action.kind.tag {
-        ActionKind.Deposit => {
-            if !v.locked {
-                v.balance = v.balance + (action.amount as u64)
-            }
+    match action {
+        Action.Deposit(n) => {
+            if !v.locked { v.balance = v.balance + (n as u64) }
         }
-        ActionKind.Withdraw => {
+        Action.Withdraw(n) => {
             # The missing lock check.
-            let n: u64 = action.amount as u64
-            if v.balance >= n {
-                v.balance = v.balance - n
-            }
+            let m: u64 = n as u64
+            if v.balance >= m { v.balance = v.balance - m }
         }
-        default {
-            v.locked = true
-        }
+        Action.Lock => { v.locked = true }
     }
 }
 
@@ -38,11 +30,9 @@ function apply(v: ptr<Vault>, action: Action) -> void {
 # for its payload.
 function draw_action(random: ptr<Tape>) -> Action {
     let kind: i32 = tape_pick(random, 3) as i32
-    let mut amount: u8 = 0
-    if kind != ActionKind.Lock {
-        amount = tape_pick(random, 256) as u8
-    }
-    return Action { kind: ActionKind { tag: kind }, amount: amount }
+    if kind == 0 { return Action.Deposit(tape_pick(random, 256) as u8) }
+    if kind == 1 { return Action.Withdraw(tape_pick(random, 256) as u8) }
+    return Action.Lock
 }
 
 # "a locked balance never decreases"
@@ -62,10 +52,10 @@ function locked_balance_never_decreases(random: ptr<Tape>) -> bool {
 }
 
 function show(a: Action) -> string {
-    match a.kind.tag {
-        ActionKind.Deposit => { return "deposit " + (a.amount as i32) }
-        ActionKind.Withdraw => { return "withdraw " + (a.amount as i32) }
-        default { return "lock" }
+    match a {
+        Action.Deposit(n) => { return "deposit " + (n as i32) }
+        Action.Withdraw(n) => { return "withdraw " + (n as i32) }
+        Action.Lock => { return "lock" }
     }
 }
 
@@ -85,9 +75,9 @@ function main() -> i32 {
     println("  " + show(a))
     println("  " + show(b))
     println("  " + show(c))
-    if a.kind.tag != ActionKind.Deposit or a.amount != 1 { return 3 }
-    if b.kind.tag != ActionKind.Lock { return 4 }
-    if c.kind.tag != ActionKind.Withdraw or c.amount != 1 { return 5 }
+    if strcmp(show(a), "deposit 1") != 0 { return 3 }
+    if strcmp(show(b), "lock") != 0 { return 4 }
+    if strcmp(show(c), "withdraw 1") != 0 { return 5 }
 
     # The shrunk input still breaks the property.
     random.pos = 0

@@ -1,0 +1,148 @@
+# Module size against Rust: six small functions built for wasm32 and
+# compared byte for byte with the same six in Rust.
+#
+#   flow wasm32 benchmarks/blood/wasm_kit.flow -o kit.wasm -O Os \
+#     --export fnv1a --export crc32 --export isort --export fib \
+#     --export count_byte --export dot
+#
+# The Rust side is the same functions over raw pointers with `while` loops,
+# `#![no_std]`, built with rustc 1.98.0:
+#
+#   rustc --target wasm32-unknown-unknown --crate-type cdylib \
+#     -C opt-level=s -C panic=abort -C strip=symbols -C lto=fat \
+#     -C codegen-units=1 kit.rs
+#
+# Bytes of the whole module, clang 23.1.6 for Flow:
+#
+#                 as built   after wasm-opt -Oz
+#   Flow  -O Os      546          546
+#   Flow  -O Oz      613          612
+#   Rust  level s    608          554
+#   Rust  level z    666          618
+#
+# All four modules give the same results in Node for every function.
+# `main` checks the functions natively and is not exported to the module.
+export function fnv1a(p: ptr<u8>, n: i32) -> u32 {
+    let mut h: u32 = 2166136261
+    let mut i: i32 = 0
+    while i < n {
+        h = (h ^ (p[i] as u32)) * 16777619
+        i = i + 1
+    }
+    return h
+}
+
+export function crc32(p: ptr<u8>, n: i32) -> u32 {
+    let mut c: u32 = 0xFFFFFFFF
+    let mut i: i32 = 0
+    while i < n {
+        c = c ^ (p[i] as u32)
+        let mut k: i32 = 0
+        while k < 8 {
+            if (c & 1) != 0 {
+                c = (c >> 1) ^ 0xEDB88320
+            } else {
+                c = c >> 1
+            }
+            k = k + 1
+        }
+        i = i + 1
+    }
+    return c ^ 0xFFFFFFFF
+}
+
+export function isort(a: ptr<i32>, n: i32) -> void {
+    let mut i: i32 = 1
+    while i < n {
+        let x: i32 = a[i]
+        let mut j: i32 = i
+        while j > 0 and a[j - 1] > x {
+            a[j] = a[j - 1]
+            j = j - 1
+        }
+        a[j] = x
+        i = i + 1
+    }
+}
+
+export function fib(n: i32) -> u64 {
+    let mut a: u64 = 0
+    let mut b: u64 = 1
+    let mut i: i32 = 0
+    while i < n {
+        let t: u64 = a + b
+        a = b
+        b = t
+        i = i + 1
+    }
+    return a
+}
+
+export function count_byte(p: ptr<u8>, n: i32, want: i32) -> i32 {
+    let mut c: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        if (p[i] as i32) == want {
+            c = c + 1
+        }
+        i = i + 1
+    }
+    return c
+}
+
+export function dot(a: ptr<f32>, b: ptr<f32>, n: i32) -> f32 {
+    let mut s: f32 = 0.0
+    let mut i: i32 = 0
+    while i < n {
+        s = s + a[i] * b[i]
+        i = i + 1
+    }
+    return s
+}
+
+function main() -> i32 {
+    let mut bytes: [u8; 16]
+    let mut nums: [i32; 8]
+    let mut xs: [f32; 4]
+    let mut i: i32 = 0
+    while i < 16 {
+        bytes[i] = (i * 37 + 11) as u8
+        i = i + 1
+    }
+    i = 0
+    while i < 8 {
+        nums[i] = ((i * 7919) % 101) - 50
+        i = i + 1
+    }
+    i = 0
+    while i < 4 {
+        xs[i] = (i as f32) * 0.5
+        i = i + 1
+    }
+    # FNV-1a and CRC-32 of the ASCII text "123456789" are published values.
+    let digits: string = "123456789"
+    if fnv1a(digits as ptr<u8>, 9) != 0xBB86B11C {
+        return 1
+    }
+    if crc32(digits as ptr<u8>, 9) != 0xCBF43926 {
+        return 2
+    }
+    isort(&nums[0], 8)
+    i = 1
+    while i < 8 {
+        if nums[i - 1] > nums[i] {
+            return 3
+        }
+        i = i + 1
+    }
+    if fib(90) != 2880067194370816120 {
+        return 4
+    }
+    if count_byte(&bytes[0], 16, 11) != 1 {
+        return 5
+    }
+    if dot(&xs[0], &xs[0], 4) != 3.5 {
+        return 6
+    }
+    return 0
+}
