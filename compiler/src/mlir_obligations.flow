@@ -8,7 +8,7 @@
 
 import .ast {
     AstArena, AstNode, AST_NONE, AST_PROGRAM, AST_IMPORT, AST_EXPORT, AST_FN,
-    AST_PARAM, AST_TYPE, AST_BLOCK, AST_LET, AST_THEREFORE, AST_RETURN, AST_IF,
+    AST_PARAM, AST_TYPE, AST_BLOCK, AST_LET, AST_THEREFORE, AST_RETURN, AST_IF, AST_IF_EXPR,
     AST_BINOP, AST_IDENT, AST_INT, AST_CALL
 }
 import .bytebuf {
@@ -250,6 +250,136 @@ function oi_initializer(r: ptr<ObligationReader>, id: i32, parameter: AstNode, o
         oi_literal(r, r.arena.nodes[id].b)
 }
 
+# Region and result identities are lexical: 0 is the outer conditional and
+# 1 is its optional false-arm conditional. They do not identify emitted SSA.
+# Each literal hit fixes the region result type to i32. Operands tagged u8
+# are bounded byte values; the false-arm parameter is widened at the yield.
+function oi_join_edge(out: ptr<ByteBuf>, depth: i32, polarity: string) {
+    bb_puts(out, "edge=")
+    bb_put_i32(out, depth)
+    bb_putc(out, 44)
+    bb_puts(out, polarity)
+    bb_puts(out, if depth == 0 { ",[0:" } else { ",[0:false,1:" })
+    bb_puts(out, polarity)
+    bb_puts(out, "]\n")
+}
+
+function oi_join_yield(out: ptr<ByteBuf>, depth: i32, polarity: string) {
+    bb_puts(out, "yield=")
+    bb_put_i32(out, depth)
+    bb_putc(out, 44)
+    bb_puts(out, polarity)
+    bb_puts(out, ",i32")
+}
+
+function oi_join_expr(r: ptr<ObligationReader>, id: i32, parameter: AstNode, depth: i32,
+                     outer_literal: i32, out: ptr<ByteBuf>) -> bool {
+    let start: i32 = r.cur.start
+    if !oi_at(r, id, AST_IF_EXPR) or !oi_take(r, "if") { return false }
+    let choice: AstNode = r.arena.nodes[id]
+    if choice.a < 0 or choice.a >= r.arena.len { return false }
+    let eq: AstNode = r.arena.nodes[choice.a]
+    let lhs: i32 = r.cur.start
+    if !oi_ident(r, eq.a, parameter) { return false }
+    let op: Token = r.cur
+    let lhs_end: i32 = r.consumed_end
+    if !oi_operator(r, choice.a, TOK_EQEQ, "==") { return false }
+    let rhs: i32 = r.cur.start
+    if !oi_literal(r, eq.b) { return false }
+    let compare: i32 = r.arena.nodes[eq.b].ival
+    if compare == outer_literal { return false }
+    bb_puts(out, "predicate=")
+    bb_put_i32(out, depth)
+    oi_span(out, lhs, r.consumed_end)
+    bb_puts(out, ",eq,bool,total")
+    oi_span(out, op.start, op.end)
+    oi_span(out, lhs, lhs_end)
+    bb_puts(out, ",slot:u8:0")
+    oi_span(out, rhs, r.consumed_end)
+    bb_puts(out, ",literal:u8:")
+    bb_put_i32(out, compare)
+    bb_putc(out, 10)
+
+    if !oi_take(r, "{") { return false }
+    oi_join_edge(out, depth, "true")
+    oi_join_yield(out, depth, "true")
+    if !oi_at(r, choice.b, AST_INT) or
+        !oi_operand(r, choice.b, parameter, parameter, false, out) or
+        !oi_take(r, "}") or !oi_take(r, "else") or !oi_take(r, "{") { return false }
+    bb_putc(out, 10)
+    oi_join_edge(out, depth, "false")
+    let false_start: i32 = r.cur.start
+    if oi_at(r, choice.c, AST_IF_EXPR) {
+        if depth != 0 or !oi_join_expr(r, choice.c, parameter, 1, compare, out) { return false }
+        oi_join_yield(out, depth, "false")
+        oi_span(out, false_start, r.consumed_end)
+        bb_puts(out, ",result:i32:1")
+    } else {
+        oi_join_yield(out, depth, "false")
+        if !oi_operand(r, choice.c, parameter, parameter, false, out) { return false }
+    }
+    bb_putc(out, 10)
+    if !oi_take(r, "}") or choice.end != r.base + r.cur.start { return false }
+    bb_puts(out, "merge=")
+    bb_put_i32(out, depth)
+    oi_span(out, start, r.consumed_end)
+    bb_puts(out, ",i32,true,false\n")
+    return true
+}
+
+function oi_join_body(r: ptr<ObligationReader>, id: i32, parameter: AstNode, out: ptr<ByteBuf>) -> bool {
+    if !oi_at(r, id, AST_BLOCK) or !oi_take(r, "{") { return false }
+    let binding: i32 = r.arena.nodes[id].a
+    if !oi_at(r, binding, AST_LET) { return false }
+    let local: AstNode = r.arena.nodes[binding]
+    if local.ival != 0 or local.aux_id != AST_NONE or !oi_take(r, "let") or !oi_name(r, local) or
+        oi_same_name(r.source, local, parameter) or !oi_take(r, ":") or !oi_u8(r, local.a) or
+        !oi_take(r, "=") or !oi_join_expr(r, local.b, parameter, 0, -1, out) or
+        local.end != r.base + r.cur.start { return false }
+    bb_puts(out, "local=1,")
+    oi_write_name(out, r.source, local)
+    bb_puts(out, ",u8")
+    oi_span(out, local.start - r.base, r.consumed_end)
+    oi_span(out, local.name_start - r.base, local.name_end - r.base)
+    oi_span(out, r.arena.nodes[local.a].start - r.base, r.arena.nodes[local.a].end - r.base)
+    bb_puts(out, ",trunc,result:i32:0\n")
+
+    let mut item: i32 = local.next
+    let mut ordinal: i32 = 0
+    while oi_at(r, item, AST_THEREFORE) {
+        if !oi_assertion(r, item, parameter, local, true, ordinal, ordinal + 1, -1, out) {
+            return false
+        }
+        ordinal = ordinal + 1
+        item = r.arena.nodes[item].next
+    }
+    let start: i32 = r.cur.start
+    if !oi_at(r, item, AST_RETURN) or !oi_take(r, "return") { return false }
+    let ret: AstNode = r.arena.nodes[item]
+    if ret.next != AST_NONE or ret.a < 0 or ret.a >= r.arena.len { return false }
+    let add: AstNode = r.arena.nodes[ret.a]
+    let operand_start: i32 = r.cur.start
+    if !oi_ident(r, add.a, local) { return false }
+    let operand_end: i32 = r.consumed_end
+    let op: Token = r.cur
+    if !oi_operator(r, ret.a, TOK_PLUS, "+") { return false }
+    let literal_start: i32 = r.cur.start
+    if !oi_literal(r, add.b) or r.arena.nodes[add.b].ival == 0 or
+        ret.end != r.base + r.cur.start { return false }
+    bb_puts(out, "return=")
+    bb_put_i32(out, ordinal + 1)
+    oi_span(out, start, r.consumed_end)
+    bb_puts(out, ",u8,add,i32,mod256")
+    oi_span(out, op.start, op.end)
+    oi_span(out, operand_start, operand_end)
+    bb_puts(out, ",slot:u8:1")
+    oi_span(out, literal_start, r.consumed_end)
+    bb_puts(out, ",literal:u8:")
+    bb_put_i32(out, r.arena.nodes[add.b].ival)
+    bb_putc(out, 10)
+    return oi_take(r, "}")
+}
+
 function oi_body(r: ptr<ObligationReader>, id: i32, parameter: AstNode, index: i32, count: i32,
                  dep: ptr<ObligationModule>, out: ptr<ByteBuf>) -> bool {
     if !oi_at(r, id, AST_BLOCK) or !oi_take(r, "{") { return false }
@@ -335,7 +465,7 @@ function oi_import(r: ptr<ObligationReader>, item: i32, dep: ptr<ObligationModul
 }
 
 function oi_module(r: ptr<ObligationReader>, item: ptr<i32>, module: ptr<ObligationModule>,
-                   dep: ptr<ObligationModule>, index: i32, count: i32, out: ptr<ByteBuf>) -> bool {
+                   dep: ptr<ObligationModule>, index: i32, count: i32, joined: bool, out: ptr<ByteBuf>) -> bool {
     bb_puts(out, "module=")
     bb_put_i32(out, index)
     bb_putc(out, 44)
@@ -365,8 +495,10 @@ function oi_module(r: ptr<ObligationReader>, item: ptr<i32>, module: ptr<Obligat
     if !oi_take(r, ")") or !oi_take(r, "->") or !oi_u8(r, f.b) { return false }
     let body: ptr<ByteBuf> = bb_new(OI_RECORD_CAP)
     defer bb_free(body)
-    let body_ok: bool = if count == 1 { oi_guard_body(r, f.c, parameter, body) } else {
-        oi_body(r, f.c, parameter, index, count, dep, body)
+    let body_ok: bool = if joined { oi_join_body(r, f.c, parameter, body) } else {
+        if count == 1 { oi_guard_body(r, f.c, parameter, body) } else {
+            oi_body(r, f.c, parameter, index, count, dep, body)
+        }
     }
     if !body_ok or r.cur.kind != TOK_EOF or
         r.cur.start != r.lex.len or body.err != 0 or body.len > OI_RECORD_CAP { return false }
@@ -391,6 +523,16 @@ function oi_module(r: ptr<ObligationReader>, item: ptr<i32>, module: ptr<Obligat
     return f.end == joined_end and export_end == joined_end
 }
 
+function oi_join_profile(arena: AstArena, item: i32) -> bool {
+    if item < 0 or item >= arena.len or arena.nodes[item].kind != AST_EXPORT { return false }
+    let f: i32 = arena.nodes[item].a
+    if f < 0 or f >= arena.len or arena.nodes[f].kind != AST_FN { return false }
+    let body: i32 = arena.nodes[f].c
+    if body < 0 or body >= arena.len or arena.nodes[body].kind != AST_BLOCK { return false }
+    let first: i32 = arena.nodes[body].a
+    return first >= 0 and first < arena.len and arena.nodes[first].kind == AST_LET
+}
+
 export function flowc_mlir_obligations(arena: AstArena, root: i32, src: ptr<u8>, starts: ptr<i32>,
                                        count: i32, names: ptr<u8>, stride: i32,
                                        deps: ptr<i32>, order: ptr<i32>, out: ptr<ByteBuf>) -> bool {
@@ -399,8 +541,10 @@ export function flowc_mlir_obligations(arena: AstArena, root: i32, src: ptr<u8>,
         arena.nodes[root].kind != AST_PROGRAM { return false }
     let mut modules: array<ObligationModule, 3>
     let mut item: i32 = arena.nodes[root].a
+    let joined: bool = count == 1 and oi_join_profile(arena, item)
     bb_puts(out, "flowc-test-typed-obligations/1\n")
-    if count == 1 { bb_puts(out, "profile=unary-byte-equality-guard\n") }
+    if joined { bb_puts(out, "profile=unary-byte-equality-join\n") }
+    elif count == 1 { bb_puts(out, "profile=unary-byte-equality-guard\n") }
     bb_puts(out, "modules=")
     bb_put_i32(out, count)
     bb_putc(out, 10)
@@ -433,7 +577,7 @@ export function flowc_mlir_obligations(arena: AstArena, root: i32, src: ptr<u8>,
             arena: arena, source: src, base: base, lex: lex, cur: cur, consumed_end: 0
         }
         let dep: ptr<ObligationModule> = if i == 0 { null } else { &modules[i - 1] }
-        if !oi_module(&reader, &item, &modules[i], dep, i, count, out) { return false }
+        if !oi_module(&reader, &item, &modules[i], dep, i, count, joined, out) { return false }
         j = 0
         while j < i {
             if oi_same_name(src, modules[i].symbol, modules[j].symbol) { return false }

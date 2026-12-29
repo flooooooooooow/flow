@@ -135,6 +135,7 @@ function sum_fault_helper(reader: ptr<SumReader>) -> bool {
     return sum_match(reader, "module {"
         + " func.func private @strlen(!llvm.ptr) -> i64"
         + " func.func private @write(i32, !llvm.ptr, i64) -> i64"
+        + " func.func private @fflush(!llvm.ptr) -> i32"
         + " func.func private @abort() -> ()"
         + " llvm.mlir.global internal constant @str_0(\"flow: \\00\") {addr_space = 0 : i32} : !llvm.array<7 x i8>"
         + " llvm.mlir.global internal constant @str_1(\"\\0A\\00\") {addr_space = 0 : i32} : !llvm.array<2 x i8>"
@@ -149,6 +150,9 @@ function sum_fault_helper(reader: ptr<SumReader>) -> bool {
         + " ?newline = llvm.mlir.addressof @str_1 : !llvm.ptr"
         + " ?one = arith.constant 1 : i64"
         + " ?write2 = func.call @write(~fd, ~newline, ~one) : (i32, !llvm.ptr, i64) -> i64"
+        # What the program printed goes out before it ends.
+        + " ?every = llvm.mlir.zero : !llvm.ptr"
+        + " ?flushed = func.call @fflush(~every) : (!llvm.ptr) -> i32"
         + " func.call @abort() : () -> () func.return }")
 }
 

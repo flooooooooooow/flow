@@ -16176,6 +16176,9 @@ function mlg_emit_defers(m: ptr<Mlg>, lo: i32, hi: i32) {
             let base: i32 = m[0].nhs - mlg_chain_len(m, m[0].arena.nodes[d].b)
             mlg_emit_handle_restore(m, base, m[0].nhs)
             m[0].nhs = base
+        } elif mlg_kind(m, e) == AST_BLOCK {
+            # `defer { statements }`.
+            mlg_emit_block(m, e)
         } elif mlg_kind(m, e) == AST_CALL {
             mlg_emit_call(m, e, 0)
         } else {
@@ -22653,6 +22656,10 @@ function mfk_stmt(m: ptr<Mlg>, fk: ptr<Fork>, st: i32) {
     let k: i32 = mlg_kind(m, st)
     if k == AST_LET {
         m[0].arena.nodes[st].b = mfk_resolve(m, fk, m[0].arena.nodes[st].b, 1)
+        return
+    }
+    if k == AST_DEFER and mlg_kind(m, m[0].arena.nodes[st].a) == AST_BLOCK {
+        mfk_block(m, fk, m[0].arena.nodes[st].a)
         return
     }
     if k == AST_RETURN or k == AST_EXPR_STMT or k == AST_DEFER {
