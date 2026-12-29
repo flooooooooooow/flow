@@ -48727,7 +48727,7 @@ int32_t flowc_parse_program(Parser* p) {
   if (flowc_parser_check_kw(p[0], KW_CAPABILITY) == 1) {
   item = flowc_parse_capability_decl(p);
 } else {
-  if (flowc_parser_check_kw(p[0], KW_TEST) == 1 && flowc_parser_mlir_mode() == 1 && (flowc_parser_peek(p[0], 1)).kind == TOK_STRING) {
+  if (flowc_parser_check_kw(p[0], KW_TEST) == 1 && flowc_parser_mlir_mode() == 1 && (flowc_parser_peek(p[0], 1)).kind == TOK_STRING && (flowc_parser_peek(p[0], 2)).kind != TOK_LPAREN) {
   int32_t tk_start = ((p[0]).cur).start;
   flowc_parser_advance(p);
   int32_t tns = ((p[0]).cur).start;
