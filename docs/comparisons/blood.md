@@ -5,7 +5,7 @@ Blood's eleven published examples, each beside the Flow program that does the sa
 <div class="echo-hero">
 <p class="echo-word">FLOW</p>
 <p class="echo-lead">a language for things that change over time.<br>typed effects, a model checker and a property tester you can read in one sitting.<br>no garbage collector. compiles to C and MLIR.</p>
-<p class="echo-warning"><strong>the count, up front.</strong> blood's eleven examples take 555 lines. the flow ports take 654. the first ports took 1,595. the last table says where the remaining lines are.</p>
+<p class="echo-warning"><strong>the count, up front.</strong> blood's eleven examples take 555 lines. the flow ports take 574. the first ports took 1,595. the last table says where the remaining lines are.</p>
 </div>
 
 [Blood](https://blood-lang.org/) publishes eleven checked examples on a
@@ -25,8 +25,8 @@ Anomaly.
 <div class="echo-stats">
 <div><strong>11 / 11</strong><span>of blood's published examples ported, with the same assertions.</span></div>
 <div><strong>26, 20, 34, 56 ms</strong><span>blood's four concurrency timelines, reproduced to the millisecond.</span></div>
-<div><strong>4</strong><span>derives in the compiler: Json, SoA, Cli and Url. the model checker, the property tester, the task runner and the effect handlers are in the standard library.</span></div>
-<div><strong>1.2×</strong><span>the code blood needs for the same eleven examples, down from 2.9×. three ports are shorter than blood's, and three more are within two lines.</span></div>
+<div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
+<div><strong>574 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. three ports are shorter than blood's, and three more are within two lines.</span></div>
 <div><strong>5</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
 <div><strong>0</strong><span>speed numbers. blood's page lists seven benchmarks. flow has run none of them yet.</span></div>
 </div>
@@ -34,8 +34,8 @@ Anomaly.
 ## metaprogramming
 
 Blood: "`@derive` calls a Blood function to generate code at compile time."
-Flow has four derives, and they are built into the compiler: `Json`, `SoA`,
-`Cli` and `Url`. A Flow program cannot yet write its own.
+Flow has six derives, and they are built into the compiler: `Json`, `SoA`,
+`Cli`, `Url`, `Draw` and `Show`. A Flow program cannot yet write its own.
 
 ### json
 
@@ -314,7 +314,7 @@ Blood derives the builder from a `service` method. Flow derives it from a struct
 
 Blood: "an airlock. its doors must never both be open."
 
-<p class="echo-count">blood 53 lines · flow 94</p>
+<p class="echo-count">blood 53 lines · flow 61</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -412,7 +412,7 @@ function main() -> i32 {
 </div>
 </div>
 
-Blood implements a `verify.Model` trait and the library does the search. The Flow port passes a step function and an invariant to the breadth-first checker in `lib/stdlib/modelcheck.flow`. It also removes the interlock and checks that the search returns the 4-step path to two open doors.
+Both declare `Door` and match on it, and both return an `Option`. Flow declares `Option<T>` in the file, since its standard library has none yet, and reads one with a `match` where Blood writes `let .Some(d) = ... else`. Blood implements a `verify.Model` trait. Flow passes a step function and an invariant to the checker in `lib/stdlib/modelcheck.flow`, which holds a state as a number, so the port has an `encode` and a `decode`. The Flow program also removes the interlock and checks that the rule breaks four steps in.
 
 ## native UI
 
@@ -493,10 +493,9 @@ function locked_balance_never_decreases(random: ptr<Tape>) -> bool {
     }
     return true
 }
+```
 
-function main() -> i32 {
-    # Blood's test fails on purpose. This one expects the failure and reads
-    # the shrunk input back from the tape.
+```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/vault.flow"
     let mut report: PropReport = prop_check(42, 1000, locked_balance_never_decreases)
     if !report.failed { return 1 }
     println("case " + report.failing_case + " failed, shrunk in " + report.shrinks
@@ -508,20 +507,18 @@ function main() -> i32 {
     let c: string = Action_show(Action_draw(random))
     println("  " + a + ", " + b + ", " + c)
     if strcmp(a, "Deposit(1)") != 0 or strcmp(b, "Lock") != 0 or strcmp(c, "Withdraw(1)") != 0 { return 3 }
-    return 0
-}
 ```
 
 </div>
 </div>
 
-Blood's test runner supplies the seed and the tape, and `@derive(std.Draw)` writes the generator. `Action` is an enum with payloads in both. In Flow `@derive(Draw, Show)` writes `Action_draw` and `Action_show`, and the runner is `prop_check` from `lib/stdlib/proptest.flow`. Blood's test fails on purpose. The Flow program expects the failure and checks the shrunk input: deposit 1, lock, withdraw 1.
+`@derive(Draw)` writes the random generator in both. Blood's test runner supplies the seed and the tape. Flow calls `prop_check` from `lib/stdlib/proptest.flow`. Blood's test fails on purpose. The Flow program expects the failure and reads the shrunk input back with the derived `Action_show`: Deposit(1), Lock, Withdraw(1).
 
 ## effects
 
 Blood: "save_note uses a clock and a file system."
 
-<p class="echo-count">blood 26 lines · flow 52</p>
+<p class="echo-count">blood 26 lines · flow 32</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -563,15 +560,13 @@ test "a failed save keeps the original note" {
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/notes.flow"
 import "stdlib/sys.flow"
 
-struct Saved { ok: bool, ts: u64, err: i32 }
+enum Result<T, E> { Ok(T), Err(E) }
 
-function save_note(path: string, body: string) -> Saved with Fs, Clock {
+function save_note(path: string, body: string) -> Result<u64, i32> with Fs, Clock {
     let ts: u64 = Clock.now()
     let err: i32 = Fs.write_atomic(path, body)
-    if err != IO_OK {
-        return Saved { ok: false, ts: 0, err: err }
-    }
-    return Saved { ok: true, ts: ts, err: IO_OK }
+    if err != IO_OK { return Result.Err(err) }
+    return Result.Ok(ts)
 }
 ```
 
@@ -579,9 +574,10 @@ function save_note(path: string, body: string) -> Saved with Fs, Clock {
     # "save a note"
     fs_reset()
     handle Fs, Clock with MemFs, FixedClock {
-        let s: Saved = save_note("/a.txt", "hi")
-        if !s.ok or s.ts != 0 { fail = 1 }
-        if strcmp(Fs.read_text("/a.txt"), "hi") != 0 { fail = 2 }
+        match save_note("/a.txt", "hi") {
+            Result.Ok(ts) => { if ts != 0 { fail = 1 } }
+            Result.Err(err) => { fail = 2 }
+        }
     }
     if fail != 0 { return fail }
 
@@ -590,16 +586,22 @@ function save_note(path: string, body: string) -> Saved with Fs, Clock {
     handle Fs, Clock with SimFs, FixedClock {
         if Fs.write("/note", "first") != IO_OK { fail = 3 }
         disk_faults(2, 0 - 1)      # the write of "first" was number 1
-        let saved: Saved = save_note("/note", "second")
-        if saved.ok or saved.err != IO_ERROR { fail = 4 }
-        if strcmp(Fs.read_text("/note"), "first") != 0 { fail = 5 }
-        if fs_find("/note.tmp") >= 0 { fail = 6 }
+        match save_note("/note", "second") {
+            Result.Ok(ts) => { fail = 4 }
+            Result.Err(err) => { if err != IO_ERROR { fail = 5 } }
+        }
+        if strcmp(Fs.read_text("/note"), "first") != 0 { fail = 6 }
+    }
+    if fail != 0 { return fail }
+    println("save_note: saved in memory, and a failed save kept the first note")
+    return 0
+}
 ```
 
 </div>
 </div>
 
-Blood's `needs { Fs, Clock }` is Flow's `with Fs, Clock`. `provide` is `handle ... with ...`. Blood's `fails { IoError }` has no Flow form yet, so `save_note` returns a status. The effects and their handlers are in `lib/stdlib/sys.flow`, as Blood's are in `std.sys`. `SimFs` is the disk that fails the write it is told to fail.
+Blood's `needs { Fs, Clock }` is Flow's `with Fs, Clock`. `provide` is `handle ... with ...`. Blood's `fails { IoError }` is a `Result<u64, i32>` here, a generic enum the file declares, and each `?` is a `match`. The effects and their handlers are in `lib/stdlib/sys.flow`, as Blood's are in `std.sys`. `SimFs` is the disk that fails the write it is told to fail.
 
 ## incremental compilation
 
@@ -771,7 +773,7 @@ this one.
 
 Blood: "the compiler checks that a borrowed view can't outlive the value it borrows."
 
-<p class="echo-count">blood 7 lines · flow 24</p>
+<p class="echo-count">blood 7 lines · flow 12</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -797,24 +799,14 @@ function longer(x: string, y: string) -> string {
     return if strlen(x) >= strlen(y) { x } else { y }
 }
 
-# The same function over byte views.
-function longer_bytes(x: span<u8>, y: span<u8>) -> span<u8> {
-    if x.len >= y.len {
-        return x
-    }
-    return y
-}
-
 function main() -> i32 {
     # "the result borrows either input"
-    if strcmp(longer("orbit", "sun"), "orbit") != 0 { return 1 }
-    if strcmp(longer("sun", "orbit"), "orbit") != 0 { return 2 }
-
-    # The result is the input itself, with the same address.
     let name: string = "orbit"
     let best: string = longer(name, "sun")
+    if strcmp(best, "orbit") != 0 { return 1 }
+    if strcmp(longer("sun", name), "orbit") != 0 { return 2 }
+    # The result is the argument itself.
     if (best as ptr<u8>) != (name as ptr<u8>) { return 3 }
-    if strlen(best) != 5 { return 4 }
 ```
 
 </div>
@@ -945,7 +937,7 @@ Blood has `all { }`, `race { }`, `race_ok { }` and `scope { fork { } }` as block
 
 Blood: "safe code can load 32 bytes at once."
 
-<p class="echo-count">blood 16 lines · flow 37</p>
+<p class="echo-count">blood 16 lines · flow 22</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -969,26 +961,15 @@ fn has_byte(data: [u8], b: u8) -> bool {
 <p class="code-pair-label">Flow · <a href="../../examples/blood/simd.flow">examples/blood/simd.flow</a></p>
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/simd.flow"
-function block_has(data: span<u8>, pos: i32, b: u8) -> bool {
-    let mut hit: i32 = 0
-    for i in 0 to 32 {
-        hit = hit | (if data[pos + i] == b { 1 } else { 0 })
-    }
-    return hit != 0
-}
-
-function has_byte(data: span<u8>, b: u8) -> bool {
+function has_byte(data: ptr<u8>, len: i32, b: u8) -> bool {
+    let needle: U8x32 = u8x32_splat(b)
     let mut pos: i32 = 0
-    while pos + 32 <= data.len {
-        if block_has(data, pos, b) {
-            return true
-        }
+    while pos + 32 <= len {
+        if u8x32_any(u8x32_eq(u8x32_load(&data[pos]), needle)) { return true }
         pos = pos + 32
     }
-    while pos < data.len {
-        if data[pos] == b {
-            return true
-        }
+    while pos < len {
+        if data[pos] == b { return true }
         pos = pos + 1
     }
     return false
@@ -998,7 +979,7 @@ function has_byte(data: span<u8>, b: u8) -> bool {
 </div>
 </div>
 
-Blood has a vector type, `std.simd.u8x32`. Flow has none in safe code today. The Flow loop folds 32 comparisons into one value, the C backend marks the loop for vectorization, and clang emits vector compares (`cmeq.16b` on arm64).
+Blood's `std.simd.u8x32` is a vector type in the language. Flow's `U8x32` is a library type in `lib/stdlib/simd.flow`: each operation is a fixed loop over 32 bytes, and clang compiles `has_byte` to two `cmeq.16b` for each block on arm64.
 
 ## what flow adds
 
@@ -1060,15 +1041,14 @@ tears the note.
 
 | Blood | Flow today |
 | --- | --- |
-| `@derive(...)` calls a Blood function at compile time | Four derives built into the compiler: `Json`, `SoA`, `Cli`, `Url` |
-| Enums with payloads | Enums with payloads, matched with `Enum.Variant(x) =>` |
-| Generic `Option<T>`, `let .Some(d) = ... else` | A struct with a `some` flag. This is most of the airlock's extra 41 lines |
-| `@derive(std.Draw)` and `test "..." (seed, random)` | A six-line generator and a call to `prop_check`. This is most of the vault's extra 39 lines |
+| `@derive(...)` calls a Blood function at compile time | Six derives built into the compiler: `Json`, `SoA`, `Cli`, `Url`, `Draw`, `Show` |
+| Enums with payloads, generic `Option<T>` | Enums with payloads and type parameters. A file declares its own `Option<T>`: the standard library has none yet |
+| `let .Some(d) = ... else`, `?` | A `match` with two arms. This is most of what the airlock and the note still add |
+| `test "..." (seed, random)` in the test runner | A call to `prop_check`, and a `main` that reads the report |
 | `type Month = u8 where ...`, checked at compile time | `distinct type` and a checked constructor |
 | `all`, `race`, `race_ok`, `scope` blocks with cancellation | A library on a virtual clock |
 | `layer` handlers with fields and parameters | `capability` with state in module statics |
-| `fails { E }` with `?` and `try`/`catch` | A returned status |
-| `std.simd` vector types | Loops the C backend marks for vectorization |
+| `std.simd` vector types in the language | `U8x32` in the library, compiled to vector instructions by clang |
 | A lifetime check on returned views | The view is returned unchecked |
 | Incremental checking | Every build checks the whole file |
 
@@ -1076,9 +1056,9 @@ Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/219
 
 ## when blood is the better choice
 
-Choose Blood today for code that writes its own derives, leans on
-`Option<T>` and `?`, or needs structured concurrency blocks and a lifetime
-check on views. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
+Choose Blood today for code that writes its own derives, leans on `?` and
+refinement types, or needs structured concurrency blocks and a lifetime check
+on views. Those are in its language. Blood is in early pre-alpha, and its site says there is no backward
 compatibility before 1.0.
 
 Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),

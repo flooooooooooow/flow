@@ -3639,6 +3639,28 @@ SDL2 bindings (minimal)  This is a deliberately tiny subset needed for simple 2D
 
 *No `export` items found (internal / extern-only module).*
 
+### `simd.flow`
+
+std.simd: 32 bytes at a time.  U8x32 is a block of 32 bytes. Each operation is a fixed loop over the
+
+**Structs:** `U8x32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `u8x32_load` | `(p: ptr<u8>) -> U8x32` | - |
+| `u8x32_store` | `(v: U8x32, p: ptr<u8>) -> void` | - |
+| `u8x32_splat` | `(x: u8) -> U8x32` | - |
+| `u8x32_eq` | `(a: U8x32, b: U8x32) -> U8x32` | - |
+| `u8x32_lt` | `(a: U8x32, b: U8x32) -> U8x32` | - |
+| `u8x32_and` | `(a: U8x32, b: U8x32) -> U8x32` | - |
+| `u8x32_or` | `(a: U8x32, b: U8x32) -> U8x32` | - |
+| `u8x32_any` | `(m: U8x32) -> bool` | - |
+| `u8x32_all` | `(m: U8x32) -> bool` | - |
+| `u8x32_count` | `(m: U8x32) -> i32` | - |
+| `u8x32_first` | `(m: U8x32) -> i32` | - |
+
 ### `slice.flow`
 
 FLOW Slice Type A slice is a view into a contiguous block of memory (ptr + length)
