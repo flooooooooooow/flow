@@ -1,0 +1,30 @@
+# A single writer using checked POSIX writes, so libc buffering cannot
+# reorder the two channels before they reach the kernel.
+extern {
+    function getchar() -> i32
+    function write(fd: i32, buf: ptr<u8>, n: i64) -> i64
+}
+
+const SWAP_LATE: bool = false
+
+function tag(fd: i32, byte: u8, public_value: u8) -> bool {
+    let mut bytes: [u8; 2] = [byte, public_value]
+    return write(fd, &bytes[0], 2) == 2
+}
+
+function main() -> i32 {
+    let public_value: i32 = getchar()
+    let secret_value: i32 = getchar()
+    if public_value < 48 or public_value > 55 or secret_value < 48 or secret_value > 55 or getchar() != -1 {
+        return 80
+    }
+    let value: u8 = public_value as u8
+    if not tag(1, 65, value) { return 81 }
+    if SWAP_LATE and public_value == 55 and secret_value == 55 {
+        if not tag(1, 67, value) or not tag(2, 66, value) { return 81 }
+    } else {
+        if not tag(2, 66, value) or not tag(1, 67, value) { return 81 }
+    }
+    if not tag(2, 68, value) { return 81 }
+    return public_value - 48
+}

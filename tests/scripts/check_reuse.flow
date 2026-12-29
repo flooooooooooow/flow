@@ -1,0 +1,127 @@
+# Proof for #2377: FLOWC_CHECK_REUSE keeps a record of what the check of
+# each function wrote and does it again from the record on the next run.
+# The case that matters is a caller whose check is reused while a function
+# it reaches has changed: the whole-program passes must still see the
+# caller's calls and report the error.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, proc_env }
+
+function host_bin() -> string {
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
+    let _r: i32 = t_run(c)
+    if t_rc() != 0 {
+        return ""
+    }
+    return s_chomp_all(read_text(t_out()))
+}
+
+# Everything the last command printed.
+function both() -> string {
+    return read_text(t_out()) + read_text(t_err())
+}
+
+function lib_text(leaf_body: string, leaf_param: string) -> string {
+    let mut s: string = "extern \"C\" {\n    function malloc(n: i64) -> ptr<u8>\n}\n\n"
+    s = s + "export function leaf(" + leaf_param + ": i32) -> i32 {\n" + leaf_body + "}\n\n"
+    s = s + "export function mid(x: i32) -> i32 {\n    return leaf(x) * 2\n}\n"
+    return s
+}
+
+function main_text() -> string {
+    let mut s: string = "import .lib { leaf, mid }\n\n"
+    s = s + "@rt_safe\nfunction hot(x: i32) -> i32 {\n    return mid(x)\n}\n\n"
+    s = s + "function main() -> i32 {\n    if hot(1) == 4 {\n        return 0\n    }\n    return 1\n}\n"
+    return s
+}
+
+# Compile the program in `dir`. `mode` is the value of FLOWC_CHECK_REUSE,
+# or "" to leave it unset. The compiler's output is in t_out().
+function compile(host: string, dir: string, mode: string) -> i32 {
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(host))
+    proc_env(c, "FLOWC_IN", dir + "/main.flow")
+    proc_env(c, "FLOWC_OUT", dir + "/out.c")
+    proc_env(c, "FLOWC_BUNDLE", "1")
+    proc_env(c, "FLOWC_DIR", dir)
+    proc_env(c, "XDG_CACHE_HOME", dir + "/cache")
+    proc_env(c, "FLOWC_CHECK_REUSE_STATS", "1")
+    if s_len(mode) > 0 {
+        proc_env(c, "FLOWC_CHECK_REUSE", mode)
+    }
+    return t_run(c)
+}
+
+function check_reuse() -> i32 {
+    if t_need_cc() != T_PASS {
+        return T_SKIP
+    }
+    let host: string = host_bin()
+    if s_len(host) == 0 or not is_file(host) {
+        outln("flowc_host did not print a binary")
+        return T_FAIL
+    }
+    let dir: string = t_tmp() + "/check_reuse"
+    let _m: bool = mkdir_p(dir + "/cache")
+    let _a: bool = write_text(dir + "/lib.flow", lib_text("    return x + 1\n", "x"))
+    let _b: bool = write_text(dir + "/main.flow", main_text())
+
+    # Cold: every function is checked and recorded.
+    if compile(host, dir, "1") != 0 { outln(both()) return T_FAIL }
+    if not a_contains(both(), "check reuse: reused=0 checked=4 unrecorded=0 stale=0") { return T_FAIL }
+
+    # Warm: every check comes from its record.
+    if compile(host, dir, "1") != 0 { outln(both()) return T_FAIL }
+    if not a_contains(both(), "check reuse: reused=4 checked=0 unrecorded=0 stale=0") { return T_FAIL }
+
+    # Verify: a fresh check of each function writes what its record holds.
+    if compile(host, dir, "verify") != 0 { outln(both()) return T_FAIL }
+    if not a_contains(both(), "check reuse: reused=0 checked=4 unrecorded=0 stale=0") { return T_FAIL }
+
+    # `leaf` now allocates. `hot`, `mid` and `main` are reused, and `hot`
+    # is still refused: its calls reach the passes through the record.
+    let _c: bool = write_text(dir + "/lib.flow", lib_text("    let p: ptr<u8> = malloc(8)\n    return x + 1\n", "x"))
+    let _r1: i32 = compile(host, dir, "1")
+    let with_reuse: string = both()
+    if not a_contains(with_reuse, "check reuse: reused=3 checked=1 unrecorded=0 stale=0") { return T_FAIL }
+    if not a_contains(with_reuse, "RT-safety violation: 'hot' is marked '@rt_safe' but calls 'mid'") { return T_FAIL }
+    if not a_contains(with_reuse, "typecheck failed") { return T_FAIL }
+
+    # The same program with reuse off gives the same diagnostic line.
+    let _r2: i32 = compile(host, dir, "")
+    let without: string = both()
+    if not a_contains(without, "RT-safety violation: 'hot' is marked '@rt_safe' but calls 'mid'") { return T_FAIL }
+    if not a_eq(s_first_line(with_reuse, "error:"), s_first_line(without, "error:"), "the diagnostic with reuse and without") { return T_FAIL }
+
+    # A change outside a function body changes every key.
+    let _d: bool = write_text(dir + "/lib.flow", lib_text("    return y + 1\n", "y"))
+    if compile(host, dir, "1") != 0 { outln(both()) return T_FAIL }
+    if not a_contains(both(), "check reuse: reused=0 checked=4 unrecorded=0 stale=0") { return T_FAIL }
+    return T_PASS
+}
+
+# The first line of `text` that holds `needle`, or "".
+function s_first_line(text: string, needle: string) -> string {
+    let n: i32 = s_len(text)
+    let mut start: i32 = 0
+    let mut i: i32 = 0
+    while i <= n {
+        if i == n or s_byte(text, i) == 10 {
+            let line: string = s_slice(text, start, i)
+            if a_contains(line, needle) {
+                return line
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+function main() -> i32 {
+    t_begin("check_reuse")
+    t_start()
+    t_end("reuse_keeps_whole_program_errors", check_reuse())
+    t_done()
+    return 0
+}
