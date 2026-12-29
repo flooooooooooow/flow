@@ -806,6 +806,23 @@ function df_enter_to(e: ptr<DfEnc>, from: i64, end: i64) -> void {
     }
 }
 
+# The eight bytes at p[at], first byte lowest, as df_word gives them. Here
+# the word is copied whole where the machine keeps the first byte lowest.
+# Built from bytes, the C compiler splits it again at the masks of the two
+# hashes, and the search pays for six loads.
+@always_inline
+function df_word_once(p: ptr<u8>, at: i64) -> u64 {
+    let mut one: u16 = 1
+    let mut low: u8 = 0
+    let _c1: ptr<u8> = memcpy(&low, (&one) as ptr<u8>, 1)
+    if low != 1 {
+        return df_word(p, at)
+    }
+    let mut w: u64 = 0
+    let _c2: ptr<u8> = memcpy((&w) as ptr<u8>, &p[at], 8)
+    return w
+}
+
 # Enter position p, then look back along its chain for the longest match
 # over `floor` bytes. (length << 16) | distance, or 0 for none.
 @always_inline
@@ -820,7 +837,7 @@ function df_find(e: ptr<DfEnc>, p: i64, floor: i64, chain0: i32) -> i64 {
     }
     let base: i64 = e.base
     let r: i64 = p - base
-    let w: u64 = df_word(src, p)
+    let w: u64 = df_word_once(src, p)
     let h: i64 = df_hash(w)
     let mut cs: i64 = e.head[h] as i64
     e.prev[p & 32767] = cs as i16
