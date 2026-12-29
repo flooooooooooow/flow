@@ -280,6 +280,7 @@
     "stdlib:state_space": "library/dynamics.md",
     "stdlib:string": "library/stdlib-api.md",
     "stdlib:synth": "library/stdlib-api.md",
+    "stdlib:sum": "library/stdlib-api.md",
     "stdlib:sys": "library/stdlib-api.md",
     "stdlib:sys_info": "library/stdlib-api.md",
     "stdlib:tasks": "library/stdlib-api.md",
