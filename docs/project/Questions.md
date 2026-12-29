@@ -157,9 +157,10 @@ line counts as they fall.
      through a local pointer to the heap, and through a pointer read out
      of memory to the variable it was read from. A call through a function
      value is assumed to return any argument and to store any argument in
-     what another points to. Open: a pointer that a callee reads out of one
-     argument's memory and stores in another's, which needs a record for
-     each field, and a call into C, which is trusted.
+     what another points to. A callee that reads a pointer out of one
+     argument's memory and stores it in another's is recorded the same
+     way, for the argument as a whole and with no record for each field.
+     Open: a call into C, which is trusted.
 9. **Property tests in the test runner.** Blood writes
    `test "name" (seed: u64, mut random: std.Tape) { ... }` and its runner
    shrinks a failing input.

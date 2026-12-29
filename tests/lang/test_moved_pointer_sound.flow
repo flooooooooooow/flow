@@ -1,0 +1,60 @@
+# A callee that reads a pointer out of one argument and stores it in
+# another. Strict mode refuses the call when the pointer is a local's
+# address and the target outlives the function (tests/scripts/
+# pointer_escape.flow). These are the uses it accepts, and they run.
+
+struct Crate { inner: ptr<i32> }
+struct Shelf { at: ptr<i32>, crate: Crate }
+
+function copy(out: ptr<Shelf>, src: ptr<Crate>) -> void {
+    out.at = src.inner
+}
+
+function copy_all(out: ptr<Shelf>, src: ptr<Shelf>) -> void {
+    out.crate = src.crate
+}
+
+function relay(out: ptr<Shelf>, src: ptr<Crate>) -> void {
+    copy(out, src)
+}
+
+# The moved pointer is the caller's own.
+function callers_pointer(out: ptr<Shelf>, keep: ptr<i32>) -> void {
+    let c: Crate = Crate { inner: keep }
+    relay(out, &c)
+}
+
+# The target is a local that stays inside.
+function local_target() -> i32 {
+    let mut x: i32 = 7
+    let c: Crate = Crate { inner: &x }
+    let mut s: Shelf = Shelf { at: null as ptr<i32>, crate: Crate { inner: null as ptr<i32> } }
+    copy(&s, &c)
+    return *s.at
+}
+
+# A local's address is lent and then replaced before the function ends.
+function lent_then_replaced(out: ptr<Shelf>, safe: ptr<Crate>) -> i32 {
+    let mut x: i32 = 5
+    let c: Crate = Crate { inner: &x }
+    copy(out, &c)
+    let seen: i32 = *out.at
+    copy(out, safe)
+    return seen
+}
+
+function main() -> i32 {
+    let mut y: i32 = 3
+    let mut z: i32 = 9
+    let mut s: Shelf = Shelf { at: &y, crate: Crate { inner: &y } }
+    callers_pointer(&s, &z)
+    if *s.at != 9 { return 1 }
+    if local_target() != 7 { return 2 }
+    let safe: Crate = Crate { inner: &y }
+    if lent_then_replaced(&s, &safe) != 5 { return 3 }
+    if *s.at != 3 { return 4 }
+    let mut t: Shelf = Shelf { at: &y, crate: Crate { inner: &z } }
+    copy_all(&s, &t)
+    if *s.crate.inner != 9 { return 5 }
+    return 0
+}
