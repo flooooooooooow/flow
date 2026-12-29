@@ -49,6 +49,10 @@
           "path": "start-here.md"
         },
         {
+          "label": "FAQ",
+          "path": "faq.md"
+        },
+        {
           "label": "Documentation Guide",
           "path": "README.md"
         },
@@ -64,6 +68,10 @@
         {
           "label": "Compare languages",
           "path": "comparison.md"
+        },
+        {
+          "label": "Flow vs Blood",
+          "path": "comparisons/blood.md"
         }
       ]
     },
