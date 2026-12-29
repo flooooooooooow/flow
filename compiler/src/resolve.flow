@@ -19,7 +19,7 @@ import .token { TOK_MINUS, TOK_EQEQ, TOK_NE }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parse_patch_paths, flowc_parser_print_error, Parser
 }
-import .fileio { flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
+import .fileio { flowc_io_ftell, flowc_io_fseek, flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
 import .denotation { flowc_den_hash_bytes, flowc_den_mix }
 import .version { FLOWC_VERSION_MAJOR, FLOWC_VERSION_MINOR, FLOWC_VERSION_PATCH }
 import .field_dsl { flowc_field_expand_in_place }
@@ -34,6 +34,10 @@ import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
 import .sem_model { Sem, sem_new, sem_add_module }
 import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count }
+import .sem_util {
+    sem_ru_open, sem_ru_mode_get, sem_ru_count, sem_ru_out_buf, sem_ru_out_n,
+    SEM_RU_HIT, SEM_RU_MISS, SEM_RU_UNSAFE, SEM_RU_BAD
+}
 import .typecheck {
     TcCtx,
     flowc_tc_init, flowc_tc_free, flowc_tc_reset_module,
@@ -2022,14 +2026,18 @@ function mli_enum_generic_param(arena: AstArena, src: ptr<u8>, fn: i32, call: i3
     return mli_type_is_enum(arena, src, bound, en)
 }
 
-# The end of expression `e` in the source when it is a name or a field
-# read, the two forms a `.tag` can follow as written. -1 otherwise.
+# The end of expression `e` in the source when it is a name, a field read
+# or a call of a function by name, the forms a `.tag` can follow as
+# written. -1 otherwise.
 function mli_postfix_end(arena: AstArena, e: i32) -> i32 {
     if e == AST_NONE {
         return 0 - 1
     }
     if arena.nodes[e].kind == AST_IDENT or arena.nodes[e].kind == AST_FIELD_ACCESS {
         return arena.nodes[e].name_end
+    }
+    if arena.nodes[e].kind == AST_CALL and arena.nodes[e].b == AST_NONE {
+        return arena.nodes[e].end
     }
     return 0 - 1
 }
@@ -4470,11 +4478,99 @@ function flowc_bundle_semcheck(
         sem_build_module(c, m, k == 0)
         i = i + 1
     }
+    let reuse: ptr<u8> = flowc_sem_reuse_open(all_store as string)
     sem_check_program(c)
+    let stale: i32 = flowc_sem_reuse_close(reuse)
     sem_report(c)
-    counts[0] = sem_error_count(c)
-    counts[1] = sem_fatal_count(c)
+    counts[0] = sem_error_count(c) + stale
+    counts[1] = sem_fatal_count(c) + stale
     return 0
+}
+
+# Check reuse (#2377). FLOWC_CHECK_REUSE=1 keeps a record of what the check
+# of each function wrote, in the cache directory beside the parse cache, and
+# on the next run does that again from the record for a function whose key
+# is unchanged. FLOWC_CHECK_REUSE=verify checks every function and compares
+# what it wrote with the stored record; a difference fails the compile. The
+# file is named by the entry path, so one program has one file.
+# Returns the file's path (owned by the caller) or null when reuse is off.
+function flowc_sem_reuse_open(root_path: string) -> ptr<u8> {
+    let v: string = getenv("FLOWC_CHECK_REUSE")
+    if v as ptr<u8> == null {
+        return null
+    }
+    let vp: ptr<u8> = v as ptr<u8>
+    let mut mode: i32 = 0
+    if vp[0] == 49 and vp[1] == 0 {
+        mode = 1
+    }
+    if vp[0] == 118 {
+        mode = 2
+    }
+    if mode == 0 {
+        return null
+    }
+    let file: ptr<u8> = malloc(512)
+    if file == null {
+        return null
+    }
+    let mut n: i32 = flowc_ast_cache_dir(file, 512)
+    # "/" + 16 hex bytes + ".check" + NUL.
+    if n <= 0 or n + 24 > 512 {
+        free(file)
+        return null
+    }
+    let key: u64 = flowc_den_mix(flowc_ast_cache_salt(), flowc_den_hash_bytes(root_path as ptr<u8>, 0, strlen(root_path) as i32))
+    file[n] = 47
+    n = n + 1
+    flowc_u64_to_hex(key, file + n)
+    n = n + 16
+    let _e: i32 = flowc_resolve_copy_cstr(".check", file + n, 512 - n)
+    let mut old: ptr<u8> = null
+    let mut old_len: i32 = 0
+    let fp: ptr<void> = flowc_io_fopen(file as string, "rb")
+    if fp != null {
+        let _s: i32 = flowc_io_fseek(fp, 0, 2)
+        let size: i64 = flowc_io_ftell(fp)
+        let _r: i32 = flowc_io_fseek(fp, 0, 0)
+        if size > 8 and size < 268435456 {
+            old = malloc(size)
+            if old != null {
+                if flowc_io_fread(old, 1, size as i32, fp) == size as i32 {
+                    old_len = size as i32
+                } else {
+                    free(old)
+                    old = null
+                }
+            }
+        }
+        flowc_io_fclose(fp)
+    }
+    sem_ru_open(mode, old, old_len)
+    return file
+}
+
+# Write this run's records (reuse mode), print the counts when asked, and
+# turn reuse off. Returns the number of stored records that verify mode
+# found different from what the check did.
+function flowc_sem_reuse_close(file: ptr<u8>) -> i32 {
+    if file == null {
+        return 0
+    }
+    let stale: i32 = sem_ru_count(SEM_RU_BAD)
+    if sem_ru_mode_get() == 1 and sem_ru_out_buf() != null {
+        let fp: ptr<void> = flowc_io_fopen(file as string, "wb")
+        if fp != null {
+            let _w: i32 = flowc_io_fwrite(sem_ru_out_buf(), 1, sem_ru_out_n(), fp)
+            flowc_io_fclose(fp)
+        }
+    }
+    if getenv("FLOWC_CHECK_REUSE_STATS") as ptr<u8> != null and sem_ru_mode_get() != 0 {
+        printf("check reuse: reused=%d checked=%d unrecorded=%d stale=%d\n", sem_ru_count(SEM_RU_HIT), sem_ru_count(SEM_RU_MISS), sem_ru_count(SEM_RU_UNSAFE), stale)
+    }
+    sem_ru_open(0, null, 0)
+    free(file)
+    return stale
 }
 
 # Strict checking unless FLOWC_LENIENT=1 (the Python host's --lenient).
