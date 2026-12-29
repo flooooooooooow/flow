@@ -5,7 +5,7 @@ Blood's eleven published examples, each beside the Flow program that does the sa
 <div class="echo-hero">
 <p class="echo-word">FLOW</p>
 <p class="echo-lead">a language for things that change over time.<br>typed effects, a model checker and a property tester you can read in one sitting.<br>no garbage collector. compiles to C and MLIR.</p>
-<p class="echo-warning"><strong>the count, up front.</strong> blood's eleven examples take 555 lines. the flow ports take 678. the first ports took 1,595. the last table says where the remaining lines are.</p>
+<p class="echo-warning"><strong>the count, up front.</strong> blood's eleven examples take 555 lines. the flow ports take 654. the first ports took 1,595. the last table says where the remaining lines are.</p>
 </div>
 
 [Blood](https://blood-lang.org/) publishes eleven checked examples on a
@@ -421,7 +421,7 @@ unpublished, so there is nothing to set beside it.
 
 Blood: "a bank vault." Once locked, its balance must never go down.
 
-<p class="echo-count">blood 24 lines · flow 63</p>
+<p class="echo-count">blood 24 lines · flow 39</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -461,17 +461,18 @@ test "a locked balance never decreases" (seed: u64, mut random: std.Tape) {
 <p class="code-pair-label">Flow · <a href="../../examples/blood/vault.flow">examples/blood/vault.flow</a></p>
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/vault.flow"
+@derive(Draw, Show)
 enum Action { Deposit(u8), Withdraw(u8), Lock }
 
 struct Vault { balance: u64, locked: bool }
 
+# The bug: Withdraw does not look at `locked`.
 function apply(v: ptr<Vault>, action: Action) -> void {
     match action {
         Action.Deposit(n) => {
             if !v.locked { v.balance = v.balance + (n as u64) }
         }
         Action.Withdraw(n) => {
-            # The missing lock check.
             let m: u64 = n as u64
             if v.balance >= m { v.balance = v.balance - m }
         }
@@ -479,57 +480,40 @@ function apply(v: ptr<Vault>, action: Action) -> void {
     }
 }
 
-# What `@derive(std.Draw)` writes in Blood: one choice for the variant, one
-# for its payload.
-function draw_action(random: ptr<Tape>) -> Action {
-    let kind: i32 = tape_pick(random, 3) as i32
-    if kind == 0 { return Action.Deposit(tape_pick(random, 256) as u8) }
-    if kind == 1 { return Action.Withdraw(tape_pick(random, 256) as u8) }
-    return Action.Lock
-}
-
 # "a locked balance never decreases"
 function locked_balance_never_decreases(random: ptr<Tape>) -> bool {
     let mut v: Vault = Vault { balance: 0, locked: false }
     let steps: i32 = tape_pick(random, 10) as i32
-    let mut i: i32 = 0
-    while i < steps {
+    for i in 0 to steps {
         let before: Vault = v
-        apply(&v, draw_action(random))
-        if before.locked and v.balance < before.balance {
-            return false
-        }
-        i = i + 1
+        apply(&v, Action_draw(random))
+        if before.locked and v.balance < before.balance { return false }
     }
     return true
 }
-```
 
-```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/vault.flow"
+function main() -> i32 {
+    # Blood's test fails on purpose. This one expects the failure and reads
+    # the shrunk input back from the tape.
     let mut report: PropReport = prop_check(42, 1000, locked_balance_never_decreases)
     if !report.failed { return 1 }
     println("case " + report.failing_case + " failed, shrunk in " + report.shrinks
             + " steps (" + report.replays + " replays)")
-
-    # Read the shrunk tape back as the actions it stands for.
     let random: ptr<Tape> = &report.tape
-    let steps: i32 = tape_pick(random, 10) as i32
-    if steps != 3 { return 2 }
-    let a: Action = draw_action(random)
-    let b: Action = draw_action(random)
-    let c: Action = draw_action(random)
-    println("  " + show(a))
-    println("  " + show(b))
-    println("  " + show(c))
-    if strcmp(show(a), "deposit 1") != 0 { return 3 }
-    if strcmp(show(b), "lock") != 0 { return 4 }
-    if strcmp(show(c), "withdraw 1") != 0 { return 5 }
+    if tape_pick(random, 10) != 3 { return 2 }
+    let a: string = Action_show(Action_draw(random))
+    let b: string = Action_show(Action_draw(random))
+    let c: string = Action_show(Action_draw(random))
+    println("  " + a + ", " + b + ", " + c)
+    if strcmp(a, "Deposit(1)") != 0 or strcmp(b, "Lock") != 0 or strcmp(c, "Withdraw(1)") != 0 { return 3 }
+    return 0
+}
 ```
 
 </div>
 </div>
 
-Blood's test runner supplies the seed and the tape, and `@derive(std.Draw)` writes the generator. `Action` is an enum with payloads in both. In Flow the generator is `draw_action`, six lines, and the runner is `prop_check` from `lib/stdlib/proptest.flow`. Blood's test fails on purpose. The Flow program expects the failure and checks the shrunk input: deposit 1, lock, withdraw 1.
+Blood's test runner supplies the seed and the tape, and `@derive(std.Draw)` writes the generator. `Action` is an enum with payloads in both. In Flow `@derive(Draw, Show)` writes `Action_draw` and `Action_show`, and the runner is `prop_check` from `lib/stdlib/proptest.flow`. Blood's test fails on purpose. The Flow program expects the failure and checks the shrunk input: deposit 1, lock, withdraw 1.
 
 ## effects
 
