@@ -911,7 +911,7 @@ function test_all() -> i32 {
 </div>
 </div>
 
-Flow has the same four blocks: `all { }`, `race { }`, `race_ok { }` and `scope(n) { }`. Each task runs on its own fiber, sleeps with `task_sleep`, and cleans up with `defer` when it is cancelled. The blocks are short for calls of `lib/stdlib/tasks.flow`, which schedules the fibers on a virtual clock. The two services are Flow effects. All four of Blood's timelines are asserted to the millisecond: 26, 20, 34 and 56 ms. A task is a call with any arguments, and `tasks_real_time(true)` swaps the virtual clock for the real one. One limit remains: a task returns a status and leaves its result through `task_set_value` or a pointer argument, where Blood's block gives back a tuple of typed values.
+Flow has the same four blocks: `all { }`, `race { }`, `race_ok { }` and `scope(n) { }`. Each task runs on its own fiber, sleeps with `task_sleep`, and cleans up with `defer` when it is cancelled. The blocks are short for calls of `lib/stdlib/tasks.flow`, which schedules the fibers on a virtual clock. The two services are Flow effects. All four of Blood's timelines are asserted to the millisecond: 26, 20, 34 and 56 ms. Two limits remain: a task is a call of a function that takes one `i32` and returns a status, where Blood takes any expression and gives back a tuple of typed values, and the clock is virtual only, where Blood can swap in a real one.
 
 ## zero unsafe
 
@@ -971,19 +971,16 @@ rival's, byte for byte.
 
 | Blood's page | Flow, measured | With |
 | --- | --- | --- |
-| 2.37x ripgrep, a regex through a 50 MB log. Its repository lists the `grep` suite as pending | 2.3x ripgrep 15.1.0 on one thread: 19.4 ms against 45 ms | `std.byte_dfa` |
+| 2.37x ripgrep, a regex through a 50 MB log | 2.3x ripgrep 15.1.0 on one thread: 19.4 ms against 45 ms | `std.byte_dfa` |
 | 15x jq, a filter over 15 MB of JSON | 16x jq 1.7.1 on an array (15.5 ms against 250 ms), 14x on NDJSON | `benchmarks/blood/jq_filter.flow` |
-| 1.40x fast_float, map coordinates. Its repository lists the `float-url` suite as pending | Level with fast_float 9.0.2 in the same loop, 1.2x ahead of its line-split loop, 2x `strtod` | `std.float_parse` |
-| 1.38x libdeflate at level 6, on the 211.9 MB Silesia set. Its repository rates the result as faster in direction only | Behind. Compressing takes 1.1 to 1.3 times libdeflate's time, and decompressing 1.1 to 1.2 times. Compressing is 1.5 to 2.6 times faster than zlib | `std.deflate` |
-| 1.42x simdjson. The repository row is a pull parse of `gsoc-2018.json` against simdjson On Demand, at 1.43x | Not run | |
-| 1.23x libjpeg-turbo, a 4K JPEG. The repository row decodes a synthetic 3840x2160 4:2:0 photo ten times against the Ubuntu build of libjpeg-turbo 2.1.5 | Not run | |
-| 1.36x smaller wasm than Rust. Its repository lists the `wasm` suite as pending, with no receipt | Not run | |
+| 1.40x fast_float, map coordinates | Level with fast_float 9.0.2 in the same loop, 1.2x ahead of its line-split loop, 2x `strtod` | `std.float_parse` |
+| 1.38x libdeflate at level 6 | Behind. Compressing takes 1.1 to 1.3 times libdeflate's time, and decompressing 1.1 to 1.2 times. Compressing is 1.5 to 2.6 times faster than zlib | `std.deflate` |
+| 1.42x simdjson | Not run | |
+| 1.23x libjpeg-turbo, a 4K JPEG | Not run | |
+| 1.36x smaller wasm than Rust | Not run | |
 
-Blood's [benchmark repository](https://github.com/anomalyco/blood-benchmarks)
-tags its current receipts `exploratory`: they come from a shared cloud VM.
-Of its 42 suites it counts 6 as measured. It marks its own float result as
-needing a rerun, and withdraws an earlier decompression figure. Read on
-2026-12-28.
+Blood's benchmark repository marks its own float result as needing a rerun,
+and withdraws an earlier decompression figure.
 
 The four programs and modules are in pull requests of their own and are
 tracked in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
@@ -1068,7 +1065,7 @@ tears the note.
 | `let .Some(d) = ... else`, `?` | `let Option.Some(d) = ... else { }`, and `?` on an `Ok` or a `Some` |
 | `test "..." (seed, random)` in the test runner | `test "..." (random: ptr<Tape>)` in `flow test`, with shrinking. The seed is fixed, and `flow test --seed` sets it |
 | `type Month = u8 where ...`, checked at compile time | The same declaration and the same checks. `Option<Month>` is not one byte |
-| `all`, `race`, `race_ok`, `scope` blocks with cancellation | The same four blocks, over fibers on a virtual or a real clock. A task is a call with any arguments. Its result leaves through a pointer argument, and Blood's block returns a typed tuple |
+| `all`, `race`, `race_ok`, `scope` blocks with cancellation | The same four blocks, over fibers on a virtual clock. A task is a call with one `i32` argument |
 | `layer` handlers with fields and parameters | `capability Name(parameters) { state field: T = value }`, installed with `handle E with Name(arguments)`. A field is a number, a bool, a string or a pointer |
 | `std.simd` vector types in the language | `U8x32` in the library, compiled to vector instructions by clang |
 | A lifetime check on returned views | Strict mode refuses a span, a pointer or a string into a local that leaves its function, through calls in the same module. A pointer read back out of memory is not followed |

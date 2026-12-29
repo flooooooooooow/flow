@@ -66,18 +66,28 @@ function authored_pair_driver(symbol: string, claim: ptr<AuthoredExpression>) ->
         "    return 0;\n}\n" + DRIVER_START
 }
 
-function authored_driver(sig: AuthoredSignature, claim: ptr<AuthoredExpression>) -> string {
-    let symbol: string = sig.symbol
-    if sig.second != "" { return authored_pair_driver(symbol, claim) }
+export function authored_unary_driver(symbol: string, expected: ptr<u8>) -> string {
     let mut table: string = "static const unsigned char _flow_expected[256] = {"
     for x in 0..256 {
-        table = table + s_itoa(authored_expr_eval(claim, x, false)) + ","
+        table = table + s_itoa(expected[x] as i32) + ","
     }
     return table + "};\nextern unsigned char _flow_leaf(unsigned char) __asm__(\"" + symbol + "\");\n" +
         "int _flow_check(void) {\n    for (unsigned x = 0; x < 256; ++x)\n" +
         "        if (_flow_leaf((unsigned char)x) != _flow_expected[x]) return 1;\n" +
         "    return 0;\n}\n" +
         DRIVER_START
+}
+
+function authored_driver(sig: AuthoredSignature, claim: ptr<AuthoredExpression>) -> string {
+    if sig.second != "" { return authored_pair_driver(sig.symbol, claim) }
+    let mut expected: [u8; 256]
+    for x in 0..256 { expected[x] = authored_expr_eval(claim, x, false) as u8 }
+    return authored_unary_driver(sig.symbol, &expected[0])
+}
+
+export function authored_link_record(code: string) -> string {
+    return "compile=" + COMPILE + "\nllvm-input=" + LLVM_INPUT + "\nlink=" + LINK +
+        "\ndriver-sha256=" + typed_cert_identity(typed_cert_text(code)) + "\n"
 }
 
 export function authored_llvm_tool(name: string) -> string {
@@ -146,10 +156,8 @@ export function authored_header(source: Bytes, spec: Bytes, ir: Bytes, llvm: Byt
     let profile: string = if claim.joined { JOIN_CLAIM } else { guard_profile }
     let second: string = if sig.second == "" { "" } else { "second-parameter=" + sig.second + "\n" }
     return profile + "symbol=" + sig.symbol + "\nparameter=" + sig.parameter + "\n" + second + TYPED_CERT_SETTINGS +
-        "lower=" + authored_lower_flags(claim.guarded, claim.joined) + "\ntranslate=" + TRANSLATE + "\ncompile=" + COMPILE +
-        "\nllvm-input=" + LLVM_INPUT + "\nlink=" + LINK +
-        "\ndriver-sha256=" + typed_cert_identity(typed_cert_text(authored_driver(sig, claim))) +
-        "\ncompiler-sha256=" + typed_cert_identity(tools.compiler) + "\n" + tools.identities +
+        "lower=" + authored_lower_flags(claim.guarded, claim.joined) + "\ntranslate=" + TRANSLATE + "\n" +
+        authored_link_record(authored_driver(sig, claim)) + "compiler-sha256=" + typed_cert_identity(tools.compiler) + "\n" + tools.identities +
         "checker-sha256=" + typed_cert_identity(checker) +
         "\nsource-sha256=" + typed_cert_identity(source) + "\ncontract-sha256=" + typed_cert_identity(spec) +
         "\nraw-mlir-sha256=" + typed_cert_identity(ir) + "\nraw-llvm-sha256=" + typed_cert_identity(llvm) +
@@ -190,10 +198,14 @@ export function authored_compile_llvm(llvm: Bytes, clang: string, output: string
 
 export function authored_link(llvm: Bytes, tools: AuthoredTools, sig: AuthoredSignature, claim: ptr<AuthoredExpression>,
                               work: string, output: string) -> bool {
+    return authored_link_driver(llvm, tools, authored_driver(sig, claim), work, output)
+}
+
+export function authored_link_driver(llvm: Bytes, tools: AuthoredTools, code: string,
+                                     work: string, output: string) -> bool {
     let object: string = work + "/program.o"
     let driver: string = work + "/driver.c"
     let driver_object: string = work + "/driver.o"
-    let code: string = authored_driver(sig, claim)
     if code == "" || !authored_compile_llvm(llvm, tools.clang, object) || !write_text(driver, code) ||
         !authored_step(tools.clang, COMPILE, driver, driver_object) { return false }
 

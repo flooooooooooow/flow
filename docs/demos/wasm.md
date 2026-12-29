@@ -16,7 +16,7 @@ GIF recorder. Nothing in any example was changed to make it run in a browser.
 Build the whole thing:
 
 ```bash
-./flow tool wasm_build gallery
+flow tool wasm_build gallery
 python3 -m http.server 8000 --directory site
 # open http://localhost:8000/wasm/
 ```
@@ -31,7 +31,7 @@ gallery leaves out, each with its reason.
 Build one program:
 
 ```bash
-./flow wasm examples/games/snake_gfx.flow --out build/wasm/snake
+flow wasm examples/games/snake_gfx.flow --out build/wasm/snake
 ```
 
 ## What is in it
@@ -115,7 +115,7 @@ they are not built here.
 | gfx graphics and keyboard | **Runs today** | `runtime/gfx_wasm.c` paints the framebuffer onto a canvas and maps DOM key events to macOS keycodes. |
 | Threads and channels | **Runs today** | `digits_mlp_parallel`, `parallel_sum` and `parallel_scaling` run on real Emscripten pthreads over SharedArrayBuffer and Web Workers. The browser blocks SAB unless the page is cross-origin isolated, so those pages ship a COI service worker: open the card in a tab and it reloads once, isolated. |
 | Fibers | **Runs today** | `async_primitives` runs main and its tasks as stackful cooperative fibers (`runtime/fiber_wasm.c` over the Emscripten fiber API, which is Asyncify stack switching, the wasm analogue of the native `flow_fctx_*.S` asm context switch). M:1 on one JS thread, `flow_fiber_*` API intact: spawn/yield/park/unpark/run/run_until and fiber-aware `async_delay`. Pages build with `-sASYNCIFY`. |
-| Sockets and HTTP | **Runs today** | `tcp_echo` is a gallery card. It uses Flow's BSD socket API in `runtime/flow_tcp.c`. In the browser, `connect()` is a WebSocket, so start `./flow tool ws_echo_relay --port 9505` first. Without the relay the program times out and exits 1. The same source also runs natively against the relay's TCP port. `./flow tool wasm_crossings sockets` already proved eight round trips in Chrome. |
+| Sockets and HTTP | **Runs today** | `tcp_echo` is a gallery card. It uses Flow's BSD socket API in `runtime/flow_tcp.c`. In the browser, `connect()` is a WebSocket, so start `flow tool ws_echo_relay --port 9505` first. Without the relay the program times out and exits 1. The same source also runs natively against the relay's TCP port. `flow tool wasm_crossings sockets` already proved eight round trips in Chrome. |
 | GPU kernels | In progress | WebGPU, with WGSL generated from the same `@gpu` AST that already emits Metal. |
 | Embedded CPython | In progress | Pyodide, which is CPython itself compiled to WebAssembly. |
 | File I/O | In progress | Emscripten's MEMFS and IDBFS filesystems. |
@@ -179,7 +179,7 @@ Nine examples used to fail and now build:
   `extra_c`), matching Accelerate's semantics including column-major LAPACK.
   Both run fully in the browser: `lu_decomposition` reports
   `max |Ax-b| = 0.00e+00`, `blas_demo` benchmarks 0.7→2.1 GFLOPS gemms and
-  natively-identical solves. These two were also broken under `./flow run`
+  natively-identical solves. These two were also broken under `flow run`
   (the launcher never linked a BLAS).
 - The `clock()` externs in [`blas_demo.flow`](../../examples/linalg/blas_demo.flow), [`falling_sand_gfx.flow`](../../examples/games/falling_sand_gfx.flow),
   `render3d.flow`, `fmm2d.flow` and `planet.flow` declared `-> i64`, but

@@ -90,7 +90,7 @@ function process(name: string) -> void with BookLog {
 With strict effects enabled, callers must either install the effect or include it in their own row.
 
 ```bash
-./flow run examples/effects/effect_rows.flow
+flow run examples/effects/effect_rows.flow
 ```
 
 ## 12.3 Swappable policy
@@ -114,8 +114,8 @@ The C backend uses OpenMP when available and otherwise preserves a correct seria
 `lib/stdlib/concurrent.flow` supplies pthread-backed channels, mutexes, condition variables, semaphores, one-time initialization, thread spawn/join, `WaitGroup`, and small `select` helpers. Because these examples depend on the imported library and native runtime, use the checked-in complete programs:
 
 ```bash
-./flow run examples/concurrency/channels.flow
-./flow run examples/concurrency/select.flow
+flow run examples/concurrency/channels.flow
+flow run examples/concurrency/select.flow
 ```
 
 ## 12.6 Asynchronous effects
@@ -123,7 +123,7 @@ The C backend uses OpenMP when available and otherwise preserves a correct seria
 The async standard library exposes an `Async` effect with several handler implementations. A complete self-contained example is kept in the repository:
 
 ```bash
-./flow run examples/effects/async_effects.flow
+flow run examples/effects/async_effects.flow
 ```
 
 Available policies include deterministic simulated execution, OS-thread execution, fibers, blocking I/O, and netpoll-backed I/O. The active handler changes policy without changing the operation that requests the effect.
@@ -135,7 +135,7 @@ or resume it more than once. See
 
 ## 12.7 Fiber and I/O semantics
 
-`FiberAsync` can park work and keeps effect handlers fiber-local. Worker count is controlled through the runtime configuration. General arbitrary-stack delimited continuations are not claimed as complete; the runtime has continuation infrastructure but the supported async surface is the one exercised by repository tests and examples.
+`FiberAsync` can park work and keeps effect handlers fiber-local. A fiber that installs no handler of its own for an effect uses the handler of the thread that runs it, so an operation performed inside a fiber reaches the `handle` block around the code that started the fiber. Worker count is controlled through the runtime configuration. General arbitrary-stack delimited continuations are not claimed as complete; the runtime has continuation infrastructure but the supported async surface is the one exercised by repository tests and examples.
 
 ## 12.8 Races and determinism
 
@@ -152,12 +152,8 @@ Four blocks run tasks together and wait for all of them to finish.
 | `race_ok { }` | The first success decides. Failures are ignored. |
 | `scope(n) { }` | Nothing is cancelled. At most `n` tasks run at once. |
 
-A task is a call of a function that returns a status: `TASK_OK`,
-`TASK_FAILED` or `TASK_CANCELLED`. The call takes any arguments, as in
-`all { fetch(site, 3), measure(text, &slot) }`. The block copies the locals
-a task names when it starts, and takes an argument written `&place` first,
-so a task can write its result into a local of the function that started
-it. Each task runs on its own fiber.
+A task is a call of a function that takes one `i32` and returns a status:
+`TASK_OK`, `TASK_FAILED` or `TASK_CANCELLED`. Each task runs on its own fiber.
 `task_sleep(ms)` returns `false` when the group cancelled the task during the
 sleep. A `defer` in the task still runs, and `task_pause(ms)` is the sleep
 that cancellation does not cut short. The block returns a `GroupResult` once

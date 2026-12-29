@@ -1,0 +1,52 @@
+# Fixture for tests/scripts/audio_alsa_device.flow. Opens the audio device the
+# environment selects, plays silence, optionally captures, and prints what
+# happened as key=value lines. It uses only stdlib/audio/io.flow, so it runs
+# on every device backend.
+
+import "stdlib/audio/io.flow"
+
+extern {
+    function getenv(name: string) -> ptr<u8>
+    function usleep(us: u32) -> i32
+    function calloc(count: i64, size: i64) -> ptr<void>
+}
+
+function main() -> i32 {
+    let want_capture: bool = getenv("FLOW_TEST_CAPTURE") != null
+    printf("probe=%s\n", audio_probe_devices())
+    let dev: AudioDevice = audio_device_open(audio_device_config(48000, 2, 256, want_capture, true))
+    if not audio_device_ok(dev) {
+        printf("open=0\nerror=%s\n", audio_last_error(dev))
+        return 0
+    }
+    printf("open=1\n")
+    let block: ptr<f32> = calloc(2048, 4) as ptr<f32>
+    let room: i32 = audio_available_write(dev)
+    let wrote: i32 = audio_write_f32(dev, block, 1024)
+    printf("wrote=%d\n", wrote)
+    if audio_device_start(dev) != 0 {
+        printf("start=0\nerror=%s\n", audio_last_error(dev))
+        return 0
+    }
+    printf("start=1\n")
+    # The playback thread has drained the ring when all its room is back.
+    let mut waited: i32 = 0
+    while audio_available_write(dev) < room and waited < 200 {
+        usleep(5000)
+        waited = waited + 1
+    }
+    printf("drained=%d\n", (audio_available_write(dev) == room) as i32)
+    if want_capture and audio_device_has_input(dev) {
+        waited = 0
+        while audio_available_read(dev) < 256 and waited < 200 {
+            usleep(5000)
+            waited = waited + 1
+        }
+        printf("captured=%d\n", (audio_read_f32(dev, block, 256) == 256) as i32)
+    }
+    printf("stop=%d\n", audio_device_stop(dev))
+    printf("restart=%d\n", audio_device_start(dev))
+    audio_device_close(dev)
+    printf("closed=1\n")
+    return 0
+}

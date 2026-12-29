@@ -67,8 +67,9 @@ After cutting a new **non-RC** release:
    ```bash
    ./flow tool sync_version --homebrew --sha256 <digest>
    ```
-4. Keep `license :cannot_represent`. Flow 2.0.0 and later are proprietary, and
-   this is Homebrew's value for a license with no SPDX identifier.
+4. Keep `license :cannot_represent`. Flow 2.0.0 and later use PolyForm Perimeter
+   1.0.0 with added terms, and this is Homebrew's value for a license with no SPDX
+   identifier.
 5. Re-run `--check-formula`, then sync the tap (below).
 
 The formula builds `flowc` from the checked-in bootstrap C, then builds the
