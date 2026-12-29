@@ -7,7 +7,7 @@ was accepted on 2026-12-13
 and the owner answered the four choices this design needed on 2026-12-14 by
 accepting every recommendation
 ([record](../project/Questions.md#2026-12-13-deploy-partition-grammar-and-target-tables)).
-The target table and `./flow tool targets` shipped in #1975, and flowc parses
+The target table and `flow tool targets` shipped in #1975, and flowc parses
 the grammar below since slice 2. The checker holds a partition to the table
 and to its members. The MLIR emitter puts the partition names on each
 member's `func.func`, and the C emitter accepts the block and marks each
@@ -44,7 +44,7 @@ the C and MLIR backends, in flags and attribute strings, where a type checker
 cannot read them.
 
 The first slice is therefore a table of facts, one file per target, read by
-`./flow tool targets` and later by both backends. A grammar written before
+`flow tool targets` and later by both backends. A grammar written before
 the table would produce a block that parses and proves nothing, which is the
 failure the 3.0 design rule in the
 [tracker](../project/flow-3-0-feature-request-tracker.md) exists to prevent.
@@ -53,7 +53,7 @@ failure the 3.0 design rule in the
 
 One TOML file per target, in `compiler/targets/`. A package may ship its own
 board files in a `targets/` directory at its root, and a name in the package
-wins over the built-in one: `./flow` sets `FLOW_TARGETS_DIR` to that directory
+wins over the built-in one: `flow` sets `FLOW_TARGETS_DIR` to that directory
 and the checker reads it instead.
 
 ```toml
@@ -74,14 +74,14 @@ profiles = ["default", "safety", "flight"]
 Short names stay: `macos-arm64` and `linux-x86_64` are what the CLI already
 prints in `flow info`, and a table row maps each one to its clang triple.
 
-`./flow tool targets` lists the names and their key facts, and
-`./flow tool targets <name>` prints one entry. An unknown name stops with the
+`flow tool targets` lists the names and their key facts, and
+`flow tool targets <name>` prints one entry. An unknown name stops with the
 list of known names, so a misspelt target cannot pass as a contract. The
 checker and the two backends call the same reader, so there is one source of
 facts.
 
 The reader is a repository program (`tools/targets/main.flow`), which keeps
-the first slice out of the CLI and its help goldens. A `./flow targets`
+the first slice out of the CLI and its help goldens. A `flow targets`
 alias follows with the checker slice, when a bare command is worth the extra
 surface.
 
@@ -182,15 +182,15 @@ may not exceed the target's stack, and a profile the entry does not list is an
 error. A fact the entry leaves out counts as none, so it never weakens a rule
 silently.
 
-The table is read through `FLOW_TARGETS_DIR` when `./flow` sets it, else
+The table is read through `FLOW_TARGETS_DIR` when `flow` sets it, else
 `FLOW_REPO_ROOT/compiler/targets`. A build with no table says so once, because
 a missing table must not read as a pass. Two gaps stay open:
 
-- The unknown-target message points at `./flow tool targets` for the list of
+- The unknown-target message points at `flow tool targets` for the list of
   names. Listing the directory inside the compiler needs an `opendir` extern
   that the system `dirent.h` does not fight over; `@cEmbed` is read from the
   root module only, so it cannot hold that helper today.
-- A package `targets/` directory is read: `./flow compile` and `./flow run`
+- A package `targets/` directory is read: `flow compile` and `flow run`
   find the nearest `flow.toml` and set `FLOW_TARGETS_DIR` to its `targets/`
   directory when one exists, so a package board wins over the built-in table.
   A bare `flowc` run still reads only the built-in table.
@@ -216,7 +216,7 @@ still makes one binary per target and passes no per-partition flag yet.
 
 | Slice | What ships | Proof |
 |---|---|---|
-| 1 | Target tables and `./flow tool targets`; both backends read the table. Shipped in #1975 | `tests/scripts/deploy_targets.flow`: lists the table, prints one entry, rejects an unknown name |
+| 1 | Target tables and `flow tool targets`; both backends read the table. Shipped in #1975 | `tests/scripts/deploy_targets.flow`: lists the table, prints one entry, rejects an unknown name |
 | 2 | Grammar and AST; the formatter handles the block through its bracket pass. Preview only. Shipped | `tests/scripts/deploy_grammar.flow`: the block parses, the formatter is stable, and both an unknown body word and a target without quotes stop the parser; `compiler/fixtures/deploy/pedalboard.flow` for `parse_coverage` and `fmt_check` |
 | 3 | The structural checks: the target name against the table, the partition keys, the profile names, the manifest floor, the membership. Shipped | `tests/scripts/deploy_check.flow`: 8 checks, one per error |
 | 3b | The fact rules on the partition keys: `precision f64` where the target lists only f32, a heap the target does not have, more threads than the target runs, atomics the target lacks, a stack larger than the target's, a profile the target does not certify. Shipped | `tests/scripts/deploy_check.flow`: six fact checks |
@@ -225,7 +225,7 @@ still makes one binary per target and passes no per-partition flag yet.
 | 3e | An f64 that arrives through inference rather than a declared type, which needs the checker's types | `tests/lang/` program per rule that fails on the old behaviour |
 | 4a | MLIR lowering: a member's `func.func` carries `flow.deploy`, `flow.partition` and `flow.target`; the block produces no other output. Shipped | `tests/scripts/deploy_check.flow`: `mlir_attributes`; fixture `compiler/fixtures/mlir/deploy.flow` with its `.mlir` and `.out` goldens |
 | 4b | C lowering: the emitter accepts the block, writes no C for it, and marks each member function with its block, partition and target. Shipped | `tests/cgen/deploy_partition.flow` golden; `tests/scripts/deploy_check.flow`: `good_block`, `member_facts_pass_on_wide_target`, `no_table_says_so` |
-| 4c | Per-partition translation units: one C file per partition, each compiled with that partition's flags | `tests/cgen` goldens and a `./flow compile` fixture; needs the open decision in [Questions](../project/Questions.md#2026-12-15-per-partition-c-translation-units-and-flags) |
+| 4c | Per-partition translation units: one C file per partition, each compiled with that partition's flags | `tests/cgen` goldens and a `flow compile` fixture; needs the open decision in [Questions](../project/Questions.md#2026-12-15-per-partition-c-translation-units-and-flags) |
 
 Slice 1 is the only one that changes no language behaviour, and it unblocks
 the other three.

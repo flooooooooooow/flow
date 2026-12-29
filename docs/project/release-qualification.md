@@ -38,7 +38,7 @@ records `published: false`.
 ## Local command
 
 ```bash
-./flow tool qualify_release --dry-run --out build/qualify
+flow tool qualify_release --dry-run --out build/qualify
 ```
 
 `VERSION` is read from the commit that `--rev` names, so the archive and its
@@ -48,7 +48,7 @@ that `VERSION`. Without `--artifacts-only`, the gates run on the checkout, so
 
 `--dry-run` is implied. The default `--mode local` path:
 
-1. Runs `./flow tool sync_version --check` and `./flow tool changelog_check`.
+1. Runs `flow tool sync_version --check` and `flow tool changelog_check`.
 2. Validates `packaging/homebrew/Formula/flow.rb` (url, 64-hex SHA-256, version,
    url/version agreement).
 3. Builds `flow-vVERSION.tar.gz` and `flow-vVERSION.zip` with `git archive`
@@ -60,7 +60,7 @@ that `VERSION`. Without `--artifacts-only`, the gates run on the checkout, so
    `published: false` and `tagged: false`.
 
 On Linux, `--mode full` additionally invokes the checksum-gated
-`./flow tool qualify_linux_archive` against the newly created tarball,
+`flow tool qualify_linux_archive` against the newly created tarball,
 and records its clean unpack / compile / execute evidence under `--out/linux/`.
 The hash used here is computed from those archive bytes.
 
@@ -75,7 +75,7 @@ unless you intend to wait for that matrix.
 ## Homebrew formula check
 
 ```bash
-./flow tool qualify_release --check-formula
+flow tool qualify_release --check-formula
 ```
 
 This is the local structural check: the in-repo formula must name a
@@ -90,7 +90,7 @@ When `--mode full` is used and `brew` is on `PATH`, the same check also runs
 `brew style` and `brew audit --strict`. Homebrew applies its formula rules
 only to a formula inside a tap, so the qualifier copies the formula into a
 throwaway local tap (`flowqualify/check`), checks it there, and removes the
-tap afterwards. `./flow tool qualify_release --check-formula --mode full` runs
+tap afterwards. `flow tool qualify_release --check-formula --mode full` runs
 just this check.
 
 `brew install --build-from-source` downloads the published tarball. Run it from
@@ -103,10 +103,10 @@ mkdir -p "$TAP/Formula" && cp packaging/homebrew/Formula/flow.rb "$TAP/Formula/"
 brew install --build-from-source flowqualify/check/flow
 brew test flowqualify/check/flow
 brew uninstall flowqualify/check/flow && rm -rf "$(dirname "$TAP")"
-./flow tool packaging/homebrew/check-formula-sync.flow ../homebrew-flow/Formula/flow.rb
+flow tool packaging/homebrew/check-formula-sync.flow ../homebrew-flow/Formula/flow.rb
 ```
 
-`./flow tool packaging/homebrew/sync-tap.flow` pushes to the public tap. Do not
+`flow tool packaging/homebrew/sync-tap.flow` pushes to the public tap. Do not
 run it from qualification.
 
 ## RC promotion
@@ -114,8 +114,8 @@ run it from qualification.
 Promote an exact qualified commit. Do not rebuild after qualification.
 
 ```bash
-./flow tool qualify_release --promote-rc --dry-run --out build/qualify
-./flow tool qualify_release --print-tag-command
+flow tool qualify_release --promote-rc --dry-run --out build/qualify
+flow tool qualify_release --print-tag-command
 ```
 
 `--promote-rc` writes `rc-promotion.txt` naming `vVERSION-rc.N` and the commit
@@ -129,7 +129,7 @@ git tag -a vX.Y.Z-rc.N <commit> -m "Flow vX.Y.Z-rc.N"
 `.github/workflows/release.yml` qualifies `v*` tags, including RCs, but does
 not publish a GitHub Release or rewrite Homebrew when the tag contains `-rc`
 or when `qualify_only` is set. `.github/workflows/release-qualify.yml` is the
-hosted dry-run of `./flow tool qualify_release --dry-run` and never has
+hosted dry-run of `flow tool qualify_release --dry-run` and never has
 `contents: write`.
 
 A final non-RC tag is the same commit that already passed this path, not a
@@ -137,8 +137,8 @@ rebuild. After that GitHub Release exists, compute the real tarball digest,
 then:
 
 ```bash
-./flow tool sync_version --homebrew --sha256 <digest>
-./flow tool packaging/homebrew/check-formula-sync.flow ../homebrew-flow/Formula/flow.rb
+flow tool sync_version --homebrew --sha256 <digest>
+flow tool packaging/homebrew/check-formula-sync.flow ../homebrew-flow/Formula/flow.rb
 ```
 
 ## Records
@@ -160,7 +160,7 @@ from the corresponding published GitHub Release. Never use the SHA-256 from a
 prior tag for a new candidate.
 
 ```bash
-./flow tool qualify_linux_archive --archive /path/to/flow-vVERSION.tar.gz --sha256 ACTUAL_SHA256
+flow tool qualify_linux_archive --archive /path/to/flow-vVERSION.tar.gz --sha256 ACTUAL_SHA256
 ```
 
 This checks the hash *before extraction*, rejects unsafe/archive-mismatched
@@ -173,9 +173,9 @@ For Debian/Ubuntu, build a separate local `.deb` from the *frozen* source
 commit and verify it without root:
 
 ```bash
-./flow tool build_deb --rev QUALIFIED_COMMIT --out dist/deb
+flow tool build_deb --rev QUALIFIED_COMMIT --out dist/deb
 cat dist/deb/SHA256SUMS.deb.txt
-./flow tool qualify_deb --package /path/to/flow_VERSION-1_all.deb --sha256 ACTUAL_DEB_SHA256
+flow tool qualify_deb --package /path/to/flow_VERSION-1_all.deb --sha256 ACTUAL_DEB_SHA256
 ```
 
 Both Linux qualification tools require a real locally available artifact; they never

@@ -1,0 +1,11 @@
+# expect: 'Kind' names an enum, and this file also declares a variable with that name; rename the variable to write Kind.A
+# A file that binds a value named like an enum cannot also use the path (#2184).
+enum Kind { A, B }
+struct Box { B: i32 }
+function inner() -> i32 {
+    let Kind: Box = Box { B: 40 }
+    return Kind.B
+}
+function main() -> i32 {
+    return inner() + Kind.A
+}

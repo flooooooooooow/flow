@@ -1,1 +1,1 @@
-[0;31m❌ Usage: flow jit <program.flow>[0m
+[0;31m❌ Usage: flow jit [--hot-reload] [--backend=auto|mlir|c] [--shape-spec=SPEC] <program.flow> [args...][0m

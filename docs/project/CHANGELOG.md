@@ -4,6 +4,31 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C backend): a local or parameter that holds a function wins over a builtin of the same
+  name. With `let print: (i32) -> i32 = f`, the call `print(1)` printed 1 and returned printf's
+  count. `find`, `sort` and `len` gave C that did not compile.
+- Compiler (C backend): `ptr<cfn(A) -> B>` gives valid C.
+- Compiler: calling the result of a call, as in `make()(5)`, or an element of an array is a parse
+  error. `make()(5)` used to compile as `make(5)`. Give the function a name first:
+  `let f: (i32) -> i32 = make()`.
+- Compiler (C and MLIR backends): a sized array can be stored in every place that has its type. This
+  adds assignment to an array field of a struct or to a row of a nested array, array variables and
+  calls used as rows of an array literal, array fields set by a record update, and array fields of
+  generic structs. Each store copies the elements.
+- Compiler (C backend): an array literal can be passed to a generic function or to a function of
+  another module. The C did not compile. A struct field set from a call that returns an array gets
+  the elements, where it used to get other bytes.
+- Type checker: the size of an array is part of its type. An array from a variable or a function
+  must have the declared number of elements. Before, `let b: array<i32, 7> = five()` was accepted
+  and read past the end of the five elements. A literal may be shorter than the array it fills, and
+  the rest is zero. A literal that is too long is an error.
+- Compiler (C and MLIR backends): a short array literal passed as an argument is padded to the size
+  of the parameter. The function used to read past its end. On MLIR this also covers a literal that
+  is returned or assigned, and `[v; 2]` in a longer array.
+- Compiler (MLIR backend): a function that returns an array of structs returns a copy. It used to
+  return the address of its own stack frame.
+- `scale_note` in `lib/stdlib/audio/livecode.flow` uses the five notes of the pentatonic scale. It
+  used to read two values past the end.
 - Compiler (MLIR backend): a local without a type annotation in an `@gpu` kernel no longer makes the
   compiler read outside its syntax tree. The read could crash it.
 - Compiler (C and MLIR backends): a generic struct is defined wherever generic code needs it. MLIR
@@ -32,6 +57,10 @@ All notable changes to FLOW will be documented in this file.
   `FiberCont` capability runs `main` on a fiber, so `delay` and a continuation
   shift suspend it. `type_family_id<T>()` and the other type functions link for
   struct types.
+- Compiler (C backend): a checked `/`, `%`, `<<` or `>>` evaluates each operand once, left before
+  right. An operand with an effect, such as a call that reads the next byte of a stream, used to run
+  twice on the left of `<<` and up to three times on the right of any of the four, so
+  `read_byte(s) << 8` consumed two bytes.
 - C backend: signed integers wrap on overflow, as they do on the MLIR backend. C leaves signed
   overflow undefined, so at `-O2` clang could decide that `x + 1 > x` always holds. The `flow`
   commands now pass `-fwrapv`. `FLOW_SANITIZE=ub` leaves the flag out and still reports overflow.
@@ -51,6 +80,8 @@ All notable changes to FLOW will be documented in this file.
   one name. `\x` takes two digits and `$${` spells `${`. Arrays of structs with
   no initializer, `alignof<T>()` and the arena hook of `stdlib/memory.flow` now
   build.
+- Compiler (MLIR backend): a module array may be written `[value; count]`, as in
+  `let mut trail: array<Point, 3000> = [Point { x: 0.0, y: 0.0 }; 3000]`. It used to be refused.
 - Compiler (C backend): a lambda captures only the names bound in the function
   around it, each with its own type. Writing a module variable in a lambda used
   to change a copy, and an f64 constant, module variable or unannotated local
@@ -59,19 +90,53 @@ All notable changes to FLOW will be documented in this file.
   pointer, and the outer lambda's parameters in a nested one now compile. Two
   modules may pass private functions of the same name as closures, and a module
   variable may be named like a C library function, such as `log`.
+- Packages: `image` decodes every format in Flow, and the bundled `stb_image.h` and the package's
+  C file are removed. The package has no native code. The modules are `image.png` with
+  `image.inflate`, `image.jpeg`, `image.bmp`, `image.gif`, `image.tga`, `image.psd`, `image.pic`,
+  `image.pnm` and `image.hdr`. Pixels match stb_image 2.30 except where each module notes a
+  difference. PNG checks every chunk CRC and the zlib Adler-32. JPEG refuses a scan that uses a
+  table the file never defined, and a file with no scan. A PNM file with a maxval other than 255 is
+  scaled to 0..255. An image of zero width or height is refused. Files for which stb_image returned
+  memory it never wrote are refused or decode to a defined result.
 - Runtime: the #740 memory profiler attributes user `malloc`/`memcpy` calls to the Flow source path in a capped source-site map (`src:` / `src_map_overflow`). Record-update, struct-literal array fields, and proven span copies go through `flow_mem_memcpy_site`. SIMD type-pun copies stay unrouted. Covered by `tests/scripts/mem_profile.flow` and `tests/cgen/mem_profile.expect`.
+- Compiler (MLIR backend): emitting a large program no longer reads every call of a module again for
+  each call it emits. `tests/lang/test_vs_fir_fold.flow` went from 136 s to 19 s.
 - Compiler: semantic analysis reserved its module tables for 64 modules while the resolver bundles up to 128, so a program whose import chain passed the 64th module wrote past the end of four tables and killed flowc with SIGBUS. Both now use the same capacity; covered by `tests/scripts/sem_module_capacity.flow`.
+- `flow jit` compiles and runs a program in memory with LLVM's ORC JIT. It used to link an executable
+  with clang and start that. The program gets its own arguments, may use the package's `[native]`
+  code and may open windows. `--backend=c` compiles through the C backend, and the default turns to C
+  for a program the MLIR backend does not support, or one that passes structs of a kilobyte or more
+  by value. The cache notices an edit to any imported module,
+  including one found through `[paths]`. `FLOW_JIT_ASAN` is gone: use `flow run --sanitize=asan`.
+  `FLOW_JIT_TIMEOUT` is gone too, and a program now runs for as long as it likes.
+- `flow jit --hot-reload` watches the program's files and swaps changed functions into the running
+  program. Module variables keep their values, and callbacks and lambdas handed out earlier run the
+  new code. Only the functions that an edit changes are compiled, and the message says how many.
+  An `@inline` function is compiled into its callers.
+- CLI: Flow remembers where it found OpenSSL and OpenMP. It used to run Homebrew and up to four test
+  compiles each time it built a program, which took longer than building a small one.
+- Compiler: `FLOWC_DEPS=FILE` writes the path of every module a bundle read, one a line.
 - CLI: `flow run <program> -- <args>` passes the arguments to the program; a word after
   the program path is passed the same way, where it used to be an "Unexpected argument"
   error. The MLIR backend now links a program's `flow.toml` `[native]` sources, libraries
   and frameworks, as the C backend does, and honours `FLOW_OPT_LEVEL` in its link step,
   which a hardcoded `-O2` overrode. Covered by `tests/scripts/run_program_args.flow`.
+- Compiler: flowc reads a module of ordinary size in less time and memory. It used to fill in 262,144
+  empty syntax tree nodes before parsing each one. A program of 16 modules compiles to C in about 125 ms,
+  from 190.
+- Audio: a Linux device layer written in Flow, `lib/runtime/audio_device_alsa.flow`, built when
+  `FLOW_AUDIO_DEVICE=alsa` is set. It loads `libasound.so.2` at run time, opens the `default` PCM (or
+  the one `FLOW_ALSA_DEVICE` names) and runs one thread per direction. miniaudio stays the default on
+  Linux until this backend has been run on a sound card.
 - GPU: `flow gpu-tune SPEC` expands a `.flow.in` kernel template over
   every combination of its `param` values, soft-runs each variant against
   its own CPU build, ranks the passing ones by the `flow gpu-report` model,
   and with `--measure` times the best few through Metal. Results are
   cached by variant source and chip. Example: `tools/gpu_tune/scale.spec`.
-  Checked by `./flow tool tests/gpu_tune/run.flow`. See docs/gpu/gpu-tune.md.
+  Checked by `flow tool tests/gpu_tune/run.flow`. See docs/gpu/gpu-tune.md.
+- `flow compile --backend=mlir` and `flow run --backend=mlir` compile the lowered LLVM IR with the
+  clang of the LLVM that wrote it. Apple's clang cannot read some of the text LLVM 23 prints, such as
+  `float 3.333300e-03`, and the build failed.
 - GPU: `flow gpu-report PROGRAM` runs the kernel module `flow gpu-lower`
   builds in a SIMT interpreter, checks its buffers against the CPU build,
   counts each dispatch's warp instructions, FLOPs, global sectors, shared
@@ -79,7 +144,7 @@ All notable changes to FLOW will be documented in this file.
   RTX 4090 or this Mac. `--measure` times the Metal build, `--calibrate`
   fits this Mac's chip, and the report is JSON (`flow.gpu-report/1`), a
   Chrome trace and an HTML page with plots. Checked by
-  `./flow tool tests/gpu_report/run.flow`. See docs/gpu/gpu-report.md.
+  `flow tool tests/gpu_report/run.flow`. See docs/gpu/gpu-report.md.
 - GPU: `flow gpu-lower PROGRAM --target spirv|msl|metal|mlx|ptx|cubin|hsaco|all`
   lowers `@gpu` kernels from the MLIR gpu dialect to every GPU target, and
   `--run` compares each result buffer with the CPU build of the same
@@ -88,7 +153,7 @@ All notable changes to FLOW will be documented in this file.
   PTX and the AMDGPU code object are generated and checked. The saxpy,
   reduction, 2D stencil, Lennard-Jones and zero-trip kernels in
   `tests/gpu_lower/kernels/` match the CPU bit for bit on all three Apple
-  paths (`./flow tool tests/gpu_lower/run.flow`). `flow mlir-spirv spirv`
+  paths (`flow tool tests/gpu_lower/run.flow`). `flow mlir-spirv spirv`
   now uses the same passes and produces valid SPIR-V; `--emit-spirv` and
   the `flow ml test` SPIR-V smoke succeed. See
   docs/gpu/lowering-pipeline.md.
@@ -103,11 +168,22 @@ All notable changes to FLOW will be documented in this file.
   programs under `examples/gpu/vgpu/` and `render-job` cases of
   `flow gpu test --suite vgpu`. `GpuTextureBinding` states how a stage
   reaches a texture.
+- Audio: on macOS the device layer is written in Flow. `lib/runtime/audio_device_coreaudio.flow`
+  opens the default output and input devices through CoreAudio and replaces `runtime/audio_miniaudio.c`
+  in `flow audio`, `flow gfx` and `flow record` builds. `lib/runtime/audio_device_core.flow` holds the
+  part every backend shares: the rings, the playback pull and the capture conversion. The
+  `stdlib/audio/io.flow` API is unchanged. Capture at a rate below the input device's goes through a
+  windowed-sinc low-pass filter, and capture at a higher rate is interpolated linearly. An open device
+  follows a change of the system's default output or input device. Linux and Windows still use
+  miniaudio, and `FLOW_AUDIO_DEVICE=miniaudio` selects it on macOS.
 - C SIMD hints (#739): `#pragma omp simd` and `#pragma GCC ivdep` are emitted only for a loop body that is one reduction whose other operand does not read the accumulator, or one store (or select `if`) into `dst[i]` where the noalias analysis made `dst` restrict and every expression in the body reads `dst` only at `[i]`. Rotated while loops use the same rule for `ivdep`. Other elementwise loops keep only the clang vectorize request, because `dst[i] = src[i] + 1` may alias a shifted `src`.
 - MLIR tuner: analytic cost model, genetic and Bayesian search over tile schedules, `unroll` transform strategy, and IPC / stalled-cycle PMU events (#668)
+- `parity_mlir.flow` tests the compiler in `compiler/src`. When the bootstrap snapshot was behind it, the
+  gate compared the snapshot with goldens recorded from newer source and reported failures that were not
+  there.
 - CI: the merge queue runs a short set of checks, and `main` runs all of them after the merge.
-  `./flow tool main_trace` lists the merges that can have caused a failure on `main`.
-- Release qualification: `./flow tool qualify_release` writes source archives, SHA-256 sums and an RC-promotion record for an exact commit without tagging or publishing. `--check-formula` validates the in-repo Homebrew formula; `--publish` is refused. Hosted dry-run is `.github/workflows/release-qualify.yml`; `release.yml` no longer publishes RC tags (`-rc`) or `qualify_only` dispatches. (#652)
+  `flow tool main_trace` lists the merges that can have caused a failure on `main`.
+- Release qualification: `flow tool qualify_release` writes source archives, SHA-256 sums and an RC-promotion record for an exact commit without tagging or publishing. `--check-formula` validates the in-repo Homebrew formula; `--publish` is refused. Hosted dry-run is `.github/workflows/release-qualify.yml`; `release.yml` no longer publishes RC tags (`-rc`) or `qualify_only` dispatches. (#652)
 - GPU: `flow gpu test --suite vgpu [--backend … | --all-backends]` is a real
   exact-pixel / tolerance / numerical conformance runner. It reads
   `examples/gpu/vgpu/manifest.json`, compiles each fill, compares against
@@ -117,12 +193,18 @@ All notable changes to FLOW will be documented in this file.
   independently of shader windows. The gradient case is byte-for-byte against
   the captured upstream image; MNIST/depth report `UNSUPPORTED` until tensor
   execution lands. (#813)
+- Compiler (MLIR backend): an `extern` that takes or returns a struct by value follows the C convention
+  of the target. The fields used to go in registers one by one, so C read other bytes from a struct
+  such as `{ a: i32, b: f32 }` or one larger than 16 bytes, and from the arguments after it.
 - Type checker: memory from `arena_alloc` / `frame_alloc_*` of a module-static
   arena carries that arena's declared `@lifetime(D)` (default `application`).
   Storing it in a longer-lived static is an LD1 domain escape even when the
   writing function is unannotated. A parameter or local arena keeps the
   writer-domain rule; `malloc` is unchanged. (#690)
-- Cold start (#746): `flow compile` probe-links without optional Python/GPU/OpenSSL load commands when the program reaches none of their symbols (`FLOW_NO_LINK_TRIM=1` keeps the full link). `./flow tool compile_bench --python-code` records `python_ms`, `run_vs_python_x100` and `bin_bytes` next to `run_ms`.
+- Cold start (#746): `flow compile` probe-links without optional Python/GPU/OpenSSL load commands when the program reaches none of their symbols (`FLOW_NO_LINK_TRIM=1` keeps the full link). `flow tool compile_bench --python-code` records `python_ms`, `run_vs_python_x100` and `bin_bytes` next to `run_ms`.
+- License: version 2.0.0 and later are now under the PolyForm Perimeter License 1.0.0, with an added
+  permission for compiled programs. You may use, change and share Flow for any purpose except
+  providing a product that competes with it. See `LICENSE` and `CONTRIBUTOR_TERMS.md`.
 - Effects (#564): handlers are the 1.0 tail-resumptive model. A capability
   method is an ordinary call that returns to the operation site; `resume` and
   `resume_multi` in a handler are rejected. Abort, retry, and multi-shot
@@ -169,8 +251,8 @@ All notable changes to FLOW will be documented in this file.
   eliding the `__flowc_sl` temporary. A later mention, a repeating loop,
   `&p`, a capture, a pending `defer`, or an update that reads `p` keeps
   the copy. No `move` keyword; no implicit COW or sharing. (#696)
-- flowc: opt-in `FLOWC_PROFILE=1|json` writes per-phase compile timings (`[flow-profile]` JSON) for parse, import resolution, typecheck and codegen. `./flow tool compile_bench` records cold/warm compile-to-result and names the top fixed vs scaling cost. (#735)
-- flowc: opt-in `FLOWC_PROFILE=1|json` writes per-phase compile timings (`[flow-profile]` JSON) for parse, import resolution, typecheck, monomorphize, lowering, codegen and incremental AST-cache hits. `./flow tool compile_bench` records cold/warm compile-to-result, a Tier-1 matrix row, and >10% bottleneck follow-ups. (#735)
+- flowc: opt-in `FLOWC_PROFILE=1|json` writes per-phase compile timings (`[flow-profile]` JSON) for parse, import resolution, typecheck and codegen. `flow tool compile_bench` records cold/warm compile-to-result and names the top fixed vs scaling cost. (#735)
+- flowc: opt-in `FLOWC_PROFILE=1|json` writes per-phase compile timings (`[flow-profile]` JSON) for parse, import resolution, typecheck, monomorphize, lowering, codegen and incremental AST-cache hits. `flow tool compile_bench` records cold/warm compile-to-result, a Tier-1 matrix row, and >10% bottleneck follow-ups. (#735)
 - Strings / I/O (#747, first slice): a pure-string `+` chain of three or more parts lowers to one `__flowc_str_concatn` allocation instead of nested pairwise joins. `std.string` parses and formats integers on the caller's buffer with explicit overflow/junk errors; `std.io` reads and writes files with `fread`/`fwrite` of a known size. Cross-harness rows: `runtime_string_concat`, `runtime_parse_format`, `runtime_buffered_io`, and the existing `cold_file_transform` now uses the buffered path.
 - Type checker: public functions emit a compact RT-safety / lifetime-domain
   summary (`$fname` in the module effect table) covering callback-safe /
@@ -216,7 +298,7 @@ All notable changes to FLOW will be documented in this file.
 
 ### Language server
 
-- `flow lsp` and `./flow-lsp` run a language server written in Flow (`tools/lsp/main.flow`), built with the Stage-A compiler on first use. Diagnostics come from the flowc parser and Stage-A type checker in process. It serves hover, completion, definition, references, highlight, rename, document symbols, formatting and idiom quick fixes. The VS Code extension starts it by default.
+- `flow lsp` and `flow-lsp` run a language server written in Flow (`tools/lsp/main.flow`), built with the Stage-A compiler on first use. Diagnostics come from the flowc parser and Stage-A type checker in process. It serves hover, completion, definition, references, highlight, rename, document symbols, formatting and idiom quick fixes. The VS Code extension starts it by default.
 - The Python server (`src/flow/lsp_server.py` and its `lsp_intel`, `lsp_syntax`, `lsp_dynamics` and `lsp_ordering` helpers) is deleted. `tests/tools/lsp/run.sh` replays recorded sessions against the native server and checks it differs from the Python server's recorded answers only in the ways listed in `tests/tools/lsp/ACCEPTED.md`.
 - Documents with non-ASCII text are framed by bytes. The Python server lost the message after any such document.
 
@@ -322,7 +404,7 @@ defects, five of them silent: the compiler accepted the program, emitted C
 that built without error, and produced the wrong answer.
 
 Six of the seven were found by compiling and running the code in the
-documentation. `./flow test --tier2` covers `tests/` and `examples/`, and
+documentation. `flow test --tier2` covers `tests/` and `examples/`, and
 nothing in either returns a fixed-size array, concatenates a string with an
 i64, or reads a value past a `defer`.
 
@@ -734,11 +816,11 @@ host on real language surface:
   - Function calls
 
 - **Toolchain**:
-  - `./flow run <file>` - Compile and execute
-  - `./flow compile <file>` - Compile only
-  - `./flow mlir <file>` - Generate MLIR
-  - `./flow test` - Run all tests
-  - `./flow examples` - List available programs
+  - `flow run <file>` - Compile and execute
+  - `flow compile <file>` - Compile only
+  - `flow mlir <file>` - Generate MLIR
+  - `flow test` - Run all tests
+  - `flow examples` - List available programs
 
 - **Backends**:
   - C backend (production-ready)
@@ -1071,7 +1153,7 @@ now has a single branch tagged `v0.9.0`.
 - **Package registry**: `registry/` with 16 seed packages and ecosystem demo projects.
 - **Pipeline `choose`**: state-driven stage selection: `x |> choose sel { A => f, B => g }`.
 - **VS Code extension 0.3.0**: debug adapter, test explorer, snippets, file icon, published under the `quilio` Open VSX namespace; `flow-pack` and `flow-themes` companions.
-- **Recorded demo gallery**: headless `./flow record` backend and GIFs regenerated from the real programs.
+- **Recorded demo gallery**: headless `flow record` backend and GIFs regenerated from the real programs.
 - Runtime-in-Flow build wiring (`flow_runtime_flow_sources`), `FLOW_CFLAGS` / `FLOW_TSAN` overrides, OpenSSL and OpenMP probes.
 
 ### Changed
