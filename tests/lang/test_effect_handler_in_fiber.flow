@@ -1,0 +1,73 @@
+# A fiber started inside a `handle` block uses that block's handlers. The C
+# backend keeps a handler slot for each fiber, and a new fiber's slot is
+# empty, so an effect operation on the fiber was unhandled. A fiber that
+# installs a handler of its own still gets its own.
+
+import "stdlib/concurrent.flow"
+
+extern {
+    function flow_fiber_init() -> void
+    function flow_fiber_set_maxprocs(n: i32) -> void
+    function flow_fiber_spawn(fn: ptr<void>, arg: ptr<void>) -> i32
+    function flow_fiber_run_until(id: i32) -> void
+    function flow_fiber_current_id() -> i32
+}
+
+effect Tally {
+    add(n: i32) -> void,
+    total() -> i32,
+}
+
+let mut outer_sum: i32 = 0
+let mut inner_sum: i32 = 0
+let mut on_fiber: i32 = 0
+let mut seen_inside: i32 = 0
+
+capability Outer {
+    effect Tally,
+    function add(n: i32) -> void { outer_sum = outer_sum + n },
+    function total() -> i32 { return outer_sum },
+}
+
+capability Inner {
+    effect Tally,
+    function add(n: i32) -> void { inner_sum = inner_sum + n },
+    function total() -> i32 { return inner_sum },
+}
+
+# Uses the handlers of the block that started the fiber.
+function plain_task(arg: ptr<void>) -> void with Tally {
+    if flow_fiber_current_id() >= 0 { on_fiber = on_fiber + 1 }
+    Tally.add(5)
+    Tally.add(Tally.total())
+}
+
+# Installs its own handler, then goes back to the inherited one.
+function own_task(arg: ptr<void>) -> void with Tally {
+    if flow_fiber_current_id() >= 0 { on_fiber = on_fiber + 1 }
+    handle Tally with Inner {
+        Tally.add(3)
+        seen_inside = Tally.total()
+    }
+    Tally.add(100)
+}
+
+function main() -> i32 {
+    flow_fiber_set_maxprocs(1)
+    flow_fiber_init()
+    handle Tally with Outer {
+        let a: i32 = flow_fiber_spawn(plain_task as ptr<void>, null)
+        flow_fiber_run_until(a)
+        let b: i32 = flow_fiber_spawn(own_task as ptr<void>, null)
+        flow_fiber_run_until(b)
+        # A third fiber may reuse a slot the second one used.
+        let c: i32 = flow_fiber_spawn(plain_task as ptr<void>, null)
+        flow_fiber_run_until(c)
+    }
+    if on_fiber != 3 { return 1 }
+    # plain_task: 5, then doubles: 10. own_task adds 100: 110.
+    # plain_task again: 115, then doubles: 230.
+    if outer_sum != 230 { return 2 }
+    if inner_sum != 3 or seen_inside != 3 { return 3 }
+    return 0
+}

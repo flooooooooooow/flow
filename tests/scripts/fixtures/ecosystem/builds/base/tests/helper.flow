@@ -1,0 +1,4 @@
+# A helper module: it declares no main, so the build leaves it out.
+export function three() -> i32 {
+    return 3
+}
