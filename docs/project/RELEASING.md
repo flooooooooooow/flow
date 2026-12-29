@@ -12,11 +12,11 @@ The full pipeline, RC promotion rules and record format are in
 From a clean checkout of the commit you intend to ship:
 
 ```bash
-./flow tool qualify_release --dry-run --out build/qualify
-./flow tool qualify_release --check-formula
+flow tool qualify_release --dry-run --out build/qualify
+flow tool qualify_release --check-formula
 ```
 
-`./flow tool qualify_release` never tags, never creates a GitHub Release,
+`flow tool qualify_release` never tags, never creates a GitHub Release,
 never pushes, and never updates the public tap. `--publish` is refused.
 
 The default local mode checks version mirrors and the changelog, validates
@@ -27,17 +27,17 @@ tarball for the paths a user needs after unpack.
 For an RC of that same commit (still no tag):
 
 ```bash
-./flow tool qualify_release --promote-rc --dry-run --out build/qualify
-./flow tool qualify_release --print-tag-command
+flow tool qualify_release --promote-rc --dry-run --out build/qualify
+flow tool qualify_release --print-tag-command
 ```
 
 Also run, before a final tag:
 
 ```bash
-./flow test --strict --tier2
-./flow tool compiler/scripts/roundtrip.flow
-./flow tool build_wiki
-./flow tool wiki_links
+flow test --strict --tier2
+flow tool compiler/scripts/roundtrip.flow
+flow tool build_wiki
+flow tool wiki_links
 ```
 
 `--mode full` on `qualify_release` adds the remaining hosted release gates
@@ -71,11 +71,11 @@ Do not guess a checksum. Read the digest from the published
 `SHA256SUMS.txt`, then:
 
 ```bash
-./flow tool sync_version --homebrew --sha256 <digest>
-./flow tool qualify_release --check-formula --mode full
+flow tool sync_version --homebrew --sha256 <digest>
+flow tool qualify_release --check-formula --mode full
 # install and test from a throwaway local tap (see release-qualification.md)
-./flow tool packaging/homebrew/sync-tap.flow
-./flow tool packaging/homebrew/check-formula-sync.flow ../homebrew-flow/Formula/flow.rb
+flow tool packaging/homebrew/sync-tap.flow
+flow tool packaging/homebrew/check-formula-sync.flow ../homebrew-flow/Formula/flow.rb
 ```
 
 `sync-tap` pushes to `flooooooooooow/homebrew-flow`. Only run it when you
@@ -94,7 +94,7 @@ On Linux x86-64, verify the **exact released** source tarball and its published
 digest before proceeding with candidate promotion:
 
 ```bash
-./flow tool qualify_linux_archive \
+flow tool qualify_linux_archive \
   --archive /path/to/flow-vVERSION.tar.gz --sha256 ACTUAL_PUBLISHED_SHA256
 ```
 
@@ -103,8 +103,8 @@ compiles/runs the packaged Fibonacci sample, and writes a Linux qualification
 record. For a Debian development package made from a frozen commit:
 
 ```bash
-./flow tool build_deb --rev QUALIFIED_COMMIT --out dist/deb
-./flow tool qualify_deb \
+flow tool build_deb --rev QUALIFIED_COMMIT --out dist/deb
+flow tool qualify_deb \
   --package /path/to/flow_VERSION-1_all.deb --sha256 ACTUAL_DEB_SHA256
 ```
 

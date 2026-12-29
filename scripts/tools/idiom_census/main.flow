@@ -3,6 +3,7 @@
 #
 # ./flow tool idiom_census            emits revision-stamped JSON counts
 # ./flow tool idiom_census --paths    emits category TAB tracked-source-path
+# Paths containing control bytes retain Git's quoted representation.
 # ./flow tool idiom_census --check    checks the inventory is nonempty
 #
 # Classification is by source purpose, NOT feature maturity or migration
@@ -11,12 +12,66 @@
 # Pair this with ./flow tool doc_coverage --inventory for compiler-defined
 # language keywords, attributes, backends, CLI commands and stdlib modules.
 
-import .text { ft_outln, ft_errln, ft_eq, ft_ends, ft_starts, ft_itoa, ft_list_new, ft_list_len, ft_list_get, StrList }
+import .text { ft_outln, ft_errln, ft_eq, ft_ends, ft_starts, ft_itoa, ft_list_new, ft_list_len, ft_list_get, ft_len, ft_byte, StrList }
 import .repo { rp_enter_root, rp_git_ls, rp_capture, rp_argv3, rp_status }
 import .unicode { uc_strip }
 import .json { json_quote }
 
 const CATEGORY_COUNT: i32 = 13
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+}
+
+# git ls-files quotes special path bytes with C escapes and octal UTF-8
+# bytes. Decode before checking the extension and directory prefix.
+function tracked_path(line: string) -> string {
+    let n: i32 = ft_len(line)
+    if n < 2 or ft_byte(line, 0) != 34 { return line }
+    let out: ptr<u8> = malloc(n as i64) as ptr<u8>
+    if out == null { return null as string }
+    let mut i: i32 = 1
+    let mut used: i32 = 0
+    while i < n - 1 {
+        let mut ch: i32 = ft_byte(line, i)
+        i = i + 1
+        if ch == 92 {
+            ch = ft_byte(line, i)
+            i = i + 1
+            if ch >= 48 and ch <= 55 {
+                ch = ch - 48
+                let mut digits: i32 = 1
+                while digits < 3 and i < n - 1 and ft_byte(line, i) >= 48 and ft_byte(line, i) <= 55 {
+                    ch = ch * 8 + ft_byte(line, i) - 48
+                    i = i + 1
+                    digits = digits + 1
+                }
+            } elif ch == 97 { ch = 7
+            } elif ch == 98 { ch = 8
+            } elif ch == 116 { ch = 9
+            } elif ch == 110 { ch = 10
+            } elif ch == 118 { ch = 11
+            } elif ch == 102 { ch = 12
+            } elif ch == 114 { ch = 13 }
+        }
+        out[used] = ch as u8
+        used = used + 1
+    }
+    out[used] = 0
+    return out as string
+}
+
+function display_path(path: string, quoted: string) -> string {
+    let n: i32 = ft_len(path)
+    let mut i: i32 = 0
+    while i < n {
+        let ch: i32 = ft_byte(path, i)
+        if ch < 32 or ch == 127 { return quoted }
+        i = i + 1
+    }
+    return path
+}
 
 function category(i: i32) -> string {
     if i == 0 { return "compiler_fixture" }
@@ -83,15 +138,21 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
     let mut total: i32 = 0
     let mut i: i32 = 0
     while i < ft_list_len(tracked) {
-        let path: string = ft_list_get(tracked, i)
+        let quoted: string = ft_list_get(tracked, i)
+        let path: string = tracked_path(quoted)
+        if path as ptr<u8> == null {
+            ft_errln("idiom_census: cannot allocate decoded path")
+            return 1
+        }
         if ft_ends(path, ".flow") {
             let kind: i32 = classify(path)
             counts[kind] = counts[kind] + 1
             total = total + 1
             if paths {
-                ft_outln(category(kind) + "\t" + path)
+                ft_outln(category(kind) + "\t" + display_path(path, quoted))
             }
         }
+        if path as ptr<u8> != quoted as ptr<u8> { free(path as ptr<void>) }
         i = i + 1
     }
     if paths { return 0 }

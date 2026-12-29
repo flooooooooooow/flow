@@ -2,6 +2,75 @@
 # compiler fixtures, proof notation and ordinary examples.
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
+import std.process { proc_env, proc_cwd }
+
+function quoted_paths() -> i32 {
+    let build: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(build, "idiom_census")
+    if t_run_argv(build) != 0 { return T_FAIL }
+    let built: string = read_text(t_out())
+    let binary: string = s_slice(built, 0, s_len(built) - 1)
+    let repo: string = t_tmp() + "/repo"
+    if not mkdir_p(repo) { return T_FAIL }
+    let init: ptr<ProcCmd> = proc_cmd("git")
+    proc_arg(init, "init")
+    proc_arg(init, repo)
+    if run(init) != 0 { return T_FAIL }
+    let dirs: array<string, 13> = ["compiler/fixtures", "examples/verify", "tests", "compiler/src", "compiler/scripts", "lib/stdlib", "examples", "scripts/tools", "tools", "apps", "benchmarks", "scripts", "misc"]
+    let kinds: array<string, 13> = ["compiler_fixture", "proof_corpus", "test", "compiler_source", "compiler_tool", "stdlib", "example", "repository_tool", "other_tool", "application", "benchmark", "script", "other_source"]
+    let name: string = "caf\xc3\xa9\"\\ sample.flow"
+    let mut i: i32 = 0
+    while i < 13 {
+        if not mkdir_p(repo + "/" + dirs[i]) { return T_FAIL }
+        if not write_text(repo + "/" + dirs[i] + "/plain.flow", "") { return T_FAIL }
+        if not write_text(repo + "/" + dirs[i] + "/" + name, "") { return T_FAIL }
+        if not write_text(repo + "/" + dirs[i] + "/ignored.flow.txt", "") { return T_FAIL }
+        i = i + 1
+    }
+    if not write_text(repo + "/tests/line\nbreak.flow", "") { return T_FAIL }
+    if not write_text(repo + "/tests/tab\tstop.flow", "") { return T_FAIL }
+    let add: ptr<ProcCmd> = proc_cmd("git")
+    proc_arg(add, "add")
+    proc_arg(add, ".")
+    proc_cwd(add, repo)
+    if run(add) != 0 { return T_FAIL }
+    let config: ptr<ProcCmd> = proc_cmd("git")
+    proc_arg(config, "config")
+    proc_arg(config, "core.quotePath")
+    proc_arg(config, "true")
+    proc_cwd(config, repo)
+    if run(config) != 0 { return T_FAIL }
+    let cmdline: ptr<ProcCmd> = proc_cmd(binary)
+    proc_arg(cmdline, "--paths")
+    proc_env(cmdline, "FLOW_REPO_ROOT", repo)
+    let result: ptr<ProcResult> = proc_run(cmdline)
+    if not a_eq_int(result.exit_code, 0, "temporary census exit") { return T_FAIL }
+    i = 0
+    while i < 13 {
+        if not a_contains(result.stdout, kinds[i] + "\t" + dirs[i] + "/" + name + "\n") { return T_FAIL }
+        if not a_contains(result.stdout, kinds[i] + "\t" + dirs[i] + "/plain.flow\n") { return T_FAIL }
+        i = i + 1
+    }
+    if not a_not_contains(result.stdout, "ignored.flow.txt") { return T_FAIL }
+    if not a_contains(result.stdout, "test\t\"tests/line\\nbreak.flow\"\n") { return T_FAIL }
+    if not a_contains(result.stdout, "test\t\"tests/tab\\tstop.flow\"\n") { return T_FAIL }
+    let raw_config: ptr<ProcCmd> = proc_cmd("git")
+    proc_arg(raw_config, "config")
+    proc_arg(raw_config, "core.quotePath")
+    proc_arg(raw_config, "false")
+    proc_cwd(raw_config, repo)
+    if run(raw_config) != 0 { return T_FAIL }
+    let unquoted: ptr<ProcResult> = proc_run(cmdline)
+    if not a_eq_int(unquoted.exit_code, 0, "quotePath=false exit") { return T_FAIL }
+    if not a_eq(unquoted.stdout, result.stdout, "quotePath setting preserves path inventory") { return T_FAIL }
+    let check: ptr<ProcCmd> = proc_cmd(binary)
+    proc_arg(check, "--check")
+    proc_env(check, "FLOW_REPO_ROOT", repo)
+    let checked: ptr<ProcResult> = proc_run(check)
+    if not a_eq_int(checked.exit_code, 0, "temporary census check") { return T_FAIL }
+    if not a_eq(checked.stdout, "idiom_census: PASS 28 tracked Flow files\n", "all partitions and control paths counted") { return T_FAIL }
+    return T_PASS
+}
 
 function check_json() -> i32 {
     if t_run_argv(sl_of3("./flow", "tool", "idiom_census")) != 0 {
@@ -91,6 +160,8 @@ function main() -> i32 {
     t_end("fixture_proof_and_example_classifications", check_paths())
     t_start()
     t_end("check_and_invalid_option", check_cli())
+    t_start()
+    t_end("quoted_paths_in_all_partitions", quoted_paths())
     t_done()
     return 0
 }

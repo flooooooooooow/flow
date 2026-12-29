@@ -157,7 +157,7 @@ function main() -> i32 {
 Source: [`examples/book/05_records_arrays.flow`](../../examples/book/05_records_arrays.flow)
 
 ```bash
-./flow run examples/book/05_records_arrays.flow
+flow run examples/book/05_records_arrays.flow
 ```
 
 ## 5.6 Shape belongs in the type
@@ -169,3 +169,7 @@ The length in `array<Sample, 4>` is part of the type. A function accepting that 
 Define a `Point` and compute squared distance from the origin; find the maximum in an `array<i32, 8>`; add a quality field and average only valid samples; then state the accumulator invariant for the maximum algorithm.
 
 Next: [Pipelines and explicit results](06-pipelines-and-results.md).
+
+## Practice
+
+Exercises: [structs](../tutorials/structs.md), [arrays](../tutorials/arrays.md). See the [exercise map](../tutorials/README.md) for the full sequence.

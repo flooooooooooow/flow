@@ -1,0 +1,3 @@
+# The array variable is wrapped in the parameter's span type.
++ ((flowc_span_Star){ rows, 2 })
+exit 0

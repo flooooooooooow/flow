@@ -1,0 +1,42 @@
+# Flow-native language test: a lambda captures every variable its body names,
+# wherever it stands in an argument list, and reaches imported functions and
+# the fields behind a captured pointer.
+# Exit 0 on success; a nonzero exit identifies the failing check.
+
+import "tests/fixtures/lambda_captures/left.flow"
+
+function sum3(a: i32, b: i32, c: i32) -> i32 {
+    return a + b * 10 + c * 100
+}
+
+function main() -> i32 {
+    let a: i32 = 1
+    let b: i32 = 2
+    let c: i32 = 3
+    if call_with(|v: i32| -> i32 { return sum3(a, b, c) + v }, 1000) != 1321 {
+        return 1
+    }
+    if call_with(|v: i32| -> i32 { return sum3(v, b, c) }, 4) != 324 {
+        return 2
+    }
+    if call_with(|v: i32| -> i32 { return add3(a, b, c) + v }, 1000) != 1321 {
+        return 3
+    }
+
+    let mut tally: Tally = Tally { total: 5 }
+    let t: ptr<Tally> = &tally
+    if call_with(|v: i32| -> i32 { return t.total + v }, 1) != 6 {
+        return 4
+    }
+    call_with(|v: i32| -> i32 {
+        t.total = t.total + v
+        return 0
+    }, 7)
+    if tally.total != 12 {
+        return 5
+    }
+    if call_with(|v: i32| -> i32 { return bump(t, v) + t.total }, 1) != 26 {
+        return 6
+    }
+    return 0
+}

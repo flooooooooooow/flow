@@ -23,8 +23,8 @@ Every example prints a measured quantity checked against theory and exits
 nonzero if the check fails, so the suite doubles as a regression test.
 
 ```bash
-./flow run examples/evolution/<name>.flow          # console programs
-./flow gfx examples/evolution/lorenz_gfx.flow      # the one windowed demo
+flow run examples/evolution/<name>.flow          # console programs
+flow gfx examples/evolution/lorenz_gfx.flow      # the one windowed demo
 ```
 
 ## Classic dynamics

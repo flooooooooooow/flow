@@ -1,18 +1,10 @@
 # Flow North Star: From Vision to Grammar
 
-> Maps every construct in [VISION.md](../../VISION.md) onto concrete, implementable
-> grammar and semantics, grounded in what the compiler supports today
-> (`src/flow/parser.py`, `src/flow/type_checker.py`, `src/flow/c_generator.py`,
-> `src/flow/dynamics_dsl.py`). This is the reference spec for the Helm epic
-> **"Vision: Evolution"**. Someone picking up the `evolves-syntax` or
-> `time-blocks` card should be able to implement directly from this document.
->
-> Status: design document. Nothing in here is implemented unless explicitly
-> marked SHIPPED. Aspirational example programs live in
-> [`docs/vision/examples/`](examples/), deliberately outside `tests/` and
-> `examples/` so neither `./flow test` discovery (`git ls-files tests examples`)
-> nor `scripts/verify_examples.py` (roots: `examples`, `apps`, `benchmarks`)
-> picks them up.
+This is the historical design record for the Helm epic "Vision: Evolution".
+Its implementation paths and status table describe the retired Python compiler.
+Use the [language specification](../LANGUAGE_SPEC.md) for language rules and
+[Simulations and control](../guides/simulations.md) for the current reading path.
+The original design and its examples are preserved below.
 
 ## Card status
 
@@ -111,7 +103,7 @@ The north-star constructs split across those two channels deliberately:
 (identifier token + lookahead), exactly because the current lexer keyword table
 (`parser.py`, `self.keywords`, ~line 660) turns reserved words into dedicated
 token types globally. Reserving `state` or `input` would break every existing
-program using them as variable names (and they are common). `./flow test` runs
+program using them as variable names (and they are common). `flow test` runs
 ~hundreds of files; zero of them may regress.
 
 Cost of the tradeoff: parse functions need one-token lookahead
@@ -261,7 +253,7 @@ priority order:
    ```
 
    This sets the *default* fixed step used by generated simulation drivers and
-   by `./flow run`, and pins the integration method. It does not change the
+   by `flow run`, and pins the integration method. It does not change the
    signature of `Name_step`.
 3. **Fallback default** for simulation drivers when no `solver` block exists:
    `1 ms`, emitted as a `#define NAME_DEFAULT_DT 1e-3` with a compile-note.

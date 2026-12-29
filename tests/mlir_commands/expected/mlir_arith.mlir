@@ -51,7 +51,7 @@ scf.if %v13 {
 %v14 = llvm.mlir.addressof @str_2 : !llvm.ptr
 func.call @__flow_fault(%v14) : (!llvm.ptr) -> ()
 }
-%v15 = arith.remui %v10, %v11 : i32
+%v15 = arith.remsi %v10, %v11 : i32
 %v16 = arith.trunci %v15 : i32 to i8
 func.return %v16 : i8
 }

@@ -9,7 +9,7 @@
 #
 # Keeps the hand-written C host (host/stage_a_driver.c) as a CLI fallback.
 
-import .fileio { flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap }
+import .fileio { flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap }
 import .parser { flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser }
 import .cgen { flowc_cgen_emit }
 import .typecheck { flowc_typecheck, flowc_typecheck_ex }
@@ -25,7 +25,6 @@ extern {
     function free(p: ptr<u8>) -> void
     function strlen(s: string) -> i64
     function getenv(name: string) -> string
-    function setenv(name: string, value: string, overwrite: i32) -> i32
 }
 
 # Non-null and non-empty getenv result → 1, else 0.
@@ -71,7 +70,7 @@ function flowc_driver_want_typecheck() -> i32 {
 function flowc_driver_run(in_path: string, out_path: string) -> i32 {
     # Match host/stage_a_driver.c: argv paths become FLOWC_IN so cgen
     # source-site strings name this file, not a leftover parent env.
-    let _in: i32 = setenv("FLOWC_IN", in_path, 1)
+    let _in: i32 = flowc_env_replace("FLOWC_IN", in_path)
     let out_cap: i32 = 4194304
     let out: ptr<u8> = malloc(out_cap as i64)
     if out == null {

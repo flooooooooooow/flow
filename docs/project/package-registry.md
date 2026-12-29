@@ -12,21 +12,21 @@ plus path and git dependencies.
 ## Quick start
 
 ```bash
-./flow init my_app
+flow init my_app
 cd my_app
 
 # Name resolve from the bundled index
-./flow add hello_lib
+flow add hello_lib
 # or pin / caret:
-./flow add hello_lib@0.1.0
-./flow add hello_lib@^0.1
+flow add hello_lib@0.1.0
+flow add hello_lib@^0.1
 
-./flow sync             # refresh flow_packages/ + flow.lock
-./flow search verify
-./flow info hello_lib
+flow sync             # refresh flow_packages/ + flow.lock
+flow search verify
+flow info hello_lib
 ```
 
-For a library or audio patch without a `main` entry point, use `./flow patch
+For a library or audio patch without a `main` entry point, use `flow patch
 path/to/patch.flow` to compile it as a patch artifact rather than an executable.
 
 ```toml
@@ -42,8 +42,8 @@ Git installs pin the resolved commit SHA in `flow.lock` under `resolved.rev`.
 URL shorthand works from the CLI:
 
 ```bash
-./flow add https://github.com/org/mylib.git --tag v0.1
-./flow add --git https://github.com/org/mono --name ringbuf --subdir packages/ringbuf --tag v1
+flow add https://github.com/org/mylib.git --tag v0.1
+flow add --git https://github.com/org/mono --name ringbuf --subdir packages/ringbuf --tag v1
 ```
 
 ```flow-pseudocode
@@ -58,17 +58,17 @@ Installed packages land in `flow_packages/<name>/` and are pinned in `flow.lock`
 
 | Command | What it does |
 |---------|----------------|
-| `./flow init [name]` | Create `flow.toml` + `src/main.flow` |
-| `./flow add foo` / `foo@^1.0` | Add a registry package |
-| `./flow add https://…/foo.git [--tag v0.1]` | Git URL shorthand (name inferred) |
-| `./flow add --git URL [--name foo] [--tag v0.1] [--subdir path]` | Git dependency |
-| `./flow add --path ../foo --name foo` | Add a path dependency |
-| `./flow search [query]` | Search the package index |
-| `./flow info <package>` | Show versions / source |
-| `./flow publish` | Register this package in the local index |
-| `./flow build` | Build the project |
+| `flow init [name]` | Create `flow.toml` + `src/main.flow` |
+| `flow add foo` / `foo@^1.0` | Add a registry package |
+| `flow add https://…/foo.git [--tag v0.1]` | Git URL shorthand (name inferred) |
+| `flow add --git URL [--name foo] [--tag v0.1] [--subdir path]` | Git dependency |
+| `flow add --path ../foo --name foo` | Add a path dependency |
+| `flow search [query]` | Search the package index |
+| `flow info <package>` | Show versions / source |
+| `flow publish` | Register this package in the local index |
+| `flow build` | Build the project |
 
-`./flow pkg <subcommand>` takes the same subcommands.
+`flow pkg <subcommand>` takes the same subcommands.
 
 Every package command is written in Flow: `add`, `sync` (and its alias
 `install`), `search`, `info`, `init`, `publish`, `build`, `build-native`,
@@ -76,9 +76,9 @@ Every package command is written in Flow: `add`, `sync` (and its alias
 [`compiler/src/pkg.flow`](../../compiler/src/pkg.flow), built by the `flow` command line
 with the Stage-A compiler. They need no Python. git, curl, tar and cp run
 through std.process with an argument vector; builds run flowc and clang.
-`./flow tool scripts/check_pkg_parity.flow` checks stdout, `flow.lock` and
+`flow tool scripts/check_pkg_parity.flow` checks stdout, `flow.lock` and
 `flow_packages/` against goldens in `tests/pkg_parity`, and
-`./flow tool scripts/check_pkg_commands.flow` checks the other commands
+`flow tool scripts/check_pkg_commands.flow` checks the other commands
 against `tests/pkg_commands`. Both sets were recorded once the Flow package
 manager matched the Python one it replaced.
 
@@ -86,10 +86,10 @@ flowc resolves `import name.module` for a package listed in `[dependencies]`
 from `flow_packages/name/src/module.flow`, then `flow_packages/name/module.flow`,
 the same rule the Python module resolver uses.
 
-`./flow sync` installs **project dependencies** when `flow.toml` exists.
+`flow sync` installs **project dependencies** when `flow.toml` exists.
 `flow run` performs the same synchronization automatically when a project has
-missing dependencies. `./flow install` remains an alias for compatibility.
-Use `./flow setup` (or `./flow install --tools`) for LLVM/compiler tooling.
+missing dependencies. `flow install` remains an alias for compatibility.
+Use `flow setup` (or `flow install --tools`) for LLVM/compiler tooling.
 
 ---
 
@@ -134,9 +134,9 @@ Version requirements: `*`, exact (`0.1.0`), `^1.2.3`, `>=0.1.0`.
 
 ```bash
 cd my_package        # has flow.toml with name + version
-./flow publish       # if inside the Flow monorepo → path entry
-./flow publish --git https://github.com/you/my_package --tag v0.1.0
-./flow publish --dry-run
+flow publish       # if inside the Flow monorepo → path entry
+flow publish --git https://github.com/you/my_package --tag v0.1.0
+flow publish --dry-run
 ```
 
 This updates `registry/index.json` (or `FLOW_REGISTRY_PATH`). There is **no**
@@ -157,7 +157,7 @@ PR against the Flow repo (or hosting your own index JSON behind
 | `http` / `sqlite` / `sqlkit` / `compress` / `dns` / `image` / `ffi` | Native wraps (`[native]` + system libs where needed) |
 | `flow-verify` | `lib/verify` |
 
-Demos: `examples/ecosystem/*_demo/` (and `http_get`). Native deps: `./flow install` then `./flow run-native`.
+Demos: `examples/ecosystem/*_demo/` (and `http_get`). Native deps: `flow install` then `flow run-native`.
 
 Human discovery still lives under [docs/third-party](../third-party/README.md).
 

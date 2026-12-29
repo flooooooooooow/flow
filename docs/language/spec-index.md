@@ -2,8 +2,8 @@
 
 Navigable table of contents for the full [LANGUAGE_SPEC.md](../LANGUAGE_SPEC.md) (authoritative reference), plus links to focused Language Reference pages.
 
-> Prefer the focused pages for learning; use the full spec for status matrices and edge cases.
-> Spec version **0.3.4** (2026-08-05).
+> Prefer the focused pages for learning; use the full specification for language rules and edge cases.
+> This index follows the specification in the same checkout.
 
 ## Full specification
 
@@ -49,7 +49,7 @@ Navigable table of contents for the full [LANGUAGE_SPEC.md](../LANGUAGE_SPEC.md)
 | [Async via Effects](async-effects.md) | FiberAsync / ThreadedAsync / NetpollAsyncIO |
 | [Concurrency vs Go](concurrency-vs-go.md) | Channels, fibers, OpenMP, benches |
 | [Replacing Go](replace-go.md) | Scorecard for Go-shaped workloads |
-| [Debugging](debugging.md) | `./flow debug` + `#line` / LLDB |
+| [Debugging](debugging.md) | `flow debug` + `#line` / LLDB |
 | [Verification](verification.md) | Proof / claim system |
 | [Design Notes](language_design.md) | Rationale |
 | [Language README](README.md) | Short learning TOC |

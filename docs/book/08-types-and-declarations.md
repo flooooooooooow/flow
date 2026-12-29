@@ -97,9 +97,153 @@ enum Direction {
 }
 
 function north_tag() -> i32 {
-    return Direction_North as i32
+    return Direction.North as i32
 }
 ```
+
+`Direction.North` is the path to the variant. It works as a value and as a
+`match` pattern, where a path is always a variant and never a binding. Write
+the path without spaces. The older spelling `Direction_North` still compiles.
+
+A variant can carry values. `Enum.Variant(args)` builds one, and a `match`
+arm binds the values of its variant by position. `_` skips a value.
+
+```flow
+enum Action { Deposit(u8), Withdraw(u8), Lock }
+
+struct Vault { balance: u64, locked: bool }
+
+function apply(v: ptr<Vault>, action: Action) -> void {
+    match action {
+        Action.Deposit(n) => {
+            if !v.locked { v.balance = v.balance + (n as u64) }
+        }
+        Action.Withdraw(n) => {
+            let m: u64 = n as u64
+            if v.balance >= m { v.balance = v.balance - m }
+        }
+        Action.Lock => { v.locked = true }
+    }
+}
+
+function vault_after_three() -> u64 {
+    let mut v: Vault = Vault { balance: 0, locked: false }
+    apply(&v, Action.Deposit(5))
+    apply(&v, Action.Lock)
+    apply(&v, Action.Withdraw(3))
+    return v.balance
+}
+```
+
+The compiler warns when a `match` leaves a variant without an arm, as it does
+for a plain enum.
+
+Before parsing, flowc rewrites the declaration into a tag enum
+(`Action__Tag`), a struct with one field for each value (`Deposit_0`,
+`Withdraw_0`) and one constructor function for each variant
+(`Action_Deposit`). The bytes of the fields a variant leaves unused are zero.
+
+An enum is lowered this way once its file writes `Enum.Variant` somewhere.
+A file that declares payloads and only ever uses the tags (`Option_i32 { tag:
+Option_i32_Some }`) keeps a plain enum, as before.
+
+Limits today. The `Enum.Variant` spelling works in the file that declares the
+enum. Another module imports the constructor functions and reads the tag and
+fields. An arm that binds values needs a block. A generic enum with payloads
+is left for a later change.
+
+### Derive
+
+`@derive(...)` on the line before a struct makes the compiler write functions
+for it. Four derives exist: `Json`, `SoA`, `Cli` and `Url`.
+
+```flow
+@derive(Json, SoA)
+struct Reading {
+    @json(rename: "sensor")
+    name: string,
+    @json(omit_empty)
+    note: string,
+    value: f64
+}
+
+function derive_round_trip() -> i32 {
+    let r: Reading = Reading { name: "t1", note: "", value: 21.5 }
+    let text: string = Reading_json_encode(r)
+    # text is {"sensor":"t1","value":21.5}
+
+    let mut back: Reading = Reading { name: "", note: "", value: 0.0 }
+    if !Reading_json_decode(text, &back) {
+        return 1
+    }
+
+    let mut column: Reading_SoA = Reading_SoA_new()
+    Reading_SoA_push(&column, back)
+    if column.len != 1 or column.value[0] != 21.5 {
+        return 2
+    }
+    return 0
+}
+```
+
+`Json` writes `Reading_json_encode(v) -> string` and
+`Reading_json_decode(text, out) -> bool`. A field is a string, a bool, an
+integer, a float, or another struct that derives `Json`.
+`@json(rename: "key")` sets the key. `@json(omit_empty)` leaves an empty
+string, a zero or a false out of the text, and makes the key optional when
+reading. Decoding returns false on a key the struct has no field for, on a
+missing key and on malformed text.
+
+`SoA` writes `struct Reading_SoA` with one growable column for each field, and
+`Reading_SoA_new()`, `Reading_SoA_push(s, row)` and `Reading_SoA_get(s, i)`.
+
+`Cli` reads a command line into the struct, and `Url` writes a path from it.
+
+```flow
+@derive(Cli)
+struct Orbit {
+    @cli(short: "n", default: 1)
+    moons: u64,
+    @cli(short: "r")
+    rings: bool
+}
+
+@derive(Url)
+@url(path: "/charts/{name}")
+struct Chart { name: string }
+
+function derive_cli_url() -> i32 {
+    let args: [string; 3] = ["-n", "3", "--rings"]
+    let parsed: Orbit_Cli = Orbit_cli_parse(&args[0], 3)
+    if parsed.status != CLI_OK or parsed.value.moons != 3 or !parsed.value.rings {
+        return 1
+    }
+    # "/charts/Ursa%20Major"
+    let link: string = Chart_url(Chart { name: "Ursa Major" })
+    if strlen(link) != 20 {
+        return 2
+    }
+    return 0
+}
+```
+
+With `Cli`, a bool field is a flag and any other field takes a value: an
+integer, a float or a string. Each field is `--name`, and
+`@cli(short: "n", default: 1)` adds `-n` and a starting value.
+`Orbit_cli_parse` returns the struct with a status: `CLI_OK`, `CLI_HELP` for
+`--help`, `CLI_VERSION` for `--version`, or `CLI_USAGE` with a message.
+`Orbit_cli_help(program)` returns the usage line.
+`Orbit_cli_env(program, version, args, count, &orbit)` is the front of a
+program: it prints the answer to `--help` and `--version` and returns 0,
+prints a usage error and returns 2, or fills the struct and returns -1.
+
+With `Url`, `@url(path: ...)` on the line after the derive gives the path.
+Each `{field}` is replaced by that field as one percent-encoded segment, so a
+slash in a name cannot leave its segment.
+
+The generated functions call `lib/stdlib/derive.flow`, which the compiler
+imports for a file that derives. Arrays, generic structs and derives written
+in Flow are not supported.
 
 ## 8.8 Generics
 
@@ -119,6 +263,27 @@ function generic_answer() -> i32 {
 ```
 
 The compiler monomorphises used concrete type combinations.
+
+The type arguments can be left out where the values fix them. A literal takes them from its fields and a call takes them from its arguments:
+
+```flow
+struct Crate<T> {
+    value: T
+}
+
+function open_crate<T>(c: Crate<T>) -> T {
+    return c.value
+}
+
+function inferred_answer() -> i32 {
+    let c: Crate<i32> = Crate { value: 42 }
+    return open_crate(c)
+}
+```
+
+This holds for a generic struct or function that another module declares, when the import takes the whole module or lists the name. Write the type arguments when no argument fixes a type parameter.
+
+An argument can be a generic call of its own. With a `pack<T>(x: T) -> Crate<T>`, the call `open_crate(pack(42))` reads the return type of `pack` and takes `T` from the inner call.
 
 ## 8.9 Function overloading
 
@@ -186,3 +351,7 @@ On the C backend `dbg` writes a diagnostic and yields its operand; `expect` abor
 Define distinct input/output index types; derive dimensions for mass and force; instantiate generic containers with several types; and compare generic/enum behavior across compiler hosts.
 
 Next: [Expressions, matching, and declarative operations](09-expressions-and-matching.md).
+
+## Practice
+
+Exercises: [intermediate](../tutorials/intermediate.md). See the [exercise map](../tutorials/README.md) for the full sequence.

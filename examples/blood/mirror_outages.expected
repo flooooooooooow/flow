@@ -1,0 +1,4 @@
+all      16 outages hold, returns in 20 to 44 ms
+race     16 outages hold, returns in 20 to 20 ms
+race_ok  16 outages hold, returns in 20 to 44 ms
+scope    16 outages hold, returns in 72 to 72 ms

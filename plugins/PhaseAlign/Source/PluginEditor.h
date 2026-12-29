@@ -2,10 +2,10 @@
 
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
-#include "SchurLookAndFeel.h"   // shared look-and-feel (../SchurPhaser/Source)
+#include "PresetToolbar.h"
+#include "SchurLookAndFeel.h"
 #include "CorrelationMeter.h"   // shared correlation meter
 #include "PluginTopBar.h"       // shared house-style top bar
-#include "quilio/TopBar.h"      // 1:1 Quilio top bar
 #include "ScopeView.h"
 
 class PhaseAlignAudioProcessorEditor : public juce::AudioProcessorEditor
@@ -23,10 +23,10 @@ private:
 
     ScopeView scope;
     schurUi::CorrelationMeter meter;
-    TopBar                    quilioBar;   // A/B · bypass · undo · preset · save
+    std::unique_ptr<juce::ParameterAttachment> invertWatch;
+    schurUi::PresetToolbar toolbar;
     schurUi::PluginTopBar     topBar;      // transparent strip: title + view tabs
 
-    void loadProgram (int index);
     void toggleInvert();
 
     juce::Slider delaySlider, freqSlider, stagesSlider, spreadSlider, mixSlider;

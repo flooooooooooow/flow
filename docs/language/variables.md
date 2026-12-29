@@ -1,84 +1,25 @@
 # Variables
 
-Flow uses `let` for immutable bindings and `let mut` for mutable variables.
+<!-- Retained fragment URLs for earlier editions. -->
+<a id="immutable-variables"></a>
+<a id="mutable-variables"></a>
+<a id="struct-field-assignment"></a>
+<a id="array-elements"></a>
+<a id="constants"></a>
+<a id="scope"></a>
 
-## Immutable Variables
+`let` introduces an immutable binding. Use `let mut` for a binding that will
+be reassigned. The declaration rules are maintained in
+[Variable declaration](../LANGUAGE_SPEC.md#32-variable-declaration).
 
-```flow
-let x: i32 = 42
-let name: string = "Flow"
-let pi: f64 = 3.14159
-```
+| Task | Read |
+|---|---|
+| Learn bindings and mutation | [Values and types](../book/02-values-and-types.md) |
+| Declare a constant with `const` | [Constant declaration](../LANGUAGE_SPEC.md#33-constant-declaration) |
+| Declare module storage | [Module statics](../LANGUAGE_SPEC.md#331-module-statics) |
+| Change struct fields or array elements | [Records and arrays](../book/05-records-and-arrays.md) |
+| Understand copies and moves | [Value semantics](value-semantics.md) |
+| Work with borrowed storage | [Spans](spans.md) and [lifetime domains](lifetime-domains.md) |
 
-Type inference works for most cases:
-
-```flow
-let x = 42        # Inferred as i32
-let y = 3.14      # Inferred as f64
-let flag = true   # Inferred as bool
-```
-
-## Mutable Variables
-
-Use `let mut` when you need to change a value:
-
-```flow
-let mut counter: i32 = 0
-counter = counter + 1
-
-let mut sum: f64 = 0.0
-sum = sum + 10.5
-```
-
-## Struct Field Assignment
-
-```flow
-struct Point {
-    x: f32,
-    y: f32
-}
-
-function main() -> i32 {
-    let mut p: Point = Point { x: 0.0, y: 0.0 }
-    p.x = 10.0
-    p.y = 20.0
-    return 0
-}
-```
-
-## Array Elements
-
-```flow
-function main() -> i32 {
-    let arr: array<i32, 5> = [1, 2, 3, 4, 5]
-    # Note: array elements accessed via pointer for mutation
-    return arr[0]
-}
-```
-
-## Constants
-
-For compile-time constants (not yet implemented, use `let` for now):
-
-```flow
-let PI: f64 = 3.14159265359
-let MAX_SIZE: i32 = 1024
-```
-
-## Scope
-
-Variables are block-scoped:
-
-```flow
-function demo() -> i32 {
-    let x: i32 = 10
-    
-    if x > 5 {
-        let y: i32 = 20   # Only visible in this block
-        return x + y
-    }
-    
-    # y is not accessible here
-    return x
-}
-```
+For complete programs, follow the book chapters above. For a short syntax
+reminder, use the [language card](../book/appendix-a-language-card.md).

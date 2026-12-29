@@ -1,0 +1,53 @@
+import std.os { os_signal_watch, os_signal_take, os_signal_pending, os_signal_handle, os_signal_ignore, os_signal_default, os_raise, SIGINT, SIGTERM }
+
+@cEmbed("static int32_t flow_test_unsupported_signal(void) {
+#if defined(_WIN32)
+  return 3;
+#else
+  return 65;
+#endif
+}")
+
+extern {
+    function flow_test_unsupported_signal() -> i32
+}
+
+let mut signal_sum: i32 = 0
+
+function on_signal(sig: i32) {
+    signal_sum = signal_sum + sig
+}
+
+function check_signal(sig: i32) -> i32 {
+    if not os_signal_watch(sig) { return 1 }
+    if os_raise(sig) != 0 { return 2 }
+    if os_raise(sig) != 0 { return 3 }
+    if os_signal_pending(sig) != 2 { return 4 }
+    if os_signal_take(sig) != 2 { return 5 }
+    if os_signal_take(sig) != 0 { return 6 }
+    if not os_signal_ignore(sig) { return 7 }
+    if os_raise(sig) != 0 { return 8 }
+    if os_signal_pending(sig) != 0 { return 9 }
+    if not os_signal_watch(sig) { return 10 }
+    if os_raise(sig) != 0 { return 11 }
+    if os_signal_take(sig) != 1 { return 12 }
+    if not os_signal_default(sig) { return 13 }
+    signal_sum = 0
+    if not os_signal_handle(sig, on_signal as ptr<void>) { return 14 }
+    if os_raise(sig) != 0 { return 15 }
+    if os_raise(sig) != 0 { return 16 }
+    if signal_sum != sig * 2 { return 17 }
+    if not os_signal_default(sig) { return 18 }
+    return 0
+}
+
+function main() -> i32 {
+    if os_signal_watch(0) { return 1 }
+    if os_signal_watch(65) { return 2 }
+    if os_signal_watch(flow_test_unsupported_signal()) { return 3 }
+    let first: i32 = check_signal(SIGINT)
+    if first != 0 { return 10 + first }
+    let second: i32 = check_signal(SIGTERM)
+    if second != 0 { return 30 + second }
+    return 0
+}

@@ -8,7 +8,7 @@ analytic cost model.
 ## Schedule generator
 
 ```bash
-./flow tool scripts/tools/mlir_tune/main.flow \
+flow tool scripts/tools/mlir_tune/main.flow \
   --op=linalg.matmul --tiles=32,32,8 --target=cpu --strategy=tile
 ```
 
@@ -18,7 +18,7 @@ Accepted strategies are `tile`, `vector`, `interchange`, `fuse`,
 then unrolls the innermost loop:
 
 ```bash
-./flow tool scripts/tools/mlir_tune/main.flow \
+flow tool scripts/tools/mlir_tune/main.flow \
   --strategy=unroll --tiles=32,32,8 --unroll-factor=4
 ```
 
@@ -32,7 +32,7 @@ is better. GPU-family targets (`gpu`, `nvptx`, `amdgpu`) prefer larger tiles.
 ## Measurement harness
 
 ```bash
-./flow tool benchmarks/micro/transform_tuning_benchmark.flow \
+flow tool benchmarks/micro/transform_tuning_benchmark.flow \
   --candidates=8,8,8;16,16,8;32,16,8;64,32,16
 ```
 
@@ -45,7 +45,7 @@ instead of evaluating every schedule. `--evals=N` (1–64) is the evaluation
 budget. `--seed=N` makes the genetic path deterministic.
 
 ```bash
-./flow tool benchmarks/micro/transform_tuning_benchmark.flow \
+flow tool benchmarks/micro/transform_tuning_benchmark.flow \
   --search=bayesian --metric=cost-model \
   --candidates=8,8,8;16,16,8;32,16,8;64,32,16 --evals=4 --seed=1
 ```
