@@ -1,0 +1,83 @@
+# `impl Type { ... }` declares the associated functions of a type (#2184).
+#
+# `function f` inside `impl Rect` is the function `Rect_f`, written
+# `Rect.f(...)` by a caller. A bare `self` has the type `Rect`. The block
+# also works for an enum, and beside an `impl Trait for Type` block of the
+# same type. Exit 0 on success.
+
+struct Rect {
+    w: i32,
+    h: i32
+}
+
+impl Rect {
+    function new(w: i32, h: i32) -> Rect {
+        return Rect { w: w, h: h }
+    }
+
+    function square(side: i32) -> Rect {
+        # A body calls its neighbours through the path.
+        return Rect.new(side, side)
+    }
+
+    function area(self) -> i32 {
+        return self.w * self.h
+    }
+
+    function scaled(self, by: i32) -> Rect {
+        let out: Rect = Rect { w: self.w * by, h: self.h * by }
+        return out
+    }
+}
+
+enum Kind { A, B, C }
+
+impl Kind {
+    function count() -> i32 {
+        return 3
+    }
+
+    function next(k: i32) -> i32 {
+        return (k + 1) % Kind.count()
+    }
+}
+
+trait Shape {
+    function sides(self) -> i32
+}
+
+impl Shape for Rect {
+    function sides(self) -> i32 {
+        return 4
+    }
+}
+
+function main() -> i32 {
+    let r: Rect = Rect.new(3, 4)
+    if r.w != 3 or r.h != 4 {
+        return 1
+    }
+    if Rect.area(r) != 12 {
+        return 2
+    }
+    if Rect.area(Rect.square(5)) != 25 {
+        return 3
+    }
+    if Rect.area(Rect.scaled(r, 2)) != 48 {
+        return 4
+    }
+    # The declared name is an ordinary function.
+    if Rect_area(r) != 12 {
+        return 5
+    }
+    if Kind.count() != 3 {
+        return 6
+    }
+    if Kind.next(Kind.C) != Kind.A {
+        return 7
+    }
+    if Rect_Shape_sides(r) != 4 {
+        return 8
+    }
+    return 0
+}
