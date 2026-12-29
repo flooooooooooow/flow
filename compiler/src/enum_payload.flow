@@ -339,6 +339,34 @@ function ep_after_tag(src: ptr<u8>, i: i32, stop: i32) -> i32 {
     return 1
 }
 
+# 1 when the path src[s..e) is the pattern of an arm. Either `=>` or `|`
+# follows it, or it starts its line or follows `|` and `=>` comes later on
+# the line, which covers an arm with a guard.
+function ep_is_arm_pattern(src: ptr<u8>, s: i32, e: i32, n: i32) -> i32 {
+    let a: i32 = ep_skip_ws(src, e, n)
+    if a < n and src[a] == 124 {
+        return 1
+    }
+    if a + 1 < n and src[a] == 61 and src[a + 1] == 62 {
+        return 1
+    }
+    let mut b: i32 = s
+    while b > 0 and (src[b - 1] == 32 or src[b - 1] == 9) {
+        b = b - 1
+    }
+    if b > 0 and src[b - 1] != 10 and src[b - 1] != 124 {
+        return 0
+    }
+    let mut p: i32 = e
+    while p + 1 < n and src[p] != 10 {
+        if src[p] == 61 and src[p + 1] == 62 {
+            return 1
+        }
+        p = p + 1
+    }
+    return 0
+}
+
 # The row of the variant of enum k named src[s..e), or -1.
 function ep_find_variant(t: ptr<EpTable>, k: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
     let first: i32 = t[0].en[k * EP_ENUM_W + 2]
@@ -1202,9 +1230,9 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
                 let a: i32 = ep_skip_blank(src, lb + 1, n)
                 let ae: i32 = ep_ident_end(src, a, n)
                 let mk: i32 = ep_find_dotted(t, src, n, a, ae)
-                # `match x.tag {` over a plain enum is a match on integers.
-                let on_tag: i32 = ep_after_tag(src, lb, 0)
-                if ae > a and ae < n and src[ae] == 46 and mk >= 0 and (on_tag == 0 or t[0].en[mk * EP_ENUM_W + 8] == 0) {
+                # A match over a plain enum needs no rewrite: its arms are
+                # the constants, on the value or on its tag.
+                if ae > a and ae < n and src[ae] == 46 and mk >= 0 and t[0].en[mk * EP_ENUM_W + 8] == 0 {
                     if sp >= EP_MATCH_DEPTH {
                         puts("flowc: match over an enum with payloads is nested too deep")
                         bad = 1
@@ -1296,13 +1324,10 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
         let nf: i32 = t[0].va[v * EP_VAR_W + 3]
         let arrow: i32 = ep_arrow_after(src, ve, n)
         # A plain enum's variant where an integer is meant stays as written,
-        # and the parser reads it as the constant: after `tag:`, and as a
-        # pattern of a match or choose this pass does not own.
+        # and the parser reads it as the constant: after `tag:`, and as the
+        # pattern of a match or choose arm.
         if plain == 1 {
-            let in_match: bool = sp > 0 and m_depth[sp - 1] == depth
-            let pat: i32 = ep_skip_ws(src, ve, n)
-            let is_pattern: bool = arrow >= 0 or (pat < n and src[pat] == 124)
-            if ep_after_tag(src, i, 58) == 1 or (is_pattern and in_match == false) {
+            if ep_after_tag(src, i, 58) == 1 or ep_is_arm_pattern(src, i, ve, n) == 1 {
                 o = ep_put_span(out, o, cap, src, i, ve)
                 i = ve
                 continue
@@ -1375,6 +1400,12 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
         # `x == Enum.Variant` and `x != Enum.Variant` compare tags.
         if nf == 0 {
             let lhs: i32 = ep_out_compare_lhs(out, o)
+            # `x.tag == Door.Open` already compares integers.
+            if lhs > 4 and plain == 1 and out[lhs - 4] == 46 and out[lhs - 3] == 116 and out[lhs - 2] == 97 and out[lhs - 1] == 103 {
+                o = ep_put_span(out, o, cap, src, i, ve)
+                i = ve
+                continue
+            }
             if lhs > 0 {
                 if plain == 1 {
                     o = ep_out_insert(out, o, cap, lhs, ".tag")
