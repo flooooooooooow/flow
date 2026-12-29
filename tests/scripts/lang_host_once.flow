@@ -1,0 +1,80 @@
+# `./flow test-lang` builds the compiler from compiler/src once, before any
+# test starts, when a selected test calls flowc_host. Each such test used to
+# build it inside its own time limit. Two of them doing so at once timed out
+# at 120 s in a merge-queue run on a slow runner.
+#
+# FLOWC_HOST_BIN names the host compiler outright, so these checks build
+# nothing: flowc_host returns the value and the runner prints it. The value
+# is the Stage-A compiler, because the runner may compile the tests with it.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const FIXTURES: string = "tests/scripts/fixtures/test_lang_host/"
+const STAGE_A: string = "/compiler/build/flowc_bootstrap"
+
+function run_lang(program: string) -> i32 {
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "test-lang", FIXTURES + program))
+    cmd_env(c, "FLOWC_HOST_BIN", t_root() + STAGE_A)
+    return t_run(c)
+}
+
+function need_stage_a() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if not is_exec(t_root() + STAGE_A) {
+        return t_skip("no Stage-A compiler at compiler/build/flowc_bootstrap")
+    }
+    return T_PASS
+}
+
+function printed_host() -> bool {
+    let text: string = read_text(t_out()) + read_text(t_err())
+    return s_contains(text, "flowc host: " + t_root() + STAGE_A)
+}
+
+function check_a_test_that_calls_flowc_host_gets_it_first() -> i32 {
+    let need: i32 = need_stage_a()
+    if need != T_PASS {
+        return need
+    }
+    if run_lang("needs_host.flow") != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_true("the runner names the host compiler before the test", printed_host()) {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_a_plain_test_builds_no_host_compiler() -> i32 {
+    let need: i32 = need_stage_a()
+    if need != T_PASS {
+        return need
+    }
+    if run_lang("plain.flow") != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_true("the runner leaves the host compiler alone", not printed_host()) {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("lang_host_once")
+    t_start()
+    t_end("a_test_that_calls_flowc_host_gets_it_first", check_a_test_that_calls_flowc_host_gets_it_first())
+    t_start()
+    t_end("a_plain_test_builds_no_host_compiler", check_a_plain_test_builds_no_host_compiler())
+    t_done()
+    return 0
+}
