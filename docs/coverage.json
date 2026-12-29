@@ -222,6 +222,7 @@
     "stdlib:heap": "language/lifetime-domains.md",
     "stdlib:interrupt": "library/stdlib-api.md",
     "stdlib:io": "library/stdlib-api.md",
+    "stdlib:json_pull": "library/stdlib-api.md",
     "stdlib:keys": "library/tiny-pointers.md",
     "stdlib:lattice_allpass": "research/schur_lattice_allpass/README.md",
     "stdlib:linalg": "library/dynamics.md",

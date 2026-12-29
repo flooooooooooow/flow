@@ -194,22 +194,19 @@ function jp_string(p: ptr<JsonPull>) -> bool {
     while true {
         # Eight bytes at a time while none is a quote, a backslash, a
         # control character or a byte above 0x7F.
-        # Most strings are short: look at sixteen bytes first.
+        # Most strings are short: look at sixteen bytes first. The place
+        # of the first stop is computed with no branch on which word holds
+        # it, because the length of a string is hard to predict.
         let mut found: bool = false
         if i + 16 <= n {
-            let s0: u64 = jp_stops(jp_word(buf, i))
-            if s0 != 0 {
-                i = i + ((bits_ctz64(s0) >> 3) as i64)
-                found = true
-            } else {
-                let s1: u64 = jp_stops(jp_word(buf, i + 8))
-                if s1 != 0 {
-                    i = i + 8 + ((bits_ctz64(s1) >> 3) as i64)
-                    found = true
-                } else {
-                    i = i + 16
-                }
+            let k0: i32 = bits_ctz64(jp_stops(jp_word(buf, i))) >> 3
+            let k1: i32 = bits_ctz64(jp_stops(jp_word(buf, i + 8))) >> 3
+            let mut k: i32 = k0
+            if k0 == 8 {
+                k = 8 + k1
             }
+            i = i + (k as i64)
+            found = k < 16
         }
         # Then 64 bytes at a time. The loop has no early exit, so the
         # compiler turns it into vector compares.
@@ -357,6 +354,20 @@ function jp_skip_space(p: ptr<JsonPull>) -> void {
     let mut i: i64 = p.pos
     if i < n and buf[i] > 0x20 {
         return
+    }
+    # A line end and its indentation: one byte, then spaces a word at a
+    # time. The test for a space is exact in every byte.
+    if i < n and buf[i] == 0x0A {
+        i = i + 1
+        while i + 8 <= n {
+            let x: u64 = jp_word(buf, i) ^ 0x2020202020202020
+            let other: u64 = (((x & 0x7F7F7F7F7F7F7F7F) + 0x7F7F7F7F7F7F7F7F) | x) & 0x8080808080808080
+            if other != 0 {
+                i = i + ((bits_ctz64(other) >> 3) as i64)
+                break
+            }
+            i = i + 8
+        }
     }
     while i < n and (buf[i] == 0x20 or buf[i] == 0x0A or buf[i] == 0x0D or buf[i] == 0x09) {
         i = i + 1
