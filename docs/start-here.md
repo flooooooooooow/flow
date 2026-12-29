@@ -26,10 +26,9 @@ the folder in which subsequent commands run.
 
 ## Choose a working folder
 
-If you installed Flow from source, stay in the cloned `flow` folder and use
-`./flow` in commands. The leading `./` means the executable in this folder.
-
-If you installed the `flow` command on your path, you can work in another folder:
+With `flow` on your PATH you can work in any folder. A source checkout puts
+it there with `./flow install --path`, described in
+[Install and run Flow](getting-started.md#put-flow-on-your-path).
 
 ```bash
 mkdir -p ~/flow-play

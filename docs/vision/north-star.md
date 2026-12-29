@@ -103,7 +103,7 @@ The north-star constructs split across those two channels deliberately:
 (identifier token + lookahead), exactly because the current lexer keyword table
 (`parser.py`, `self.keywords`, ~line 660) turns reserved words into dedicated
 token types globally. Reserving `state` or `input` would break every existing
-program using them as variable names (and they are common). `./flow test` runs
+program using them as variable names (and they are common). `flow test` runs
 ~hundreds of files; zero of them may regress.
 
 Cost of the tradeoff: parse functions need one-token lookahead
@@ -253,7 +253,7 @@ priority order:
    ```
 
    This sets the *default* fixed step used by generated simulation drivers and
-   by `./flow run`, and pins the integration method. It does not change the
+   by `flow run`, and pins the integration method. It does not change the
    signature of `Name_step`.
 3. **Fallback default** for simulation drivers when no `solver` block exists:
    `1 ms`, emitted as a `#define NAME_DEFAULT_DT 1e-3` with a compile-note.

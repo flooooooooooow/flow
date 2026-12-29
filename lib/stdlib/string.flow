@@ -316,8 +316,8 @@ function str_pow10(e: i32) -> f64 {
 # on ASCII: optional sign, digits with an optional fraction, optional
 # exponent, or inf/infinity/nan (case-insensitive). Underscores between
 # digits are accepted. Hex floats are rejected. No heap allocation on the
-# common path; more than 15 significant digits fall back to strtod on a
-# stack copy so rounding matches CPython.
+# common path, which rounds correctly; more than 15 significant digits, or a
+# decimal exponent past 22 either way, fall back to strtod on a stack copy.
 export function str_parse_f64_at(s: string, start: i32) -> ParseF64 {
     let n: i32 = strlen(s) as i32
     let p: ptr<u8> = s as ptr<u8>
@@ -435,6 +435,22 @@ export function str_parse_f64_at(s: string, start: i32) -> ParseF64 {
         }
     }
 
+    # The digits form one integer below 2^53, so `mant` is exact, and the
+    # value is mant * 10^e10. One multiplication or division by a power of
+    # ten that is itself exact (10^22 at most) rounds correctly. Adding the
+    # integer part to a separately rounded fraction does not: 59.734261 came
+    # out one ulp high that way. Anything outside the exact range goes to
+    # strtod.
+    let mant: f64 = int_v * str_pow10(frac_n) + frac_v
+    let mut e10: i32 = exp_v
+    if exp_neg {
+        e10 = 0 - exp_v
+    }
+    e10 = e10 - frac_n
+    if e10 > 22 or e10 < 0 - 22 {
+        hard = true
+    }
+
     if hard {
         let mut buf: array<u8, 64> = []
         let tn: i32 = i - tok0
@@ -454,17 +470,11 @@ export function str_parse_f64_at(s: string, start: i32) -> ParseF64 {
         return ParseF64 { value: v2, ok: true, end: i }
     }
 
-    let mut value: f64 = int_v
-    if frac_n > 0 {
-        value = value + frac_v / str_pow10(frac_n)
-    }
-    if exp_v > 0 {
-        let p10: f64 = str_pow10(exp_v)
-        if exp_neg {
-            value = value / p10
-        } else {
-            value = value * p10
-        }
+    let mut value: f64 = mant
+    if e10 > 0 {
+        value = mant * str_pow10(e10)
+    } elif e10 < 0 {
+        value = mant / str_pow10(0 - e10)
     }
     if neg {
         value = 0.0 - value

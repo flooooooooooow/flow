@@ -12,13 +12,13 @@ an hour. Later problems may take several sessions and need a platform runtime.
 List the challenge identifiers:
 
 ```bash
-./flow tool challenge_check list
+flow tool challenge_check list
 ```
 
 Check one file:
 
 ```bash
-./flow tool challenge_check check F01 answer.flow
+flow tool challenge_check check F01 answer.flow
 ```
 
 The checker performs two tests:
@@ -34,7 +34,7 @@ exit status decides whether the run passed.
 Target-specific challenges can be checked without launching their runtime:
 
 ```bash
-./flow tool challenge_check check F33 kernel.flow --syntax-only
+flow tool challenge_check check F33 kernel.flow --syntax-only
 ```
 
 The machine-readable rules are stored in
@@ -67,7 +67,7 @@ clamp the result to `[0, 100]`.
 - Forbidden shortcut: writing the whole calculation as nested calls.
 - Pass: test raw values below, inside, and above the accepted range. Return a
   different nonzero code for each failed case.
-- Check: `./flow tool challenge_check check F01 answer.flow`
+- Check: `flow tool challenge_check check F01 answer.flow`
 
 ### F02. Forked Statistics `**`
 
@@ -455,7 +455,7 @@ self-test in `main`.
 - Forbidden shortcut: a raw pointer in the exported signature.
 - Pass: native compilation succeeds; a WASM build exports the same operation
   under the documented name.
-- Check: use challenge `F35`, then run `./flow wasm answer.flow` when Emscripten
+- Check: use challenge `F35`, then run `flow wasm answer.flow` when Emscripten
   is installed.
 
 ## 19.10 Track H: capstone

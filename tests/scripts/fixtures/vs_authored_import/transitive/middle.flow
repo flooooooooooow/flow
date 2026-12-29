@@ -1,6 +1,8 @@
 import "worker.flow"
 
 export function transform(next: u8) -> u8 {
+    therefore next == next
     let masked: u8 = next ^ 13
+    therefore masked == masked
     return worker(masked)
 }

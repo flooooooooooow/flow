@@ -1,0 +1,20 @@
+# A variable that has the name of an enum keeps its own fields (#2184).
+#
+# `Kind.B` here is the field `B` of the local `Kind`. The parser leaves the
+# path alone in a file that binds a value under the enum's name, and the
+# type checker resolves it with the scopes it has. Exit 0 on success.
+
+enum Kind { A, B }
+
+struct Box { B: i32 }
+
+function main() -> i32 {
+    let Kind: Box = Box { B: 40 }
+    if Kind.B != 40 {
+        return 1
+    }
+    if Kind_B != 1 {
+        return 2
+    }
+    return 0
+}

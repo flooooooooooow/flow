@@ -1,0 +1,71 @@
+# The ALSA device backend (lib/runtime/audio_device_alsa.flow), built with
+# FLOW_AUDIO_DEVICE=alsa and run against ALSA's own PCMs, so it needs no sound
+# card. "null" accepts and returns frames at once: the playback thread must
+# drain what the program wrote, the capture thread must deliver frames, and
+# stop, restart and close must return. A PCM name that does not exist must
+# fail at open with ALSA's reason.
+#
+# Linux only. Skipped where libasound is not installed.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const FIXTURE: string = "tests/scripts/fixtures/audio_alsa_device/device.flow"
+
+# Run the fixture on the ALSA backend with `pcm` as the device name.
+function run_device(pcm: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("env", "FLOW_AUDIO_DEVICE=alsa", "FLOW_ALSA_DEVICE=" + pcm)
+    sl_push(argv, "FLOW_TEST_CAPTURE=1")
+    sl_push(argv, "./flow")
+    sl_push(argv, "audio")
+    sl_push(argv, FIXTURE)
+    return t_run_argv(argv)
+}
+
+function need() -> i32 {
+    if not s_eq(uname_s(), "Linux") {
+        return t_skip("the ALSA backend is Linux only")
+    }
+    return t_need("clang")
+}
+
+function check_null_device() -> i32 {
+    let n: i32 = need()
+    if n != T_PASS { return n }
+    let rc: i32 = run_device("null")
+    let out: string = read_text(t_out())
+    if s_contains(out, "libasound.so.2 not found") {
+        return t_skip("libasound is not installed")
+    }
+    if not a_eq_int(rc, 0, "exit status") { return T_FAIL }
+    if not a_contains(out, "open=1") or not a_contains(out, "wrote=1024") { return T_FAIL }
+    if not a_contains(out, "start=1") or not a_contains(out, "drained=1") { return T_FAIL }
+    if not a_contains(out, "captured=1") { return T_FAIL }
+    if not a_contains(out, "stop=0") or not a_contains(out, "restart=0") { return T_FAIL }
+    if not a_contains(out, "closed=1") { return T_FAIL }
+    return T_PASS
+}
+
+function check_missing_device() -> i32 {
+    let n: i32 = need()
+    if n != T_PASS { return n }
+    let rc: i32 = run_device("flow_no_such_pcm")
+    let out: string = read_text(t_out())
+    if s_contains(out, "libasound.so.2 not found") {
+        return t_skip("libasound is not installed")
+    }
+    if not a_eq_int(rc, 0, "exit status") { return T_FAIL }
+    if not a_contains(out, "open=0") { return T_FAIL }
+    if not a_contains(out, "error=audio: no output device (ALSA -") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("audio_alsa_device")
+    t_start()
+    t_end("null_device", check_null_device())
+    t_start()
+    t_end("missing_device", check_missing_device())
+    t_done()
+    return 0
+}

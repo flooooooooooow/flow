@@ -5,8 +5,7 @@ This is the shortest path from an empty file to understanding what makes Flow di
 ## Install
 
 Follow [Install and run Flow](../getting-started.md), then return here.
-For a source checkout, run commands from the repository root and use `./flow`
-in place of `flow`.
+Commands that name a path under `examples/` run from the repository root.
 
 ## 1. Run a program
 
@@ -139,12 +138,12 @@ The compiler owns the lowering from the model to executable code.
 The fastest way to learn Flow is to run programs that already exercise a complete domain:
 
 ```bash
-./flow run examples/basics/fibonacci.flow
-./flow run examples/ml/models/mlp_xor.flow
-./flow run examples/audio/rt_safe_callback.flow
-./flow gfx examples/games/tetris_gfx.flow
-./flow gfx examples/morphogenesis/gray_scott.flow
-./flow gfx examples/neuro/hodgkin_huxley.flow
+flow run examples/basics/fibonacci.flow
+flow run examples/ml/models/mlp_xor.flow
+flow run examples/audio/rt_safe_callback.flow
+flow gfx examples/games/tetris_gfx.flow
+flow gfx examples/morphogenesis/gray_scott.flow
+flow gfx examples/neuro/hodgkin_huxley.flow
 ```
 
 Use `examples/STATUS.md` to see machine-generated compile status across the example corpus.
@@ -152,14 +151,14 @@ Use `examples/STATUS.md` to see machine-generated compile status across the exam
 ## 8. Learn the toolchain
 
 ```bash
-./flow run program.flow
-./flow compile program.flow
-./flow fmt program.flow
-./flow repl
-./flow lsp
-./flow test
-./flow gfx program.flow
-./flow mlir program.flow
+flow run program.flow
+flow compile program.flow
+flow fmt program.flow
+flow repl
+flow lsp
+flow test
+flow gfx program.flow
+flow mlir program.flow
 ```
 
 The production path is `flowc`, the self-hosted compiler, targeting portable C. It is the only C compiler. The MLIR backend has its own feature limits, which the repository documents.

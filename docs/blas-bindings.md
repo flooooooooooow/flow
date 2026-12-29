@@ -36,14 +36,14 @@ function main() -> i32 {
 
 ```bash
 # macOS (uses Accelerate framework)
-FLOW_LDFLAGS="-framework Accelerate" ./flow run myfile.flow
+FLOW_LDFLAGS="-framework Accelerate" flow run myfile.flow
 
 # Or compile to C, then link yourself:
-./flow build myfile.flow --c -o build/myfile.c
+flow build myfile.flow --c -o build/myfile.c
 clang -O3 build/myfile.c -framework Accelerate -o myfile
 
 # Linux (uses OpenBLAS)
-FLOW_LDFLAGS="-lopenblas" ./flow run myfile.flow
+FLOW_LDFLAGS="-lopenblas" flow run myfile.flow
 ```
 
 ## Performance
@@ -56,7 +56,7 @@ Benchmarked on Apple Silicon (Accelerate with AMX), `benchmarks/blas_vs_naive.fl
 | 256x256 | 241 GFLOPS | 1.7 GFLOPS | 144x |
 | 512x512 | 271 GFLOPS | 2.2 GFLOPS | 121x |
 
-Run it yourself: `FLOW_LDFLAGS="-framework Accelerate" ./flow run benchmarks/blas_vs_naive.flow`
+Run it yourself: `FLOW_LDFLAGS="-framework Accelerate" flow run benchmarks/blas_vs_naive.flow`
 
 ## API Reference
 
