@@ -44,6 +44,28 @@ JSON is one stderr line:
 
 MLIR/JIT steps beyond `codegen` stay in that bucket; [#748](https://github.com/flooooooooooow/flow/issues/748) covers JIT time-to-first-result.
 
+## Check reuse
+
+The semantic check walks every function body on each build. `FLOWC_CHECK_REUSE=1` keeps a record of what each walk wrote and uses it on the next build ([#2377](https://github.com/flooooooooooow/flow/issues/2377)). It is off by default.
+
+A walk writes two kinds of thing: diagnostics, and facts the whole-program passes read afterwards (the calls a function makes, the parameters it lets escape, its real-time and lifetime-domain call sites). A walk is recorded when it reported nothing and wrote only those facts. The record is the list of facts.
+
+The key of a record covers the function's body, its name and module path, the checker's flags, and the text of every module with the function bodies left out. Editing one body changes one key. Editing a signature, a struct, a constant or an import changes every key.
+
+On the next build a function whose key is unchanged gets its facts from the record. The whole-program passes then run as usual, so an error that depends on another function's body is still found. `tests/scripts/check_reuse.flow` makes a callee allocate under a reused `@rt_safe` caller and expects the same diagnostic as a full check.
+
+A walk that reported an error or a warning, or wrote anything else (a generic instantiation, a closure, a borrow record), is checked on every build. A program with an `@cImport` is checked in full, because a walk there also depends on the header. A single file with no imports is checked in full.
+
+| Variable | Effect |
+|---|---|
+| `FLOWC_CHECK_REUSE=1` | Reuse records and write this build's records |
+| `FLOWC_CHECK_REUSE=verify` | Check every function and compare what it wrote with its record. A difference fails the build |
+| `FLOWC_CHECK_REUSE_STATS=1` | Print `check reuse: reused=N checked=N unrecorded=N stale=N` |
+
+The records are one file for each entry path, in the cache directory beside the parse cache (`$XDG_CACHE_HOME/flow/ast`, or `~/.cache/flow/ast`).
+
+flowc compiling itself has 3,813 function checks. 3,483 are recorded and 330 are checked on every build.
+
 ## Tier-1 measurement matrix
 
 Tier-1 platforms are Linux x86-64 and macOS arm64 ([CHANGELOG](CHANGELOG.md)). `compile_bench` records one matrix row for the host it runs on:
