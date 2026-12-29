@@ -1,0 +1,126 @@
+# Blood's JSON pull workload (benches/json in anomalyco/blood-benchmarks).
+#
+# Walks every value of a JSON file with std.json_pull and prints the counts
+# of each kind, the bytes in keys and strings, the sum of the FNV-1a hash of
+# every key and of every string after unescaping, and the sum of the
+# IEEE-754 bits of every number. Two parsers print the same line only when
+# they read the same document. The rival is simdjson On Demand with the
+# parser reused, walking the same file and printing the same line.
+#
+# Run: flow run benchmarks/blood/json_walk.flow -- FILE [ITERS]
+import "stdlib/json_pull.flow"
+import std.io { FileRead, io_read_file }
+import std.string { str_parse_i64 }
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function malloc(n: i64) -> ptr<u8>
+    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+    function printf(fmt: string, ...) -> i32
+}
+
+@always_inline
+function fnv1a(s: ptr<u8>, n: i64) -> u64 {
+    let mut h: u64 = 14695981039346656037
+    let mut i: i64 = 0
+    while i < n {
+        h = (h ^ (s[i] as u64)) * 1099511628211
+        i = i + 1
+    }
+    return h
+}
+
+function main() -> i32 {
+    if proc_argc() < 2 {
+        return 2
+    }
+    let f: FileRead = io_read_file(proc_argv(1))
+    if f.ok == false {
+        return 2
+    }
+    let mut iters: i64 = 1
+    if proc_argc() > 2 {
+        iters = str_parse_i64(proc_argv(2)).value
+    }
+    let buf: ptr<u8> = f.data as ptr<u8>
+    let n: i64 = f.len
+    let scratch: ptr<u8> = malloc(n + 8)
+    let mut objs: u64 = 0
+    let mut arrs: u64 = 0
+    let mut keys: u64 = 0
+    let mut strs: u64 = 0
+    let mut nums: u64 = 0
+    let mut trues: u64 = 0
+    let mut falses: u64 = 0
+    let mut nulls: u64 = 0
+    let mut key_bytes: u64 = 0
+    let mut str_bytes: u64 = 0
+    let mut key_hash: u64 = 0
+    let mut str_hash: u64 = 0
+    let mut num_bits: u64 = 0
+    let mut it: i64 = 0
+    while it < iters {
+        objs = 0
+        arrs = 0
+        keys = 0
+        strs = 0
+        nums = 0
+        trues = 0
+        falses = 0
+        nulls = 0
+        key_bytes = 0
+        str_bytes = 0
+        key_hash = 0
+        str_hash = 0
+        num_bits = 0
+        let mut p: JsonPull = json_pull_new(buf, n)
+        let mut ev: i32 = json_pull_next(&p)
+        while ev != JP_END {
+            if ev == JP_KEY or ev == JP_STRING {
+                let mut text: ptr<u8> = &buf[p.at]
+                let mut len: i64 = p.len
+                if p.escaped {
+                    len = json_pull_text(&p, scratch)
+                    if len < 0 {
+                        return 3
+                    }
+                    text = scratch
+                }
+                let h: u64 = fnv1a(text, len)
+                if ev == JP_KEY {
+                    keys = keys + 1
+                    key_bytes = key_bytes + (len as u64)
+                    key_hash = key_hash + h
+                } else {
+                    strs = strs + 1
+                    str_bytes = str_bytes + (len as u64)
+                    str_hash = str_hash + h
+                }
+            } elif ev == JP_OBJECT {
+                objs = objs + 1
+            } elif ev == JP_ARRAY {
+                arrs = arrs + 1
+            } elif ev == JP_NUMBER {
+                let v: f64 = json_pull_f64(&p)
+                let mut bits: u64 = 0
+                memcpy((&bits) as ptr<void>, (&v) as ptr<void>, 8)
+                nums = nums + 1
+                num_bits = num_bits + bits
+            } elif ev == JP_TRUE {
+                trues = trues + 1
+            } elif ev == JP_FALSE {
+                falses = falses + 1
+            } elif ev == JP_NULL {
+                nulls = nulls + 1
+            } elif ev == JP_ERROR {
+                printf("json_walk: not JSON at byte %lld\n", p.pos)
+                return 1
+            }
+            ev = json_pull_next(&p)
+        }
+        it = it + 1
+    }
+    printf("objs=%llu arrs=%llu keys=%llu strs=%llu nums=%llu trues=%llu falses=%llu nulls=%llu key_bytes=%llu str_bytes=%llu key_hash=%016llx str_hash=%016llx num_bits=%016llx\n",
+           objs, arrs, keys, strs, nums, trues, falses, nulls, key_bytes, str_bytes, key_hash, str_hash, num_bits)
+    return 0
+}

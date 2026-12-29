@@ -3,6 +3,7 @@
 #
 #   inflate_raw(src, n, dst, cap)           decompress a raw stream
 #   deflate_raw(src, n, dst, cap, level)    compress one, level 0 to 9
+#   deflate_raw_part(...)                   one piece of a stream, see below
 #   deflate_bound(n)                        a dst size that always fits
 #   gzip_compress, gzip_decompress, gzip_size, gzip_bound
 #   zlib_compress, zlib_decompress
@@ -1229,6 +1230,20 @@ const LEVEL_LAZY: [i32; 10] = [0, 0, 0, 0, 20, 30, 65, 130, 258, 258]
 # stores, 1 is the fastest that compresses, 6 is the usual choice and 9
 # searches longest. The number of bytes written, or a negative DF_ code.
 export function deflate_raw(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64 {
+    return deflate_raw_part(src, n, dst, cap, level, 0, true)
+}
+
+# Compress src[skip .. n) as one piece of a raw DEFLATE stream. The bytes
+# src[0 .. skip) are what came before it in the stream: the piece may copy
+# from them and does not write them. With `final` false the piece ends on a
+# byte boundary with an empty stored block and leaves the stream open, so
+# the next piece follows it byte for byte. The pieces of one stream can be
+# compressed in any order, or at the same time (see deflate_par.flow).
+export function deflate_raw_part(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32,
+                                 skip: i64, final: bool) -> i64 {
+    if skip < 0 or skip > n {
+        return DF_BAD_DATA
+    }
     if n >= 2147483647 {
         return DF_TOO_BIG
     }
@@ -1320,16 +1335,17 @@ export function deflate_raw(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level:
     if cap < 24 {
         rc = DF_NO_SPACE
     } elif lv == 0 {
-        if n + 5 * (n / 65535 + 1) + 24 > cap {
+        if (n - skip) + 5 * ((n - skip) / 65535 + 1) + 24 > cap {
             rc = DF_NO_SPACE
         } else {
-            df_stored(&e, 0, n, true)
+            df_stored(&e, skip, n, final)
         }
     } else {
-        let mut p: i64 = 0
-        let mut start: i64 = 0
-        if n == 0 {
-            rc = df_write_block(&e, 0, 0, true)
+        let mut p: i64 = skip
+        let mut start: i64 = skip
+        df_enter_to(&e, skip)
+        if n == skip {
+            rc = df_write_block(&e, skip, skip, final)
         }
         # The symbol count and the tables stay in locals between blocks.
         let syms: ptr<u32> = e.syms
@@ -1376,10 +1392,17 @@ export function deflate_raw(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level:
             }
             if ns >= SYM_MAX or p >= n {
                 e.nsyms = ns
-                rc = df_write_block(&e, start, p, p >= n)
+                rc = df_write_block(&e, start, p, final and p >= n)
                 ns = 0
                 start = p
             }
+        }
+    }
+    if rc == 0 and final == false {
+        if e.op + 16 > cap {
+            rc = DF_NO_SPACE
+        } else {
+            df_stored(&e, n, n, false)
         }
     }
     if rc == 0 {
