@@ -72,7 +72,7 @@ const IMG_JPG_C_COEFF: i64 = 13
 # Slot k holds the component index of the k-th component of the scan.
 const IMG_JPG_C_ORDER: i64 = 14
 
-struct ImgJpeg {
+export struct ImgJpeg {
     src: ptr<u8>,
     len: i64,
     pos: i64,
@@ -117,6 +117,15 @@ struct ImgJpeg {
     zig: ptr<u8>,
     def: ptr<u8>,
     lut: ptr<u16>,
+    # Set by a caller that runs the inverse DCT itself (jpeg_par.flow): the
+    # first scan of a baseline file with every component in it keeps its
+    # coefficients and reports each finished row of MCUs.
+    par: i32,
+    # That scan ran in this mode.
+    par_used: i32,
+    # MCUs decoded in the row that a truncated file stopped in, and the row.
+    par_tail_row: i64,
+    par_tail_mcus: i64,
     planes: ptr<u8>,
     coeff: ptr<i16>
 }
@@ -1005,10 +1014,20 @@ function img_jpg_baseline_block(j: ptr<ImgJpeg>, n: i64, bx: i64, by: i64) -> bo
     return true
 }
 
-# Decodes the entropy-coded data of one scan.
-function img_jpg_entropy(j: ptr<ImgJpeg>) -> bool {
+# The row callback of a decode that has no use for one.
+function img_jpg_no_row(ctx: ptr<void>, rows: i64) -> void {
+    return
+}
+
+# Decodes the entropy-coded data of one scan. In `par` mode `on_row(ctx, n)`
+# is called when the first n rows of MCUs hold their coefficients.
+function img_jpg_entropy(j: ptr<ImgJpeg>, on_row: (ptr<void>, i64) -> void, ctx: ptr<void>) -> bool {
     img_jpg_reset(j)
     let comp: ptr<i64> = j[0].comp
+    let par: bool = j[0].par != 0 and j[0].progressive == 0 and j[0].scans == 1 and j[0].scan_n == j[0].ncomp and j[0].scan_n > 1
+    if par {
+        j[0].par_used = 1
+    }
     if j[0].scan_n == 1 {
         let n: i64 = comp[IMG_JPG_C_ORDER]
         let c: ptr<i64> = comp + n * 16
@@ -1059,7 +1078,14 @@ function img_jpg_entropy(j: ptr<ImgJpeg>) -> bool {
                     while x < ch {
                         let bx: i64 = mx * ch + x
                         let by: i64 = my * cv + y
-                        if j[0].progressive == 0 {
+                        if par {
+                            let mut only_dc: i32 = 0
+                            if not img_jpg_block(j, j[0].coeff + c[IMG_JPG_C_COEFF] + 64 * (bx + by * c[IMG_JPG_C_CW]),
+                                                 c[IMG_JPG_C_HD], c[IMG_JPG_C_HA], n,
+                                                 j[0].dq + c[IMG_JPG_C_TQ] * 64, &only_dc) {
+                                return false
+                            }
+                        } elif j[0].progressive == 0 {
                             if not img_jpg_baseline_block(j, n, bx, by) {
                                 return false
                             }
@@ -1076,13 +1102,47 @@ function img_jpg_entropy(j: ptr<ImgJpeg>) -> bool {
                 k = k + 1
             }
             if not img_jpg_mcu_done(j) {
+                if par {
+                    j[0].par_tail_row = my
+                    j[0].par_tail_mcus = mx + 1
+                }
                 return true
             }
             mx = mx + 1
         }
         my = my + 1
+        if par {
+            j[0].par_tail_row = my
+            on_row(ctx, my)
+        }
     }
     return true
+}
+
+# Inverse DCT of MCUs 0 to `mcus` of row `my`, for every component, from the
+# coefficients a `par` scan kept. Rows are independent of each other, so
+# different threads may run different rows.
+export function img_jpg_par_idct(j: ptr<ImgJpeg>, my: i64, mcus: i64) -> void {
+    let mut v: [i32; 64]
+    let mut n: i64 = 0
+    while n < j[0].ncomp {
+        let c: ptr<i64> = j[0].comp + n * 16
+        let ch: i64 = c[IMG_JPG_C_H]
+        let cv: i64 = c[IMG_JPG_C_V]
+        let w2: i64 = c[IMG_JPG_C_W2]
+        let mut y: i64 = 0
+        while y < cv {
+            let by: i64 = my * cv + y
+            let mut bx: i64 = 0
+            while bx < mcus * ch {
+                img_jpg_idct(j[0].planes + c[IMG_JPG_C_DATA] + w2 * by * 8 + bx * 8, w2,
+                             j[0].coeff + c[IMG_JPG_C_COEFF] + 64 * (bx + by * c[IMG_JPG_C_CW]), &v[0])
+                bx = bx + 1
+            }
+            y = y + 1
+        }
+        n = n + 1
+    }
 }
 
 # After the last progressive scan: dequantise and transform every block.
@@ -1391,6 +1451,12 @@ function img_jpg_frame(j: ptr<ImgJpeg>, load: bool, out_cap: i64) -> bool {
         if j[0].coeff == null {
             return false
         }
+    } elif j[0].par != 0 {
+        # Every block that is transformed was written whole by its decode.
+        j[0].coeff = img_alloc_raw(total * 2) as ptr<i16>
+        if j[0].coeff == null {
+            return false
+        }
     }
     return true
 }
@@ -1441,7 +1507,11 @@ function img_jpg_skip_junk(j: ptr<ImgJpeg>) -> i32 {
 }
 
 # Decodes every scan into the component planes.
-function img_jpg_image(j: ptr<ImgJpeg>, out_cap: i64) -> bool {
+export function img_jpg_image(j: ptr<ImgJpeg>, out_cap: i64) -> bool {
+    return img_jpg_image_rows(j, out_cap, img_jpg_no_row, null)
+}
+
+export function img_jpg_image_rows(j: ptr<ImgJpeg>, out_cap: i64, on_row: (ptr<void>, i64) -> void, ctx: ptr<void>) -> bool {
     j[0].restart_interval = 0
     if not img_jpg_header(j, true, out_cap) {
         return false
@@ -1457,7 +1527,7 @@ function img_jpg_image(j: ptr<ImgJpeg>, out_cap: i64) -> bool {
             if j[0].scans > IMG_JPG_MAX_SCANS or not img_jpg_scan_tables(j) {
                 return false
             }
-            if not img_jpg_entropy(j) {
+            if not img_jpg_entropy(j, on_row, ctx) {
                 return false
             }
             if j[0].marker == IMG_JPG_NONE {
@@ -1590,7 +1660,13 @@ function img_jpg_blinn(x: i32, y: i32) -> u8 {
 
 # Upsamples the planes and converts them to RGBA at `out`. `lines` holds one
 # scratch row of `width + 3` bytes for each component.
-function img_jpg_output(j: ptr<ImgJpeg>, out: ptr<u8>, lines: ptr<u8>) -> void {
+export function img_jpg_output(j: ptr<ImgJpeg>, out: ptr<u8>, lines: ptr<u8>) -> void {
+    img_jpg_output_rows(j, out, lines, 0, j[0].height)
+}
+
+# Rows `row0` to `row1` of the same. Each call needs scratch `lines` of its
+# own, so different threads may write different bands of rows.
+export function img_jpg_output_rows(j: ptr<ImgJpeg>, out: ptr<u8>, lines: ptr<u8>, row0: i64, row1: i64) -> void {
     let comp: ptr<i64> = j[0].comp
     let width: i64 = j[0].width
     let ncomp: i64 = j[0].ncomp
@@ -1632,8 +1708,27 @@ function img_jpg_output(j: ptr<ImgJpeg>, out: ptr<u8>, lines: ptr<u8>) -> void {
     let mut c1: ptr<u8> = planes
     let mut c2: ptr<u8> = planes
     let mut c3: ptr<u8> = planes
-    let mut row: i64 = 0
-    while row < j[0].height {
+    # Step each component's row state to `row0` without producing pixels.
+    let mut skip: i64 = 0
+    while skip < row0 {
+        k = 0
+        while k < ncomp {
+            let r: ptr<i64> = res + k * 8
+            r[3] = r[3] + 1
+            if r[3] >= r[2] {
+                r[3] = 0
+                r[6] = r[7]
+                r[5] = r[5] + 1
+                if r[5] < comp[k * 16 + IMG_JPG_C_Y] {
+                    r[7] = r[7] + comp[k * 16 + IMG_JPG_C_W2]
+                }
+            }
+            k = k + 1
+        }
+        skip = skip + 1
+    }
+    let mut row: i64 = row0
+    while row < row1 {
         let o: ptr<u8> = out + row * width * 4
         k = 0
         while k < ncomp {
@@ -1717,7 +1812,7 @@ function img_jpg_output(j: ptr<ImgJpeg>, out: ptr<u8>, lines: ptr<u8>) -> void {
     }
 }
 
-function img_jpg_blank(bytes: ptr<u8>, len: i64, work: ptr<u8>) -> ImgJpeg {
+export function img_jpg_blank(bytes: ptr<u8>, len: i64, work: ptr<u8>) -> ImgJpeg {
     return ImgJpeg {
         src: bytes, len: len, pos: 0,
         code_buffer: 0, code_bits: 0, marker: IMG_JPG_NONE, nomore: 0,
@@ -1740,6 +1835,7 @@ function img_jpg_blank(bytes: ptr<u8>, len: i64, work: ptr<u8>) -> ImgJpeg {
         zig: work + IMG_JPG_AT_ZIG,
         def: work + IMG_JPG_AT_DEF,
         lut: (work + IMG_JPG_AT_LUT) as ptr<u16>,
+        par: 0, par_used: 0, par_tail_row: 0, par_tail_mcus: 0,
         planes: null,
         coeff: null
     }
@@ -1748,7 +1844,7 @@ function img_jpg_blank(bytes: ptr<u8>, len: i64, work: ptr<u8>) -> ImgJpeg {
 # Allocates the workspace and fills the zigzag table: position in the coded
 # order to position in the row-order block. The 15 extra entries catch a run
 # that overshoots the block in a damaged file.
-function img_jpg_work() -> ptr<u8> {
+export function img_jpg_work() -> ptr<u8> {
     let work: ptr<u8> = img_alloc(IMG_JPG_WORK_BYTES)
     if work == null {
         return null
