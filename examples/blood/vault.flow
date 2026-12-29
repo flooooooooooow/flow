@@ -1,0 +1,96 @@
+# Port of Blood's shrinking example (blood-lang.org/shrinking.blood.txt).
+# A bank vault. Once locked, its balance must never go down.
+#
+# `apply` has a bug: Withdraw does not look at the lock. Blood's test fails
+# on purpose and its runner shrinks the failing input. This program runs the
+# same property, expects the failure, and checks the shrunk input is the
+# smallest one there is: deposit 1, lock, withdraw 1.
+
+import "support/proptest.flow"
+
+enum ActionKind { Deposit, Withdraw, Lock }
+
+struct Action { kind: ActionKind, amount: u8 }
+
+struct Vault { balance: u64, locked: bool }
+
+function apply(v: ptr<Vault>, action: Action) -> void {
+    match action.kind.tag {
+        ActionKind_Deposit => {
+            if !v.locked {
+                v.balance = v.balance + (action.amount as u64)
+            }
+        }
+        ActionKind_Withdraw => {
+            # The missing lock check.
+            let n: u64 = action.amount as u64
+            if v.balance >= n {
+                v.balance = v.balance - n
+            }
+        }
+        default {
+            v.locked = true
+        }
+    }
+}
+
+# What `@derive(std.Draw)` writes in Blood: one choice for the variant, one
+# for its payload.
+function draw_action(random: ptr<Tape>) -> Action {
+    let kind: i32 = tape_pick(random, 3) as i32
+    let mut amount: u8 = 0
+    if kind != ActionKind_Lock {
+        amount = tape_pick(random, 256) as u8
+    }
+    return Action { kind: ActionKind { tag: kind }, amount: amount }
+}
+
+# "a locked balance never decreases"
+function locked_balance_never_decreases(random: ptr<Tape>) -> bool {
+    let mut v: Vault = Vault { balance: 0, locked: false }
+    let steps: i32 = tape_pick(random, 10) as i32
+    let mut i: i32 = 0
+    while i < steps {
+        let before: Vault = v
+        apply(&v, draw_action(random))
+        if before.locked and v.balance < before.balance {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function show(a: Action) -> string {
+    match a.kind.tag {
+        ActionKind_Deposit => { return "deposit " + (a.amount as i32) }
+        ActionKind_Withdraw => { return "withdraw " + (a.amount as i32) }
+        default { return "lock" }
+    }
+}
+
+function main() -> i32 {
+    let mut report: PropReport = prop_check(42, 1000, locked_balance_never_decreases)
+    if !report.failed { return 1 }
+    println("case " + report.failing_case + " failed, shrunk in " + report.shrinks
+            + " steps (" + report.replays + " replays)")
+
+    # Read the shrunk tape back as the actions it stands for.
+    let random: ptr<Tape> = &report.tape
+    let steps: i32 = tape_pick(random, 10) as i32
+    if steps != 3 { return 2 }
+    let a: Action = draw_action(random)
+    let b: Action = draw_action(random)
+    let c: Action = draw_action(random)
+    println("  " + show(a))
+    println("  " + show(b))
+    println("  " + show(c))
+    if a.kind.tag != ActionKind_Deposit or a.amount != 1 { return 3 }
+    if b.kind.tag != ActionKind_Lock { return 4 }
+    if c.kind.tag != ActionKind_Withdraw or c.amount != 1 { return 5 }
+
+    # The shrunk input still breaks the property.
+    random.pos = 0
+    if locked_balance_never_decreases(random) { return 6 }
+    return 0
+}

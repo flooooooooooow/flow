@@ -1,0 +1,127 @@
+# Port of Blood's airlock model (blood-lang.org/airlock.blood.txt).
+# An airlock has two doors. They must never both be open.
+#
+# Each door cycles Shut -> Cleared -> Open -> Shut. A door may not start to
+# open while the other is open. The interlock repeats that test at the last
+# step, when a cleared door swings open.
+#
+# The checker explores every reachable state. With the interlock the rule is
+# proved. Without it the checker returns the shortest path to two open doors.
+
+import "support/modelcheck.flow"
+
+enum Door { Shut, Cleared, Open }
+
+struct State { inner: Door, outer: Door }
+
+enum Action { Inner, Outer }
+
+struct Airlock { interlock: bool }
+
+struct MaybeDoor { some: bool, door: Door }
+
+struct MaybeState { some: bool, state: State }
+
+function no_door() -> MaybeDoor {
+    return MaybeDoor { some: false, door: Door { tag: Door_Shut } }
+}
+
+function some_door(tag: i32) -> MaybeDoor {
+    return MaybeDoor { some: true, door: Door { tag: tag } }
+}
+
+function advance(door: Door, other: Door, interlock: bool) -> MaybeDoor {
+    match door.tag {
+        Door_Shut => {
+            if other.tag == Door_Open { return no_door() }
+            return some_door(Door_Cleared)
+        }
+        Door_Cleared => {
+            if interlock and other.tag == Door_Open { return no_door() }
+            return some_door(Door_Open)
+        }
+        default {
+            return some_door(Door_Shut)
+        }
+    }
+}
+
+function next(m: Airlock, s: State, a: Action) -> MaybeState {
+    if a.tag == Action_Inner {
+        let d: MaybeDoor = advance(s.inner, s.outer, m.interlock)
+        return MaybeState { some: d.some, state: State { inner: d.door, outer: s.outer } }
+    }
+    let d: MaybeDoor = advance(s.outer, s.inner, m.interlock)
+    return MaybeState { some: d.some, state: State { inner: s.inner, outer: d.door } }
+}
+
+function action_name(a: i32) -> string {
+    return if a == Action_Inner { "inner" } else { "outer" }
+}
+
+function door_name(d: Door) -> string {
+    match d.tag {
+        Door_Shut => { return "shut" }
+        Door_Cleared => { return "cleared" }
+        default { return "open" }
+    }
+}
+
+# The checker works on dense state codes. Two doors with three positions
+# each give nine states.
+function encode(s: State) -> i64 {
+    return (s.inner.tag * 3 + s.outer.tag) as i64
+}
+
+function decode(code: i64) -> State {
+    let c: i32 = code as i32
+    return State { inner: Door { tag: c / 3 }, outer: Door { tag: c % 3 } }
+}
+
+function both_open(code: i64) -> i32 {
+    let s: State = decode(code)
+    if s.inner.tag == Door_Open and s.outer.tag == Door_Open {
+        return 1
+    }
+    return 0
+}
+
+function explore(lock: Airlock) -> McReport {
+    let step: (i64, i32) -> i64 = |code: i64, a: i32| -> i64 {
+        let n: MaybeState = next(lock, decode(code), Action { tag: a })
+        if n.some {
+            return encode(n.state)
+        }
+        return 0 - 1
+    }
+    let init: State = State { inner: Door { tag: Door_Shut }, outer: Door { tag: Door_Shut } }
+    return mc_explore(encode(init), 2, 9, step, both_open)
+}
+
+function main() -> i32 {
+    # "both doors must never be open together"
+    let safe: McReport = explore(Airlock { interlock: true })
+    if safe.verdict != MC_PROVED { return 1 }
+    if safe.states != 8 { return 2 }
+    println("interlock on:  proved, " + safe.states + " states, " + safe.transitions + " transitions")
+
+    # Without the interlock both doors can be cleared while shut, and then
+    # both swing open.
+    let unsafe: McReport = explore(Airlock { interlock: false })
+    if unsafe.verdict != MC_REFUTED { return 3 }
+    if unsafe.trace_len != 4 { return 4 }
+    if both_open(unsafe.broken_state) != 1 { return 5 }
+    println("interlock off: both open after " + unsafe.trace_len + " steps")
+    let mut s: State = State { inner: Door { tag: Door_Shut }, outer: Door { tag: Door_Shut } }
+    let mut i: i32 = 0
+    while i < unsafe.trace_len {
+        let a: i32 = unsafe.trace[i]
+        let n: MaybeState = next(Airlock { interlock: false }, s, Action { tag: a })
+        if !n.some { return 6 }
+        s = n.state
+        println("  " + action_name(a) + " -> inner " + door_name(s.inner) + ", outer " + door_name(s.outer))
+        i = i + 1
+    }
+    if encode(s) != unsafe.broken_state { return 7 }
+    return 0
+}

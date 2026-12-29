@@ -1,0 +1,9 @@
+# A module between the program and boxlib.flow. Its own bare generic call
+# and literal take their type arguments from boxlib's declarations.
+
+import "tests/fixtures/generic_import/boxlib.flow"
+
+export function seven_through_box() -> i32 {
+    let b: Box<i32> = Box { value: 7 }
+    return unwrap(b)
+}
