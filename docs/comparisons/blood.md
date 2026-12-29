@@ -622,15 +622,7 @@ test "a failed save keeps the original note" {
 <p class="code-pair-label">Flow · <a href="../../examples/blood/notes.flow">examples/blood/notes.flow</a></p>
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/notes.flow"
-effect Fs {
-    write(path: string, body: string) -> i32,
-    write_atomic(path: string, body: string) -> i32,
-    read_text(path: string) -> string,
-}
-
-effect Clock {
-    now() -> u64,
-}
+import "stdlib/sys.flow"
 
 struct Saved { ok: bool, ts: u64, err: i32 }
 
