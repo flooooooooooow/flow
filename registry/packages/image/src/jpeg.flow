@@ -47,7 +47,10 @@ const IMG_JPG_AT_HSIZE: i64 = 14848
 const IMG_JPG_AT_HVAL: i64 = 16928
 const IMG_JPG_AT_ZIG: i64 = 18976
 const IMG_JPG_AT_DEF: i64 = 19056
-const IMG_JPG_WORK_BYTES: i64 = 19072
+# For each AC table, 512 words: the length and the symbol of the code that
+# starts the next nine bits, or 0 for a longer code.
+const IMG_JPG_AT_LUT: i64 = 19072
+const IMG_JPG_WORK_BYTES: i64 = 23168
 
 # Per-component fields: 16 i64 slots for each of four components.
 const IMG_JPG_C_ID: i64 = 0
@@ -113,6 +116,7 @@ struct ImgJpeg {
     hval: ptr<u8>,
     zig: ptr<u8>,
     def: ptr<u8>,
+    lut: ptr<u16>,
     planes: ptr<u8>,
     coeff: ptr<i16>
 }
@@ -219,11 +223,14 @@ function img_jpg_build_fast_ac(j: ptr<ImgJpeg>, ha: i64) -> void {
     let fast: ptr<u8> = j[0].hfast + t * 512
     let size: ptr<u8> = j[0].hsize + t * 260
     let values: ptr<u8> = j[0].hval + t * 256
+    let lut: ptr<u16> = j[0].lut + ha * 512
     let mut i: i32 = 0
     while i < 512 {
         let f: i32 = fast[i] as i32
         fac[i] = 0
+        lut[i] = 0
         if f < 255 {
+            lut[i] = (((size[f] as i32) << 8) | (values[f] as i32)) as u16
             let rs: i32 = values[f] as i32
             let run: i32 = (rs >> 4) & 15
             let magbits: i32 = rs & 15
@@ -419,8 +426,110 @@ function img_jpg_block(j: ptr<ImgJpeg>, data: ptr<i16>, hd: i64, ha: i64, b: i64
     data[0] = first as i16
     let fac: ptr<i16> = j[0].fac + ha * 512
     let zig: ptr<u8> = j[0].zig
+    let t_ac: i64 = 4 + ha
+    let lut: ptr<u16> = j[0].lut + ha * 512
+    let hval: ptr<u8> = j[0].hval + t_ac * 256
+    let src: ptr<u8> = j[0].src
+    let len: i64 = j[0].len
+    let maxcode: ptr<u32> = j[0].maxcode + t_ac * 18
+    let delta: ptr<i32> = j[0].delta + t_ac * 18
     let mut k: i64 = 1
-    let mut more: bool = true
+    # The bit buffer lives in two locals for the length of the block. With
+    # 32 bits in hand a code (16 at most) and its value (15 at most) need no
+    # further test. Fewer than 32 after a top-up means a marker or the end
+    # of the input is near, and the careful loop below takes over.
+    let mut buf: u64 = j[0].code_buffer
+    let mut bits: i32 = j[0].code_bits
+    let mut pos: i64 = j[0].pos
+    let mut fast: bool = j[0].nomore == 0
+    while fast and k < 64 {
+        if bits < 32 {
+            let mut filled: bool = false
+            if pos + 8 <= len {
+                let w: u64 = ((src[pos] as u64) << 56) | ((src[pos + 1] as u64) << 48) | ((src[pos + 2] as u64) << 40) | ((src[pos + 3] as u64) << 32) | ((src[pos + 4] as u64) << 24) | ((src[pos + 5] as u64) << 16) | ((src[pos + 6] as u64) << 8) | (src[pos + 7] as u64)
+                if (((w ^ 0xFFFFFFFFFFFFFFFF) - 0x0101010101010101) & w & 0x8080808080808080) == 0 {
+                    let take: i32 = (64 - bits) >> 3
+                    buf = buf | ((w >> (bits as u64)) & (0xFFFFFFFFFFFFFFFF << ((64 - bits - take * 8) as u64)))
+                    bits = bits + take * 8
+                    pos = pos + (take as i64)
+                    filled = true
+                }
+            }
+            if filled == false {
+                j[0].code_buffer = buf
+                j[0].code_bits = bits
+                j[0].pos = pos
+                img_jpg_grow(j)
+                buf = j[0].code_buffer
+                bits = j[0].code_bits
+                pos = j[0].pos
+                # After a marker the input gives no more bytes, and the
+                # words past it are not entropy data.
+                if bits < 32 or j[0].nomore != 0 {
+                    fast = false
+                    continue
+                }
+            }
+        }
+        let r: i32 = fac[(buf >> 55) as i64] as i32
+        if r != 0 {
+            k = k + (((r >> 4) & 15) as i64)
+            let s: i32 = r & 15
+            buf = buf << (s as u64)
+            bits = bits - s
+            let z: i64 = zig[k] as i64
+            k = k + 1
+            data[z] = ((r >> 8) * (dq[z] as i32)) as i16
+            continue
+        }
+        let mut rs: i32 = 0
+        let e: i32 = lut[(buf >> 55) as i64] as i32
+        if e != 0 {
+            let s: i32 = e >> 8
+            buf = buf << (s as u64)
+            bits = bits - s
+            rs = e & 255
+        } else {
+            let temp: u32 = (buf >> 48) as u32
+            let mut n: i32 = 10
+            while temp >= maxcode[n] {
+                n = n + 1
+            }
+            if n == 17 {
+                return false
+            }
+            let c: i32 = ((buf >> ((64 - n) as u64)) as i32) + delta[n as i64]
+            if c < 0 or c >= 256 {
+                return false
+            }
+            buf = buf << (n as u64)
+            bits = bits - n
+            rs = hval[c as i64] as i32
+        }
+        let sz: i32 = rs & 15
+        if sz == 0 {
+            if rs != 0xf0 {
+                break
+            }
+            k = k + 16
+        } else {
+            k = k + ((rs >> 4) as i64)
+            # T.81 EXTEND: a value whose first bit is 0 is negative.
+            let mut v: i32 = (buf >> ((64 - sz) as u64)) as i32
+            if (buf >> 63) == 0 {
+                v = v + 1 - (1 << sz)
+            }
+            buf = buf << (sz as u64)
+            bits = bits - sz
+            let z: i64 = zig[k] as i64
+            k = k + 1
+            data[z] = (v * (dq[z] as i32)) as i16
+        }
+    }
+    j[0].code_buffer = buf
+    j[0].code_bits = bits
+    j[0].pos = pos
+    let mut more: bool = fast == false and k < 64
     while more {
         if j[0].code_bits < 16 {
             img_jpg_grow(j)
@@ -1425,17 +1534,19 @@ function img_jpg_resample(kind: i64, out: ptr<u8>, near: ptr<u8>, far: ptr<u8>, 
             out[1] = v
             return out
         }
-        let mut t1: i32 = 3 * (near[0] as i32) + (far[0] as i32)
-        out[0] = ((t1 + 2) >> 2) as u8
+        out[0] = ((3 * (near[0] as i32) + (far[0] as i32) + 2) >> 2) as u8
+        # Each pass reads its two columns afresh, so no value is carried
+        # from one pass to the next and the compiler can run them in
+        # vectors.
         let mut i: i64 = 1
         while i < w {
-            let t0: i32 = t1
-            t1 = 3 * (near[i] as i32) + (far[i] as i32)
+            let t0: i32 = 3 * (near[i - 1] as i32) + (far[i - 1] as i32)
+            let t1: i32 = 3 * (near[i] as i32) + (far[i] as i32)
             out[i * 2 - 1] = ((3 * t0 + t1 + 8) >> 4) as u8
             out[i * 2] = ((3 * t1 + t0 + 8) >> 4) as u8
             i = i + 1
         }
-        out[w * 2 - 1] = ((t1 + 2) >> 2) as u8
+        out[w * 2 - 1] = ((3 * (near[w - 1] as i32) + (far[w - 1] as i32) + 2) >> 2) as u8
         return out
     }
     let mut i: i64 = 0
@@ -1628,6 +1739,7 @@ function img_jpg_blank(bytes: ptr<u8>, len: i64, work: ptr<u8>) -> ImgJpeg {
         hval: work + IMG_JPG_AT_HVAL,
         zig: work + IMG_JPG_AT_ZIG,
         def: work + IMG_JPG_AT_DEF,
+        lut: (work + IMG_JPG_AT_LUT) as ptr<u16>,
         planes: null,
         coeff: null
     }
