@@ -160,6 +160,57 @@ line counts as they fall.
 
 **Answer:** decided by the owner on 2026-12-28. See the decision above.
 
+### 2026-12-29: Layout, vector types and check reuse for Blood parity (#2199)
+
+**Context:** three rows of `docs/comparisons/blood.md` still favour Blood.
+The owner's decision of 2026-12-28 covers new syntax. Each row below changes
+a layout rule or what the checker may skip, which that decision does not
+name, so each waits for an answer here.
+
+1. **An `Option<Month>` of one byte.** `enum Option<T> { None, Some(T) }` is
+   expanded before parsing into a struct with a tag, a slot for the value
+   and a flag (`compiler/src/enum_payload.flow`). A refinement type is
+   expanded the same way (`compiler/src/refine.flow`), and that pass knows
+   which values of the base type the predicate leaves out.
+   - Option A: a niche. When an enum has one empty variant and one variant
+     whose value is a refinement type with a spare base value, store the
+     empty variant as that spare value. The tag and the value become
+     computed fields, so the C emitter and the MLIR emitter both change
+     how they read and write them.
+   - Option B: bit fields. Give each field of the generated struct the
+     width its range needs (one bit for the tag, four for a Month). The C
+     emitter can use C bit fields. The MLIR emitter needs shifts and masks.
+     The address of such a field cannot be taken.
+   - Option C: leave the layout alone and say so on the page.
+   - Recommended: A, with the rule limited to two-variant enums over an 8
+     or 16 bit refinement type, and `sizeof` checked on both backends.
+2. **Vector types in the language.** `U8x32` is a library type in
+   `lib/stdlib/simd.flow`. Each operation is a fixed loop that clang turns
+   into vector code. There is no operation that returns the mask of a
+   comparison as an integer, which is what a JSON or CSV scanner needs.
+   - Option A: built-in types `u8x16`, `u8x32` and `u8x64` with compare,
+     `movemask` and bit operations, lowered to vector extensions in C and
+     to the `vector` dialect in MLIR.
+   - Option B: keep the library type and add `mask` functions written so
+     that clang emits the mask instruction.
+   - Recommended: B first, because it needs no syntax, then A if the
+     generated code for `mask` is poor on either target.
+3. **Checking one definition again when only it changed.** flowc caches the
+   parse of each module. The name check runs for each module and the
+   semantic check runs over the whole bundle on every build
+   (`flowc_bundle_semcheck` in `compiler/src/resolve.flow`). The semantic
+   check carries facts from one function to its callers: which parameters a
+   function returns, stores or reads through.
+   - Option A: cache the result of the semantic check for each function,
+     keyed on its text, the declarations it can see and the recorded facts
+     of every function it calls. A hit is only stored for a function with
+     no diagnostics.
+   - Option B: cache for each module instead of each definition.
+   - Recommended: A. A wrong key hides a diagnostic, so it needs a mode
+     that runs both paths and compares them, in CI, before it is the
+     default.
+
+
 ### Should `flow run` and `flow compile` stop at a type error by default? (#2276)
 
 **Context:** A plain `flow run` or `flow compile` reports a type error as a
