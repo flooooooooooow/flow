@@ -16,12 +16,12 @@ enum Option_i32 {
 
 # Helper constructors (use struct-like syntax for now)
 function make_red() -> Color {
-    let c: Color = Color { tag: Color_Red }
+    let c: Color = Color { tag: Color.Red }
     return c
 }
 
 function make_green() -> Color {
-    let c: Color = Color { tag: Color_Green }
+    let c: Color = Color { tag: Color.Green }
     return c
 }
 

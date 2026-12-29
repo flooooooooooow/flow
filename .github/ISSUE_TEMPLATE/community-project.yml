@@ -34,7 +34,7 @@ body:
     attributes:
       label: Flow version
       description: Release tag or commit tested.
-      placeholder: v1.0.2
+      placeholder: v2.0.0
     validations:
       required: true
   - type: input

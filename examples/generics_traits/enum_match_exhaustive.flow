@@ -15,9 +15,9 @@ enum Option_i32 {
 function classify(c: Color) -> i32 {
     # Exhaustive: every variant covered, no wildcard needed.
     match c.tag {
-        Color_Red => { return 1 }
-        Color_Green => { return 2 }
-        Color_Blue => { return 3 }
+        Color.Red => { return 1 }
+        Color.Green => { return 2 }
+        Color.Blue => { return 3 }
     }
     return -1
 }
@@ -32,8 +32,8 @@ function is_some(opt: Option_i32) -> bool {
 }
 
 function main() -> i32 {
-    let red: Color = Color { tag: Color_Red }
-    let blue: Color = Color { tag: Color_Blue }
+    let red: Color = Color { tag: Color.Red }
+    let blue: Color = Color { tag: Color.Blue }
     printf("classify(red) = %d\n", classify(red))
     printf("classify(blue) = %d\n", classify(blue))
 

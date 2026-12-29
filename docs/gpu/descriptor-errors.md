@@ -143,5 +143,5 @@ both sides of the location.
 
 One failing program per code lives in `compiler/fixtures/typecheck_rules/`
 (`gpu_*.flow`), with the exact message it must print, and
-`./flow tool compiler/scripts/typecheck_rules.flow` runs them. The checker
+`flow tool compiler/scripts/typecheck_rules.flow` runs them. The checker
 is `compiler/src/sem_gpu.flow`.

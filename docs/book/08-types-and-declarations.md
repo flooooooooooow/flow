@@ -147,9 +147,13 @@ enum Direction {
 }
 
 function north_tag() -> i32 {
-    return Direction_North as i32
+    return Direction.North as i32
 }
 ```
+
+`Direction.North` is the path to the variant. It works as a value and as a
+`match` pattern, where a path is always a variant and never a binding. Write
+the path without spaces. The older spelling `Direction_North` still compiles.
 
 A variant can carry values. `Enum.Variant(args)` builds one, and a `match`
 arm binds the values of its variant by position. `_` skips a value.
@@ -227,10 +231,19 @@ function door_after_one_step() -> i32 {
 ```
 
 The same spelling works for an enum with no payloads, as `Door` shows:
-`Door.Open` is the value `Door { tag: Door_Open }`, a `match` arm is
-`Door.Open => { ... }`, and `x == Door.Open` and `x != Door.Open` compare
-tags. Comparing with a variant that carries no value works for an enum with
+`Door.Open` passed where a `Door` is expected is the value
+`Door { tag: Door_Open }`, a `match` arm is `Door.Open => { ... }`, and
+`x == Door.Open` and `x != Door.Open` compare tags. Comparing with a variant that carries no value works for an enum with
 payloads too: `result == Option.None`.
+
+A plain enum is also a set of integer constants, and `Door.Open` is the
+constant `Door_Open`. Where the program asks for a `Door`, the compiler
+writes the value for you: in a `let`, an assignment, a struct field, a
+`return` or an argument whose type is `Door`, and in an argument typed by a
+type parameter that stands for `Door`, as in `Option.Some(Door.Open)` where
+an `Option<Door>` is expected. Everywhere else it stays the integer, so
+`Door { tag: Door.Open }`, `d.tag == Door.Open` and `let n: i32 = Door.Open`
+mean what they did. `d == Door.Open` with `d` of type `Door` compares tags.
 
 A `match` whose scrutinee is a call, as in `door_after_one_step`, runs the
 call once.
@@ -508,37 +521,35 @@ function main() -> i32 {
 | `type == T` | It is exactly `T` |
 | `field == name` | The field has that name |
 | `first`, `last` | The field is the first or the last |
-| `payload`, `unit` | On an enum: the variant has a payload, or has none |
 | `!test` | The test does not hold |
 
 `export derive` makes the template usable in a module that imports the file.
-A template can sit beside built-in derives: `@derive(Json, Equal)`. The text
-is written on the declaration's last line, so a type error inside it is
-reported there.
+A template goes on a struct, and can sit beside built-in derives:
+`@derive(Json, Equal)`. The text is written on the struct's last line, so a
+type error inside it is reported there.
 
-A template goes on an enum too. Each variant is a field: `$field` is its
-name, `$index` its position and `$type` its payload. `$args` writes the
-binders of its pattern, `(a0, a1)` for two payload values and nothing for a
-variant without a payload, so one line matches every variant:
+A function named `Type_fn` is reached through the same path, for a struct or
+an enum:
 
 ```flow
-derive Named {
-    function $Name_name(v: $Name) -> string {
-        match v {
-            $each { $Name.$field$args => { return "$field" } }
-        }
-    }
+struct Vec2 {
+    x: i32,
+    y: i32
 }
 
-@derive(Named)
-enum Action { Deposit(u8), Withdraw(u8), Lock }
+function Vec2_new(x: i32, y: i32) -> Vec2 {
+    return Vec2 { x: x, y: y }
+}
 
 function main() -> i32 {
-    if strcmp(Action_name(Action.Withdraw(4)), "Withdraw") != 0 { return 1 }
-    if strcmp(Action_name(Action.Lock), "Lock") != 0 { return 2 }
-    return 0
+    let v: Vec2 = Vec2.new(3, 4)
+    return v.x + v.y - 7
 }
 ```
+
+`Vec2.new(3, 4)` is the call `Vec2_new(3, 4)`. A method call on a value keeps
+its meaning: `v.len()` is `len(v)`. A file that binds a variable named `Vec2`
+cannot use the path.
 
 ## 8.8 Generics
 

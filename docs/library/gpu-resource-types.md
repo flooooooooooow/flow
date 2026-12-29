@@ -33,7 +33,7 @@ function main() -> i32 {
 Run the CPU-only regression with:
 
 ```bash
-./flow test-runtime tests/lang/test_gpu_resource_types.flow
+flow test-runtime tests/lang/test_gpu_resource_types.flow
 ```
 
 `GpuTextureBinding` names a texture's slot, the stages that see it and
@@ -68,8 +68,8 @@ and real, nonempty Metal/WGSL sampled-texture shaders:
 Regression programs (do not require a GPU):
 
 ```sh
-./flow run tests/lang/test_gpu_resource_types.flow
-./flow run tests/lang/test_gpu_stage_codegen.flow
+flow run tests/lang/test_gpu_resource_types.flow
+flow run tests/lang/test_gpu_stage_codegen.flow
 ```
 
 These two emitters cover one fixed sampled-quad stage pair. General stages,
