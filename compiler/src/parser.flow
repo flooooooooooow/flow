@@ -1409,6 +1409,13 @@ function flowc_parse_postfix(p: ptr<Parser>) -> i32 {
                 }
             } else {
                 if flowc_parser_check(p[0], TOK_LPAREN) == 1 {
+                    # A call node names its callee, so only a name or a method
+                    # can be called. `make()(5)` used to become `make(5)`.
+                    let callee: i32 = p[0].arena.nodes[base].kind
+                    if callee == AST_CALL or callee == AST_INDEX {
+                        flowc_parser_fail(p)
+                        return AST_NONE
+                    }
                     let call_start: i32 = p[0].cur.start
                     flowc_parser_advance(p)
                     let mut args: i32 = AST_NONE

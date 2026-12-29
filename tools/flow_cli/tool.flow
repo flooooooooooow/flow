@@ -306,6 +306,7 @@ export function tool_build(spec: string) -> string {
         return ""
     }
     let cc: ptr<ProcCmd> = cmd(sl_of3(cc_default(), "-O2", "-w"))
+    proc_arg(cc, "-fwrapv")
     proc_arg(cc, "-o")
     proc_arg(cc, tmp)
     proc_arg(cc, tmp + ".c")

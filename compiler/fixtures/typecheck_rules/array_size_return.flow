@@ -1,0 +1,10 @@
+# expect: Function 'five' returns array<i32, 3> but should return array<i32, 5>
+function five() -> array<i32, 5> {
+    let a: array<i32, 3> = [1, 2, 3]
+    return a
+}
+
+function main() -> i32 {
+    let b: array<i32, 5> = five()
+    return b[4]
+}

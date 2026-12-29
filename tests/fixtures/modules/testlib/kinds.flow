@@ -1,0 +1,3 @@
+# An enum for tests/lang/test_enum_match_imported.flow.
+
+export enum Kind { A, B, C }

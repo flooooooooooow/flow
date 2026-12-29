@@ -142,6 +142,33 @@ docs. Record exact commands, host/toolchain versions, logs and failures;
 distinguish test failure from compile failure and from unavailable tooling.
 A test passing at one SHA is not evidence for a different merge-group SHA.
 
+## Advisory finite public-return noninterference check
+
+`./flow tool vs_scalar_noninterference DOMAIN PUBLIC_COUNT EXPRESSION` checks
+one restricted relational property in the existing scalar postfix model.
+Variables before `PUBLIC_COUNT` are public and the rest are secret. For each
+public assignment, the tool exhaustively compares the expression's return
+definedness and value at the all-zero secret assignment against every other
+secret assignment. Equality to that anchor establishes pairwise equality in
+the finite model. Public variables and then secret variables are enumerated
+in mixed-radix order with the lowest-index variable changing fastest, so the
+tool reports a deterministic first witness and exact anchor-comparison count.
+
+This is an advisory VS-09 research check, not a security policy or a claim
+about compiled Flow programs. Its only observation is scalar return
+definedness and value. It does not model source control flow, timing,
+termination beyond expression definedness, memory access, exceptions, logs,
+persistence, FFI calls, capabilities, declassification or other sinks. The
+existing expression parser, evaluator and assignment enumeration remain in
+the trusted base. Unsupported syntax, an over-budget domain and a domain with
+no secret variable fail closed with exit status 2.
+
+For example, `u8,bool 1 x0` is bounded because the return ignores the secret,
+while `bool,bool 1 x1` is refuted with the first pair of secret values. A
+secret-dependent divisor is also refuted when definedness changes. A uniform
+undefined expression is return-observation-equivalent in this model; that
+does not establish termination-sensitive noninterference.
+
 The initial draft had only remote source inspection. Local verification was
 later run on PR head `b74692d7c` on macOS arm64. The semantic-stack,
 dynamic-invariant, compiler-research and baseline tests all passed. The proof
@@ -297,6 +324,15 @@ The checker compares both postconditions on every byte output for each
 admitted input. Each candidate must permit at least one output per input.
 A newly permitted output yields a witness. The reference and candidate
 must both be defined throughout the admitted domain.
+
+When the input domains differ, run
+`./flow tool vs_scalar_contract refines REFERENCE_PRE REFERENCE_POST CANDIDATE_PRE CANDIDATE_POST`.
+Both preconditions must be defined for every byte input. The reference must
+admit at least one input, and the candidate must admit each reference input.
+The candidate postcondition must be defined for every byte output on each
+candidate input, with at least one permitted output per input. The checker
+compares postconditions only on reference inputs. The success counts cover
+the candidate domain and its permitted pairs.
 
 ## Checking a linked arm64 function
 

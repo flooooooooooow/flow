@@ -1,0 +1,1008 @@
+# A jq subset, for Blood's cli-suite workloads ndjson_select and
+# json_array_select.
+#
+# Rival commands:
+#   jq -c 'select(.status >= 400) | {id, level, ms}' events.ndjson
+#   jq -r '.[] | select(.status >= 500) | .id' array15m.json
+#
+# Run: flow run benchmarks/blood/jq_filter.flow -- [-c] [-r] FILTER FILE
+#
+# The filter language handled:
+#
+#   .  .name  .a.b  .[]  .a[]         paths and iteration
+#   f | g                             pipe
+#   select(e)                         keep the input when e is true
+#   {a, b: e, "c": e}                 build an object
+#   e == e   != < <= > >=             comparison, in jq's order of types
+#   e and e   e or e   (e)            logic
+#   1.5  "text"  true  false  null    literals
+#
+# The file is a stream of JSON values, as jq reads it. Each value is parsed
+# to the node table of tools/lsp/json.flow and the filter runs over it. One
+# table serves every value. When the filter starts with `.[]`, an array is
+# read one element at a time, so the table holds an element and stays in
+# cache.
+# Output is jq's: two-space indentation, or one line for each result with
+# -c, and strings without quotes with -r. Numbers are printed as the input
+# wrote them.
+#
+# Not handled: functions other than select, arithmetic, slices and indexes,
+# variables, an object inside an object, comparing two arrays or two
+# objects, and comparing a string that has an escape in it. jq rewrites a
+# number that has an exponent (1e3 becomes 1E+3); this program prints it as
+# written. The status is 3 for a filter it cannot compile and 5 when the last
+# value could not be filtered, as jq's is. Input that is not JSON ends the
+# run with status 2; with a filter that starts with `.[]`, the elements
+# before the bad place have been printed by then.
+
+import "tools/lsp/json.flow"
+import "benchmarks/blood/mapfile.flow"
+import "benchmarks/blood/outbuf.flow"
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function strlen(s: string) -> i64
+    function strtod(s: ptr<u8>, end: ptr<void>) -> f64
+}
+
+const E_INPUT: i32 = 1
+const E_FIELD: i32 = 2
+const E_NUM: i32 = 3
+const E_STR: i32 = 4
+const E_TRUE: i32 = 5
+const E_FALSE: i32 = 6
+const E_NULL: i32 = 7
+const E_CMP: i32 = 8
+const E_AND: i32 = 9
+const E_OR: i32 = 10
+
+const OP_EQ: i32 = 1
+const OP_NE: i32 = 2
+const OP_LT: i32 = 3
+const OP_LE: i32 = 4
+const OP_GT: i32 = 5
+const OP_GE: i32 = 6
+
+const S_EXPR: i32 = 1
+const S_ITER: i32 = 2
+const S_SELECT: i32 = 3
+const S_OBJECT: i32 = 4
+
+const V_NODE: i32 = 1
+const V_NUM: i32 = 2
+const V_STR: i32 = 3
+const V_TRUE: i32 = 4
+const V_FALSE: i32 = 5
+const V_NULL: i32 = 6
+const V_OBJ: i32 = 7
+
+const MAX_EXPR: i32 = 512
+const MAX_STAGE: i32 = 64
+const MAX_ENTRY: i32 = 16
+
+# A value in flight. V_NODE is a node of the input. V_NUM and V_STR are
+# literals of the filter, kept as the span of their text. V_OBJ is the
+# object the stage numbered `node` built.
+struct Val {
+    kind: i32,
+    node: i32,
+    num: f64,
+    s: i32,
+    e: i32
+}
+
+# The compiled filter: expressions, the stages of the pipe, and the entries
+# of the objects it builds.
+struct Prog {
+    src: ptr<u8>,
+    len: i32,
+    pos: i32,
+    bad: bool,
+    ek: ptr<i32>,
+    ea: ptr<i32>,
+    eb: ptr<i32>,
+    eop: ptr<i32>,
+    es: ptr<i32>,
+    ee: ptr<i32>,
+    en: ptr<f64>,
+    ne: i32,
+    sk: ptr<i32>,
+    sa: ptr<i32>,
+    sn: ptr<i32>,
+    ns: i32,
+    oks: ptr<i32>,
+    oke: ptr<i32>,
+    oex: ptr<i32>,
+    no: i32,
+    objv: ptr<Val>,
+    compact: bool,
+    raw: bool,
+    out: ptr<OutBuf>,
+    fail: string
+}
+
+function val(kind: i32) -> Val {
+    return Val { kind: kind, node: 0, num: 0.0, s: 0, e: 0 }
+}
+
+function node_val(id: i32) -> Val {
+    if id == J_NONE {
+        return val(V_NULL)
+    }
+    return Val { kind: V_NODE, node: id, num: 0.0, s: 0, e: 0 }
+}
+
+# --- compiling the filter ---------------------------------------------------
+
+function f_ws(p: ptr<Prog>) -> void {
+    while p.pos < p.len and ((p.src[p.pos] as i32) == 32 or (p.src[p.pos] as i32) == 9 or (p.src[p.pos] as i32) == 10) {
+        p.pos = p.pos + 1
+    }
+}
+
+# The byte at offset `ahead` from the cursor, or -1 past the end.
+function f_at(p: ptr<Prog>, ahead: i32) -> i32 {
+    if p.pos + ahead >= p.len {
+        return 0 - 1
+    }
+    return p.src[p.pos + ahead] as i32
+}
+
+function is_name_start(c: i32) -> bool {
+    return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95
+}
+
+function is_name_byte(c: i32) -> bool {
+    return is_name_start(c) or (c >= 48 and c <= 57)
+}
+
+# True when the cursor is on the word `w`, and moves past it.
+function f_word(p: ptr<Prog>, w: string) -> bool {
+    let wb: ptr<u8> = w as ptr<u8>
+    let n: i32 = strlen(w) as i32
+    for i in 0 to n {
+        if f_at(p, i) != (wb[i] as i32) {
+            return false
+        }
+    }
+    if is_name_byte(f_at(p, n)) {
+        return false
+    }
+    p.pos = p.pos + n
+    return true
+}
+
+function f_expect(p: ptr<Prog>, c: i32) -> void {
+    f_ws(p)
+    if f_at(p, 0) == c {
+        p.pos = p.pos + 1
+    } else {
+        p.bad = true
+    }
+}
+
+function expr(p: ptr<Prog>, kind: i32, a: i32, b: i32) -> i32 {
+    if p.ne >= MAX_EXPR {
+        p.bad = true
+        return 0
+    }
+    let id: i32 = p.ne
+    p.ne = p.ne + 1
+    p.ek[id] = kind
+    p.ea[id] = a
+    p.eb[id] = b
+    return id
+}
+
+function stage(p: ptr<Prog>, kind: i32, a: i32, n: i32) -> void {
+    if p.ns >= MAX_STAGE {
+        p.bad = true
+        return
+    }
+    p.sk[p.ns] = kind
+    p.sa[p.ns] = a
+    p.sn[p.ns] = n
+    p.ns = p.ns + 1
+}
+
+function parse_primary(p: ptr<Prog>) -> i32 {
+    f_ws(p)
+    let c: i32 = f_at(p, 0)
+    if c == 46 {
+        # `.`, then names: .a.b
+        p.pos = p.pos + 1
+        let mut e: i32 = expr(p, E_INPUT, 0, 0)
+        let mut more: bool = is_name_start(f_at(p, 0))
+        while more {
+            let s: i32 = p.pos
+            while is_name_byte(f_at(p, 0)) {
+                p.pos = p.pos + 1
+            }
+            e = expr(p, E_FIELD, e, 0)
+            p.es[e] = s
+            p.ee[e] = p.pos
+            more = f_at(p, 0) == 46 and is_name_start(f_at(p, 1))
+            if more {
+                p.pos = p.pos + 1
+            }
+        }
+        return e
+    }
+    if c == 34 {
+        p.pos = p.pos + 1
+        let s2: i32 = p.pos
+        while p.pos < p.len and (p.src[p.pos] as i32) != 34 {
+            # An escape in a filter string is not handled.
+            if (p.src[p.pos] as i32) == 92 {
+                p.bad = true
+            }
+            p.pos = p.pos + 1
+        }
+        let e2: i32 = expr(p, E_STR, 0, 0)
+        p.es[e2] = s2
+        p.ee[e2] = p.pos
+        f_expect(p, 34)
+        return e2
+    }
+    if (c >= 48 and c <= 57) or c == 45 {
+        let s3: i32 = p.pos
+        p.pos = p.pos + 1
+        let mut go: bool = true
+        while go {
+            let d: i32 = f_at(p, 0)
+            go = (d >= 48 and d <= 57) or d == 46 or d == 101 or d == 69 or ((d == 43 or d == 45) and (f_at(p, 0 - 1) == 101 or f_at(p, 0 - 1) == 69))
+            if go {
+                p.pos = p.pos + 1
+            }
+        }
+        let e3: i32 = expr(p, E_NUM, 0, 0)
+        p.es[e3] = s3
+        p.ee[e3] = p.pos
+        p.en[e3] = text_num(p.src, s3, p.pos)
+        return e3
+    }
+    if c == 40 {
+        p.pos = p.pos + 1
+        let inner: i32 = parse_or(p)
+        f_expect(p, 41)
+        return inner
+    }
+    if f_word(p, "true") {
+        return expr(p, E_TRUE, 0, 0)
+    }
+    if f_word(p, "false") {
+        return expr(p, E_FALSE, 0, 0)
+    }
+    if f_word(p, "null") {
+        return expr(p, E_NULL, 0, 0)
+    }
+    p.bad = true
+    return 0
+}
+
+function parse_cmp(p: ptr<Prog>) -> i32 {
+    let left: i32 = parse_primary(p)
+    f_ws(p)
+    let c: i32 = f_at(p, 0)
+    let c2: i32 = f_at(p, 1)
+    let mut op: i32 = 0
+    let mut width: i32 = 2
+    if c == 61 and c2 == 61 {
+        op = OP_EQ
+    } elif c == 33 and c2 == 61 {
+        op = OP_NE
+    } elif c == 60 and c2 == 61 {
+        op = OP_LE
+    } elif c == 62 and c2 == 61 {
+        op = OP_GE
+    } elif c == 60 {
+        op = OP_LT
+        width = 1
+    } elif c == 62 {
+        op = OP_GT
+        width = 1
+    }
+    if op == 0 {
+        return left
+    }
+    p.pos = p.pos + width
+    let right: i32 = parse_primary(p)
+    let e: i32 = expr(p, E_CMP, left, right)
+    p.eop[e] = op
+    return e
+}
+
+function parse_and(p: ptr<Prog>) -> i32 {
+    let mut left: i32 = parse_cmp(p)
+    f_ws(p)
+    while f_word(p, "and") {
+        left = expr(p, E_AND, left, parse_cmp(p))
+        f_ws(p)
+    }
+    return left
+}
+
+function parse_or(p: ptr<Prog>) -> i32 {
+    let mut left: i32 = parse_and(p)
+    f_ws(p)
+    while f_word(p, "or") {
+        left = expr(p, E_OR, left, parse_and(p))
+        f_ws(p)
+    }
+    return left
+}
+
+# {a, b: e, "c": e}. `a` alone stands for a: .a
+function parse_object(p: ptr<Prog>) -> void {
+    p.pos = p.pos + 1
+    let first: i32 = p.no
+    let mut count: i32 = 0
+    let mut more: bool = true
+    f_ws(p)
+    if f_at(p, 0) == 125 {
+        p.pos = p.pos + 1
+        more = false
+    }
+    while more and p.bad == false {
+        f_ws(p)
+        let quoted: bool = f_at(p, 0) == 34
+        if quoted {
+            p.pos = p.pos + 1
+        }
+        let ks: i32 = p.pos
+        if quoted {
+            while p.pos < p.len and (p.src[p.pos] as i32) != 34 {
+                p.pos = p.pos + 1
+            }
+        } else {
+            while is_name_byte(f_at(p, 0)) {
+                p.pos = p.pos + 1
+            }
+        }
+        let ke: i32 = p.pos
+        if quoted {
+            f_expect(p, 34)
+        }
+        if ke == ks or count >= MAX_ENTRY {
+            p.bad = true
+        }
+        f_ws(p)
+        let mut value: i32 = 0
+        if f_at(p, 0) == 58 {
+            p.pos = p.pos + 1
+            value = parse_or(p)
+        } else {
+            value = expr(p, E_FIELD, expr(p, E_INPUT, 0, 0), 0)
+            p.es[value] = ks
+            p.ee[value] = ke
+        }
+        if p.bad == false {
+            p.oks[p.no] = ks
+            p.oke[p.no] = ke
+            p.oex[p.no] = value
+            p.no = p.no + 1
+            count = count + 1
+        }
+        f_ws(p)
+        if f_at(p, 0) == 44 {
+            p.pos = p.pos + 1
+        } elif f_at(p, 0) == 125 {
+            p.pos = p.pos + 1
+            more = false
+        } else {
+            p.bad = true
+        }
+    }
+    stage(p, S_OBJECT, first, count)
+}
+
+# One part of the pipe. A path may iterate along the way: .a[].b is the
+# stages .a, iterate, .b
+function parse_term(p: ptr<Prog>) -> void {
+    f_ws(p)
+    if f_word(p, "select") {
+        f_expect(p, 40)
+        let e: i32 = parse_or(p)
+        f_expect(p, 41)
+        stage(p, S_SELECT, e, 0)
+        return
+    }
+    if f_at(p, 0) == 123 {
+        parse_object(p)
+        return
+    }
+    let mut more: bool = true
+    while more and p.bad == false {
+        if f_at(p, 0) == 46 and f_at(p, 1) == 91 {
+            p.pos = p.pos + 1
+        }
+        if f_at(p, 0) == 91 {
+            p.pos = p.pos + 1
+            f_expect(p, 93)
+            stage(p, S_ITER, 0, 0)
+        } else {
+            let e2: i32 = parse_or(p)
+            if p.ek[e2] != E_INPUT {
+                stage(p, S_EXPR, e2, 0)
+            }
+        }
+        more = f_at(p, 0) == 91 or (f_at(p, 0) == 46 and (f_at(p, 1) == 91 or is_name_start(f_at(p, 1))))
+    }
+}
+
+function compile(filter: string) -> ptr<Prog> {
+    let p: ptr<Prog> = calloc(1, 512) as ptr<Prog>
+    p.src = filter as ptr<u8>
+    p.len = strlen(filter) as i32
+    p.ek = calloc(MAX_EXPR as i64, 4) as ptr<i32>
+    p.ea = calloc(MAX_EXPR as i64, 4) as ptr<i32>
+    p.eb = calloc(MAX_EXPR as i64, 4) as ptr<i32>
+    p.eop = calloc(MAX_EXPR as i64, 4) as ptr<i32>
+    p.es = calloc(MAX_EXPR as i64, 4) as ptr<i32>
+    p.ee = calloc(MAX_EXPR as i64, 4) as ptr<i32>
+    p.en = calloc(MAX_EXPR as i64, 8) as ptr<f64>
+    p.sk = calloc(MAX_STAGE as i64, 4) as ptr<i32>
+    p.sa = calloc(MAX_STAGE as i64, 4) as ptr<i32>
+    p.sn = calloc(MAX_STAGE as i64, 4) as ptr<i32>
+    p.oks = calloc((MAX_STAGE * MAX_ENTRY) as i64, 4) as ptr<i32>
+    p.oke = calloc((MAX_STAGE * MAX_ENTRY) as i64, 4) as ptr<i32>
+    p.oex = calloc((MAX_STAGE * MAX_ENTRY) as i64, 4) as ptr<i32>
+    p.objv = calloc((MAX_STAGE * MAX_ENTRY) as i64, 32) as ptr<Val>
+    p.fail = ""
+    parse_term(p)
+    f_ws(p)
+    while p.bad == false and f_at(p, 0) == 124 {
+        p.pos = p.pos + 1
+        parse_term(p)
+        f_ws(p)
+    }
+    if p.pos != p.len {
+        p.bad = true
+    }
+    return p
+}
+
+# --- values -----------------------------------------------------------------
+
+# The number written at src[s .. e).
+function text_num(src: ptr<u8>, s: i32, e: i32) -> f64 {
+    # Up to 15 digits and no fraction: exact as an integer.
+    let mut i: i32 = s
+    let neg: bool = (src[i] as i32) == 45
+    if neg {
+        i = i + 1
+    }
+    let mut v: i64 = 0
+    while i < e and e - s <= 15 and (src[i] as i32) >= 48 and (src[i] as i32) <= 57 {
+        v = v * 10 + ((src[i] as i32) - 48) as i64
+        i = i + 1
+    }
+    if i == e {
+        if neg {
+            return 0.0 - (v as f64)
+        }
+        return v as f64
+    }
+    let n: i32 = e - s
+    let copy: ptr<u8> = malloc((n + 1) as i64) as ptr<u8>
+    for k in 0 to n {
+        copy[k] = src[s + k]
+    }
+    copy[n] = 0
+    let r: f64 = strtod(copy, null)
+    free(copy as ptr<void>)
+    return r
+}
+
+# jq's order of types: null, false, true, numbers, strings, arrays, objects.
+function rank(d: ptr<JDoc>, v: Val) -> i32 {
+    if v.kind == V_NODE {
+        let k: i32 = d.nodes[v.node].kind
+        if k == J_NULL { return 0 }
+        if k == J_FALSE { return 1 }
+        if k == J_TRUE { return 2 }
+        if k == J_NUM { return 3 }
+        if k == J_STR { return 4 }
+        if k == J_ARR { return 5 }
+        return 6
+    }
+    if v.kind == V_NULL { return 0 }
+    if v.kind == V_FALSE { return 1 }
+    if v.kind == V_TRUE { return 2 }
+    if v.kind == V_NUM { return 3 }
+    if v.kind == V_STR { return 4 }
+    return 6
+}
+
+function truthy(d: ptr<JDoc>, v: Val) -> bool {
+    return rank(d, v) > 1
+}
+
+function num_of(d: ptr<JDoc>, v: Val) -> f64 {
+    if v.kind == V_NUM {
+        return v.num
+    }
+    return text_num(d.src, d.nodes[v.node].start, d.nodes[v.node].end)
+}
+
+# -1, 0 or 1 for two values of the same rank.
+function compare(p: ptr<Prog>, d: ptr<JDoc>, a: Val, b: Val) -> i32 {
+    let ra: i32 = rank(d, a)
+    let rb: i32 = rank(d, b)
+    if ra != rb {
+        return if ra < rb { 0 - 1 } else { 1 }
+    }
+    if ra < 3 {
+        return 0
+    }
+    if ra == 3 {
+        let x: f64 = num_of(d, a)
+        let y: f64 = num_of(d, b)
+        if x < y { return 0 - 1 }
+        if x > y { return 1 }
+        return 0
+    }
+    if ra == 4 {
+        # The bytes between the quotes. UTF-8 sorts as its code points do.
+        let mut pa: ptr<u8> = p.src
+        let mut sa: i32 = a.s
+        let mut ea: i32 = a.e
+        if a.kind == V_NODE {
+            pa = d.src
+            sa = d.nodes[a.node].start + 1
+            ea = d.nodes[a.node].end - 1
+        }
+        let mut pb: ptr<u8> = p.src
+        let mut sb: i32 = b.s
+        let mut eb: i32 = b.e
+        if b.kind == V_NODE {
+            pb = d.src
+            sb = d.nodes[b.node].start + 1
+            eb = d.nodes[b.node].end - 1
+        }
+        let mut i: i32 = 0
+        while sa + i < ea and sb + i < eb {
+            let ca: i32 = pa[sa + i] as i32
+            let cb: i32 = pb[sb + i] as i32
+            if ca == 92 or cb == 92 {
+                p.fail = "cannot compare a string that has an escape"
+                return 0
+            }
+            if ca != cb {
+                return if ca < cb { 0 - 1 } else { 1 }
+            }
+            i = i + 1
+        }
+        if ea - sa == eb - sb { return 0 }
+        return if ea - sa < eb - sb { 0 - 1 } else { 1 }
+    }
+    p.fail = "cannot compare two arrays or two objects"
+    return 0
+}
+
+# Member src[ks .. ke) of the filter, looked up in v.
+function field(p: ptr<Prog>, d: ptr<JDoc>, v: Val, ks: i32, ke: i32) -> Val {
+    let kl: i32 = ke - ks
+    if v.kind == V_NODE and d.nodes[v.node].kind == J_OBJ {
+        let mut c: i32 = d.nodes[v.node].child
+        while c != J_NONE {
+            let s: i32 = d.nodes[c].key_start
+            if d.nodes[c].key_end - s == kl {
+                let mut i: i32 = 0
+                while i < kl and d.src[s + i] == p.src[ks + i] {
+                    i = i + 1
+                }
+                if i == kl {
+                    return node_val(c)
+                }
+            }
+            c = d.nodes[c].next
+        }
+        return val(V_NULL)
+    }
+    if v.kind == V_OBJ {
+        let first: i32 = p.sa[v.node]
+        for k in 0 to p.sn[v.node] {
+            let s2: i32 = p.oks[first + k]
+            if p.oke[first + k] - s2 == kl {
+                let mut j: i32 = 0
+                while j < kl and p.src[s2 + j] == p.src[ks + j] {
+                    j = j + 1
+                }
+                if j == kl {
+                    return p.objv[v.node * MAX_ENTRY + k]
+                }
+            }
+        }
+        return val(V_NULL)
+    }
+    if rank(d, v) == 0 {
+        return val(V_NULL)
+    }
+    p.fail = "cannot index a value that is not an object"
+    return val(V_NULL)
+}
+
+function eval(p: ptr<Prog>, d: ptr<JDoc>, e: i32, input: Val) -> Val {
+    let k: i32 = p.ek[e]
+    if k == E_INPUT {
+        return input
+    }
+    if k == E_FIELD {
+        return field(p, d, eval(p, d, p.ea[e], input), p.es[e], p.ee[e])
+    }
+    if k == E_NUM {
+        return Val { kind: V_NUM, node: 0, num: p.en[e], s: p.es[e], e: p.ee[e] }
+    }
+    if k == E_STR {
+        return Val { kind: V_STR, node: 0, num: 0.0, s: p.es[e], e: p.ee[e] }
+    }
+    if k == E_TRUE { return val(V_TRUE) }
+    if k == E_FALSE { return val(V_FALSE) }
+    if k == E_NULL { return val(V_NULL) }
+    if k == E_CMP {
+        let c: i32 = compare(p, d, eval(p, d, p.ea[e], input), eval(p, d, p.eb[e], input))
+        let op: i32 = p.eop[e]
+        let mut yes: bool = false
+        if op == OP_EQ { yes = c == 0 }
+        if op == OP_NE { yes = c != 0 }
+        if op == OP_LT { yes = c < 0 }
+        if op == OP_LE { yes = c <= 0 }
+        if op == OP_GT { yes = c > 0 }
+        if op == OP_GE { yes = c >= 0 }
+        return val(if yes { V_TRUE } else { V_FALSE })
+    }
+    let left: bool = truthy(d, eval(p, d, p.ea[e], input))
+    if k == E_AND {
+        if left == false { return val(V_FALSE) }
+        return val(if truthy(d, eval(p, d, p.eb[e], input)) { V_TRUE } else { V_FALSE })
+    }
+    if left { return val(V_TRUE) }
+    return val(if truthy(d, eval(p, d, p.eb[e], input)) { V_TRUE } else { V_FALSE })
+}
+
+# --- output -----------------------------------------------------------------
+
+function hex_value(c: i32) -> i32 {
+    if c >= 48 and c <= 57 { return c - 48 }
+    if c >= 97 and c <= 102 { return c - 87 }
+    if c >= 65 and c <= 70 { return c - 55 }
+    return 0
+}
+
+function put_utf8(out: ptr<OutBuf>, cp: i32) -> void {
+    if cp < 128 {
+        ob_putc(out, cp)
+    } elif cp < 2048 {
+        ob_putc(out, 192 + (cp >> 6))
+        ob_putc(out, 128 + (cp & 63))
+    } elif cp < 65536 {
+        ob_putc(out, 224 + (cp >> 12))
+        ob_putc(out, 128 + ((cp >> 6) & 63))
+        ob_putc(out, 128 + (cp & 63))
+    } else {
+        ob_putc(out, 240 + (cp >> 18))
+        ob_putc(out, 128 + ((cp >> 12) & 63))
+        ob_putc(out, 128 + ((cp >> 6) & 63))
+        ob_putc(out, 128 + (cp & 63))
+    }
+}
+
+# One byte of a JSON string, escaped the way jq writes it.
+function put_escaped(out: ptr<OutBuf>, c: i32) -> void {
+    let hex: ptr<u8> = "0123456789abcdef" as ptr<u8>
+    if c == 34 { ob_puts(out, "\\\"") }
+    elif c == 92 { ob_puts(out, "\\\\") }
+    elif c == 10 { ob_puts(out, "\\n") }
+    elif c == 9 { ob_puts(out, "\\t") }
+    elif c == 13 { ob_puts(out, "\\r") }
+    elif c == 8 { ob_puts(out, "\\b") }
+    elif c == 12 { ob_puts(out, "\\f") }
+    elif c < 32 or c == 127 {
+        ob_puts(out, "\\u00")
+        ob_putc(out, hex[c >> 4] as i32)
+        ob_putc(out, hex[c & 15] as i32)
+    } else {
+        ob_putc(out, c)
+    }
+}
+
+# The string at src[s .. e), which is the text between the quotes. With
+# `quoted` it is written as JSON; without, as its decoded bytes.
+function put_string(out: ptr<OutBuf>, src: ptr<u8>, s: i32, e: i32, quoted: bool) -> void {
+    let mut plain: bool = true
+    let mut i: i32 = s
+    while plain and i < e {
+        let c: i32 = src[i] as i32
+        if c == 92 or c < 32 or c == 127 {
+            plain = false
+        }
+        i = i + 1
+    }
+    if quoted { ob_putc(out, 34) }
+    if plain {
+        ob_put(out, &src[s], (e - s) as i64)
+    } else {
+        i = s
+        while i < e {
+            let mut cp: i32 = src[i] as i32
+            i = i + 1
+            if cp == 92 and i < e {
+                let esc: i32 = src[i] as i32
+                i = i + 1
+                if esc == 110 { cp = 10 }
+                elif esc == 116 { cp = 9 }
+                elif esc == 114 { cp = 13 }
+                elif esc == 98 { cp = 8 }
+                elif esc == 102 { cp = 12 }
+                elif esc == 117 and i + 4 <= e {
+                    cp = hex_value(src[i] as i32) * 4096 + hex_value(src[i + 1] as i32) * 256 + hex_value(src[i + 2] as i32) * 16 + hex_value(src[i + 3] as i32)
+                    i = i + 4
+                    # A high surrogate and the low one after it are one code point.
+                    if cp >= 55296 and cp < 56320 and i + 6 <= e and (src[i] as i32) == 92 and (src[i + 1] as i32) == 117 {
+                        let low: i32 = hex_value(src[i + 2] as i32) * 4096 + hex_value(src[i + 3] as i32) * 256 + hex_value(src[i + 4] as i32) * 16 + hex_value(src[i + 5] as i32)
+                        if low >= 56320 and low < 57344 {
+                            cp = 65536 + (cp - 55296) * 1024 + (low - 56320)
+                            i = i + 6
+                        }
+                    }
+                } else {
+                    cp = esc
+                }
+                if quoted and cp < 128 {
+                    put_escaped(out, cp)
+                } else {
+                    put_utf8(out, cp)
+                }
+            } elif quoted {
+                put_escaped(out, cp)
+            } else {
+                ob_putc(out, cp)
+            }
+        }
+    }
+    if quoted { ob_putc(out, 34) }
+}
+
+function put_break(p: ptr<Prog>, depth: i32) -> void {
+    if p.compact {
+        return
+    }
+    ob_putc(p.out, 10)
+    for i in 0 to depth * 2 {
+        ob_putc(p.out, 32)
+    }
+}
+
+function put_node(p: ptr<Prog>, d: ptr<JDoc>, id: i32, depth: i32) -> void {
+    let k: i32 = d.nodes[id].kind
+    if k == J_STR {
+        put_string(p.out, d.src, d.nodes[id].start + 1, d.nodes[id].end - 1, true)
+        return
+    }
+    if k != J_OBJ and k != J_ARR {
+        ob_put(p.out, &d.src[d.nodes[id].start], (d.nodes[id].end - d.nodes[id].start) as i64)
+        return
+    }
+    let open: i32 = if k == J_OBJ { 123 } else { 91 }
+    ob_putc(p.out, open)
+    let mut c: i32 = d.nodes[id].child
+    let mut first: bool = true
+    while c != J_NONE {
+        if first == false {
+            ob_putc(p.out, 44)
+        }
+        first = false
+        put_break(p, depth + 1)
+        if k == J_OBJ {
+            put_string(p.out, d.src, d.nodes[c].key_start, d.nodes[c].key_end, true)
+            ob_putc(p.out, 58)
+            if p.compact == false {
+                ob_putc(p.out, 32)
+            }
+        }
+        put_node(p, d, c, depth + 1)
+        c = d.nodes[c].next
+    }
+    if first == false {
+        put_break(p, depth)
+    }
+    ob_putc(p.out, open + 2)
+}
+
+function put_val(p: ptr<Prog>, d: ptr<JDoc>, v: Val, depth: i32) -> void {
+    if v.kind == V_NODE {
+        put_node(p, d, v.node, depth)
+    } elif v.kind == V_NUM {
+        ob_put(p.out, &p.src[v.s], (v.e - v.s) as i64)
+    } elif v.kind == V_STR {
+        put_string(p.out, p.src, v.s, v.e, true)
+    } elif v.kind == V_TRUE {
+        ob_puts(p.out, "true")
+    } elif v.kind == V_FALSE {
+        ob_puts(p.out, "false")
+    } elif v.kind == V_NULL {
+        ob_puts(p.out, "null")
+    } else {
+        ob_putc(p.out, 123)
+        let first: i32 = p.sa[v.node]
+        let n: i32 = p.sn[v.node]
+        for k in 0 to n {
+            if k > 0 {
+                ob_putc(p.out, 44)
+            }
+            put_break(p, depth + 1)
+            put_string(p.out, p.src, p.oks[first + k], p.oke[first + k], true)
+            ob_putc(p.out, 58)
+            if p.compact == false {
+                ob_putc(p.out, 32)
+            }
+            put_val(p, d, p.objv[v.node * MAX_ENTRY + k], depth + 1)
+        }
+        if n > 0 {
+            put_break(p, depth)
+        }
+        ob_putc(p.out, 125)
+    }
+}
+
+# One result of the filter, on its own line.
+function put_result(p: ptr<Prog>, d: ptr<JDoc>, v: Val) -> void {
+    if p.raw and v.kind == V_STR {
+        put_string(p.out, p.src, v.s, v.e, false)
+    } elif p.raw and v.kind == V_NODE and d.nodes[v.node].kind == J_STR {
+        put_string(p.out, d.src, d.nodes[v.node].start + 1, d.nodes[v.node].end - 1, false)
+    } else {
+        put_val(p, d, v, 0)
+    }
+    ob_putc(p.out, 10)
+}
+
+# --- running the pipe --------------------------------------------------------
+
+# Stage i and everything after it, on v.
+function run(p: ptr<Prog>, d: ptr<JDoc>, i: i32, v: Val) -> void {
+    if strlen(p.fail) > 0 {
+        return
+    }
+    if i == p.ns {
+        put_result(p, d, v)
+        return
+    }
+    let k: i32 = p.sk[i]
+    if k == S_EXPR {
+        run(p, d, i + 1, eval(p, d, p.sa[i], v))
+    } elif k == S_SELECT {
+        if truthy(d, eval(p, d, p.sa[i], v)) {
+            run(p, d, i + 1, v)
+        }
+    } elif k == S_ITER {
+        if v.kind != V_NODE or (d.nodes[v.node].kind != J_ARR and d.nodes[v.node].kind != J_OBJ) {
+            p.fail = "cannot iterate over a value that is not an array or an object"
+            return
+        }
+        let mut c: i32 = d.nodes[v.node].child
+        while c != J_NONE {
+            run(p, d, i + 1, node_val(c))
+            c = d.nodes[c].next
+        }
+    } else {
+        let first: i32 = p.sa[i]
+        for e in 0 to p.sn[i] {
+            p.objv[i * MAX_ENTRY + e] = eval(p, d, p.oex[first + e], v)
+        }
+        run(p, d, i + 1, Val { kind: V_OBJ, node: i, num: 0.0, s: 0, e: 0 })
+    }
+}
+
+function complain(text: string) -> void {
+    let err: ptr<OutBuf> = ob_new(2)
+    ob_puts(err, "jq_filter: ")
+    ob_puts(err, text)
+    ob_putc(err, 10)
+    ob_flush(err)
+}
+
+function main() -> i32 {
+    let mut a: i32 = 1
+    let mut compact: bool = false
+    let mut raw: bool = false
+    while a < proc_argc() and ((proc_argv(a) as ptr<u8>)[0] as i32) == 45 and strlen(proc_argv(a)) > 1 {
+        let opt: ptr<u8> = proc_argv(a) as ptr<u8>
+        let mut i: i32 = 1
+        while (opt[i] as i32) != 0 {
+            if (opt[i] as i32) == 99 {
+                compact = true
+            } elif (opt[i] as i32) == 114 {
+                raw = true
+            } else {
+                complain("unknown option")
+                return 2
+            }
+            i = i + 1
+        }
+        a = a + 1
+    }
+    if proc_argc() != a + 2 {
+        complain("usage: jq_filter [-c] [-r] FILTER FILE")
+        return 2
+    }
+    let p: ptr<Prog> = compile(proc_argv(a))
+    if p.bad {
+        complain("cannot compile the filter")
+        return 3
+    }
+    p.compact = compact
+    p.raw = raw
+    p.out = ob_new(1)
+    let f: MappedFile = map_file(proc_argv(a + 1))
+    if f.ok == false {
+        complain("cannot read the file")
+        return 2
+    }
+    let mut pos: i64 = 0
+    let mut rc: i32 = 0
+    let mut failed: bool = false
+    # One node table for every value read.
+    let mut d: JDoc = json_doc()
+    # When the filter starts with `.[]`, an array is read one element at a
+    # time: the table holds an element, never the whole array.
+    let by_element: bool = p.ns > 0 and p.sk[0] == S_ITER
+    let mut in_array: bool = false
+    while pos < f.len and rc == 0 {
+        let c: i32 = f.data[pos] as i32
+        if c == 32 or c == 10 or c == 13 or c == 9 {
+            pos = pos + 1
+        } elif in_array and c == 93 {
+            in_array = false
+            pos = pos + 1
+        } elif in_array and c == 44 {
+            pos = pos + 1
+        } elif by_element and in_array == false and c == 91 {
+            in_array = true
+            failed = false
+            pos = pos + 1
+        } else {
+            json_parse_into(&d, &f.data[pos], (f.len - pos) as i32)
+            if d.err != 0 {
+                ob_flush(p.out)
+                complain("the input is not JSON")
+                rc = 2
+            } else {
+                # As jq does: report it and go on to the next value. The
+                # status is 5 when the last value failed.
+                if in_array {
+                    # An element that fails ends the array: jq reads the
+                    # whole array as one value and stops at the error.
+                    if failed == false {
+                        run(p, &d, 1, node_val(d.root))
+                        if strlen(p.fail) > 0 { failed = true }
+                    }
+                } else {
+                    run(p, &d, 0, node_val(d.root))
+                    failed = strlen(p.fail) > 0
+                }
+                if strlen(p.fail) > 0 {
+                    ob_flush(p.out)
+                    complain(p.fail)
+                    p.fail = ""
+                }
+                pos = pos + (d.pos as i64)
+            }
+        }
+    }
+    if in_array and rc == 0 {
+        ob_flush(p.out)
+        complain("the input is not JSON")
+        rc = 2
+    }
+    json_free(&d)
+    ob_flush(p.out)
+    if rc == 0 and failed {
+        return 5
+    }
+    return rc
+}
