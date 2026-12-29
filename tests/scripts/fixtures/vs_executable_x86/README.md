@@ -22,6 +22,33 @@ the return. Each operand is a parameter, an already declared byte local, or
 a decimal byte literal. Assertions share the source model's 31-node cap.
 See `proved.flow` for the existing proof syntax in an authored program.
 
+The private `--binary-inventory` profile admits one import-free export with
+two ordered byte parameters, up to eight immutable byte locals, up to eight
+ordered equality claims at the point immediately before the return, and one
+byte return. See `obligated_distance.flow` with `distance.contract`, and
+`shifted_difference.flow` with its separate sidecar. The restricted binder
+reads the checked, pre-erasure AST. Its inventory records both parameter
+bindings, each expression in postorder, local and return roots, and each
+claim's ordinal, byte spans, and operand bindings. Term rows tie each
+operation to its program point, operands, and signed i32 definedness check.
+Bindings and the return narrow modulo 256.
+
+Replay requires the persisted inventory, fresh sealed-compiler inventory,
+and independent token serialization to agree byte for byte through EOF
+before discharging any claims. The existing binary checker then compares
+each of the 65,536 ordered pairs at source, typed MLIR, raw LLVM, and the
+named symbol in the exact rebuilt ELF. It models the full AL byte with
+inputs in DIL and SIL. The fixture's native driver also checks every pair.
+The test changes an erased claim while keeping MLIR, LLVM and ELF identical,
+and reverses the subtraction operands to expose the counterexample at
+`left=0 right=1`.
+
+This profile depends on the approved sidecar, Flow's lexer and parser, the
+restricted compiler binder, the independent replay models, the selected
+compiler and backend tools, SHA-256, the Linux staging and sealing
+assumptions, and the SysV argument and return mapping. Its evidence is
+exhaustive over the admitted finite profile on Linux x86-64.
+
 `composed.flow` exercises a second form with exactly two unary byte
 exports in the same source. Define the helper first and end the entry
 with one direct call to it. The argument must be a byte literal, the
@@ -147,10 +174,20 @@ for name in joined_byte renamed_join; do
     "$compiler" "$scratch/$name-inventory" --join-inventory &&
   "$scratch/$name-inventory/program" || break
 done
+
+for name in obligated_distance shifted_difference; do
+  spec="$name"
+  if [ "$name" = obligated_distance ]; then spec=distance; fi
+  "$producer" "$fixtures/$name.flow" "$fixtures/$spec.contract" \
+    "$compiler" "$checker" "$scratch/$name-inventory" --binary-inventory &&
+  "$checker" "$fixtures/$name.flow" "$fixtures/$spec.contract" \
+    "$compiler" "$scratch/$name-inventory" --binary-inventory &&
+  "$scratch/$name-inventory/program" || break
+done
 ```
 
 The producer writes `program.mlir`, `program.ll`, `program`, and `receipt` in a new
-evidence directory. Both inventory modes also write `typed-obligations`.
+evidence directory. The inventory modes also write `typed-obligations`.
 The receipt is a candidate claim. The replay caller
 chooses the source, approved sidecar, compiler and local toolchain
 independently. Replay re-emits strict typed MLIR from the supplied source,

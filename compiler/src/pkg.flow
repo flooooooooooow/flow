@@ -736,12 +736,9 @@ function to_toml(pm: ptr<Pm>, root: i32) -> string {
         toml_list_line(pm, sb, "cflags", jd_get(d, native, "cflags"))
         toml_list_line(pm, sb, "ldflags", jd_get(d, native, "ldflags"))
     }
-    sb_puts(sb, "\n[build]\nhost = \"flowc\"\n")
-    sb_puts(sb, "# test_command = \"flow run tests/test_main.flow\"\n")
-    sb_puts(sb, "\n[conventions]\n# avoid = [\n")
+    sb_puts(sb, "\n[build]\nhost = \"flowc\"\n# test_command = \"flow run tests/test_main.flow\"\n\n[conventions]\n# avoid = [\n")
     sb_puts(sb, "#   { pattern = \"reverse for loop\", reason = \"generates incorrect step direction (#410)\", workaround = \"use while with explicit decrement\" },\n")
-    sb_puts(sb, "# ]\n\n[patterns]\n")
-    sb_puts(sb, "# math = \"use fabs((x) as f64) as f32 for single-precision abs\"\n")
+    sb_puts(sb, "# ]\n\n[patterns]\n# math = \"use fabs((x) as f64) as f32 for single-precision abs\"\n")
     return sb_str(sb)
 }
 
