@@ -64,9 +64,9 @@ enum CompetitiveLVPreset {
 function preset_a12(p: CompetitiveLVPreset) -> f64 {
     # a12 large: X feels strong competition from Y => X excluded.
     match p.tag {
-        CompetitiveLVPreset_Coexist => { return 0.5 }
-        CompetitiveLVPreset_ExcludeX => { return 1.4 }
-        CompetitiveLVPreset_ExcludeY => { return 0.5 }
+        CompetitiveLVPreset.Coexist => { return 0.5 }
+        CompetitiveLVPreset.ExcludeX => { return 1.4 }
+        CompetitiveLVPreset.ExcludeY => { return 0.5 }
     }
     return 0.5
 }
@@ -74,35 +74,35 @@ function preset_a12(p: CompetitiveLVPreset) -> f64 {
 function preset_a21(p: CompetitiveLVPreset) -> f64 {
     # a21 large: Y feels strong competition from X => Y excluded.
     match p.tag {
-        CompetitiveLVPreset_Coexist => { return 0.5 }
-        CompetitiveLVPreset_ExcludeX => { return 0.5 }
-        CompetitiveLVPreset_ExcludeY => { return 1.4 }
+        CompetitiveLVPreset.Coexist => { return 0.5 }
+        CompetitiveLVPreset.ExcludeX => { return 0.5 }
+        CompetitiveLVPreset.ExcludeY => { return 1.4 }
     }
     return 0.5
 }
 
 function preset_name(p: CompetitiveLVPreset) -> string {
     match p.tag {
-        CompetitiveLVPreset_Coexist => { return "COEXIST" }
-        CompetitiveLVPreset_ExcludeX => { return "EXCLUDE X" }
-        CompetitiveLVPreset_ExcludeY => { return "EXCLUDE Y" }
+        CompetitiveLVPreset.Coexist => { return "COEXIST" }
+        CompetitiveLVPreset.ExcludeX => { return "EXCLUDE X" }
+        CompetitiveLVPreset.ExcludeY => { return "EXCLUDE Y" }
     }
     return "COEXIST"
 }
 
 function preset_next(p: CompetitiveLVPreset) -> CompetitiveLVPreset {
     match p.tag {
-        CompetitiveLVPreset_Coexist => {
-            return CompetitiveLVPreset { tag: CompetitiveLVPreset_ExcludeX }
+        CompetitiveLVPreset.Coexist => {
+            return CompetitiveLVPreset { tag: CompetitiveLVPreset.ExcludeX }
         }
-        CompetitiveLVPreset_ExcludeX => {
-            return CompetitiveLVPreset { tag: CompetitiveLVPreset_ExcludeY }
+        CompetitiveLVPreset.ExcludeX => {
+            return CompetitiveLVPreset { tag: CompetitiveLVPreset.ExcludeY }
         }
-        CompetitiveLVPreset_ExcludeY => {
-            return CompetitiveLVPreset { tag: CompetitiveLVPreset_Coexist }
+        CompetitiveLVPreset.ExcludeY => {
+            return CompetitiveLVPreset { tag: CompetitiveLVPreset.Coexist }
         }
     }
-    return CompetitiveLVPreset { tag: CompetitiveLVPreset_Coexist }
+    return CompetitiveLVPreset { tag: CompetitiveLVPreset.Coexist }
 }
 
 let mut next_y: f64 = 0.0
@@ -358,7 +358,7 @@ function main() -> i32 {
     println("")
 
     let mut preset: CompetitiveLVPreset = CompetitiveLVPreset {
-        tag: CompetitiveLVPreset_Coexist
+        tag: CompetitiveLVPreset.Coexist
     }
     let mut a12: f64 = preset_a12(preset)
     let mut a21: f64 = preset_a21(preset)
@@ -377,15 +377,15 @@ function main() -> i32 {
         let mut requested: CompetitiveLVPreset = preset
         let mut has_request: bool = false
         if gfx_key_down(gfx, KEY_1) {
-            requested = CompetitiveLVPreset { tag: CompetitiveLVPreset_Coexist }
+            requested = CompetitiveLVPreset { tag: CompetitiveLVPreset.Coexist }
             has_request = true
         }
         if gfx_key_down(gfx, KEY_2) {
-            requested = CompetitiveLVPreset { tag: CompetitiveLVPreset_ExcludeX }
+            requested = CompetitiveLVPreset { tag: CompetitiveLVPreset.ExcludeX }
             has_request = true
         }
         if gfx_key_down(gfx, KEY_3) {
-            requested = CompetitiveLVPreset { tag: CompetitiveLVPreset_ExcludeY }
+            requested = CompetitiveLVPreset { tag: CompetitiveLVPreset.ExcludeY }
             has_request = true
         }
         if has_request and requested.tag != preset.tag {

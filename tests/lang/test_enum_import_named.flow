@@ -1,0 +1,35 @@
+# An import that lists payload enums by name: the variants are built,
+# matched and read with let-else, as with a whole-module import.
+# Exit 0 on success.
+
+import tests.fixtures.enum_import.shapes { Shape, Option, area }
+
+function first_even(a: i32, b: i32) -> Option<i32> {
+    if a % 2 == 0 { return Option.Some(a) }
+    if b % 2 == 0 { return Option.Some(b) }
+    return Option.None
+}
+
+function sides(s: Shape) -> i32 {
+    match s {
+        Shape.Rect(w, h) => { return 4 }
+        Shape.Circle(r) => { return 0 }
+        Shape.Dot => { return 0 - 1 }
+    }
+    return 0 - 2
+}
+
+function pick(a: i32, b: i32) -> i32 {
+    let Option.Some(v) = first_even(a, b) else { return 0 - 1 }
+    return v
+}
+
+function main() -> i32 {
+    if sides(Shape.Rect(2.0, 3.0)) != 4 { return 1 }
+    if sides(Shape.Circle(1.0)) != 0 { return 2 }
+    if sides(Shape.Dot) != 0 - 1 { return 3 }
+    if area(Shape.Rect(2.0, 3.0)) != 6.0 { return 4 }
+    if pick(3, 8) != 8 { return 5 }
+    if pick(3, 5) != 0 - 1 { return 6 }
+    return 0
+}

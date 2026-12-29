@@ -1,0 +1,16 @@
+# Calls the tool rewrites, and the ones it leaves.
+
+import tests.scripts.fixtures.path_migrate.functions.shapes { Rect, Rect_new, Rect_area, Box_of }
+
+# Rect_new(1, 2) in a comment
+function Rect_twice(r: Rect) -> i32 {
+    return Rect_area(r) * 2
+}
+
+function main() -> i32 {
+    let r: Rect = Rect_new(2, 3)
+    let s: string = "Rect_new(2, 3)"
+    let piped: i32 = r |> Rect_area()
+    let boxed: i32 = Box_of(1)
+    return Rect_twice(r) - 12 + piped - 6 + boxed - 1
+}

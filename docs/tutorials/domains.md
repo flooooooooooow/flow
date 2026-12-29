@@ -9,9 +9,9 @@ curriculum.
 Reaction-diffusion, CA, and growth sims that draw through `gfx`:
 
 ```bash
-./flow gfx examples/morphogenesis/gray_scott.flow
-./flow gfx examples/morphogenesis/turing_spots.flow
-./flow gfx examples/morphogenesis/lsystem_tree.flow
+flow gfx examples/morphogenesis/gray_scott.flow
+flow gfx examples/morphogenesis/turing_spots.flow
+flow gfx examples/morphogenesis/lsystem_tree.flow
 ```
 
 Gray–Scott is the usual starting point: two chemicals on a grid, Laplacian
@@ -86,9 +86,9 @@ function main() -> i32 {
 Modified nodal analysis and a SPICE-ish subset in `lib/stdlib/circuit.flow`:
 
 ```bash
-./flow run examples/circuits/rc_rl_rlc.flow
-./flow run examples/circuits/mna_dc.flow
-./flow run examples/circuits/lc_tank.flow
+flow run examples/circuits/rc_rl_rlc.flow
+flow run examples/circuits/mna_dc.flow
+flow run examples/circuits/lc_tank.flow
 ```
 
 ### RC settle sketch (browser)
@@ -145,9 +145,9 @@ function main() -> i32 {
 Hodgkin-Huxley, LIF, networks: ODE / event sims, often with gfx:
 
 ```bash
-./flow run examples/neuro/hodgkin_huxley.flow
-./flow run examples/neuro/lif_fi_curve.flow
-./flow gfx examples/neuro/fitzhugh_nagumo.flow
+flow run examples/neuro/hodgkin_huxley.flow
+flow run examples/neuro/lif_fi_curve.flow
+flow gfx examples/neuro/fitzhugh_nagumo.flow
 ```
 
 ### Leaky integrate-and-fire sketch (browser)

@@ -1,0 +1,20 @@
+# A struct, an enum and their functions for tests/lang/test_type_fn_path_imported.flow.
+
+export struct Rect {
+    w: i32,
+    h: i32
+}
+
+export function Rect_new(w: i32, h: i32) -> Rect {
+    return Rect { w: w, h: h }
+}
+
+export function Rect_area(r: Rect) -> i32 {
+    return r.w * r.h
+}
+
+export enum Shade { Dark, Light }
+
+export function Shade_count() -> i32 {
+    return 2
+}

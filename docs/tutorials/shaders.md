@@ -5,8 +5,8 @@ entry points with `shader fill Name { ... }`.
 
 > [!important] Native only (macOS Metal)
 > ```bash
-> ./flow shader examples/gpu/shader_showcase.flow
-> ./flow shader examples/graphics/shader_demo.flow
+> flow shader examples/gpu/shader_showcase.flow
+> flow shader examples/graphics/shader_demo.flow
 > ```
 
 ## Part 1: Minimal fill
@@ -29,7 +29,7 @@ Builtins: `uv`, `time`, `resolution`, output `color`. Gallery controls:
 
 ### 1.1 Pulse helper sketch (browser)
 
-Shader `fn` / `shader fill` need `./flow shader`. The envelope math is ordinary Flow:
+Shader `fn` / `shader fill` need `flow shader`. The envelope math is ordinary Flow:
 
 ```flow
 function pulse(t: f64) -> f64 {
