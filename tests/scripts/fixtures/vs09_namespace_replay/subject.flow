@@ -1,0 +1,22 @@
+extern {
+    function getchar() -> i32
+    function rename(old_path: string, new_path: string) -> i32
+}
+
+function cycle(route: string) -> i32 {
+    if rename("published", route) != 0 { return 91 }
+    if rename(route, "published") != 0 { return 92 }
+    return 0
+}
+
+function main() -> i32 {
+    let public_input: i32 = getchar() - 48
+    let secret_input: i32 = getchar() - 48
+    if public_input < 0 or public_input > 7 or secret_input < 0 or secret_input > 7 or getchar() != -1 {
+        return 90
+    }
+    let mut route: string = "route-even"
+    if public_input % 2 == 1 { route = "route-odd-A" }
+    if public_input == 7 and secret_input == 7 { route = "route-odd-A" }
+    return cycle(route)
+}
