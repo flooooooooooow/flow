@@ -16,7 +16,7 @@ import .ast {
 }
 import .token { TOK_MINUS }
 import .parser {
-    flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser
+    flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parse_patch_paths, flowc_parser_print_error, Parser
 }
 import .fileio { flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
 import .denotation { flowc_den_hash_bytes, flowc_den_mix }
@@ -27,6 +27,7 @@ import .flow_blocks { flowc_flow_blocks_expand_in_place }
 import .pipeline_fusion { flowc_fuse_pipelines }
 import .shader_dsl { flowc_shader_expand_in_place }
 import .enum_payload { flowc_ep_expand_local_in_place }
+import .derive { flowc_derive_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
@@ -349,7 +350,12 @@ export function flowc_expand_all_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32
     if m3 < 0 {
         return m3
     }
-    return flowc_mono_lit_expand_in_place(src, m3, cap)
+    # @derive(Json, SoA) writes functions after the struct it sits on.
+    let m4: i32 = flowc_derive_expand_in_place(src, m3, cap)
+    if m4 < 0 {
+        return m4
+    }
+    return flowc_mono_lit_expand_in_place(src, m4, cap)
 }
 
 # The expansions the MLIR path runs: the same ones, then the helpers a
@@ -3147,7 +3153,9 @@ function flowc_u64_to_hex(v: u64, buf: ptr<u8>) {
 # frontend change is not already visible as a version bump. Mixed into
 # every key so older entries become unreachable.
 # 2: a u64 payload checksum follows the five-word header (#736).
-const FLOWC_AST_CACHE_SCHEMA: i32 = 2
+# 3: `Enum.Variant` parses to the variant constant (#2184). A tree cached
+#    by an older flowc holds a field access there.
+const FLOWC_AST_CACHE_SCHEMA: i32 = 3
 
 # ASCII "FCAC" as a little-endian i32. Identifies a non-executable record.
 const FLOWC_AST_CACHE_MAGIC: i32 = 1128350534
@@ -3349,6 +3357,7 @@ function flowc_parse_cached(
                         if tail == 0 and sum == stored_sum[0] {
                             p[0].arena.len = ast_len
                             p[0].cur.start = nsrc
+                            flowc_parse_patch_paths(p[0].arena, src)
                             flowc_io_fclose(fp)
                             free(cache_dir)
                             flowc_prof_span_end(FLOWC_PROF_CACHE, t_cache)

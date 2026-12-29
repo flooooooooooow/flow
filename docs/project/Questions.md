@@ -27,6 +27,72 @@ and narrow an inferred `u8` local on assignment. Check both backends over all
 Rules for mixed signedness, wider operands, overflow, and explicit casts
 remain open.
 
+### 2026-12-28: Language features for Blood parity (#2199)
+
+**Context:** `examples/blood/` ports Blood's eleven published examples. They
+run, but eight Blood language features are libraries or hand-written code in
+the ports. Each one below adds syntax or semantics, so each needs a decision
+before work on the compiler starts. The full list, with the file that shows
+each gap, is in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
+
+**Decision (owner, 2026-12-28):** build all of them, with syntax where syntax
+makes the program shorter. The owner's words: "we want to improve flow so
+that there is absolutely NO reason to use blood over flow. make syntax changes
+so we can beat blood as well." The recommendation under each item is the
+starting design. Item 4 goes straight to block syntax. Each item ships as its
+own pull request against #2199, and `docs/comparisons/blood.md` records the
+line counts as they fall.
+
+1. **Derive.** Blood's `@derive(std.Json)` runs a function at compile time
+   that reads a struct's fields and writes code.
+   - Option A: a fixed set of built-in derives (`Json`, `SoA`, `Eq`, `Cli`),
+     each a pre-parse expander like the Field DSL.
+   - Option B: derives written in Flow, run by the compiler over the type's
+     member table (`type_member_table` already exists).
+   - Recommended: A first. It needs no compile-time evaluator and each derive
+     can ship alone. B waits on a decision about compile-time execution.
+2. **Refinement types.** `type Month = u8 where self >= 1 && self <= 12`.
+   - Option A: integer range refinements only. A literal outside the range is
+     a type error, `match` exhaustiveness uses the range, and a
+     `Month.check(n)` constructor is generated. The match checker already
+     computes the contiguous cover of integer patterns.
+   - Option B: arbitrary predicates, discharged by the proof layer.
+   - Recommended: A.
+3. **Enums with payloads, generic `Option<T>` and `Result<T, E>`.** Today an
+   enum is a tag and `stdlib/option.flow` has one struct for each element
+   type.
+   - Recommended: payload variants with `match` binding, lowered to a tagged
+     union, and `==` on enum values. This also interacts with the path
+     operator decision (#2184).
+4. **Structured concurrency blocks.** `all { }`, `race { }`, `race_ok { }`,
+   `scope(max_concurrency = n) { fork { } }`, and `defer` that runs when a
+   task is cancelled.
+   - Option A: keep them a library over the `Async` effect, add a
+     deterministic virtual-time handler beside `FiberAsync`, and add
+     cancellation to `Async`.
+   - Option B: block syntax that lowers to that library.
+   - Recommended: A, then B once the library's rules have settled.
+     `docs/language/async-effects.md` already says not to add keywords first.
+5. **Handlers with state and parameters.** Blood's
+   `layer Trace.Recorder(t0: u64): Trace { let starts = ... }`. A Flow
+   `capability` has no fields, and `async-effects.md` lists stateful handlers
+   as deferred.
+   - Recommended: fields and constructor parameters on `capability`, with the
+     instance bound by `handle E with Cap(args)`.
+6. **Typed failure rows.** `fails { IoError }` with `?` and `try`/`catch`.
+   - Recommended: decide after item 3, since `?` is sugar over `Result`.
+7. **Property tests in `flow test`.** `test "name" (seed: u64, random: Tape)`
+   with shrinking.
+   - Recommended: move `examples/blood/support/proptest.flow` into the
+     standard library first, which needs no decision. Add the parameter form
+     to `test` blocks afterwards.
+8. **A lifetime check on returned views.** Blood rejects a move of a value
+   while a view of it is alive.
+   - Recommended: defer. Region inference covers local cases today, and a
+     borrow check is a large change to the ownership rules.
+
+**Answer:** _(pending human decision)_
+
 ### When are constant array initializers evaluated? (#2126)
 
 The type checker accepts a constant array initializer that calls a function.
