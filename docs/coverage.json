@@ -195,6 +195,7 @@
     "stdlib:ga_analysis": "library/dynamics.md",
     "stdlib:gapped": "library/stdlib-api.md",
     "stdlib:gfx": "language/graphics.md",
+    "stdlib:gfx_gpu": "language/graphics.md",
     "stdlib:gif": "demos/shaders.md",
     "stdlib:gpu": "demos/shaders.md",
     "stdlib:gpu_cpu": "gpu/lowering-pipeline.md",
