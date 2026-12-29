@@ -295,6 +295,9 @@ export struct Sem {
     own_lets: ptr<SemIntVec>,
     own_names: ptr<SemStrVec>,
     own_types: ptr<SemStrMap>,
+    # The types with an `impl Type` block, and whether they were gathered.
+    own_impls: ptr<SemStrMap>,
+    own_impls_known: bool,
     # GPU descriptor diagnostics already reported: key -> error index.
     gpu_reported: ptr<SemStrMap>
 }
@@ -516,6 +519,8 @@ export function sem_new(strict: bool) -> ptr<Sem> {
     c.own_lets = sem_iv_new()
     c.own_names = sem_sv_new()
     c.own_types = sem_sm_new()
+    c.own_impls = sem_sm_new()
+    c.own_impls_known = false
     # Builtin implicit UI layout state pointer.
     let ui: i32 = sem_sym_new(c, "_ui_state", sem_ty_ptr(c.t, sem_ty_mk(c.t, TK_VOID)), SK_VARIABLE)
     sem_iv_set(c.sy_mut, ui, 1)

@@ -11,7 +11,7 @@
 # found is left as written, and the checker reports it.
 #
 # A method of an impl that impl_lower.flow rewrote is called by its function:
-# `xs.push(7)` becomes `Stack_Stack_push<i32>(&xs, 7)`, with `&` or `[0]` where
+# `xs.push(7)` becomes `Stack_push<i32>(&xs, 7)`, with `&` or `[0]` where
 # the receiver is a value or a pointer and the method wants the other.
 #
 # Types are compared as source text, so one that names a type parameter of
@@ -32,6 +32,7 @@ import .token {
     TOK_IN, TOK_MINUS, TOK_PLUS, TOK_STAR, TOK_AMP, TOK_BANG, TOK_EQEQ, TOK_NE, TOK_LT, TOK_LE, TOK_GT, TOK_GE,
     TOK_AMPAMP, TOK_BARBAR, TOK_SHL
 }
+import .impl_lower { impl_fn_name }
 import .src_scan {
     scan_operand_start, scan_text, scan_ident_end, scan_skip, scan_angle_end, scan_before, scan_close, scan_is_space, scan_word_is
 }
@@ -532,7 +533,7 @@ function ic_method_of(m: ptr<CallMods>, method: string, tr: string, ty: string, 
     let mut g: i32 = 0
     while g < m[0].nim and sem_s_len(head) > 0 {
         if sem_s_eq(m[0].im_ty[g], head) and (sem_s_len(tr) == 0 or sem_s_eq(m[0].im_tr[g], tr)) {
-            let name: string = head + "_" + m[0].im_tr[g] + "_" + method
+            let name: string = impl_fn_name(head, m[0].im_tr[g], method)
             let mut i: i32 = ic_first(m, AST_FN, name)
             while i >= 0 {
                 if found != AST_NONE and (found != m[0].ix_node[i] or mod[0] != m[0].ix_mod[i]) {

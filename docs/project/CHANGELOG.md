@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Language: a function `area` in `impl Rect { ... }` is the function `Rect_area`. It is called as `r.area()`,
+  `Rect.area(r)` or `Rect_area(r)`, and another file can import it by that name. An `impl` of a name that is no
+  struct or enum is an error, and so is a header of another shape. Covered by `tests/lang/test_impl_type.flow`
+  and `test_impl_type_imported.flow`.
 - MLIR backend: a C function that only an `@cImport` header declares has the result and parameter types C
   gives it. It was taken to return an `i32`, so `strchr` lost half its pointer and the program crashed.
   Covered by `compiler/fixtures/mlir/c_header_signature.flow`.

@@ -121,9 +121,9 @@ export function sem_near_name(c: ptr<Sem>, name: string, call: bool) -> string {
 }
 
 # The names in `names` that are methods of `ty`: `area` of Point is
-# Point_Point_area.
+# Point_area.
 function near_methods(t: ptr<Near>, names: ptr<SemStrVec>, ty: string) {
-    let prefix: string = ty + "_" + ty + "_"
+    let prefix: string = ty + "_"
     let mut i: i32 = 0
     while i < sem_sv_len(names) {
         let f: string = sem_sv_get(names, i)

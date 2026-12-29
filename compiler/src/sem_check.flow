@@ -38,8 +38,8 @@ import .token {
 import .parser { Parser, flowc_parser_new, flowc_parse_expr }
 import .sem_cheader { sem_header_names }
 import .program_names { program_names_plain }
-import .sem_lint { sem_lint_on, sem_lint_program, sem_own_check, sem_own_let }
-import .src_scan { scan_skip, scan_word_is }
+import .sem_lint { sem_has_own_impl, sem_lint_on, sem_lint_program, sem_own_check, sem_own_let }
+import .src_scan { scan_ident_end, scan_opaque_end, scan_skip, scan_word_is }
 import .sem_util {
     SemIntVec, SemStrVec, SemStrMap, SemPtrVec,
     sem_s_len, sem_s_eq, sem_s_starts, sem_s_ends, sem_s_byte, sem_s_slice, sem_s_from, sem_s_span, sem_s_span_is,
@@ -4785,7 +4785,7 @@ function sem_check_named_type(c: ptr<Sem>, ty: i32, what: string) {
         let one: bool = sem_s_len(und) == 1 and sem_s_byte(und, 0) >= 65 and sem_s_byte(und, 0) <= 90
         let fname: string = if c.current_function_name as ptr<u8> == null { "" } else { c.current_function_name }
         let own: string = sem_s_slice(fname, 0, sem_s_index_byte(fname, 95) + 1)
-        let method: bool = sem_s_len(own) > 0 and sem_s_starts(fname, own + own)
+        let method: bool = sem_s_len(own) > 0 and sem_has_own_impl(c, sem_s_slice(own, 0, sem_s_len(own) - 1))
         sem_err(c, what + " unknown type '" + und + "', which is not declared in this scope" + (if one and method { ": write `impl<" + und + ">` before the type" } else { sem_near_type(c, und) }))
     }
 }
@@ -6945,6 +6945,54 @@ function sem_c_escape_len(src: ptr<u8>, i: i32, end: i32) -> i32 {
 # flowc's own sources use C's escapes (`"\x01"`, `"\033"`), so an escape C
 # defines is accepted (sem_c_escape_len). What is left is an escape C has no
 # meaning for: `\x` with no hex digit after it, `\q`, a short `\u`.
+# `impl Type { ... }` (#2184). impl_lower.flow leaves the comment
+# `#fim Type Type` for it, and leaves a header it cannot read as written.
+# Report a block whose type is not a struct or an enum, and a header of
+# another shape, which the parser would skip with every function in it.
+function sem_check_impl_headers(c: ptr<Sem>) {
+    let saved: i32 = c.cm
+    let saved_pos: i32 = c.pos
+    let mut m: i32 = 0
+    while m < c.nm {
+        let src: ptr<u8> = c.m_src[m]
+        let n: i32 = sem_s_len(src as string)
+        let mut i: i32 = 0
+        let mut bol: bool = true
+        while i < n {
+            if src[i] == 35 and scan_word_is(src, i + 1, n, "fim") {
+                let ts: i32 = scan_skip(src, i + 5, n)
+                let te: i32 = scan_ident_end(src, ts, n)
+                let tn: string = sem_s_span(src, ts, te)
+                if scan_word_is(src, te + 1, n, tn) and sem_sm_has(c.struct_types, tn) == false and sem_sm_has(c.generic_struct_types, tn) == false and sem_sm_has(c.enum_decls, tn) == false {
+                    sem_set_mod(c, m)
+                    c.pos = i
+                    sem_err(c, "impl " + tn + ": '" + tn + "' is not a struct or an enum declared or imported in this file")
+                }
+            }
+            let q: i32 = scan_opaque_end(src, i, n)
+            if q > i {
+                bol = false
+                i = q
+                continue
+            }
+            if bol and scan_word_is(src, i, n, "impl") {
+                sem_set_mod(c, m)
+                c.pos = i
+                sem_err(c, "an impl block is written 'impl Type {' or 'impl Trait for Type {'")
+            }
+            if src[i] == 10 {
+                bol = true
+            } elif src[i] != 32 and src[i] != 9 {
+                bol = false
+            }
+            i = i + 1
+        }
+        m = m + 1
+    }
+    sem_set_mod(c, saved)
+    c.pos = saved_pos
+}
+
 function sem_check_string_escapes(c: ptr<Sem>) {
     let saved: i32 = c.cm
     let mut m: i32 = 0
@@ -7034,6 +7082,7 @@ export function sem_check_program(c: ptr<Sem>) {
     sem_read_cimports(c)
     sem_check_string_escapes(c)
     sem_collect_types(c)
+    sem_check_impl_headers(c)
     sem_collect_symbols(c)
     sem_check_enum_variant_collisions(c)
     sem_collect_lifetime_domains(c)
@@ -7142,6 +7191,43 @@ function sem_werror() -> bool {
     return sem_env_is("FLOWC_WERROR", 49)
 }
 
+# msg with each method of an `impl Type` block as it is called: `Pile.put` for
+# the function Pile_put.
+function sem_dotted(c: ptr<Sem>, msg: string) -> string {
+    let src: ptr<u8> = msg as ptr<u8>
+    let n: i32 = sem_s_len(msg)
+    let mut out: string = ""
+    let mut from: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let e: i32 = scan_ident_end(src, i, n)
+        if e == i {
+            i = i + 1
+            continue
+        }
+        let word: string = sem_s_span(src, i, e)
+        let bar: i32 = sem_s_index_byte(word, 95)
+        if bar > 0 and i + bar + 1 < e and sem_has_own_impl(c, sem_s_slice(word, 0, bar)) and sem_is_fn_name(c, word) {
+            out = out + sem_s_span(src, from, i + bar) + "."
+            from = i + bar + 1
+        }
+        i = e
+    }
+    return if from == 0 { msg } else { out + sem_s_span(src, from, n) }
+}
+
+# Whether the program declares a function called `name`.
+function sem_is_fn_name(c: ptr<Sem>, name: string) -> bool {
+    let mut i: i32 = 0
+    while i < sem_sv_len(c.fi_name) {
+        if sem_s_eq(sem_sv_get(c.fi_name, i), name) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
 # A warning inside the standard library (lib/stdlib, lib/runtime) is not
 # the program's to fix, so it is not shown, as a C compiler keeps quiet about
 # system headers. FLOWC_WARNINGS=all shows those too.
@@ -7219,7 +7305,7 @@ function sem_print_at(c: ptr<Sem>, m: i32, pos: i32, what: string, msg: string) 
         ln = sem_line_of(c, m, pos)
         col = source_col(path, c.m_src[m], pos, ln, sem_col_of(c, m, pos))
     }
-    printf("%s:%d:%d: %s: %s\n", path, ln, col, what, program_names_plain(msg))
+    printf("%s:%d:%d: %s: %s\n", path, ln, col, what, program_names_plain(sem_dotted(c, msg)))
 }
 
 export function sem_error_count(c: ptr<Sem>) -> i32 {

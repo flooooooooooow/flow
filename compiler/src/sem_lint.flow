@@ -117,17 +117,44 @@ function lint_scope_end(src: ptr<u8>, i: i32, e: i32) -> i32 {
 
 # --- Ownership --------------------------------------------------------------
 
-# T has a method `free`: impl_lower.flow made it a function T_<impl>_free.
+# Whether an `impl ty { ... }` block is in the program. impl_lower.flow leaves
+# the comment `#fim ty ty` for it.
+export function sem_has_own_impl(c: ptr<Sem>, ty: string) -> bool {
+    let mut m: i32 = if c.own_impls_known { c.nm } else { 0 }
+    while m < c.nm {
+        let src: ptr<u8> = c.m_src[m]
+        let n: i32 = sem_s_len(src as string)
+        let mut i: i32 = 0
+        while i < n {
+            if src[i] == 35 and scan_word_is(src, i + 1, n, "fim") {
+                let s: i32 = scan_skip(src, i + 5, n)
+                let e: i32 = scan_ident_end(src, s, n)
+                let name: string = scan_text(src, s, e)
+                if scan_word_is(src, e + 1, n, name) {
+                    sem_sm_put(c.own_impls, name, 1)
+                }
+            }
+            i = i + 1
+        }
+        m = m + 1
+    }
+    c.own_impls_known = true
+    return sem_sm_has(c.own_impls, ty)
+}
+
+# T has a method `free`: impl_lower.flow made it T_free, or T_<trait>_free. A
+# function T_free of a type without an impl is no method.
 function lint_has_free(c: ptr<Sem>, ty: string) -> bool {
     if sem_sm_has(c.own_types, ty) {
         return sem_sm_get(c.own_types, ty) == 1
     }
     let head: string = ty + "_"
+    let shortest: i32 = sem_s_len(ty) + (if sem_has_own_impl(c, ty) { 4 } else { 6 })
     let mut found: i32 = 0
     let mut i: i32 = 0
     while i < sem_sv_len(c.fi_name) and found == 0 {
         let f: string = sem_sv_get(c.fi_name, i)
-        if sem_s_ends(f, "_free") and sem_s_starts(f, head) and sem_s_len(f) > sem_s_len(ty) + 6 {
+        if sem_s_ends(f, "_free") and sem_s_starts(f, head) and sem_s_len(f) > shortest {
             found = 1
         }
         i = i + 1

@@ -1,0 +1,14 @@
+# expect: an impl block is written 'impl Type {' or 'impl Trait for Type {'
+struct Box {
+    value: i32
+}
+
+impl Box, Shape {
+    function make(v: i32) -> i32 {
+        return v
+    }
+}
+
+function main() -> i32 {
+    return 0
+}

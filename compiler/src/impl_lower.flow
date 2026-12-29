@@ -4,8 +4,8 @@
 #         parsed for good. infer_calls.flow then turns `x.m(a)` into a call.
 #
 #   impl<T> Stack<T> {                          #fim Stack Stack
-#       function push(&self, v: T) { ... }      function Stack_Stack_push<T>(self: ptr<Stack<T>>, v: T) { ... }
-#       function new() -> Self { ... }          function Stack_Stack_new<T>() -> Stack<T> { ... }
+#       function push(&self, v: T) { ... }      function Stack_push<T>(self: ptr<Stack<T>>, v: T) { ... }
+#       function new() -> Self { ... }          function Stack_new<T>() -> Stack<T> { ... }
 #   }
 #
 # `self` alone is the value, `&self` a pointer to it, and `Self` the type.
@@ -13,7 +13,8 @@
 # methods `Type_Trait_m` and which every backend knows.
 #
 # The comment `#fim Type Trait` says which functions are methods. An inherent
-# impl has its own type in the place of the trait.
+# impl has its own type in the place of the trait, and its methods are named
+# `Type_m` (impl_fn_name).
 #
 # Every newline stays where it was, so line numbers stay put.
 
@@ -42,7 +43,8 @@ struct ImplHead {
     body: i32
 }
 
-# The methods without `self`, called as `Type.name(args)`. fn is the function
+# The methods called as `Type.name(args)`: those without `self`, and those of
+# an impl of the type itself. fn is the function
 # each became. A function `Type_name` beside its type is called the same way.
 export struct StaticTable {
     ty: array<string, 1024>,
@@ -77,6 +79,15 @@ function im_puts(o: ptr<ImplOut>, s: string) {
         im_byte(o, b[i])
         i = i + 1
     }
+}
+
+# The function that method `name` of an impl becomes: `Type_Trait_name`, or
+# `Type_name` for an impl of the type itself, which has tr the same as ty.
+export function impl_fn_name(ty: string, tr: string, name: string) -> string {
+    if sem_s_eq(ty, tr) {
+        return ty + "_" + name
+    }
+    return ty + "_" + tr + "_" + name
 }
 
 function im_copy(o: ptr<ImplOut>, src: ptr<u8>, s: i32, e: i32) {
@@ -167,8 +178,7 @@ function im_method(o: ptr<ImplOut>, src: ptr<u8>, k: i32, n: i32, h: ptr<ImplHea
     let whole: string = h[0].ty + h[0].args
     if rename {
         im_copy(o, src, k, ns)
-        im_puts(o, h[0].ty + "_" + h[0].trait_name + "_")
-        im_copy(o, src, ns, ne)
+        im_puts(o, impl_fn_name(h[0].ty, h[0].trait_name, scan_text(src, ns, ne)))
         let mut own: string = ""
         if at < n and src[at] == 60 {
             own = im_bounds_end(src, at, n, &at)
@@ -343,7 +353,7 @@ function im_block(o: ptr<ImplOut>, src: ptr<u8>, i: i32, n: i32, h: ptr<ImplHead
     return end
 }
 
-# Add the methods without `self` of the impls that src[0, n) has.
+# Add the methods of the impls that src[0, n) has.
 export function static_table_scan(t: ptr<StaticTable>, src: ptr<u8>, n: i32) {
     let h: ptr<ImplHead> = calloc(1, sizeof<ImplHead>()) as ptr<ImplHead>
     let mut i: i32 = 0
@@ -476,12 +486,14 @@ function im_statics(t: ptr<StaticTable>, src: ptr<u8>, s: i32, e: i32, h: ptr<Im
         if a < e and src[a] == 38 {
             a = a + 1
         }
-        if scan_word_is(src, a, e, "self") == false and t[0].n < IM_STATICS {
+        # `Type.name(value)` reaches a method of the type itself too.
+        let takes_self: bool = scan_word_is(src, a, e, "self")
+        if (h[0].own or takes_self == false) and t[0].n < IM_STATICS {
             let name: string = scan_text(src, ns, ne)
             t[0].ty[t[0].n] = h[0].ty
             t[0].name[t[0].n] = name
-            t[0].fn[t[0].n] = h[0].ty + "_" + h[0].trait_name + "_" + name
-            t[0].generic[t[0].n] = if sem_s_len(h[0].params) > 0 { 1 } else { 0 }
+            t[0].fn[t[0].n] = impl_fn_name(h[0].ty, h[0].trait_name, name)
+            t[0].generic[t[0].n] = if sem_s_len(h[0].params) > 0 and takes_self == false { 1 } else { 0 }
             t[0].n = t[0].n + 1
         }
         k = scan_close(src, k, e)

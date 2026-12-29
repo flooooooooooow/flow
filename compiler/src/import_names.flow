@@ -3,7 +3,7 @@
 #         module's text as written, so that traits, enums and the words of
 #         other source expansions count too.
 
-import .src_scan { scan_is_ident, scan_is_space, scan_ident_end, scan_opaque_end, scan_word_is }
+import .src_scan { scan_angle_end, scan_is_ident, scan_is_space, scan_ident_end, scan_opaque_end, scan_skip, scan_word_is }
 
 extern {
     function calloc(n: i64, size: i64) -> ptr<u8>
@@ -32,6 +32,11 @@ function in_mix(h0: u64, src: ptr<u8>, s: i32, e: i32) -> u64 {
 # The hash of `Shape_dyn`, the struct that `trait Shape` brings with it.
 function in_hash_dyn(src: ptr<u8>, s: i32, e: i32) -> u64 {
     return in_mix(in_hash(src, s, e), "_dyn" as ptr<u8>, 0, 4)
+}
+
+# The hash of `Rect_area`, the function that `impl Rect` makes of `area`.
+function in_hash_method(src: ptr<u8>, ts: i32, te: i32, s: i32, e: i32) -> u64 {
+    return in_mix(in_mix(in_hash(src, ts, te), "_" as ptr<u8>, 0, 1), src, s, e)
 }
 
 function in_hash(src: ptr<u8>, s: i32, e: i32) -> u64 {
@@ -88,6 +93,11 @@ export function module_names(src: ptr<u8>, n: i32) -> ptr<ModuleNames> {
     let mut prev: i32 = 0 - 1
     let mut import_line: bool = false
     let mut importing: bool = false
+    # The type of the `impl Type {` block that i is in, whose function `f` has
+    # the name `Type_f`, and how deep the braces are.
+    let mut own_s: i32 = 0
+    let mut own_e: i32 = 0
+    let mut depth: i32 = 0
     let mut i: i32 = 0
     while i < n {
         let past: i32 = scan_opaque_end(src, i, n)
@@ -103,9 +113,14 @@ export function module_names(src: ptr<u8>, n: i32) -> ptr<ModuleNames> {
             }
             if c == 123 {
                 importing = import_line
+                depth = depth + 1
             }
             if c == 125 {
                 importing = false
+                depth = depth - 1
+                if depth <= 0 {
+                    own_e = own_s
+                }
             }
             if c == 10 or c == 123 {
                 import_line = false
@@ -119,6 +134,9 @@ export function module_names(src: ptr<u8>, n: i32) -> ptr<ModuleNames> {
         let e: i32 = scan_ident_end(src, i, n)
         if importing or (prev >= 0 and in_before_use(src, prev, n) == false) {
             in_add(t, in_hash(src, i, e))
+            if own_e > own_s and depth == 1 and prev >= 0 and scan_word_is(src, prev, n, "function") {
+                in_add(t, in_hash_method(src, own_s, own_e, i, e))
+            }
             if prev >= 0 and scan_word_is(src, prev, n, "trait") {
                 in_add(t, in_hash_dyn(src, i, e))
             }
@@ -126,6 +144,16 @@ export function module_names(src: ptr<u8>, n: i32) -> ptr<ModuleNames> {
         # A theorem's name follows from its statement.
         if prev < 0 and scan_word_is(src, i, n, "theorem") {
             t.any = true
+        }
+        if depth == 0 and scan_word_is(src, i, n, "impl") {
+            own_s = scan_skip(src, e, n)
+            if own_s < n and src[own_s] == 60 {
+                own_s = scan_skip(src, scan_angle_end(src, own_s, n), n)
+            }
+            own_e = scan_ident_end(src, own_s, n)
+            if scan_word_is(src, scan_skip(src, own_e, n), n, "for") {
+                own_e = own_s
+            }
         }
         if scan_word_is(src, i, n, "import") {
             import_line = true
