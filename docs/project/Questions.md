@@ -64,6 +64,13 @@ line counts as they fall.
    - Recommended: payload variants with `match` binding, lowered to a tagged
      union, and `==` on enum values. This also interacts with the path
      operator decision (#2184).
+   - Open: #2184 made `Enum.Variant` the integer constant `Enum_Variant`.
+     The typed dotted forms make it a value of the enum type. Today the
+     meaning is chosen per file: typed where the file names the enum as a
+     type, with the integer kept after `tag:` and in a `match` or `choose`
+     on `x.tag`. A rule based on the expected type would replace the
+     per-file test. It needs the dotted forms moved from the pre-parse pass
+     into the type checker.
 4. **Structured concurrency blocks.** `all { }`, `race { }`, `race_ok { }`,
    `scope(max_concurrency = n) { fork { } }`, and `defer` that runs when a
    task is cancelled.

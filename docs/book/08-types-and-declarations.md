@@ -185,6 +185,14 @@ The same spelling works for an enum with no payloads, as `Door` shows:
 tags. Comparing with a variant that carries no value works for an enum with
 payloads too: `result == Option.None`.
 
+A plain enum is also a set of integer constants, and `Door.Open` can stand
+for the constant `Door_Open`. Which one it is depends on the file. In a file
+that names `Door` as a type (`d: Door`, `-> Door`, `Option<Door>`), the path
+is the `Door` value. In a file that never does, it is the integer. A file
+that names the type still gets the integer in three places: after `tag:` in
+`Door { tag: Door.Open }`, in the arms of a `match` on `d.tag`, and in the
+arms of a `choose`.
+
 A `match` whose scrutinee is a call, as in `door_after_one_step`, runs the
 call once.
 
