@@ -1,0 +1,10 @@
+# expect: Cannot assign array<i32, 5> to variable 'b' of type array<i32, 7>
+function five() -> array<i32, 5> {
+    return [1, 2, 3, 4, 5]
+}
+
+function main() -> i32 {
+    let mut b: array<i32, 7> = [0; 7]
+    b = five()
+    return b[6]
+}

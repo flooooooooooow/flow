@@ -49,7 +49,7 @@ import .sem_types {
     TK_VOID, TK_BOOL, TK_I8, TK_I16, TK_I32, TK_I64, TK_I128, TK_U8, TK_U16, TK_U32,
     TK_U64, TK_U128, TK_F32, TK_F64, TK_C64, TK_C128, TK_STRING, TK_STRUCT, TK_ARRAY,
     TK_SPAN, TK_POINTER, TK_FUNCTION, TK_NULL, TK_TYPE_ALIAS, TK_DISTINCT, TK_UNKNOWN,
-    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
+    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_literal, sem_ty_settle, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
     sem_ty_nparams, sem_ty_param, sem_ty_add_param, sem_ty_neffects, sem_ty_effect, sem_ty_add_effect, sem_ty_str, sem_ty_eq,
     sem_tk_is_int, sem_tk_is_float, sem_tk_is_numeric,
     sem_span_is_mutable, sem_is_span_type_name, sem_span_element_name, sem_format_span_type,
@@ -1897,202 +1897,6 @@ function sem_struct_holds_set(c: ptr<Sem>, name: string, value: i32) {
     }
 }
 
-# ---- a pointer a callee stores ------------------------------------------------
-#
-# `keep(out, &x)` hands a local's address to a function. Whether that is an
-# error depends on the callee: it is one when `keep` stores its second
-# parameter in what its first points to, and the caller's `out` outlives the
-# call. The callee may be checked after the caller, so the call is recorded
-# here and judged in sem_verify_stored_borrows.
-
-# The current function assigns to `lhs`, a place in what its parameter `to`
-# points to. When the value points into another parameter, the function
-# stores that parameter there, and the fact stands if the store is still in
-# place when the function ends: any later assignment to the same place
-# takes it back. A parameter kept in a global is the business of
-# sem_compute_parameter_escapes.
-function sem_store_note_assign(c: ptr<Sem>, lhs: i32, value: i32) {
-    if c.current_function_name as ptr<u8> == null or c.current_domain >= 0 {
-        return
-    }
-    let to: i32 = sem_place_param(c, lhs, 0)
-    if to < 0 {
-        return
-    }
-    let mut place: string = sem_place_key(c, lhs, 0)
-    if place as ptr<u8> != null {
-        let mut i: i32 = c.ssum_base
-        while i < sem_sv_len(c.ssum_place) {
-            if sem_iv_get(c.ssum_live, i) == 1 and sem_s_eq(sem_sv_get(c.ssum_place, i), place) {
-                sem_iv_set(c.ssum_live, i, 0)
-            }
-            i = i + 1
-        }
-    } else {
-        place = ""
-    }
-    let from: i32 = sem_value_param(c, value, 0)
-    if from >= 0 and from != to {
-        sem_sv_push(c.ssum_place, place)
-        sem_sv_push(c.ssum_fact, c.current_function_name + "\x01" + sem_s_itoa(from as i64) + "\x01" + sem_s_itoa(to as i64))
-        sem_iv_push(c.ssum_live, 1)
-    }
-}
-
-# The current function ends: the stores still in place become facts.
-function sem_store_close_function(c: ptr<Sem>) {
-    let mut i: i32 = c.ssum_base
-    while i < sem_sv_len(c.ssum_place) {
-        if sem_iv_get(c.ssum_live, i) == 1 {
-            sem_iv_set(c.ssum_live, i, 0)
-            sem_sm_put(c.sto_exact, sem_sv_get(c.ssum_fact, i), 1)
-        }
-        i = i + 1
-    }
-}
-
-# An argument as text, for telling two calls with the same target apart.
-function sem_arg_key(c: ptr<Sem>, e0: i32) -> string {
-    let e: i32 = sem_strip_casts(c, e0)
-    if e < 0 {
-        return null as string
-    }
-    if sem_is_unary_op(c, e, TOK_AMP) {
-        let inner: string = sem_place_key(c, sem_na(c, e), 0)
-        if inner as ptr<u8> == null {
-            return null as string
-        }
-        return "&" + inner
-    }
-    return sem_place_key(c, e, 0)
-}
-
-function sem_scall_push(c: ptr<Sem>, key: string, msg: string, wkey: string) {
-    sem_sv_push(c.scall_key, key)
-    sem_sv_push(c.scall_msg, msg)
-    sem_sv_push(c.scall_wkey, wkey)
-    sem_iv_push(c.scall_mod, c.cm)
-    sem_iv_push(c.scall_pos, c.pos)
-    sem_iv_push(c.scall_live, 1)
-}
-
-# A later call that gives the same target another value takes the first
-# one back: a function may lend a local for a while and restore what was
-# there.
-function sem_scall_withdraw(c: ptr<Sem>, wkey: string) {
-    let mut i: i32 = c.scall_base
-    while i < sem_sv_len(c.scall_key) {
-        if sem_iv_get(c.scall_live, i) == 1 and sem_s_eq(sem_sv_get(c.scall_wkey, i), wkey) {
-            sem_iv_set(c.scall_live, i, 0)
-        }
-        i = i + 1
-    }
-}
-
-function sem_store_note_call(c: ptr<Sem>, callee: string, args: ptr<SemIntVec>, at: i32) {
-    if c.current_function_name as ptr<u8> == null or c.current_domain >= 0 {
-        return
-    }
-    if sem_is_arena_alloc_name(callee) or sem_s_eq(callee, c.current_function_name) {
-        return
-    }
-    let me: string = c.current_function_name
-    let fi: i32 = sem_sm_get(c.function_decls, me)
-    let mut i: i32 = 0
-    while i < args.len {
-        let a: i32 = args.data[i]
-        let origin: string = sem_value_origin(c, a, 0)
-        let fed: i32 = sem_value_param(c, a, 0)
-        let si: string = sem_s_itoa(i as i64)
-        let mut j: i32 = 0
-        while j < args.len {
-            if j != i {
-                let b: i32 = args.data[j]
-                let sj: string = sem_s_itoa(j as i64)
-                let key: string = callee + "\x01" + si + "\x01" + sj
-                let into: i32 = sem_value_param(c, b, 0)
-                let mut wkey: string = ""
-                let bk: string = sem_arg_key(c, b)
-                if bk as ptr<u8> != null {
-                    wkey = key + "\x01" + bk
-                }
-                if origin as ptr<u8> != null {
-                    if into >= 0 {
-                        let mut pname: string = "a parameter"
-                        if fi >= 0 and into < sem_fi_nparams(c, fi) {
-                            pname = "'" + sem_fi_param_name(c, fi, into) + "'"
-                        }
-                        sem_scall_push(c, key, "pointer outlives local `" + origin + "`: '" + callee + "' stores it in what " + pname + " points to, which the caller keeps" + sem_location_suffix(c, at), wkey)
-                    } else {
-                        let home: string = sem_value_origin(c, b, 0)
-                        if home as ptr<u8> != null and sem_s_eq(home, origin) == false {
-                            sem_sv_push(c.shold_name, home)
-                            sem_sv_push(c.shold_origin, origin)
-                            sem_sv_push(c.shold_key, key)
-                            sem_sv_push(c.shold_callee, callee)
-                        }
-                    }
-                } elif into >= 0 and bk as ptr<u8> != null {
-                    sem_scall_withdraw(c, wkey)
-                }
-                if fed >= 0 and into >= 0 and fed != into {
-                    sem_sv_push(c.sedge_from, key)
-                    sem_sv_push(c.sedge_to, me + "\x01" + sem_s_itoa(fed as i64) + "\x01" + sem_s_itoa(into as i64))
-                }
-            }
-            j = j + 1
-        }
-        i = i + 1
-    }
-}
-
-# The current function returns the local struct `name`, or a field of it.
-# A callee may have stored a local's address in it.
-function sem_shold_report(c: ptr<Sem>, name: string, at: i32) {
-    let mut k: i32 = c.shold_base
-    while k < sem_sv_len(c.shold_name) {
-        if sem_s_eq(sem_sv_get(c.shold_name, k), name) {
-            sem_scall_push(c, sem_sv_get(c.shold_key, k), "pointer outlives local `" + sem_sv_get(c.shold_origin, k) + "`: '" + sem_sv_get(c.shold_callee, k) + "' stored it in '" + name + "', which is returned" + sem_location_suffix(c, at), "")
-        }
-        k = k + 1
-    }
-}
-
-# Every function is checked: carry each store from a callee to the callers
-# that pass their own parameters on, then report the calls that handed a
-# local's address to a parameter its callee stores.
-function sem_verify_stored_borrows(c: ptr<Sem>) {
-    let mut grew: bool = true
-    while grew {
-        grew = false
-        let mut ed: i32 = 0
-        while ed < sem_sv_len(c.sedge_from) {
-            if sem_sm_has(c.sto_exact, sem_sv_get(c.sedge_from, ed)) and sem_sm_has(c.sto_exact, sem_sv_get(c.sedge_to, ed)) == false {
-                sem_sm_put(c.sto_exact, sem_sv_get(c.sedge_to, ed), 1)
-                grew = true
-            }
-            ed = ed + 1
-        }
-    }
-    let mut p: i32 = 0
-    while p < sem_sv_len(c.scall_key) {
-        if sem_iv_get(c.scall_live, p) == 1 and sem_sm_has(c.sto_exact, sem_sv_get(c.scall_key, p)) {
-            let seen: string = "scall\x01" + sem_sv_get(c.scall_msg, p)
-            if sem_sm_has(c.domain_reported, seen) == false {
-                sem_sm_put(c.domain_reported, seen, 1)
-                let keep_mod: i32 = c.cm
-                let keep_pos: i32 = c.pos
-                c.cm = sem_iv_get(c.scall_mod, p)
-                c.pos = sem_iv_get(c.scall_pos, p)
-                sem_err(c, sem_sv_get(c.scall_msg, p))
-                c.cm = keep_mod
-                c.pos = keep_pos
-            }
-        }
-        p = p + 1
-    }
-}
-
 # A function returns `e0` as a pointer or a string. When `e0` is a call, or
 # a local that a call made, record each argument that points into a local.
 # The entry counts once the callee is known to return that parameter
@@ -2325,6 +2129,7 @@ function sem_check_domain_call(c: ptr<Sem>, name: string) {
 function sem_check_expression(c: ptr<Sem>, e: i32) -> i32
 function sem_check_statement(c: ptr<Sem>, s: i32) -> i32
 function sem_check_block(c: ptr<Sem>, b: i32) -> i32
+function sem_module_binds_name(c: ptr<Sem>, name: string) -> bool
 function sem_is_rt_heap_name(n: string) -> bool
 
 # _infer_type_quiet
@@ -2672,6 +2477,12 @@ function sem_binary_types(c: ptr<Sem>, e: i32, op: string, lt: i32, rt: i32) -> 
         }
     }
     if sem_s_eq(op, "in") {
+        return sem_tmk(c, TK_BOOL)
+    }
+    # Neither backend compares two structs: C has no `==` on a struct and
+    # MLIR has no integer compare on one. Say so here, by the type's name.
+    if sem_is_compare_op(op) and lk == TK_STRUCT and rk == TK_STRUCT and sem_is_tensor(c, lt) == false and sem_is_tensor(c, rt) == false {
+        sem_err(c, "'" + op + "' is not defined for struct '" + sem_tstr(c, lt) + "': compare its fields")
         return sem_tmk(c, TK_BOOL)
     }
     let mut common: i32 = lt
@@ -3177,11 +2988,6 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
     }
     sem_check_safe_call(c, name)
     sem_check_domain_call(c, name)
-    if stmt >= 0 {
-        sem_store_note_call(c, name, args, stmt)
-    } else {
-        sem_store_note_call(c, name, args, node)
-    }
     if sem_s_eq(name, "__flow_dbg") {
         if args.len != 1 {
             if c.strict {
@@ -3541,6 +3347,27 @@ function sem_check_method_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     if en as ptr<u8> != null {
         return sem_check_effect_call(c, en, method, rest)
     }
+    # `Type.fn(args)` (#2184): the receiver names a struct or an enum and
+    # no variable, and a function `Type_fn` exists. The parser already reads
+    # the path as the call `Type_fn(args)` when the type is in the same
+    # source text; this is the path through a type of another module.
+    if sem_is_variable(c, recv) {
+        let tn: string = sem_nname(c, recv)
+        let tsym: i32 = sem_lookup(c, tn)
+        let mut is_type: bool = false
+        if tsym < 0 or sem_sym_kind(c, tsym) == SK_TYPE {
+            is_type = sem_sm_has(c.struct_types, tn) or sem_sm_has(c.enum_decls, tn)
+        }
+        if is_type and sem_lookup(c, tn + "_" + method) >= 0 {
+            # The parser leaves the path alone in a file that also binds a
+            # value under the type's name, and the emitters would then pass
+            # that value as the first argument.
+            if sem_module_binds_name(c, tn) {
+                sem_err(c, "'" + tn + "' names a type, and this file also declares a variable with that name; rename the variable to write " + tn + "." + method + "(...)")
+            }
+            return sem_check_function_call(c, tn + "_" + method, rest, e, stmt)
+        }
+    }
     let recv_type: i32 = sem_check_expression(c, recv)
     let all: ptr<SemIntVec> = sem_call_args(c, recv)
     let im: string = sem_impl_method_for_receiver(c, recv_type, method)
@@ -3841,7 +3668,47 @@ function sem_check_struct_fields(c: ptr<Sem>, name: string, first: i32) -> i32 {
     return sem_ty_struct(c.t, name)
 }
 
+# The current module declares a parameter, a `let`, a loop variable, a
+# constant or a match binding named `name` (flowc_parse_binds_name).
+function sem_module_binds_name(c: ptr<Sem>, name: string) -> bool {
+    let mut i: i32 = 0
+    while i < c.ar.len {
+        let k: i32 = c.ar.nodes[i].kind
+        let mut binds: bool = k == AST_PARAM or k == AST_LET or k == AST_FOR or k == AST_CONST
+        if k == AST_MATCH_ARM and c.ar.nodes[i].ival == 2 {
+            binds = true
+        }
+        if binds and sem_nname_is(c, i, name) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
 function sem_check_field_access(c: ptr<Sem>, e: i32) -> i32 {
+    # `Enum.Variant` (#2184): the base names an enum and no variable or
+    # constant shadows it. The parser already reads the path as the
+    # identifier `Enum_Variant` when the enum is in the same source text;
+    # this is the path through an enum of another module.
+    let base: i32 = sem_na(c, e)
+    if sem_is_variable(c, base) and sem_sm_has(c.enum_decls, sem_nname(c, base)) {
+        let bsym: i32 = sem_lookup(c, sem_nname(c, base))
+        if bsym < 0 or sem_sym_kind(c, bsym) == SK_TYPE {
+            let vsym: i32 = sem_lookup(c, sem_nname(c, base) + "_" + sem_nname(c, e))
+            if vsym >= 0 and sem_sm_has(c.enum_variant_owner, sem_nname(c, base) + "_" + sem_nname(c, e)) {
+                # The parser leaves the path alone in a file that also
+                # binds a value under the enum's name, and the emitters
+                # would then read a field of that value.
+                if sem_module_binds_name(c, sem_nname(c, base)) {
+                    sem_err(c, "'" + sem_nname(c, base) + "' names an enum, and this file also declares a variable with that name; rename the variable to write " + sem_nname(c, base) + "." + sem_nname(c, e))
+                }
+                return sem_sym_type(c, vsym)
+            }
+            sem_err(c, "enum '" + sem_nname(c, base) + "' has no variant '" + sem_nname(c, e) + "'")
+            return sem_tmk(c, TK_UNKNOWN)
+        }
+    }
     let ot: i32 = sem_check_expression(c, sem_na(c, e))
     let field: string = sem_nname(c, e)
     if ot < 0 {
@@ -4249,6 +4116,23 @@ function sem_check_lambda(c: ptr<Sem>, e: i32) -> i32 {
     return f
 }
 
+# The row type of a nested array literal: as long as its longest row. A
+# shorter row is padded with zeros, whether or not it is itself a literal.
+function sem_check_literal_rows(c: ptr<Sem>, e: i32, first: i32) -> i32 {
+    let mut size: i32 = sem_tsize(c, first)
+    if sem_nb(c, e) == AST_NONE and size != NO_SIZE {
+        let mut row: i32 = sem_nnext(c, sem_na(c, e))
+        while row != AST_NONE {
+            let rt: i32 = sem_infer_type_quiet(c, row)
+            if sem_tkind(c, rt) == TK_ARRAY and sem_tsize(c, rt) > size {
+                size = sem_tsize(c, rt)
+            }
+            row = sem_nnext(c, row)
+        }
+    }
+    return sem_ty_array_literal(c.t, sem_telem(c, first), size)
+}
+
 function sem_check_array_literal(c: ptr<Sem>, e: i32) -> i32 {
     let first: i32 = sem_na(c, e)
     let mut el: i32 = 0 - 1
@@ -4257,7 +4141,10 @@ function sem_check_array_literal(c: ptr<Sem>, e: i32) -> i32 {
     } else {
         el = sem_tmk(c, TK_I32)
     }
-    return sem_ty_array(c.t, el, sem_array_lit_len(c, e))
+    if sem_tkind(c, el) == TK_ARRAY {
+        el = sem_check_literal_rows(c, e, el)
+    }
+    return sem_ty_array_literal(c.t, el, sem_array_lit_len(c, e))
 }
 
 function sem_check_vector_literal(c: ptr<Sem>, e: i32) -> i32 {
@@ -4829,18 +4716,12 @@ function sem_check_return_stmt(c: ptr<Sem>, s: i32) -> i32 {
                 sem_err(c, what + " outlives local `" + into + "`" + sem_location_suffix(c, s))
             } else {
                 sem_pret_record(c, v, what, 0)
-                let fv: i32 = sem_strip_casts(c, v)
-                if fv >= 0 and sem_nk(c, fv) == AST_FIELD_ACCESS and sem_is_variable(c, sem_na(c, fv)) {
-                    sem_shold_report(c, sem_nname(c, sem_na(c, fv)), s)
-                }
             }
         }
         if reported == false and c.current_function_name as ptr<u8> != null and rk == TK_STRUCT and sem_is_variable(c, sem_strip_casts(c, v)) {
             let carried: string = sem_ptr_origin_get(c, sem_nname(c, sem_strip_casts(c, v)))
             if carried as ptr<u8> != null {
                 sem_err(c, "pointer outlives local `" + carried + "`: it leaves in '" + sem_nname(c, sem_strip_casts(c, v)) + "'" + sem_location_suffix(c, s))
-            } else {
-                sem_shold_report(c, sem_nname(c, sem_strip_casts(c, v)), s)
             }
         }
         if reported == false and c.current_function_name as ptr<u8> != null and rk == TK_STRUCT and sem_nk(c, v) == AST_STRUCT_LIT {
@@ -4925,7 +4806,6 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
                     reported = true
                 }
             }
-            sem_store_note_assign(c, lhs, value)
             # A pointer into a local, stored where it outlives the function:
             # in what a parameter points to, or in a global. Stored in a
             # local struct, that struct holds it from here on.
@@ -5889,12 +5769,6 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     c.return_sink = sem_iv_new()
     let prev_pstore: i32 = c.pstore_base
     c.pstore_base = sem_sv_len(c.pstore_key)
-    let prev_scall: i32 = c.scall_base
-    c.scall_base = sem_sv_len(c.scall_key)
-    let prev_shold: i32 = c.shold_base
-    c.shold_base = sem_sv_len(c.shold_name)
-    let prev_ssum: i32 = c.ssum_base
-    c.ssum_base = sem_sv_len(c.ssum_place)
     sem_check_block(c, sem_iv_get(c.fi_body, fi))
     # A local's address left in what a parameter points to.
     let mut ps: i32 = c.pstore_base
@@ -5909,10 +5783,6 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
         ps = ps + 1
     }
     c.pstore_base = prev_pstore
-    sem_store_close_function(c)
-    c.ssum_base = prev_ssum
-    c.scall_base = prev_scall
-    c.shold_base = prev_shold
     let returns: ptr<SemIntVec> = c.return_sink
     c.return_sink = prev_sink
     let expected: i32 = sem_parse_type(c, sem_iv_get(c.fi_ret, fi))
@@ -5962,7 +5832,7 @@ function sem_check_const(c: ptr<Sem>, d: i32) {
 }
 
 function sem_is_static_primitive(n: string) -> bool {
-    return sem_s_eq(n, "i32") or sem_s_eq(n, "i64") or sem_s_eq(n, "u8") or sem_s_eq(n, "u32") or sem_s_eq(n, "f32") or sem_s_eq(n, "f64") or sem_s_eq(n, "c64") or sem_s_eq(n, "c128") or sem_s_eq(n, "bool") or sem_s_eq(n, "string")
+    return sem_s_eq(n, "i8") or sem_s_eq(n, "i16") or sem_s_eq(n, "i32") or sem_s_eq(n, "i64") or sem_s_eq(n, "u8") or sem_s_eq(n, "u16") or sem_s_eq(n, "u32") or sem_s_eq(n, "u64") or sem_s_eq(n, "f32") or sem_s_eq(n, "f64") or sem_s_eq(n, "c64") or sem_s_eq(n, "c128") or sem_s_eq(n, "bool") or sem_s_eq(n, "string")
 }
 
 # _is_const_scalar
@@ -6060,7 +5930,7 @@ function sem_check_static(c: ptr<Sem>, d: i32) {
     if is_fixed {
         let en: string = sem_pt_name(c.t, tys.pt_elem[pt])
         if sem_is_static_primitive(en) == false and sem_ty_kind(c.t, sem_parse_type(c, tys.pt_elem[pt])) != TK_STRUCT {
-            sem_err(c, "Module static '" + name + "' has unsupported array element type '" + en + "': static arrays may only hold primitives (i32/i64/u8/u32/f32/f64/c64/c128/bool)")
+            sem_err(c, "Module static '" + name + "' has unsupported array element type '" + en + "': static arrays may only hold primitives (i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/c64/c128/bool)")
             return
         }
         if sem_nk(c, value) != AST_ARRAY_LIT {
@@ -6086,7 +5956,7 @@ function sem_check_static(c: ptr<Sem>, d: i32) {
             return
         }
     } else {
-        sem_err(c, "Module static '" + name + "' has unsupported type '" + tn + "': module statics must be a primitive (i32/i64/u8/u32/f32/f64/c64/c128/bool/string), a fixed array of primitives or structs, a struct, or ptr<T>")
+        sem_err(c, "Module static '" + name + "' has unsupported type '" + tn + "': module statics must be a primitive (i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/c64/c128/bool/string), a fixed array of primitives or structs, a struct, or ptr<T>")
         return
     }
     let et: i32 = sem_check_expression(c, value)
@@ -6923,7 +6793,6 @@ export function sem_check_program(c: ptr<Sem>) {
     sem_compute_parameter_escapes(c)
     sem_verify_parameter_escapes(c)
     sem_verify_returned_borrows(c)
-    sem_verify_stored_borrows(c)
     sem_compute_unsafe(c, false, c.rt_unsafe_reason)
     sem_compute_unsafe(c, true, c.heap_unsafe_reason)
     sem_compute_rt_summaries(c)

@@ -1,0 +1,4 @@
+# This program does not type check: the build of `base` has to fail.
+function main() -> i32 {
+    return missing_name
+}

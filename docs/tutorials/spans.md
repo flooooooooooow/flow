@@ -7,7 +7,7 @@ Callers never write `span(...)`. Arrays and slices borrow automatically.
 > fixed arrays + an explicit length to teach the shape. Native:
 >
 > ```bash
-> ./flow run examples/basics/spans.flow
+> flow run examples/basics/spans.flow
 > ```
 >
 > Spec: [spans.md](../language/spans.md).
@@ -195,7 +195,7 @@ function scale(samples: span<mut f32>, factor: f32) {
 ```
 
 ```bash
-./flow run examples/basics/spans.flow
+flow run examples/basics/spans.flow
 ```
 
 `span<T>`, `span<mut T>`, `span<T, N>`, and `&[T]` sugar are in the C backend.

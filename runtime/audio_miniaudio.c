@@ -1,6 +1,8 @@
 // Flow Audio Runtime - Miniaudio backend
 //
-// Cross-platform real-time audio using miniaudio.
+// Cross-platform real-time audio using miniaudio. Built on Linux and Windows,
+// and on macOS only with FLOW_AUDIO_DEVICE=miniaudio: the macOS backend is
+// lib/runtime/audio_device_coreaudio.flow.
 // Requires third_party/miniaudio.h and -DFLOW_AUDIO_BACKEND_MINIAUDIO.
 
 #include "audio_common.h"

@@ -1,0 +1,126 @@
+# @module tools.jit.host
+# @means  What the operating system's loader gives an executable and the JIT
+#         has to give a program itself: its arguments and its thread-local
+#         variables.
+
+extern {
+    function dlopen(path: string, flags: i32) -> ptr<void>
+    function dlsym(lib: ptr<void>, name: string) -> ptr<void>
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+}
+
+# RTLD_NOW
+const NOW: i32 = 2
+
+export function open_library(path: string) -> ptr<void> {
+    return dlopen(path, NOW)
+}
+
+# Every executable flow links names the maths library. Linux keeps it apart from
+# libc, and this process may not have it. 256 is RTLD_GLOBAL there, which lets
+# a search of the process find what it defines. No other system has the file.
+export function load_maths() {
+    let _m: ptr<void> = dlopen("libm.so.6", NOW | 256)
+}
+
+export function library_symbol(lib: ptr<void>, name: string) -> ptr<void> {
+    return dlsym(lib, name)
+}
+
+function system_function(name: string) -> ptr<void> {
+    return dlsym(dlopen(null as string, NOW), name)
+}
+
+# macOS keeps the arguments where any code can read them. Elsewhere a program
+# receives them through its constructors.
+export function set_process_args(n: i32, args: ptr<string>) {
+    let count: ptr<void> = system_function("_NSGetArgc")
+    let values: ptr<void> = system_function("_NSGetArgv")
+    if count == null or values == null {
+        return
+    }
+    let count_at: cfn() -> ptr<i32> = count as cfn() -> ptr<i32>
+    let values_at: cfn() -> ptr<ptr<string>> = values as cfn() -> ptr<ptr<string>>
+    count_at()[0] = n
+    values_at()[0] = args
+}
+
+# One thread's copy of one variable.
+struct Copy {
+    template: ptr<void>,
+    data: ptr<void>,
+    next: ptr<Copy>
+}
+
+let mut KEY: i64 = 0
+let mut GET: ptr<void> = null
+let mut SET: ptr<void> = null
+
+function release(p: ptr<void>) {
+    let mut c: ptr<Copy> = p as ptr<Copy>
+    while c != null {
+        let next: ptr<Copy> = c.next
+        free(c.data)
+        free(c as ptr<void>)
+        c = next
+    }
+}
+
+function thread_local_address(template: ptr<void>, size: i64) -> ptr<void> {
+    let get: cfn(i64) -> ptr<void> = GET as cfn(i64) -> ptr<void>
+    let first: ptr<Copy> = get(KEY) as ptr<Copy>
+    let mut c: ptr<Copy> = first
+    while c != null {
+        if c.template == template {
+            return c.data
+        }
+        c = c.next
+    }
+    let mine: ptr<Copy> = calloc(1, 24) as ptr<Copy>
+    mine.template = template
+    mine.data = calloc(1, size)
+    mine.next = first
+    let _m: ptr<void> = memcpy(mine.data, template, size)
+    let set: cfn(i64, ptr<void>) -> i32 = SET as cfn(i64, ptr<void>) -> i32
+    let _s: i32 = set(KEY, mine as ptr<void>)
+    return mine.data
+}
+
+# Point the program's lookup slot at thread_local_address.
+export function provide_thread_locals(slot: ptr<void>) {
+    if GET == null {
+        GET = system_function("pthread_getspecific")
+        SET = system_function("pthread_setspecific")
+        let create: cfn(ptr<i64>, cfn(ptr<void>) -> void) -> i32 = system_function("pthread_key_create") as cfn(ptr<i64>, cfn(ptr<void>) -> void) -> i32
+        let _k: i32 = create(&KEY, release)
+    }
+    let address: cfn(ptr<void>, i64) -> ptr<void> = thread_local_address
+    let at: ptr<ptr<void>> = slot as ptr<ptr<void>>
+    at[0] = address as ptr<void>
+}
+
+# ---------------------------------------------------------------------------
+# Threads
+# ---------------------------------------------------------------------------
+
+export function start_thread(work: cfn(ptr<void>) -> ptr<void>) -> bool {
+    let mut thread: i64 = 0
+    let create: cfn(ptr<i64>, ptr<void>, cfn(ptr<void>) -> ptr<void>, ptr<void>) -> i32 = system_function("pthread_create") as cfn(ptr<i64>, ptr<void>, cfn(ptr<void>) -> ptr<void>, ptr<void>) -> i32
+    return create(&thread, null, work, null) == 0
+}
+
+export function pause_ms(ms: i32) {
+    let rest: cfn(u32) -> i32 = system_function("usleep") as cfn(u32) -> i32
+    let _r: i32 = rest((ms * 1000) as u32)
+}
+
+# End the process from a thread other than the program's: write out what the
+# program has printed and skip its exit handlers, which belong to its thread.
+export function leave(code: i32) {
+    let flush: cfn(ptr<void>) -> i32 = system_function("fflush") as cfn(ptr<void>) -> i32
+    let _f: i32 = flush(null)
+    let end: cfn(i32) -> void = system_function("_exit") as cfn(i32) -> void
+    end(code)
+}
