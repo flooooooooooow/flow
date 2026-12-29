@@ -843,6 +843,13 @@ function df_find(e: ptr<DfEnc>, p: i64, floor: i64, chain0: i32) -> i64 {
     # compare covers NO_POS, an offset out of the window and one not
     # before p.
     let cutoff: i64 = r - 32768
+    # The 3-byte table holds the latest position whose first three bytes
+    # hash like these. When that one is out of the window, so is every
+    # position that could match four bytes or more, and the chain is not
+    # walked.
+    if ((s3 - cutoff - 1) as u64) >= 32767 {
+        chain = 0
+    }
     while ((cs - cutoff - 1) as u64) < 32767 and chain > 0 {
         let cand: i64 = base + cs
         # The four bytes that would make this match longer than the best,
