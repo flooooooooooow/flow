@@ -4,6 +4,7 @@
 #   ./flow tool ecosystem layers [--offline]
 #   ./flow tool ecosystem affected NAME... [--offline]
 #   ./flow tool ecosystem build [--flow PATH] [--run] [--offline] [NAME...]
+#   ./flow tool ecosystem propagate [--flow PATH] [--run] [--write] [--offline] [NAME...]
 #
 # tools/ecosystem/registry.txt names each package and its repository. `check`
 # clones each one under build/ecosystem (a shallow clone, refreshed on every
@@ -26,6 +27,20 @@
 # <cache>/.build.<package>.log. One program gets FLOW_ECOSYSTEM_TIMEOUT_MS
 # (600000 by default).
 #
+# `propagate` carries the path spellings of #2184 through the tree, layer by
+# layer. For each package it asks `./flow tool path_migrate` how many
+# `Enum_Variant` names and `Type_fn(...)` calls are still written the old
+# way, then builds the package with the candidate Flow as `build` does. A
+# package is `current` when it has no old spelling and builds, `pending` when
+# it builds and old spellings remain, and `broken` when a program fails. The
+# command stops after the first layer with a broken package. --write applies
+# the edits to the clones under <cache> before the build, so the build proves
+# the rewritten text. Those edits stay in the working tree of each clone: the
+# command makes no commit, pushes nothing, opens no pull request and creates
+# no tag, and the next run without --offline resets the clones. Merging in a
+# package repository and tagging its release are steps for a person (#2186).
+# What path_migrate printed for a package is in <cache>/.migrate.<package>.log.
+#
 # A language change is propagated layer by layer. That is only safe when each
 # dependency has one source and one pinned release, so these are the rules:
 #
@@ -46,8 +61,9 @@
 # FLOW_ECOSYSTEM_CACHE=<dir> another clone directory. The test uses both with
 # --offline to check fixture packages.
 #
-# Exit codes: 0 every rule holds or every program builds, 1 a rule is broken
-# or a layer breaks, 2 usage or input error.
+# Exit codes: 0 every rule holds, every program builds or every package is
+# current, 1 a rule is broken, a layer breaks or a package is pending, 2
+# usage or input error.
 
 import "tools/flow_cli/sys.flow"
 import "compiler/src/pkg_json.flow"
@@ -785,8 +801,114 @@ function build_all(flow: string, layer: ptr<ProcStrs>, only: ptr<ProcStrs>, run_
     return 0
 }
 
+# ---------------------------------------------------------------------------
+# propagate
+# ---------------------------------------------------------------------------
+
+# The decimal number that ends just before `marker` in `text`, or -1.
+function number_before(text: string, marker: string) -> i32 {
+    let at: i32 = s_find(text, marker, 0)
+    if at <= 0 {
+        return -1
+    }
+    let mut start: i32 = at
+    while start > 0 and s_byte(text, start - 1) >= 48 and s_byte(text, start - 1) <= 57 {
+        start = start - 1
+    }
+    if start == at {
+        return -1
+    }
+    return s_atoi(s_slice(text, start, at), -1)
+}
+
+# Run path_migrate on one package and append what it printed to `log`.
+# Returns the old spellings it would change or did change, plus those it
+# left as written, or -1 when the tool could not read the package. A package
+# with no tracked .flow file has none.
+function migrate_count(name: string, functions: bool, write: bool, log: string) -> i32 {
+    let dir: string = pkg_dir(name)
+    let argv: ptr<ProcStrs> = sl_of3(ROOT + "/flow", "tool", "path_migrate")
+    if functions {
+        sl_push(argv, "--functions")
+    }
+    if write {
+        sl_push(argv, "--write")
+    }
+    sl_push2(argv, "--dir", dir)
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(c, ROOT)
+    cmd_no_stdin(c)
+    let text: string = capture_merged(c)
+    let mut title: string = "path_migrate"
+    if functions {
+        title = "path_migrate --functions"
+    }
+    let _a: bool = append_text(log, "== " + title + "\n" + text + "\n")
+    if s_contains(text, "no tracked .flow file") {
+        return 0
+    }
+    let mut unit: string = " names in "
+    if functions {
+        unit = " calls in "
+    }
+    let edits: i32 = number_before(text, unit)
+    let left: i32 = number_before(text, " left as written")
+    if edits < 0 or left < 0 {
+        return -1
+    }
+    if write {
+        return left
+    }
+    return edits + left
+}
+
+# Migrate and build layer by layer. Stops after the first layer with a
+# broken package.
+function propagate_all(flow: string, layer: ptr<ProcStrs>, only: ptr<ProcStrs>, run_too: bool, write: bool) -> i32 {
+    let total: array<i32, 1> = [0]
+    let mut packages: i32 = 0
+    let mut pending: i32 = 0
+    let mut depth: i32 = 1
+    while depth <= sl_len(NAMES) {
+        let mut broken: i32 = 0
+        let mut i: i32 = 0
+        while i < sl_len(NAMES) {
+            let name: string = sl_get(NAMES, i)
+            if s_atoi(sl_get(layer, i), 0) == depth and (sl_len(only) == 0 or sl_has(only, name)) {
+                packages = packages + 1
+                let log: string = CACHE + "/.migrate." + name + ".log"
+                let _w: bool = write_text(log, "")
+                let names: i32 = migrate_count(name, false, write, log)
+                let calls: i32 = migrate_count(name, true, write, log)
+                if names < 0 or calls < 0 {
+                    outln("FAIL " + name + ": path_migrate could not read the package")
+                    broken = broken + 1
+                } elif build_pkg(flow, name, run_too, &total[0] as ptr<i32>) > 0 {
+                    broken = broken + 1
+                } elif names + calls > 0 {
+                    pending = pending + 1
+                    outln("PENDING " + name + ": " + s_itoa(names) + " names, " + s_itoa(calls) + " calls in the old spelling")
+                } else {
+                    outln("CURRENT " + name)
+                }
+            }
+            i = i + 1
+        }
+        if broken > 0 {
+            outln("ecosystem propagate: layer " + s_itoa(depth) + " breaks in " + s_itoa(broken) + " packages; the layers above were not reached")
+            return 1
+        }
+        depth = depth + 1
+    }
+    outln("ecosystem propagate: " + s_itoa(packages) + " packages, " + s_itoa(total[0]) + " programs, " + s_itoa(pending) + " pending")
+    if pending > 0 {
+        return 1
+    }
+    return 0
+}
+
 function usage() {
-    errln("usage: ./flow tool ecosystem check|layers|affected NAME...|build [--flow PATH] [--run] [NAME...] [--offline]")
+    errln("usage: ./flow tool ecosystem check|layers|affected NAME...|build [--flow PATH] [--run] [NAME...] [--offline]|propagate [--flow PATH] [--run] [--write] [NAME...] [--offline]")
     cli_exit(2)
 }
 
@@ -800,22 +922,26 @@ function main() -> i32 {
         usage()
     }
     let command: string = proc_argv(1)
-    if not s_eq(command, "check") and not s_eq(command, "layers") and not s_eq(command, "affected") and not s_eq(command, "build") {
+    let building: bool = s_eq(command, "build") or s_eq(command, "propagate")
+    if not s_eq(command, "check") and not s_eq(command, "layers") and not s_eq(command, "affected") and not building {
         usage()
     }
     let roots: ptr<ProcStrs> = sl_new()
     let mut candidate: string = ROOT + "/flow"
     let mut run_too: bool = false
+    let mut write: bool = false
     let mut a: i32 = 2
     while a < proc_argc() {
         if s_eq(proc_argv(a), "--offline") {
             OFFLINE = true
-        } elif s_eq(command, "build") and s_eq(proc_argv(a), "--flow") and a + 1 < proc_argc() {
+        } elif building and s_eq(proc_argv(a), "--flow") and a + 1 < proc_argc() {
             candidate = abs_file(proc_argv(a + 1))
             a = a + 1
-        } elif s_eq(command, "build") and s_eq(proc_argv(a), "--run") {
+        } elif building and s_eq(proc_argv(a), "--run") {
             run_too = true
-        } elif (s_eq(command, "affected") or s_eq(command, "build")) and not s_starts(proc_argv(a), "-") {
+        } elif s_eq(command, "propagate") and s_eq(proc_argv(a), "--write") {
+            write = true
+        } elif (s_eq(command, "affected") or building) and not s_starts(proc_argv(a), "-") {
             sl_push(roots, proc_argv(a))
         } else {
             usage()
@@ -892,7 +1018,7 @@ function main() -> i32 {
         print_affected(layer, roots, false)
         return 0
     }
-    if s_eq(command, "build") {
+    if building {
         if layer == null {
             errln("ecosystem: the dependencies form a cycle")
             cli_exit(1)
@@ -912,6 +1038,9 @@ function main() -> i32 {
         let mut only: ptr<ProcStrs> = sl_new()
         if sl_len(roots) > 0 {
             only = with_dependents(roots)
+        }
+        if s_eq(command, "propagate") {
+            return propagate_all(candidate, layer, only, run_too, write)
         }
         return build_all(candidate, layer, only, run_too)
     }
