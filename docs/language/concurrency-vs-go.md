@@ -70,7 +70,7 @@ flowchart TB
 ### C: Data-parallel
 
 - `parallel for` in C codegen emits `#pragma omp parallel for` under `#ifdef _OPENMP`
-- `./flow run` / compile paths pass `-fopenmp` when the toolchain supports it;
+- `flow run` / compile paths pass `-fopenmp` when the toolchain supports it;
   otherwise the loop is correct and serial
 
 ### A: Effects + fibers (Phase 3+)
@@ -98,7 +98,7 @@ flowchart TB
 | Server RPS / netpoll | HTTP accept-loop microbench | See RESULTS.md |
 
 Live numbers: [benchmarks/concurrency/RESULTS.md](../../benchmarks/concurrency/RESULTS.md)
-(`./flow tool benchmarks/concurrency/run.flow`).
+(`flow tool benchmarks/concurrency/run.flow`).
 
 ## What we will not do
 

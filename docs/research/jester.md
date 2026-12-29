@@ -81,7 +81,7 @@ follows:
 - J18: Jester's runtime invariants, reset, NaN policy and explicit unsupported
   verdicts. The full ABI, C/MLIR parity and bootstrap gates run in CI.
 
-The verdict harness is `./flow tool jester_eval`. The symbol-obfuscation
+The verdict harness is `flow tool jester_eval`. The symbol-obfuscation
 milestone of #1980 (ABI preservation, diversification, release stripping) has
 its own fixtures, `test_symbol_obfuscation.flow` and
 `test_symbol_reproducible.flow`.

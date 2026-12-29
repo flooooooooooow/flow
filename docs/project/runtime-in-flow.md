@@ -29,6 +29,7 @@ Windows, CPython) native.
 | `audio_device_stub.flow` | no-backend `flow_audio_*` (skipped when a device backend is linked) |
 | `audio_device_core.flow` | device record, rings, playback pull, capture channel mapping, low-pass and resampling |
 | `audio_device_coreaudio.flow` | macOS `flow_audio_*` device API over CoreAudio; replaces `audio_miniaudio.c` there |
+| `audio_device_alsa.flow` | Linux `flow_audio_*` device API over ALSA, built when `FLOW_AUDIO_DEVICE=alsa` |
 | `gpu_memory_stub.flow` | non-Darwin GPU ABI |
 | `sysinfo_probes.flow` / `sysinfo_print.flow` | host probes + print |
 | `concurrency_async.flow` / `fiber_async.flow` | ThreadedAsync / FiberAsync |
@@ -48,8 +49,8 @@ Thin forever C: `flow_rt_support.c`, `flow_rt_task_store.c`, `flow_rt_fiber_asyn
 
 ## Build
 
-`./flow` transpiles `lib/runtime/*.flow` with `--c --library --lenient` and links them
-into every binary. `FLOW_SKIP_AUDIO_STUB=1` when `./flow audio` links a device backend.
+`flow` transpiles `lib/runtime/*.flow` with `--c --library --lenient` and links them
+into every binary. `FLOW_SKIP_AUDIO_STUB=1` when `flow audio` links a device backend.
 
 ## Audio device
 
@@ -61,9 +62,13 @@ devices to the new one.
 The audio, gfx and record builds link it in place of `runtime/audio_miniaudio.c`.
 `FLOW_AUDIO_DEVICE=miniaudio` selects the miniaudio build again.
 
-Linux and Windows still build `runtime/audio_miniaudio.c`. A backend for either one
-needs its OS calls and a thread or callback that runs `flow_adev_render` and
-`flow_adev_capture` from `audio_device_core.flow`.
+On Linux, `audio_device_alsa.flow` does the same over ALSA when
+`FLOW_AUDIO_DEVICE=alsa` is set. It finds libasound's functions with `dlopen` and
+runs one thread per direction. It has not been run on a sound card yet, so Linux
+builds `runtime/audio_miniaudio.c` by default. Windows builds
+`runtime/audio_miniaudio.c`. A backend for it needs its OS calls and a thread or
+callback that runs `flow_adev_render` and `flow_adev_capture` from
+`audio_device_core.flow`.
 
 `FLOWC_NO_RUNTIME=1` explicitly omits the bundled runtime for both C and MLIR
 links. Generated embedded C, package native inputs, `FLOW_CFLAGS` and
@@ -116,9 +121,9 @@ Metal/Cocoa/SDL, the miniaudio device on Linux and Windows, CPython embed.
 ## Gates
 
 ```bash
-./flow test-runtime tests/runtime/test_{threaded_async,fiber_async,parallel_for,concurrent_channels}.flow
-./flow run examples/concurrency/{cont_demo,http_routed,fiber_netpoll,http_hello}.flow
-./flow run examples/crypto/runtime_sha256.flow
-./flow run examples/ml/tape_mul.flow
-FLOW_CFLAGS='-O2' ./flow run benchmarks/concurrency/chan_pingpong_fiber.flow
+flow test-runtime tests/runtime/test_{threaded_async,fiber_async,parallel_for,concurrent_channels}.flow
+flow run examples/concurrency/{cont_demo,http_routed,fiber_netpoll,http_hello}.flow
+flow run examples/crypto/runtime_sha256.flow
+flow run examples/ml/tape_mul.flow
+FLOW_CFLAGS='-O2' flow run benchmarks/concurrency/chan_pingpong_fiber.flow
 ```

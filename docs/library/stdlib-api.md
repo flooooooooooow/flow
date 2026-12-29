@@ -1,6 +1,6 @@
 # Standard Library API (generated)
 
-> Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
+> Auto-generated from `lib/stdlib/` by `flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
 ## Modules
 
@@ -779,7 +779,7 @@ Audio SIMD Helpers  Portable loops live here; the always-linked Flow runtime mod
 | Name | Signature | Docs |
 |------|-----------|------|
 | `audio_gain_interleaved_f32` | `(data: ptr<f32>, frames: i32, channels: i32, gain: f32) -> void` | Portable implementation (no external link required) |
-| `audio_gain_interleaved_f32_fast` | `(data: ptr<f32>, frames: i32, channels: i32, gain: f32) -> void` | Optional fast path (lib/runtime/audio_simd.flow, always linked by ./flow run) |
+| `audio_gain_interleaved_f32_fast` | `(data: ptr<f32>, frames: i32, channels: i32, gain: f32) -> void` | Optional fast path (lib/runtime/audio_simd.flow, always linked by flow run) |
 | `audio_mix_interleaved_f32` | `(dst: ptr<f32>, src: ptr<f32>, frames: i32, channels: i32) -> void` | - |
 | `audio_copy_interleaved_f32` | `(dst: ptr<f32>, src: ptr<f32>, frames: i32, channels: i32) -> void` | - |
 | `audio_mix_interleaved_f32_fast` | `(dst: ptr<f32>, src: ptr<f32>, frames: i32, channels: i32) -> void` | - |
@@ -1365,6 +1365,8 @@ std.deflate: DEFLATE (RFC 1951), with the gzip (RFC 1952) and zlib (RFC 1950) co
 | `inflate_raw` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | - |
 | `deflate_bound` | `(n: i64) -> i64` | A dst size that deflate_raw never overruns for n bytes of input, at any level. |
 | `deflate_raw` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a raw DEFLATE stream. Level 0 stores, 1 is the fastest that compresses, 6 is the usual choice and 9 searches longest. The number of bytes written, or a negative DF_ code. |
+| `deflate_raw_part` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32,
+                                 skip: i64, final: bool) -> i64` | Compress src[skip .. n) as one piece of a raw DEFLATE stream. The bytes src[0 .. skip) are what came before it in the stream: the piece may copy from them and does not write them. With `final` false the piece ends on a byte boundary with an empty stored block and leaves the stream open, so |
 | `crc32_update` | `(crc: u32, p: ptr<u8>, n: i64) -> u32` | CRC-32 (the gzip and zip polynomial) of p[0 .. n), continuing from `crc`. Start with 0. |
 | `crc32_bytes` | `(p: ptr<u8>, n: i64) -> u32` | - |
 | `adler32_update` | `(adler: u32, p: ptr<u8>, n: i64) -> u32` | Adler-32 (the zlib checksum) of p[0 .. n), continuing from `adler`. Start with 1. |
@@ -1375,6 +1377,18 @@ std.deflate: DEFLATE (RFC 1951), with the gzip (RFC 1952) and zlib (RFC 1950) co
 | `gzip_size` | `(src: ptr<u8>, n: i64) -> i64` | The size the last gzip member in src[0 .. n) says it decompresses to, modulo 4 GiB, or -1 when src is too short to be gzip. For a file of one member under 4 GiB, this is the dst size gzip_decompress needs. |
 | `zlib_compress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a zlib stream. The number of bytes written, or a negative DF_ code. |
 | `zlib_decompress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | Decompress the zlib stream src[0 .. n) into dst[0 .. cap). The number of bytes written, or a negative DF_ code. A stream that asks for a preset dictionary is DF_BAD_DATA. |
+
+### `deflate_par.flow`
+
+std.deflate_par: DEFLATE compression on several threads.  deflate_raw_par(src, n, dst, cap, level, threads)    a raw stream
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `deflate_raw_par` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32, threads: i64) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a raw DEFLATE stream, on `threads` threads. The number of bytes written, or a negative DF_ code. `deflate_bound_par(n)` is a dst size that always fits. |
+| `deflate_bound_par` | `(n: i64) -> i64` | A dst size that deflate_raw_par never overruns for n bytes of input. |
+| `gzip_compress_par` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32, threads: i64) -> i64` | Compress src[0 .. n) as one gzip member, on `threads` threads. The CRC-32 runs on a thread of its own beside the compression. |
 
 ### `derive.flow`
 
@@ -2691,6 +2705,37 @@ Buffered file I/O for short jobs (#747).  Reads and writes use fread/fwrite of a
 | `io_read_text` | `(path: string) -> FileRead` | Read the file as UTF-8 text. Same buffered path as `io_read_file`, then a linear well-formedness scan. On invalid UTF-8, ok is false and `data` still holds the raw bytes so the caller can inspect them. A missing file is ok = false with len = 0. |
 | `io_read_into` | `(path: string, buf: ptr<u8>, cap: i64) -> i64` | Read up to `cap` bytes into a caller-owned buffer. Returns the number of bytes stored, or -1 on open failure. The buffer is not NUL-terminated. |
 
+### `json_pull.flow`
+
+std.json_pull: a pull parser for JSON text.  The parser reads one event at a time from a buffer and allocates nothing.
+
+**Structs:** `JsonPull`
+
+**Constants:**
+
+- `JP_END: i32`
+- `JP_ERROR: i32`
+- `JP_OBJECT: i32`
+- `JP_OBJECT_END: i32`
+- `JP_ARRAY: i32`
+- `JP_ARRAY_END: i32`
+- `JP_KEY: i32`
+- `JP_STRING: i32`
+- `JP_NUMBER: i32`
+- `JP_TRUE: i32`
+- `JP_FALSE: i32`
+- `JP_NULL: i32`
+- `JP_MAX_DEPTH: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `json_pull_new` | `(buf: ptr<u8>, n: i64) -> JsonPull` | - |
+| `json_pull_next` | `(p: ptr<JsonPull>) -> i32` | The next event: one of the JP_ constants. After JP_KEY, JP_STRING and JP_NUMBER the text is `p.len` bytes at `p.buf[p.at]`. |
+| `json_pull_f64` | `(p: ptr<JsonPull>) -> f64` | The last number as a double, correctly rounded. |
+| `json_pull_text` | `(p: ptr<JsonPull>, out: ptr<u8>) -> i64` | Write the last key or string to `out` with its escapes decoded, as UTF-8. `out` needs room for p.len bytes: decoded text is never longer than its source. Returns the number of bytes written, or -1 for an escape that JSON does not have or a surrogate with no partner. |
+
 ### `keys.flow`
 
 Keyboard constants for gfx programs.  Every backend speaks macOS NSEvent virtual keycodes, because that is what the
@@ -2913,6 +2958,26 @@ Memory-mapped I/O (MMIO) primitives These use volatile C primitives via builtins
 | `mmio_read_u8` | `(addr: ptr<u8>) -> u8` | - |
 | `mmio_write_u8` | `(addr: ptr<u8>, val: u8) -> void` | - |
 
+### `modelcheck.flow`
+
+An explicit-state model checker.  A model is three things: an initial state, a step function and an
+
+**Structs:** `McReport`
+
+**Constants:**
+
+- `MC_PROVED: i32`
+- `MC_REFUTED: i32`
+- `MC_OUT_OF_RANGE: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `mc_explore` | `(init: i64, n_actions: i32, cap: i32,
+                           step: (i64, i32) -> i64,
+                           check: (i64) -> i32) -> McReport` | - |
+
 ### `net.flow`
 
 FLOW Networking Standard Library TCP/UDP sockets, HTTP client
@@ -2948,7 +3013,7 @@ Minimal Neural Network utilities (stdlib)  Purpose: reusable training/prediction
 
 ### `nn_autogen.flow`
 
-Auto-generated backprop for XOR loss (2x2x1) via ./flow tool grad flow  This file demonstrates "no hand-written backprop": gradients are generated from
+Auto-generated backprop for XOR loss (2x2x1) via flow tool grad flow  This file demonstrates "no hand-written backprop": gradients are generated from
 
 **Functions:**
 
@@ -3220,6 +3285,23 @@ procgen: self-contained 2D/3D gradient and value noise for general use.  A proce
 | `procgen_warped2` | `(x: f32, y: f32, octaves: i32, warp: f32,
                                 salt: i32) -> f32` | - |
 | `procgen_value2` | `(x: f32, y: f32, salt: i32) -> f32` | Value noise in [0, 1]. Hashes the integer lattice and interpolates the four corner values with a smoothstep weight, matching examples/threed/heightmap_terrain. |
+
+### `proptest.flow`
+
+Property testing with shrinking.  A property is a function from a tape of random choices to a bool. The
+
+**Structs:** `Tape`, `PropReport`
+
+**Constants:**
+
+- `TAPE_CAP: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `tape_pick` | `(t: ptr<Tape>, bound: u64) -> u64` | A choice in [0, bound). While replaying, a read past the end of the tape yields 0, the smallest choice. |
+| `prop_check` | `(seed: u64, cases: i32, prop: (ptr<Tape>) -> bool) -> PropReport` | Run `prop` on up to `cases` random tapes. The report's tape is the shrunk failing input, in replay mode and ready to be read again. |
 
 ### `psychstats.flow`
 
@@ -3754,6 +3836,30 @@ FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format a
 | `str_utf8_next` | `(s: string, i: i32) -> i32` | Byte length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the bytes there are not valid UTF-8. Rejects overlong encodings, surrogates and values above U+10FFFF. Does not allocate. |
 | `str_utf8_valid` | `(s: string) -> bool` | True when `s` is well-formed UTF-8 (including the empty string). Linear scan; no heap. Invalid bytes fail closed. |
 
+### `sys.flow`
+
+std.sys: the file system and the clock as effects, with handlers for memory, for a disk that fails on request, and for the real machine.
+
+**Effects:** `Fs`, `Clock`, `Stdio`
+
+**Capabilities:** `MemFs`, `SimFs`, `SystemFs`, `FixedClock`, `SystemClock`, `SystemStdio`, `CaptureStdio`
+
+**Constants:**
+
+- `IO_OK: i32`
+- `IO_ERROR: i32`
+- `NO_SPACE: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `fs_reset` | `() -> void` | - |
+| `fs_find` | `(path: string) -> i32` | - |
+| `disk_faults` | `(eio_at: i32, space: i32) -> void` | Fail disk write number `eio_at`, counting from 1 since the last reset. A `space` of 0 or more caps the bytes a write may use. |
+| `stdio_captured` | `() -> string` | Everything written through CaptureStdio since the last stdio_reset(). |
+| `stdio_reset` | `() -> void` | - |
+
 ### `sys_info.flow`
 
 System information helpers (extern-backed)
@@ -3767,6 +3873,35 @@ System information helpers (extern-backed)
 | `cpu_arch` | `() -> string` | - |
 | `cpu_cores` | `() -> i32` | - |
 | `cpu_features_string` | `() -> string` | - |
+
+### `tasks.flow`
+
+Structured concurrency on a virtual clock.  A task sleeps for its work time, then succeeds or fails, then spends its
+
+**Structs:** `TaskSpec`, `GroupResult`
+
+**Constants:**
+
+- `GROUP_ALL: i32`
+- `GROUP_RACE: i32`
+- `GROUP_RACE_OK: i32`
+- `GROUP_SCOPE: i32`
+- `TASK_OK: i32`
+- `TASK_FAILED: i32`
+- `TASK_CANCELLED: i32`
+- `EVENT_FAILED: i32`
+- `EVENT_CANCELLED: i32`
+- `EVENT_CLOSED: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `tasks_reset_clock` | `() -> void` | - |
+| `tasks_now_ms` | `() -> i64` | - |
+| `tasks_run` | `(mode: i32, count: i32, limit: i32,
+                          start: (i32) -> TaskSpec,
+                          event: (i32, i32) -> void) -> GroupResult` | `start(i)` is called when task i begins and returns its plan. `event(i, e)` is called when task i fails, is cancelled, or closes. |
 
 ### `tensor.flow`
 

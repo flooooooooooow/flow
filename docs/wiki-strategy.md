@@ -78,13 +78,13 @@ are edited in place. The site shell lives in `site/`, and output goes to
 From the repository root:
 
 ```bash
-./flow tool doc_links
-./flow tool doc_examples
-./flow tool wiki_nav
-./flow tool demo_overview --check --check-previews
-./flow tool demo_nav --check
-./flow tool build_wiki
-./flow tool wiki_links
+flow tool doc_links
+flow tool doc_examples
+flow tool wiki_nav
+flow tool demo_overview --check --check-previews
+flow tool demo_nav --check
+flow tool build_wiki
+flow tool wiki_links
 ```
 
 For navigation or runner changes, also exercise the generated site with the

@@ -14,10 +14,10 @@ assertions of the Blood test, with the same values.
 ## Running
 
 ```
-./flow run examples/blood/airlock.flow
-./flow run examples/blood/orbit.flow -- -n 3 --rings
-./flow test-lang examples/blood/*.flow
-./flow tool tests/scripts/blood_examples.flow
+flow run examples/blood/airlock.flow
+flow run examples/blood/orbit.flow -- -n 3 --rings
+flow test-lang examples/blood/*.flow
+flow tool tests/scripts/blood_examples.flow
 ```
 
 `test-lang` runs all of them in strict mode and compares each program's
@@ -53,14 +53,22 @@ Blood's `examples` file holds three programs. They are three files here.
 | `kepler.flow` | The `orbit` command line over a `flow` block. Each moon runs until it comes round, and the measured periods obey Kepler's third law. |
 | `airlock_pressure.flow` | The airlock with chamber pressure as a `flow` and an `always` rule. A controller that waits on a timer opens the outer door onto 9.19 kPa, and the check catches it. |
 
-## Support modules
+## Library modules
+
+These started here and now live in the standard library.
 
 | Module | Use |
 | --- | --- |
-| `support/modelcheck.flow` | Breadth-first search over a model's states. Returns a proof, or the shortest path to a broken state. |
-| `support/proptest.flow` | A tape of random choices, a runner, and a shrinker that drops and lowers choices while the property still fails. |
-| `support/tasks.flow` | Tasks on a virtual clock under four rules, with cancellation and cleanup. |
-| `support/orbit_command.flow` | The command-line parser for `Orbit`. |
+| `lib/stdlib/sys.flow` | The `Fs`, `Clock` and `Stdio` effects, with handlers for memory, for a disk that fails on request, for captured output, and for the real machine. |
+| `lib/stdlib/modelcheck.flow` | Breadth-first search over a model's states. Returns a proof, or the shortest path to a broken state. |
+| `lib/stdlib/proptest.flow` | A tape of random choices, a runner, and a shrinker that drops and lowers choices while the property still fails. |
+| `lib/stdlib/tasks.flow` | Tasks on a virtual clock under four rules, with cancellation and cleanup. |
+
+## What Flow derives
+
+`@derive(Json)`, `@derive(SoA)`, `@derive(Cli)` and `@derive(Url)` write the
+encoder, the columns, the option parser and the URL builder from a struct.
+The four derive ports use them.
 
 ## What Blood's compiler does that Flow's does not yet
 
@@ -72,13 +80,13 @@ questions are in [Questions.md](../../docs/project/Questions.md).
 
 | Blood | In the port |
 | --- | --- |
-| `@derive(...)` writes code from a struct at compile time | The encoder, parser, columns and URL builder are written by hand |
+| `@derive(http.Api)` on a `service` | `@derive(Url)` on a struct that holds the path fields |
 | `type Month = u8 where ...` rejects `quarter(13)` at compile time | A `distinct type` with a checked constructor. The literal is accepted, and the `match` keeps a `default` |
-| Enums with payloads, `Option<T>` | A tag enum beside a payload field. A struct with a `some` flag |
+| `Option<T>` | A struct with a `some` flag. Enums with payloads are in Flow, and `vault.flow` uses them |
 | `all { }`, `race { }`, `race_ok { }`, `scope { fork { } }` | `tasks_run` with a rule. A task is a plan the runner executes |
 | `layer` with fields and parameters | A `capability` with its state in module statics |
 | `fails { IoError }` with `?` | A returned status |
-| `test "..." (seed, random)` with shrinking | `prop_check` from `support/proptest.flow` |
+| `test "..." (seed, random)` with shrinking | `prop_check` from `lib/stdlib/proptest.flow` |
 | `std.simd.u8x32` | A 32-byte block loop. The C backend marks it for vectorization and clang emits vector compares |
 | `-> view str` with a lifetime check | The view is returned. The check is absent |
 
@@ -89,7 +97,7 @@ port here.
 ## Reading the SIMD claim
 
 ```
-./flow compile examples/blood/simd.flow
+flow compile examples/blood/simd.flow
 cc -O2 -S -o simd.s build/simd.c
 grep cmeq simd.s        # arm64; on x86-64 look for pcmpeqb
 ```

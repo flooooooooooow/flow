@@ -1,0 +1,82 @@
+# Blood's JPEG workload (the libjpeg-turbo row of blood-lang.org): decode a
+# 3840x2160 4:2:0 JPEG ten times.
+#
+# Decodes the file with the image package's decoder, which is written in
+# Flow, and prints the size and an FNV-1a hash of the RGB bytes of the last
+# decode. The rival is libjpeg-turbo decoding the same file to RGB.
+#
+# WORKERS is the number of threads beside the main one. With 0, the default,
+# the whole decode runs on one thread.
+#
+# Measured on an Apple M4 Max against libjpeg-turbo 3.2.1 (one thread, NEON)
+# on a 3840x2160 4:2:0 file of 1,560,101 bytes at quality 90, per decode:
+#
+#   libjpeg-turbo             17.4 ms   62.4 M cycles
+#   Flow, one thread          18.4 ms   69.5 M cycles
+#   Flow, one worker thread   12.8 ms
+#   Flow, two worker threads  12.0 ms
+#
+# The threaded decode spends more processor time in total than the
+# one-thread decode and finishes sooner. Flow's pixels are those of
+# stb_image 2.30. libjpeg-turbo's differ by rounding in the transform and
+# the chroma upsampling.
+#
+# Run: flow run benchmarks/blood/jpeg_decode.flow -- FILE [ITERS] [WORKERS]
+import registry.packages.image.src.jpeg { img_jpeg_probe, img_jpeg_decode }
+import registry.packages.image.src.jpeg_par { img_jpeg_decode_par }
+import std.io { FileRead, io_read_file }
+import std.string { str_parse_i64 }
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function malloc(n: i64) -> ptr<u8>
+    function printf(fmt: string, ...) -> i32
+}
+
+function main() -> i32 {
+    if proc_argc() < 2 {
+        return 2
+    }
+    let f: FileRead = io_read_file(proc_argv(1))
+    if f.ok == false {
+        return 2
+    }
+    let mut iters: i64 = 10
+    if proc_argc() > 2 {
+        iters = str_parse_i64(proc_argv(2)).value
+    }
+    let mut workers: i64 = 0
+    if proc_argc() > 3 {
+        workers = str_parse_i64(proc_argv(3)).value
+    }
+    let buf: ptr<u8> = f.data as ptr<u8>
+    let mut w: i32 = 0
+    let mut h: i32 = 0
+    if img_jpeg_probe(buf, f.len, &w, &h) != 0 {
+        return 3
+    }
+    let cap: i64 = (w as i64) * (h as i64) * 4
+    let out: ptr<u8> = malloc(cap)
+    let mut it: i64 = 0
+    while it < iters {
+        if workers > 0 {
+            if img_jpeg_decode_par(buf, f.len, &w, &h, out, cap, workers) != 0 {
+                return 4
+            }
+        } elif img_jpeg_decode(buf, f.len, &w, &h, out, cap) != 0 {
+            return 4
+        }
+        it = it + 1
+    }
+    let mut s: u64 = 14695981039346656037
+    let px: i64 = (w as i64) * (h as i64)
+    let mut i: i64 = 0
+    while i < px {
+        s = (s ^ (out[i * 4] as u64)) * 1099511628211
+        s = (s ^ (out[i * 4 + 1] as u64)) * 1099511628211
+        s = (s ^ (out[i * 4 + 2] as u64)) * 1099511628211
+        i = i + 1
+    }
+    printf("%dx%d fnv=%016llx\n", w, h, s)
+    return 0
+}

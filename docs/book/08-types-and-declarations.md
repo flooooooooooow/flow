@@ -245,6 +245,57 @@ The generated functions call `lib/stdlib/derive.flow`, which the compiler
 imports for a file that derives. Arrays, generic structs and derives written
 in Flow are not supported.
 
+A function named `Type_fn` is reached through the same path, for a struct or
+an enum:
+
+```flow
+struct Vec2 {
+    x: i32,
+    y: i32
+}
+
+function Vec2_new(x: i32, y: i32) -> Vec2 {
+    return Vec2 { x: x, y: y }
+}
+
+function main() -> i32 {
+    let v: Vec2 = Vec2.new(3, 4)
+    return v.x + v.y - 7
+}
+```
+
+`Vec2.new(3, 4)` is the call `Vec2_new(3, 4)`. A method call on a value keeps
+its meaning: `v.len()` is `len(v)`. A file that binds a variable named `Vec2`
+cannot use the path.
+
+An `impl` block declares the functions of a type in one place:
+
+```flow
+struct Rect {
+    w: i32,
+    h: i32
+}
+
+impl Rect {
+    function new(w: i32, h: i32) -> Rect {
+        return Rect { w: w, h: h }
+    }
+
+    function area(self) -> i32 {
+        return self.w * self.h
+    }
+}
+
+function main() -> i32 {
+    let r: Rect = Rect.new(3, 4)
+    return Rect.area(r) - 12
+}
+```
+
+`function new` inside `impl Rect` declares `Rect_new`, and a bare `self` has
+the type `Rect`. The block works for a struct or an enum without type
+parameters.
+
 ## 8.8 Generics
 
 ```flow

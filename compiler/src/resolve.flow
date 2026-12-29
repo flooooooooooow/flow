@@ -12,7 +12,8 @@ import .ast {
     AST_IMPORT, AST_FN, AST_EXPORT, AST_STRUCT, AST_NONE, AstArena,
     AST_PARAM, AST_LET, AST_FIELD, AST_STRUCT_LIT, AST_TYPE, AST_INT,
     AST_FLOAT, AST_STRING, AST_BOOL, AST_CAST, AST_CALL, AST_IDENT,
-    AST_UNARY, AST_CONST, FLOWC_AST_NODE_SIZE
+    AST_UNARY, AST_CONST, FLOWC_AST_NODE_SIZE, AST_FIELD_ACCESS, AST_ASSIGN,
+    AST_RETURN
 }
 import .token { TOK_MINUS }
 import .parser {
@@ -431,6 +432,11 @@ function flowc_append_range_helpers(src: ptr<u8>, n: i32, cap: i32) -> i32 {
 # host's c_generator does (a bare `self` is typed as the implementing type).
 # The rewrite keeps every line where it was: the `impl ... {` header and its
 # closing `}` become blanks, and each method is renamed in place.
+#
+# `impl Type { function f(a: A) -> R { ... } }` declares the associated
+# functions of a type (#2184): each becomes the top-level function `Type_f`,
+# which a caller writes `Type.f(a)`. A bare `self` is typed as `Type` here
+# too.
 
 function flowc_impl_is_ident(c: i32) -> i32 {
     if (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95 {
@@ -549,15 +555,27 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
         }
         let mut done: i32 = 0
         if bol == 1 and flowc_impl_at_kw(src, i, n, "impl") == 1 {
-            # impl Trait for Type {
+            # impl Trait for Type {   (kind 1)
+            # impl Type {             (kind 2)
             let ts: i32 = flowc_impl_skip_ws(src, i + 4, n)
             let te: i32 = flowc_impl_ident_end(src, ts, n)
             let fs: i32 = flowc_impl_skip_ws(src, te, n)
+            let mut ys: i32 = ts
+            let mut ye: i32 = te
+            let mut lb: i32 = fs
+            let mut kind: i32 = 0
             if te > ts and flowc_impl_at_kw(src, fs, n, "for") == 1 {
-                let ys: i32 = flowc_impl_skip_ws(src, fs + 3, n)
-                let ye: i32 = flowc_impl_ident_end(src, ys, n)
-                let lb: i32 = flowc_impl_skip_ws(src, ye, n)
+                ys = flowc_impl_skip_ws(src, fs + 3, n)
+                ye = flowc_impl_ident_end(src, ys, n)
+                lb = flowc_impl_skip_ws(src, ye, n)
                 if ye > ys and lb < n and src[lb] == 123 {
+                    kind = 1
+                }
+            } elif te > ts and fs < n and src[fs] == 123 {
+                kind = 2
+            }
+            if te > ts {
+                if kind != 0 {
                     # A one-line header becomes the comment `#mpl Trait for
                     # Type {`, same length, which the semantic checker
                     # (sem_check.flow) reads back to know the methods below
@@ -629,14 +647,17 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
                             prev_ident = flowc_impl_is_ident(src[k - 1] as i32)
                         }
                         if depth == 1 and prev_ident == 0 and flowc_impl_at_kw(src, k, n, "function") == 1 {
-                            # function NAME(  ->  function Type_Trait_NAME(
+                            # function NAME(  ->  function Type_Trait_NAME(,
+                            # or function Type_NAME( with no trait.
                             let ns: i32 = flowc_impl_skip_ws(src, k + 8, n)
                             let ne: i32 = flowc_impl_ident_end(src, ns, n)
                             o = flowc_impl_put_span(out, o, cap, src, k, ns)
                             o = flowc_impl_put_span(out, o, cap, src, ys, ye)
                             o = flowc_impl_put(out, o, cap, 95)
-                            o = flowc_impl_put_span(out, o, cap, src, ts, te)
-                            o = flowc_impl_put(out, o, cap, 95)
+                            if kind == 1 {
+                                o = flowc_impl_put_span(out, o, cap, src, ts, te)
+                                o = flowc_impl_put(out, o, cap, 95)
+                            }
                             o = flowc_impl_put_span(out, o, cap, src, ns, ne)
                             k = ne
                             let lp: i32 = flowc_impl_skip_ws(src, k, n)
@@ -1372,7 +1393,128 @@ function mli_expr_type_node(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, dept
             return arena.nodes[found].b
         }
     }
+    if k == AST_FIELD_ACCESS {
+        # `base.field`: the declared type of the field, when the base is a
+        # struct without type parameters or a pointer to one.
+        let mut bt: i32 = mli_expr_type_node(arena, src, fn, arena.nodes[e].a, depth + 1)
+        if bt != AST_NONE and arena.nodes[bt].kind == AST_TYPE and arena.nodes[bt].a != AST_NONE and mli_span_is(src, arena.nodes[bt].name_start, arena.nodes[bt].name_end, "ptr") == 1 {
+            bt = arena.nodes[bt].a
+        }
+        if bt == AST_NONE or mli_plain_type(arena, bt) == 0 {
+            return AST_NONE
+        }
+        return mli_field_type(arena, src, arena.nodes[bt].name_start, arena.nodes[bt].name_end, arena.nodes[e].name_start, arena.nodes[e].name_end)
+    }
     return AST_NONE
+}
+
+function mli_span_is(src: ptr<u8>, s: i32, e: i32, lit: string) -> i32 {
+    let text: ptr<u8> = lit as ptr<u8>
+    let mut i: i32 = 0
+    while s + i < e {
+        if text[i] == 0 or text[i] != src[s + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    if text[i] != 0 {
+        return 0
+    }
+    return 1
+}
+
+# The declared type of field [fs, fe) of the struct named [ns, ne), when
+# that struct takes no type parameters. AST_NONE otherwise.
+function mli_field_type(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32, fs: i32, fe: i32) -> i32 {
+    let st: i32 = mli_find_struct(arena, src, ns, ne)
+    if st == AST_NONE or arena.nodes[st].b != AST_NONE {
+        return AST_NONE
+    }
+    let mut field: i32 = arena.nodes[st].a
+    while field != AST_NONE {
+        if arena.nodes[field].kind == AST_FIELD and mli_span_eq(src, fs, fe, arena.nodes[field].name_start, arena.nodes[field].name_end) == 1 {
+            return arena.nodes[field].a
+        }
+        field = arena.nodes[field].next
+    }
+    return AST_NONE
+}
+
+# The type the surroundings of expression `e` ask of it: the annotation of
+# the `let` it initialises, the type of the place it is assigned to, the
+# field it fills in a struct literal, the return type of its function when
+# it is returned, or the parameter it is passed to. AST_NONE when none of
+# those is written down.
+function mli_expected_type(arena: AstArena, src: ptr<u8>, fn: i32, e: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < arena.len {
+        let k: i32 = arena.nodes[i].kind
+        if k == AST_LET and arena.nodes[i].b == e {
+            return arena.nodes[i].a
+        }
+        if k == AST_ASSIGN and arena.nodes[i].b == e {
+            return mli_expr_type_node(arena, src, fn, arena.nodes[i].a, 0)
+        }
+        if k == AST_RETURN and arena.nodes[i].a == e {
+            if fn == AST_NONE {
+                return AST_NONE
+            }
+            return arena.nodes[fn].b
+        }
+        if k == AST_STRUCT_LIT and arena.nodes[i].b == AST_NONE {
+            let mut field: i32 = arena.nodes[i].a
+            while field != AST_NONE {
+                if arena.nodes[field].a == e {
+                    return mli_field_type(arena, src, arena.nodes[i].name_start, arena.nodes[i].name_end, arena.nodes[field].name_start, arena.nodes[field].name_end)
+                }
+                field = arena.nodes[field].next
+            }
+        }
+        if k == AST_CALL and arena.nodes[i].b == AST_NONE and i != e {
+            let mut arg: i32 = arena.nodes[i].a
+            let mut at: i32 = 0
+            while arg != AST_NONE and arg != e {
+                arg = arena.nodes[arg].next
+                at = at + 1
+            }
+            if arg == e {
+                return mli_param_type(arena, src, i, at)
+            }
+        }
+        i = i + 1
+    }
+    return AST_NONE
+}
+
+# The declared type of parameter `at` of the one function that call `call`
+# names, when that function takes no type parameters.
+function mli_param_type(arena: AstArena, src: ptr<u8>, call: i32, at: i32) -> i32 {
+    let mut found: i32 = AST_NONE
+    let mut count: i32 = 0
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_FN and arena.nodes[i].name_start >= 0 and mli_span_eq(src, arena.nodes[call].name_start, arena.nodes[call].name_end, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
+            found = i
+            count = count + 1
+        }
+        i = i + 1
+    }
+    if count != 1 or arena.nodes[found].ival != 0 {
+        return AST_NONE
+    }
+    let mut param: i32 = arena.nodes[found].a
+    let mut k: i32 = 0
+    while param != AST_NONE and k < at {
+        param = arena.nodes[param].next
+        k = k + 1
+    }
+    if param == AST_NONE or arena.nodes[param].kind != AST_PARAM {
+        return AST_NONE
+    }
+    if arena.nodes[param].a != AST_NONE {
+        return arena.nodes[param].a
+    }
+    return arena.nodes[param].b
 }
 
 # Match parameter type `pt` against argument type `at`. Returns the part of
@@ -1572,6 +1714,24 @@ function mli_infer_call_args(arena: AstArena, src: ptr<u8>, gf: i32, call: i32, 
             }
             param = arena.nodes[param].next
             arg = arena.nodes[arg].next
+        }
+        if got == 0 {
+            # No argument names this type parameter: `empty<T>() -> Box<T>`.
+            # Take it from the type the call's surroundings ask for.
+            let want: i32 = mli_expected_type(arena, src, fn, call)
+            let bound: i32 = mli_bind(arena, src, arena.nodes[gf].b, want, starts[k], ends[k], 0)
+            if bound != AST_NONE and arena.nodes[bound].end > arena.nodes[bound].start {
+                let mut o4: i32 = o
+                if k > 0 {
+                    o4 = mli_pool_str(pool, o4, ", ")
+                }
+                let text4: i32 = o4
+                o4 = mli_pool_span(pool, o4, src, arena.nodes[bound].start, arena.nodes[bound].end)
+                if o4 >= 0 and mli_names_tparam(arena, src, fn, pool, text4, o4) == 0 {
+                    o = o4
+                    got = 1
+                }
+            }
         }
         if got == 0 {
             return 0 - 1
@@ -3155,7 +3315,10 @@ function flowc_u64_to_hex(v: u64, buf: ptr<u8>) {
 # 2: a u64 payload checksum follows the five-word header (#736).
 # 3: `Enum.Variant` parses to the variant constant (#2184). A tree cached
 #    by an older flowc holds a field access there.
-const FLOWC_AST_CACHE_SCHEMA: i32 = 3
+# 4: `Type.fn(args)` parses to the call `Type_fn(args)` (#2184).
+# 5: `impl Type { function f ... }` declares `Type_f` (#2184). An older
+#    flowc skipped the block.
+const FLOWC_AST_CACHE_SCHEMA: i32 = 5
 
 # ASCII "FCAC" as a little-endian i32. Identifies a non-executable record.
 const FLOWC_AST_CACHE_MAGIC: i32 = 1128350534
@@ -3525,7 +3688,7 @@ function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, o
 # modules' source after the templates. emit_one parses them and unlinks
 # them from the program's item list, so lookups that scan the arena find
 # them and nothing that walks the items emits them twice.
-function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32, structs: i32) -> i32 {
+export function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32, structs: i32) -> i32 {
     let mut n: i32 = decl_len
     let mut item: i32 = arena.nodes[root].a
     while item != AST_NONE {
@@ -3564,7 +3727,7 @@ function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>, own_l
 
 # Drop the program items that start at or after `from`: the declarations
 # flowc_resolve_add_decls appended. Their nodes stay in the arena.
-function flowc_resolve_unlink_from(arena: AstArena, root: i32, from: i32) {
+export function flowc_resolve_unlink_from(arena: AstArena, root: i32, from: i32) {
     let mut prev: i32 = AST_NONE
     let mut item: i32 = arena.nodes[root].a
     while item != AST_NONE {
@@ -4085,9 +4248,10 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
 
     let mut total_err: i32 = 0
     let mut ctx_fatal: i32 = 0
-    # Earlier modules' enums, appended to each later module's source so the
-    # parser reads `Kind_B` in a match arm as a variant, as the emit pass
-    # does (#2189). They are unlinked before the check.
+    # Earlier modules' enums and plain structs, appended to each later
+    # module's source so the parser reads `Kind_B` in a match arm as a
+    # variant (#2189) and `Type.fn(args)` as the call `Type_fn(args)`
+    # (#2184), as the emit pass does. They are unlinked before the check.
     let enums: ptr<u8> = malloc(FLOWC_RESOLVE_TPL_CAP as i64)
     let mut enums_len: i32 = 0
     # Deps-first topo order (shared imports before dependents).
@@ -4132,7 +4296,7 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
             if plen > own {
                 flowc_resolve_unlink_from(p.arena, root, own)
             }
-            enums_len = flowc_resolve_add_decls(p.arena, root, src, own, enums, FLOWC_RESOLVE_TPL_CAP, enums_len, 0)
+            enums_len = flowc_resolve_add_decls(p.arena, root, src, own, enums, FLOWC_RESOLVE_TPL_CAP, enums_len, 1)
         }
         if root < 0 or p.err != 0 {
             flowc_parser_print_error(p, mpath)

@@ -16,6 +16,7 @@ on:
       - 'runtime/wasm/**'
       - 'tests/fixtures/wasm/**'
       - 'tests/wasm/**'
+      - 'tests/scripts/wasm32_size.flow'
       - '.github/actions/install-toolchain/action.yml'
       - '.github/workflows/wasm32.yml'
   pull_request:
@@ -31,6 +32,7 @@ on:
       - 'runtime/wasm/**'
       - 'tests/fixtures/wasm/**'
       - 'tests/wasm/**'
+      - 'tests/scripts/wasm32_size.flow'
       - '.github/actions/install-toolchain/action.yml'
       - '.github/workflows/wasm32.yml'
   workflow_dispatch:
@@ -43,6 +45,8 @@ jobs:
       - uses: ./.github/actions/install-toolchain
         with:
           mlir: 'true'
+      - name: Size levels mark functions for size and drop linker sections
+        run: ./flow tool tests/scripts/wasm32_size.flow --require-compiled
       - name: Compile Flow through MLIR and LLVM IR to WebAssembly
         run: |
           ./flow wasm32 tests/fixtures/wasm/main_42.flow \
