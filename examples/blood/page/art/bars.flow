@@ -1,0 +1,328 @@
+# The bars of the benchmark table.
+#
+# Ported from Blood's home page (site/app in github.com/anomalyco/blood, tag
+# v0.0.28). Copyright (c) 2026 Anomaly, MIT. licenses/THIRD-PARTY-NOTICES.md
+# has the notice.
+
+import "ink.flow"
+import "shared.flow"
+
+struct BenchState {
+    w: f32,
+    h: f32,
+    dpr: f32,
+    tab: u32,
+    c0: f32,
+    c1: f32,
+    c2: f32,
+    c3: f32,
+    v0: f32,
+    v1: f32,
+    v2: f32,
+    v3: f32,
+    t0: f32,
+    t1: f32,
+    t2: f32,
+    t3: f32,
+    phone: bool,
+    muted: bool,
+    kawaii: bool,
+    visible: bool,
+    hidden: bool,
+    reduced: bool,
+    animating: bool,
+    raf_on: bool,
+    summoned: bool,
+    hold_spent: bool,
+    hold_cooldown: bool,
+    held_dir: i32,
+    groove_active: bool,
+    tabbed: bool,
+    chant: u8,
+    chant_bar: i32,
+    tab_gain: f32,
+    tab_age: f32,
+    berry: f32,
+    head_edge: MotSpring,
+    gpu_init: bool,
+    live: bool,
+    live_frames: u32,
+    time_v: f32,
+    fracs: [f32; 44],
+    vels: [f32; 44],
+    alphas: [f32; 44],
+    loss_mix: [f32; 44],
+    muted_mix: [f32; 44],
+    rival_marks: [f32; 44],
+    energies: [f32; 44],
+    wakes: [f32; 44],
+    flows: [f32; 44],
+    new_row: [f32; 44],
+    viz_shown: [f32; 6],
+    viz_on: bool,
+    meters: [f32; 6],
+    beat: f32
+}
+
+const BENCH_FALL: [f32; 6] = [0.085, 0.07, 0.1, 0.075, 0.05, 0.12]
+const BENCH_SLOTS: u64 = 4
+const BENCH_ROW_STAGGER: f32 = 0.022
+const BENCH_WAKE_SECONDS: f32 = 0.11
+const BENCH_SHADER_MAX_ROWS: u64 = 44
+const BENCH_SPRING_DUR: f32 = 0.30
+const BENCH_SPRING_BOUNCE: f32 = 0.16
+
+function bench_new(init: ptr<u8>) -> BenchState {
+    let parsed: u64 = 0
+    let tab: u32 = if parsed < 7 { (parsed as u32) } else { 0 }
+    let rival: ptr<u8> = bench_rival_col(tab)
+    let mut s: BenchState = BenchState { w: 640.0, h: 260.0, dpr: 1.0, tab: tab, c0: bench_target(tab, 0), c1: bench_target(tab, 1), c2: bench_target(tab, 2), c3: bench_target(tab, 3), v0: 0.0, v1: 0.0, v2: 0.0, v3: 0.0, t0: bench_target(tab, 0), t1: bench_target(tab, 1), t2: bench_target(tab, 2), t3: bench_target(tab, 3), phone: false, muted: false, kawaii: false, visible: true, hidden: false, reduced: false, animating: false, raf_on: false, summoned: false, hold_spent: false, hold_cooldown: false, held_dir: 0, groove_active: false, tabbed: false, chant: 0, chant_bar: 0, tab_gain: 1.0, tab_age: 0.0, berry: 0.0, head_edge: MotSpring.with_eps(MotSpring.new(bench_headline_edge(tab), MOT_ROLL_SECS, MOT_BOUNCE), 0.002), gpu_init: false, live: false, live_frames: 0, time_v: 0.0, fracs: [0.0; 44], vels: [0.0; 44], alphas: [0.0; 44], loss_mix: [0.0; 44], muted_mix: [0.0; 44], rival_marks: [0.5; 44], energies: [0.0; 44], wakes: [0.0; 44], flows: [0.0; 44], new_row: [0.0; 44], viz_shown: [0.0; 6], viz_on: false, meters: [0.0; 6], beat: 0.0 }
+    bench_gpu_seed(&s)
+    return s
+}
+
+function bench_gpu_draw_with(s: ptr<BenchState>, g: ptr<Canvas>, berry: f32) {
+    let dpr: f32 = s.dpr
+    let cur_w: f32 = maxf(1.0, floorf(s.w * dpr + 0.5))
+    let cur_h: f32 = maxf(1.0, floorf(s.h * dpr + 0.5))
+    let cell: f32 = maxf(1.0, floorf(dpr * 1.1 + 0.5))
+    let row_h: f32 = if s.phone { 62.0 } else { 46.0 }
+    let bar_cy: f32 = if s.phone { 46.0 } else { 23.0 }
+    let half_h: f32 = if s.phone { 6.0 } else { 8.0 }
+    let b: f32 = bench_gpu_clamp01(berry)
+    gpu_resize(g, maxf(1.0, s.w), maxf(1.0, s.h), dpr)
+    if not s.gpu_init {
+        gpu_create_frag_program(g, 1, "bench_frag")
+        s.gpu_init = true
+    }
+    gpu_use_program(g, 1)
+    gpu_set_blend(g, GPU_BLEND_NONE)
+    gpu_uniform_2f(g, "resolution", cur_w, cur_h)
+    gpu_uniform_1f(g, "time", s.time_v)
+    gpu_uniform_1f(g, "cell", cell)
+    gpu_uniform_1f(g, "dpr", dpr)
+    gpu_uniform_1f(g, "rowH", row_h)
+    gpu_uniform_1f(g, "halfH", half_h)
+    gpu_uniform_1f(g, "beat", s.beat)
+    gpu_uniform_1f(g, "barCy", bar_cy)
+    gpu_uniform_1f(g, "uKawaii", b * b * (3.0 - 2.0 * b))
+    gpu_uniform_1i(g, "maxSlots", 4)
+    gpu_uniform_1fv(g, "fracs", vec_part<f32>(&s.fracs[0], 0, 44))
+    gpu_uniform_1fv(g, "alphas", vec_part<f32>(&s.alphas[0], 0, 44))
+    gpu_uniform_1fv(g, "lossMix", vec_part<f32>(&s.loss_mix[0], 0, 44))
+    gpu_uniform_1fv(g, "mutedMix", vec_part<f32>(&s.muted_mix[0], 0, 44))
+    gpu_uniform_1fv(g, "rivalMarks", vec_part<f32>(&s.rival_marks[0], 0, 44))
+    gpu_uniform_1fv(g, "energies", vec_part<f32>(&s.energies[0], 0, 44))
+    gpu_uniform_1fv(g, "wakes", vec_part<f32>(&s.wakes[0], 0, 44))
+    gpu_uniform_1fv(g, "flows", vec_part<f32>(&s.flows[0], 0, 44))
+    gpu_draw_fullscreen(g)
+}
+
+function bench_gpu_step_core(s: ptr<BenchState>, raw_dt: f32, step_dt: f32, dance_gain: f32) {
+    if raw_dt > 0.0 {
+        for i in (0 as u64) to 6 {
+            s.meters[i] = s.meters[i] * expf(0.0 - raw_dt / BENCH_FALL[i])
+            if s.meters[i] < 0.0005 { s.meters[i] = 0.0 }
+        }
+    }
+    let meters: bool = s.groove_active
+    # During the song the chart keeps only the active tab's rows (build.ts slices vizTargets to rows.length).
+    let n: u64 = bench_rows(s.tab)
+    if meters {
+        if not s.viz_on {
+            for i2 in (0 as u64) to BENCH_SLOTS {
+                s.viz_shown[i2] = s.fracs[i2]
+            }
+        }
+    } elif s.viz_on {
+        for i3 in (0 as u64) to BENCH_SLOTS {
+            s.vels[i3] = 0.0
+        }
+    }
+    s.viz_on = meters
+    let wave_sec: f32 = s.tab_age
+    let blend: f32 = minf(1.0, step_dt * 22.0)
+    for i4 in (0 as u64) to BENCH_SLOTS {
+        if wave_sec < (i4 as f32) * BENCH_ROW_STAGGER { continue }
+        let active: bool = i4 < n
+        let goal_alpha: f32 = if active { 1.0 } else { 0.0 }
+        let mut pick_1: f32 = 0.0
+        if meters and active {
+            pick_1 = bench_gpu_viz_goal(s[0], i4, dance_gain)
+        } elif active {
+            pick_1 = bench_target(s.tab, i4)
+        } else {
+            pick_1 = 0.0
+        }
+        let target: f32 = pick_1
+        if active and s.alphas[i4] < 0.05 {
+            s.fracs[i4] = minf(s.fracs[i4], target * 0.55)
+            s.vels[i4] = 0.0
+        }
+        s.alphas[i4] = s.alphas[i4] + (goal_alpha - s.alphas[i4]) * minf(1.0, step_dt * 34.0)
+        if active {
+            let got_2: T_f32_f32 = bench_spring(s.fracs[i4], s.vels[i4], target, step_dt)
+            let nc: f32 = got_2.v0
+            let nv: f32 = got_2.v1
+            s.vels[i4] = nv
+            s.fracs[i4] = maxf(0.006, minf(1.0, nc))
+            s.loss_mix[i4] = s.loss_mix[i4] + (0.0 - s.loss_mix[i4]) * blend
+            s.muted_mix[i4] = s.muted_mix[i4] + (0.0 - s.muted_mix[i4]) * blend
+            s.rival_marks[i4] = s.rival_marks[i4] + (0.5 - s.rival_marks[i4]) * blend
+            let target_e: f32 = minf(1.0, fabsf(s.vels[i4]) * 0.72 + fabsf(target - s.fracs[i4]) * 1.1)
+            let rate: f32 = if target_e > s.energies[i4] { 26.0 } else { 8.0 }
+            s.energies[i4] = s.energies[i4] + (target_e - s.energies[i4]) * minf(1.0, step_dt * rate)
+        } else {
+            s.energies[i4] = s.energies[i4] * maxf(0.0, 1.0 - step_dt * 14.0)
+        }
+    }
+    if meters {
+        for i5 in (0 as u64) to BENCH_SLOTS {
+            let was: f32 = s.viz_shown[i5]
+            let goal: f32 = bench_gpu_viz_goal(s[0], i5, dance_gain)
+            let speed: f32 = if goal > was { 58.0 } else { 30.0 }
+            let next: f32 = was + (goal - was) * minf(1.0, step_dt * speed)
+            s.fracs[i5] = next
+            s.vels[i5] = if step_dt > 0.0 { (next - was) / step_dt } else { 0.0 }
+            s.viz_shown[i5] = next
+        }
+    }
+    let close_v: f32 = 1.0 - expf(0.0 - step_dt / BENCH_WAKE_SECONDS)
+    for i6 in (0 as u64) to BENCH_SLOTS {
+        let f: f32 = s.fracs[i6]
+        s.new_row[i6] = if s.alphas[i6] < 0.6 { 3.0 * BENCH_WAKE_SECONDS } else { maxf(0.0, s.new_row[i6] - step_dt) }
+        let w: f32 = s.wakes[i6] + (f - s.wakes[i6]) * close_v
+        s.wakes[i6] = if s.new_row[i6] == 0.0 and w - f > 0.0008 { w } else { f }
+        s.flows[i6] = maxf(-1.0, minf(1.0, s.vels[i6] * 0.6))
+    }
+    s.c0 = s.fracs[0]
+    s.c1 = s.fracs[1]
+    s.c2 = s.fracs[2]
+    s.c3 = s.fracs[3]
+    s.v0 = s.vels[0]
+    s.v1 = s.vels[1]
+    s.v2 = s.vels[2]
+    s.v3 = s.vels[3]
+}
+
+function stage_bench_pick(s: ptr<BenchState>, tab: u32) {
+    s.tab = tab
+    s.t0 = bench_target(tab, 0)
+    s.t1 = bench_target(tab, 1)
+    s.t2 = bench_target(tab, 2)
+    s.t3 = bench_target(tab, 3)
+    s.tab_age = 0.0
+    bench_gpu_restart(s)
+}
+
+function bench_rival_col(i: u32) -> ptr<u8> {
+    if i == 0 {
+        return "ripgrep 14"
+    } elif i == 1 {
+        return "other"
+    } elif i == 2 {
+        return "simdjson"
+    } elif i == 3 {
+        return "libdeflate"
+    } elif i == 4 {
+        return "fast_float"
+    } elif i == 5 {
+        return "library"
+    } else {
+        return "Rust"
+    }
+}
+
+function bench_headline_edge(tab: u32) -> f32 {
+    return (text_len(bench_headline(tab)) as f32) * 0.5
+}
+
+function bench_gpu_seed(s: ptr<BenchState>) {
+    for i in (0 as u64) to BENCH_SHADER_MAX_ROWS {
+        s.rival_marks[i] = 0.5
+    }
+    let n: u64 = bench_rows(s.tab)
+    for i2 in (0 as u64) to BENCH_SLOTS {
+        if i2 < n {
+            let f: f32 = bench_target(s.tab, i2)
+            s.fracs[i2] = f
+            s.wakes[i2] = f
+            s.alphas[i2] = 1.0
+        }
+    }
+    s.c0 = s.fracs[0]
+    s.c1 = s.fracs[1]
+    s.c2 = s.fracs[2]
+    s.c3 = s.fracs[3]
+    s.v0 = 0.0
+    s.v1 = 0.0
+    s.v2 = 0.0
+    s.v3 = 0.0
+}
+
+function bench_gpu_clamp01(x: f32) -> f32 {
+    if x < 0.0 {
+        return 0.0
+    }
+    if x > 1.0 { return 1.0 }
+    return x
+}
+
+function bench_gpu_viz_goal(s: BenchState, slot: u64, dance_gain: f32) -> f32 {
+    let base: f32 = bench_target(s.tab, slot)
+    let m: f32 = bench_gpu_clamp01(s.meters[slot])
+    return minf(1.0, base + (0.16 + 0.36 * dance_gain) * m)
+}
+
+function bench_spring(c: f32, v: f32, target: f32, dt: f32) -> T_f32_f32 {
+    if dt <= 0.0 { return T_f32_f32 { v0: c, v1: v } }
+    let w: f32 = 2.0 * 3.1415927 / BENCH_SPRING_DUR
+    let zeta: f32 = 1.0 - BENCH_SPRING_BOUNCE
+    let zw: f32 = zeta * w
+    let wd: f32 = w * sqrtf(1.0 - zeta * zeta)
+    let d: f32 = c - target
+    let decay: f32 = expf(0.0 - zw * dt)
+    let cs: f32 = cosf(wd * dt)
+    let sn: f32 = sinf(wd * dt)
+    let b: f32 = (v + zw * d) / wd
+    let nc: f32 = target + decay * (d * cs + b * sn)
+    let nv: f32 = decay * ((b * wd - zw * d) * cs - (d * wd + zw * b) * sn)
+    return T_f32_f32 { v0: nc, v1: nv }
+}
+
+function bench_gpu_restart(s: ptr<BenchState>) {
+    let n: u64 = bench_rows(s.tab)
+    for i in (0 as u64) to BENCH_SLOTS {
+        if i < n and s.alphas[i] < 0.05 {
+            let t: f32 = bench_target(s.tab, i)
+            s.fracs[i] = minf(s.fracs[i], t * 0.55)
+            s.vels[i] = 0.0
+        }
+    }
+    s.c0 = s.fracs[0]
+    s.c1 = s.fracs[1]
+    s.c2 = s.fracs[2]
+    s.c3 = s.fracs[3]
+    s.v0 = s.vels[0]
+    s.v1 = s.vels[1]
+    s.v2 = s.vels[2]
+    s.v3 = s.vels[3]
+}
+
+function bench_headline(i: u32) -> ptr<u8> {
+    if i == 0 {
+        return "2.37"
+    } elif i == 1 {
+        return "15"
+    } elif i == 2 {
+        return "1.42"
+    } elif i == 3 {
+        return "1.38"
+    } elif i == 4 {
+        return "1.40"
+    } elif i == 5 {
+        return "1.23"
+    } else {
+        return "1.36"
+    }
+}

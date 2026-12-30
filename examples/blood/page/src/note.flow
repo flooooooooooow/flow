@@ -1,0 +1,9 @@
+import std.sum
+import "stdlib/sys.flow"
+
+function save_note(path: string, body: string) -> Result<u64, i32> with Fs, Clock {
+    let ts: u64 = Clock.now()
+    let err: i32 = Fs.write_atomic(path, body)
+    if err != IO_OK { return Result.Err(err) }
+    return Result.Ok(ts)
+}

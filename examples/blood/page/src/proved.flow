@@ -1,0 +1,33 @@
+import std.sum
+
+type Coins = u8 where self <= 3
+enum Move { Add, Take, Seal }
+struct Safe { coins: Coins, sealed: bool, broken: bool }
+
+function empty() -> Safe {
+    return Safe { coins: Coins.of(0), sealed: false, broken: false }
+}
+
+function act(s: Safe, m: Move, checks_seal: bool) -> Option<Safe> {
+    let mut next: Safe = s
+    let held: u8 = s.coins as u8
+    match m {
+        Move.Add => {
+            if s.sealed { return Option.None }
+            let more: Coins = held + 1 else { return Option.None }
+            next.coins = more
+        }
+        Move.Take => {
+            if held == 0 or (checks_seal and s.sealed) { return Option.None }
+            next.coins = Coins.of(held - 1)
+            next.broken = s.broken or s.sealed
+        }
+        Move.Seal => { next.sealed = true }
+    }
+    return Option.Some(next)
+}
+
+test "a sealed safe never loses a coin"
+    (reach s: Safe from empty(), by m: Move -> act(s, m, true)) {
+    expect not s.broken
+}

@@ -1,0 +1,39 @@
+import std.sum
+
+enum Door { Shut, Cleared, Open }
+enum Side { Inner, Outer }
+
+struct Airlock { inner: Door, outer: Door }
+
+function shut() -> Airlock {
+    return Airlock { inner: Door.Shut, outer: Door.Shut }
+}
+
+# A door is cleared to open first, and opens on the next step.
+function move(door: Door, other: Door, interlock: bool) -> Option<Door> {
+    match door {
+        Door.Shut => {
+            if other == Door.Open { return Option.None }
+            return Option.Some(Door.Cleared)
+        }
+        Door.Cleared => {
+            if interlock and other == Door.Open { return Option.None }
+            return Option.Some(Door.Open)
+        }
+        Door.Open => { return Option.Some(Door.Shut) }
+    }
+}
+
+function next(s: Airlock, side: Side, interlock: bool) -> Option<Airlock> {
+    if side == Side.Inner {
+        let Option.Some(d) = move(s.inner, s.outer, interlock) else { return Option.None }
+        return Option.Some(Airlock { inner: d, outer: s.outer })
+    }
+    let Option.Some(d) = move(s.outer, s.inner, interlock) else { return Option.None }
+    return Option.Some(Airlock { inner: s.inner, outer: d })
+}
+
+test "both doors must never be open together"
+    (reach s: Airlock from shut(), by a: Side -> next(s, a, true)) {
+    expect not (s.inner == Door.Open and s.outer == Door.Open)
+}

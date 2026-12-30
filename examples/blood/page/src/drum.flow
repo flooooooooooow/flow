@@ -1,0 +1,19 @@
+# Four rows of eight steps. One byte holds a row.
+struct Drum { rows: [u8; 4], step: i32, bpm: i32, playing: bool }
+
+enum Msg { Toggle(i32), Tempo(i32), Play, Tick }
+
+function on(d: ptr<Drum>, msg: Msg) {
+    match msg {
+        Msg.Toggle(i) => {
+            let bit: i32 = 1 << (i % 8)
+            d.rows[i / 8] = ((d.rows[i / 8] as i32) ^ bit) as u8
+        }
+        Msg.Tempo(change) => {
+            let bpm: i32 = d.bpm + change
+            if bpm >= 60 and bpm <= 180 { d.bpm = bpm }
+        }
+        Msg.Play => { d.playing = !d.playing }
+        Msg.Tick => { d.step = (d.step + 1) % 8 }
+    }
+}

@@ -1,0 +1,159 @@
+<!-- One card for each section of the page. pop.js puts them behind the pages
+     and build.flow fills the slots from src/. data-tab names the tab of the
+     section that the sheet belongs to. -->
+<template data-card="meta">
+  <div class="pop-sheet pop-flow" data-tab="0">{{code observation}}</div>
+  <div class="pop-sheet pop-flow" data-tab="1">{{code orbit}}</div>
+  <div class="pop-sheet pop-flow" data-tab="2">{{code stars}}</div>
+  <div class="pop-sheet pop-flow" data-tab="3">{{code chart}}</div>
+  <figure class="pop-stage" data-show="0" data-knob="0.45">
+    <figcaption>the orbit command prints <b>moons</b> back. here they move.</figcaption>
+    <canvas id="pop-moons" role="img" aria-label="Moons on elliptical orbits around a planet"></canvas>
+    <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.142857" value="0.428571" aria-label="Number of moons"></label>
+    <output></output>
+  </figure>
+  <div class="pop-sheet pop-model"><h4>the whole model</h4>{{code moons}}</div>
+  <ul class="pop-notes">
+    <li>json, columns, command lines, urls, random draws and printing: six derives come with the compiler.</li>
+    <li>a <code>derive function</code> is Flow that runs while your program compiles. it cannot reach a file or the network.</li>
+    <li><code>flow</code> states how each quantity changes. the compiler writes the Runge-Kutta steps.</li>
+  </ul>
+</template>
+
+<template data-card="verify">
+  <div class="pop-sheet pop-flow">{{code airlock test}}</div>
+  <figure class="pop-stage" data-show="1">
+    <figcaption>two doors have nine states. the air between them has a pressure.</figcaption>
+    <canvas id="pop-air" role="img" aria-label="Air leaving a chamber before the outer door opens, and the pressure over time"></canvas>
+    <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.01" value="0.28" aria-label="When the outer door opens"></label>
+    <output></output>
+  </figure>
+  <div class="pop-sheet pop-model"><h4>the air, checked at every step</h4>{{code chamber}}</div>
+  <ul class="pop-notes">
+    <li>the test line is the specification: start at <code>shut()</code>, try each side, reach every state.</li>
+    <li>no model type, no explore call and no report to match on. a broken rule prints the shortest path to it.</li>
+    <li><code>always</code> holds the pressure inside its bounds while the equation runs.</li>
+  </ul>
+</template>
+
+<template data-card="ui">
+  <div class="pop-sheet pop-flow">{{code drum}}</div>
+  <figure class="pop-stage" data-show="2">
+    <figcaption>a drum machine keeps one clock. these four drummers have their own, and can listen.</figcaption>
+    <canvas id="pop-band" role="img" aria-label="Four drummers and their last few seconds of beats"></canvas>
+    <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.01" value="0" aria-label="How closely the drummers listen"></label>
+    <output></output>
+  </figure>
+  <div class="pop-sheet pop-model"><h4>four clocks that pull on each other</h4>{{code drummers}}</div>
+  <ul class="pop-notes">
+    <li>the state is a struct and the update is one <code>match</code>. the page calls it from a click.</li>
+    <li>blood ships a native UI library with this demo. Flow's sheet covers the drum's state only.</li>
+    <li>the rhythm on the right comes out of four equations. nobody wrote the pattern.</li>
+  </ul>
+</template>
+
+<template data-card="shrinking">
+  <div class="pop-sheet pop-flow">{{code vault}}</div>
+  <figure class="pop-stage" data-show="3">
+    <figcaption>random runs look for a bug. a small enough safe can be searched whole.</figcaption>
+    <canvas id="pop-proof" role="img" aria-label="Every state a small safe can reach"></canvas>
+    <label><span class="pop-means"></span><input type="range" min="0" max="1" step="1" value="1" aria-label="Whether taking a coin checks the seal"></label>
+    <output></output>
+  </figure>
+  <div class="pop-sheet pop-model"><h4>the same idea, proved</h4>{{code proved}}</div>
+  <ul class="pop-notes">
+    <li><code>random</code> and <code>reach</code> are kinds of the same <code>test</code>. swap one word to go from sampling to proof.</li>
+    <li><code>Coins</code> can hold 0 to 3 and nothing else, so the search is finite.</li>
+    <li><code>@derive(Draw, Show)</code> makes the random actions and prints the failing run.</li>
+  </ul>
+</template>
+
+<template data-card="effects">
+  <div class="pop-sheet pop-flow">{{code note}}</div>
+  <figure class="pop-stage" data-show="4">
+    <figcaption>one failed write is one test. here every disk operation fails in turn.</figcaption>
+    <canvas id="pop-faults" role="img" aria-label="The note after a fault at each disk operation, for two ways of saving"></canvas>
+    <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.2" value="0.2" aria-label="Which operation fails"></label>
+    <output></output>
+  </figure>
+  <div class="pop-sheet pop-model"><h4>a disk that fails at a chosen step</h4>{{code crashes}}</div>
+  <ul class="pop-notes">
+    <li><code>with Fs, Clock</code> names the services. a caller that has neither does not compile.</li>
+    <li>a <code>capability</code> can keep state, so this one counts operations until it is time to fail.</li>
+    <li>the picture runs both ways of saving, twelve times, on every frame.</li>
+  </ul>
+</template>
+
+<template data-card="store">
+  <div class="pop-sheet pop-flow">{{code order}}</div>
+  <ul class="pop-notes">
+    <li>flowc keeps the parse of each module and the check of each function. an edit pays for what it touched.</li>
+    <li>rebuilding this program reads 18 stored records and parses nothing.</li>
+    <li>flowc is written in Flow. it compiles itself twice on every change and the two outputs have to match.</li>
+  </ul>
+</template>
+
+<template data-card="refinements">
+  <div class="pop-sheet pop-flow">{{code month}}</div>
+  <ul class="pop-notes">
+    <li><code>every m: Month</code> runs the test on all twelve. a range check on one type gives you the whole test plan.</li>
+    <li>checking input at run time is a <code>let</code> with an <code>else</code>.</li>
+    <li><code>Option&lt;Month&gt;</code> is one byte. the empty case uses a number no month has.</li>
+  </ul>
+</template>
+
+<template data-card="wasm">
+  <div class="pop-sheet pop-flow">{{code storm}}</div>
+  <figure class="pop-stage pop-wide" data-show="5">
+    <figcaption>three thousand storms start almost in one place.</figcaption>
+    <canvas id="pop-storm" role="img" aria-label="Three thousand points tracing the Lorenz attractor"></canvas>
+    <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.01" value="0.3" aria-label="How far apart the storms start"></label>
+    <output></output>
+  </figure>
+  <ul class="pop-notes">
+    <li>blood's fluid needs a grid and two passes. this is a different system, small enough to be its own three equations.</li>
+    <li>the page runs both: the fluid on the front is Blood's, ported to Flow, and this one is written as a <code>flow</code> block.</li>
+    <li>every picture here is in one WebAssembly file of {{wasm size}} KB.</li>
+  </ul>
+</template>
+
+<template data-card="borrowing">
+  <div class="pop-sheet pop-flow">{{code longer}}</div>
+  <ul class="pop-notes">
+    <li>one <code>if</code>, used as a value. no view type and no lifetime to spell.</li>
+    <li>strict mode refuses a string, span or pointer into a local that leaves its function, and follows it through the calls in a module.</li>
+    <li>a call through a function value is assumed to keep its argument, so the check stays on the safe side.</li>
+  </ul>
+</template>
+
+<template data-card="concurrency">
+  <div class="pop-sheet pop-flow" data-tab="0">{{code all}}</div>
+  <div class="pop-sheet pop-flow" data-tab="1">{{code race}}</div>
+  <div class="pop-sheet pop-flow" data-tab="2">{{code race_ok}}</div>
+  <div class="pop-sheet pop-flow" data-tab="3">{{code scope}}</div>
+  <figure class="pop-sheet pop-grid"><figcaption>four rules, sixteen ways for the mirrors to be down. a blue cell returned ok, and the number is when, in ms.</figcaption>{{outages}}</figure>
+  <ul class="pop-notes">
+    <li><code>all</code>, <code>race</code>, <code>race_ok</code> and <code>scope</code> are blocks. a fetch is a call.</li>
+    <li>the network is an effect, so a test can take down any set of mirrors and run on a virtual clock.</li>
+    <li>a mirror closes in a <code>defer</code>, and a cancelled fetch still waits for it.</li>
+  </ul>
+</template>
+
+<template data-card="proof">
+  <div class="pop-sheet pop-flow">{{code bytes}}</div>
+  <ul class="pop-notes">
+    <li><code>U8x32</code> is a struct in the standard library. clang turns its loops into vector compares.</li>
+    <li>blood checks this load for you. in Flow the pointer and the length are yours to get right.</li>
+    <li>C is one of the outputs. Flow has MLIR and GPU backends too.</li>
+  </ul>
+</template>
+
+<template data-card="bench">
+  <div class="pop-sheet pop-table"><h4>blood and flow, one thread each, the same files on one Mac</h4>{{duel}}</div>
+  <div class="pop-sheet pop-table"><h4>blood's lead over each library: its page, and here</h4>{{claims}}</div>
+  <ul class="pop-notes">
+    <li>two of blood's leads came out smaller here: simdjson and libjpeg-turbo. two came out larger. ripgrep held.</li>
+    <li>the leads belong to the algorithms. Flow took Blood's table layouts and parsers, with credit, and moved level or ahead.</li>
+    <li>jq is an interpreter, so 15× says little about a compiled language. most of the JSON row is a checksum, and Flow's test program skips a copy that Blood's makes.</li>
+  </ul>
+</template>

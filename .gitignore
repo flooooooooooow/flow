@@ -138,6 +138,7 @@ flow.lock
 # WASM crossing demos are deployed as-is from site/, so their .wasm ships
 # (overrides the blanket **/*.wasm rule above). Rebuild: wasm/flow_wasm_*.py
 !site/wasm-crossings/**/*.wasm
+!site/home/page.wasm
 
 # Agent scratch
 .scratch/

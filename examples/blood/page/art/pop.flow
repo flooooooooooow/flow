@@ -1,0 +1,598 @@
+import "ink.flow"
+import "shared.flow"
+import "stage.flow"
+
+# The live pictures inside the pop-up cards. Each one runs a model from ../src/.
+
+const PAPER_R: i32 = 237
+const PAPER_G: i32 = 236
+const PAPER_B: i32 = 231
+const TURN: f64 = 6.283185307179586
+
+const NOTE: i32 = 0
+const TEMP: i32 = 1
+const NEW: i32 = 100
+let mut sizes: [i32; 2] = [0, 0]
+
+function paper(c: ptr<Canvas>, a: f32) { canvas_fill_rgba(c, PAPER_R, PAPER_G, PAPER_B, a) }
+function water_blue(c: ptr<Canvas>, a: f32) { canvas_fill_rgba(c, 42, 132, 244, a) }
+function word(c: ptr<Canvas>, s: ptr<u8>, x: f32, y: f32, how: u32) {
+    canvas_text_align(c, how)
+    canvas_fill_text(c, s, x, y)
+}
+function dot(c: ptr<Canvas>, x: f32, y: f32, r: f32) {
+    canvas_begin_path(c)
+    canvas_arc(c, x, y, r, 0.0, 6.2831853, false)
+    canvas_fill(c)
+}
+function noise(i: i32) -> f32 {
+    let x: f32 = sinf(i as f32 * 12.9898) * 43758.547
+    return x - floorf(x)
+}
+
+function sheet(w: f32, h: f32, dpr: f32) -> Canvas {
+    let mut c: Canvas = canvas_new()
+    canvas_size(&c, w, h, dpr)
+    canvas_clear_rect(&c, 0.0, 0.0, w, h)
+    canvas_font(&c, "400 13px 'OpenMono Kinky', 'Open Mono', ui-monospace, monospace")
+    canvas_text_baseline(&c, 2)
+    return c
+}
+
+# A lit ball printed in dots, with the light at the upper left.
+function ball(c: ptr<Canvas>, cx: f32, cy: f32, r: f32, step: f32, blue: bool) {
+    canvas_fill_rgba(c, 10, 10, 10, 1.0)
+    dot(c, cx, cy, r)
+    let mut dots: Vec<f32> = vec_new<f32>(4096)
+    let n: i32 = (r / step) as i32 + 1
+    for j in -n to n + 1 {
+        for i in -n to n + 1 {
+            let x: f32 = (i as f32 + (if j % 2 == 0 { 0.0 } else { 0.5 })) * step
+            let y: f32 = j as f32 * step
+            let q: f32 = 1.0 - (x * x + y * y) / (r * r)
+            if q <= 0.0 { continue }
+            let lit: f32 = (sqrtf(q) * 0.62 - x / r * 0.52 - y / r * 0.58) * (0.86 + 0.28 * noise(i * 71 + j * 977))
+            let d: f32 = step * minf(1.0, sqrtf(maxf(0.0, lit)))
+            if d < 0.2 { continue }
+            vec_push<f32>(&dots, cx + x - d * 0.5)
+            vec_push<f32>(&dots, cy + y - d * 0.5)
+            vec_push<f32>(&dots, d)
+            vec_push<f32>(&dots, d)
+        }
+    }
+    if blue { water_blue(c, 1.0) } else { paper(c, 0.95) }
+    canvas_fill_rects_batch(c, dots)
+}
+
+# ---- Moons in motion ---------------------------------------------------------
+
+const TRAIL: i32 = 220
+let mut moons: ptr<Moon> = null
+let mut moon_y: [f64; 8] = [0.0; 8]
+let mut moon_t: [f64; 8] = [0.0; 8]
+let mut moon_from: [f64; 8] = [0.0; 8]
+let mut moon_law: [f64; 8] = [0.0; 8]
+let mut trail: [f32; 3520] = [0.0; 3520]
+let mut trail_n: i32 = 0
+let mut moon_wait: f32 = 0.0
+let mut reach_now: f32 = 0.0
+
+export function moons_reset() {
+    if moons == null { moons = malloc(1024) as ptr<Moon> }
+    for i in 0 to 8 {
+        let axis: f64 = 1.0 + i as f64 * 0.8
+        let near: f64 = axis * 0.72
+        moons[i] = Moon.new()
+        moons[i].x = near
+        moons[i].vx = 0.0
+        moons[i].vy = sqrt(1.28 / near)
+        moon_t[i] = 0.0
+        moon_from[i] = 0.0
+        moon_y[i] = 0.0
+        moon_law[i] = 0.0
+    }
+    trail_n = 0
+}
+
+function moons_picture(c: ptr<Canvas>, w: f32, h: f32, ms: f32, count: i32) {
+    if moons == null { moons_reset() }
+    for k in 0 to (ms / 1000.0 * 1500.0) as i32 {
+        for i in 0 to 8 {
+            Moon.step(&moons[i], 0.002)
+            moon_t[i] += 0.002
+            # Each time round, the period over the axis gives Kepler's constant.
+            if moon_y[i] < 0.0 and moons[i].y >= 0.0 {
+                let period: f64 = moon_t[i] - moon_from[i]
+                let axis: f64 = 1.0 + i as f64 * 0.8
+                moon_law[i] = period * period / (axis * axis * axis)
+                moon_from[i] = moon_t[i]
+            }
+            moon_y[i] = moons[i].y
+        }
+    }
+    let far: f32 = (1.0 + (count - 1) as f32 * 0.8) * 1.36
+    reach_now = if reach_now == 0.0 { far } else { reach_now + (far - reach_now) * minf(1.0, ms / 260.0) }
+    let k: f32 = minf(w * 0.49, h * 1.1) / reach_now
+    let cx: f32 = w * 0.5
+    let cy: f32 = h * 0.5
+    let slot: i32 = trail_n % TRAIL
+    for i in 0 to 8 {
+        trail[(i * TRAIL + slot) * 2] = moons[i].x as f32
+        trail[(i * TRAIL + slot) * 2 + 1] = moons[i].y as f32
+    }
+    trail_n += 1
+    let behind: i32 = if trail_n < TRAIL { trail_n } else { TRAIL }
+    for tone in 0 to 6 {
+        let mut dots: Vec<f32> = vec_new<f32>(2048)
+        for i in 0 to count {
+            for back in behind * tone / 6 to behind * (tone + 1) / 6 {
+                let at: i32 = (i * TRAIL + (trail_n - 1 - back + TRAIL * 2) % TRAIL) * 2
+                vec_push<f32>(&dots, cx + trail[at] * k - 0.7)
+                vec_push<f32>(&dots, cy - trail[at + 1] * k * 0.42 - 0.7)
+                vec_push<f32>(&dots, 1.4)
+                vec_push<f32>(&dots, 1.4)
+            }
+        }
+        water_blue(c, 0.9 - tone as f32 * 0.14)
+        canvas_fill_rects_batch(c, dots)
+    }
+    let size: f32 = clampf(k * 0.34, 9.0, 34.0)
+    for side in 0 to 2 {
+        for i in 0 to count {
+            let y: f32 = moons[i].y as f32
+            if (y > 0.0) != (side == 0) { continue }
+            ball(c, cx + moons[i].x as f32 * k, cy - y * k * 0.42, clampf(size * 0.34 + i as f32 * 0.5, 4.0, 11.0), 1.5, false)
+        }
+        if side == 0 { ball(c, cx, cy, size, 2.0, true) }
+    }
+    let mut last: i32 = 0
+    for i in 0 to count { if moon_law[i] > 0.0 { last = i + 1 } }
+    said_n = 0
+    say(count as f32)
+    say(last as f32)
+    say(if last > 0 { moon_law[last - 1] as f32 } else { 0.0 })
+}
+
+# ---- Air between two doors ------------------------------------------------------
+
+let mut air: ptr<Chamber> = null
+let mut air_t: f64 = 0.0
+let mut air_open: f64 = 0.0
+let mut air_step: f64 = 0.0
+let mut air_past: [f32; 1200] = [0.0; 1200]
+
+export function air_reset() {
+    if air == null { air = malloc(256) as ptr<Chamber> }
+    air[0] = Chamber.new()
+    air.target = 0.0
+    air_t = 0.0
+    air_open = 0.0
+    air_step = 0.0
+}
+
+# `timer` is when the controller opens the outer door. Above 7.5 s it waits for the pressure.
+function air_picture(c: ptr<Canvas>, w: f32, h: f32, ms: f32, timer: f64) {
+    if air_t == 0.0 { air_reset() }
+    for k in 0 to (ms / 10.0 + 0.5) as i32 {
+        if air_t < 11.0 {
+            Chamber.step(air, 0.01)
+            air_t += 0.01
+            let ready: bool = if timer > 7.5 { air.pressure < 0.5 } else { air_t >= timer }
+            if air_open == 0.0 and ready {
+                air_open = air_t
+                air_step = air.pressure
+            }
+            let at: i32 = (air_t * 100.0) as i32
+            if at < 1200 { air_past[at] = air.pressure as f32 }
+        } else {
+            air_t += 0.01
+        }
+    }
+    if air_t > 13.0 { air_reset() }
+    let top: f32 = h * 0.08
+    let floor_y: f32 = h * 0.56
+    let left: f32 = w * 0.18
+    let right: f32 = w * 0.66
+    let since: f32 = if air_open > 0.0 { (air_t - air_open) as f32 } else { 0.0 }
+    let bad: bool = air_open > 0.0 and air_step > 0.5
+    # The air, one grain for a fixed share of the pressure.
+    let mut still: Vec<f32> = vec_new<f32>(4096)
+    let mut gone: Vec<f32> = vec_new<f32>(4096)
+    for i in 0 to 700 {
+        let share: f32 = i as f32 / 700.0
+        let t: f32 = air_t as f32
+        let x: f32 = noise(i * 3) + 0.03 * sinf(t * 1.7 + i as f32)
+        let y: f32 = noise(i * 7 + 1) + 0.05 * cosf(t * 1.3 + i as f32 * 1.7)
+        let px: f32 = left + 6.0 + (right - left - 12.0) * clampf(x, 0.0, 1.0)
+        let py: f32 = top + 6.0 + (floor_y - top - 12.0) * clampf(y, 0.0, 1.0)
+        let mut held: f32 = air.pressure as f32 / 101.3
+        if bad { held = air_step as f32 / 101.3 }
+        if share > held { continue }
+        if bad {
+            let fly: f32 = maxf(0.0, since - (right - px) / 900.0)
+            let nx: f32 = px + fly * (260.0 + 420.0 * noise(i * 11))
+            if nx > w { continue }
+            vec_push<f32>(&gone, nx)
+            vec_push<f32>(&gone, py + (nx - px) * (noise(i * 13) - 0.5) * 0.3)
+            vec_push<f32>(&gone, 2.0 + minf(16.0, fly * 60.0))
+            vec_push<f32>(&gone, 1.8)
+        } else {
+            vec_push<f32>(&still, px)
+            vec_push<f32>(&still, py)
+            vec_push<f32>(&still, 1.8)
+            vec_push<f32>(&still, 1.8)
+        }
+    }
+    paper(c, 0.8)
+    canvas_fill_rects_batch(c, still)
+    water_blue(c, 1.0)
+    canvas_fill_rects_batch(c, gone)
+    # Walls, and the outer door that lifts.
+    paper(c, 0.9)
+    canvas_fill_rect(c, 0.0, top - 6.0, right + 8.0, 4.0)
+    canvas_fill_rect(c, 0.0, floor_y + 2.0, right + 8.0, 4.0)
+    canvas_fill_rect(c, left - 8.0, top - 2.0, 6.0, floor_y - top + 4.0)
+    let lift: f32 = if air_open > 0.0 { minf(1.0, since * 5.0) } else { 0.0 }
+    if bad { water_blue(c, 1.0) } else { paper(c, 0.9) }
+    canvas_fill_rect(c, right + 1.0, top - 2.0, 6.0, (floor_y - top + 4.0) * (1.0 - lift))
+    paper(c, 0.55)
+    word(c, "cabin", left * 0.4, (top + floor_y) * 0.5, 1)
+    word(c, "vacuum", (right + w) * 0.5, (top + floor_y) * 0.5, 1)
+    # The pressure so far.
+    let base: f32 = h * 0.95
+    let tall: f32 = h * 0.3
+    canvas_fill_rgba(c, 70, 68, 64, 1.0)
+    canvas_fill_rect(c, 0.0, base, w, 1.0)
+    let mut line: Vec<f32> = vec_new<f32>(4096)
+    let upto: i32 = minf(1100.0, air_t as f32 * 100.0) as i32
+    for i in 1 to upto {
+        if i % 4 != 0 { continue }
+        vec_push<f32>(&line, i as f32 / 1100.0 * w)
+        vec_push<f32>(&line, base - air_past[i] / 101.3 * tall - 1.0)
+        vec_push<f32>(&line, 2.0)
+        vec_push<f32>(&line, 2.0)
+    }
+    water_blue(c, 1.0)
+    canvas_fill_rects_batch(c, line)
+    if air_open > 0.0 {
+        let x: f32 = air_open as f32 / 11.0 * w
+        paper(c, 0.8)
+        canvas_fill_rect(c, x, base - tall, 1.0, tall)
+        word(c, "outer door opens", x + 8.0, base - tall + 8.0, 0)
+    }
+    said_n = 0
+    say(air.pressure as f32)
+    say(air_open as f32)
+    say(air_step as f32)
+}
+
+# ---- Four drummers who listen -------------------------------------------------------
+
+let mut band: ptr<Drummers> = null
+let mut band_t: f64 = 0.0
+let mut band_last: [f64; 4] = [0.0; 4]
+let mut band_beats: [f64; 256] = [0.0; 256]
+let mut band_n: [i32; 4] = [0; 4]
+let mut band_flash: [f32; 4] = [9.0; 4]
+let mut band_hits: i32 = 0
+
+function band_picture(c: ptr<Canvas>, w: f32, h: f32, ms: f32, listen: f64) {
+    if band == null {
+        band = malloc(256) as ptr<Drummers>
+        band[0] = Drummers.new()
+    }
+    band.listen = listen
+    let steps: i32 = (ms / 5.0 + 0.5) as i32
+    band_hits = 0
+    for k in 0 to steps {
+        Drummers.step(band, 0.005)
+        band_t += 0.005
+        let now: [f64; 4] = [band.a, band.b, band.c, band.d]
+        for i in 0 to 4 {
+            if (now[i] / TURN) as i64 != (band_last[i] / TURN) as i64 {
+                band_beats[i * 64 + band_n[i] % 64] = band_t
+                band_n[i] += 1
+                band_flash[i] = 0.0
+                band_hits = band_hits | (1 << i)
+            }
+            band_last[i] = now[i]
+        }
+    }
+    let now: [f64; 4] = [band.a, band.b, band.c, band.d]
+    let row: f32 = h / 4.0
+    let r: f32 = minf(row * 0.38, 30.0)
+    let start: f32 = r * 2.0 + 44.0
+    let mut wide: f64 = 0.0
+    for i in 0 to 4 {
+        band_flash[i] += ms / 1000.0
+        let cy: f32 = row * (i as f32 + 0.5)
+        let cx: f32 = r + 6.0
+        let turn: f32 = (now[i] - floor(now[i] / TURN) * TURN) as f32
+        let glow: f32 = maxf(0.0, 1.0 - band_flash[i] * 4.0)
+        ball(c, cx, cy, r * (0.62 + 0.2 * glow), 1.8, glow > 0.02)
+        paper(c, 0.95)
+        dot(c, cx + sinf(turn) * r, cy - cosf(turn) * r, 3.0)
+        canvas_fill_rgba(c, 60, 58, 54, 1.0)
+        canvas_fill_rect(c, start, cy, w - start, 1.0)
+        let mut marks: Vec<f32> = vec_new<f32>(256)
+        for k in 0 to (if band_n[i] < 64 { band_n[i] } else { 64 }) {
+            let x: f32 = w - ((band_t - band_beats[i * 64 + k]) * 92.0) as f32
+            if x < start { continue }
+            vec_push<f32>(&marks, x - 2.0)
+            vec_push<f32>(&marks, cy - r * 0.62)
+            vec_push<f32>(&marks, 4.0)
+            vec_push<f32>(&marks, r * 1.24)
+        }
+        water_blue(c, 1.0)
+        canvas_fill_rects_batch(c, marks)
+        for j in 0 to 4 {
+            let gap: f64 = 1.0 - cos(now[i] - now[j])
+            if gap > wide { wide = gap }
+        }
+    }
+    said_n = 0
+    say(wide as f32)
+    say(band_hits as f32)
+}
+
+# ---- Every state of a safe ------------------------------------------------------------
+
+# Only a sealed safe can be robbed, so three rows of four hold every state.
+function safe_index(s: Safe) -> i32 {
+    if s.broken { return s.coins as u8 as i32 + 8 }
+    return s.coins as u8 as i32 + (if s.sealed { 4 } else { 0 })
+}
+function safe_xy(i: i32, w: f32, h: f32) -> T_f32_f32 {
+    return T_f32_f32 { v0: w * (0.24 + 0.215 * (i % 4) as f32), v1: h * (0.2 + 0.32 * (i / 4) as f32) }
+}
+
+let mut proof_t: f32 = 0.0
+let mut proof_seal: bool = true
+export function proof_reset() { proof_t = 0.0 }
+
+# Walk the states in the order `reach` does: nearest first.
+function proof_picture(c: ptr<Canvas>, w: f32, h: f32, ms: f32, checks: bool) {
+    if checks != proof_seal { proof_t = 0.0 }
+    proof_seal = checks
+    proof_t += ms / 1000.0
+    let queue: ptr<Safe> = room_for(16 * 16, false) as ptr<Safe>
+    queue[0] = empty()
+    let mut depth: [i32; 16] = [-1; 16]
+    let mut n: i32 = 1
+    let mut moves: i32 = 0
+    let mut broke: i32 = 0
+    depth[safe_index(empty())] = 0
+    let mut at: i32 = 0
+    canvas_line_width(c, 1.4)
+    canvas_font(c, "400 13px 'OpenMono Kinky', 'Open Mono', ui-monospace, monospace")
+    while at < n {
+        let s: Safe = queue[at]
+        let i: i32 = safe_index(s)
+        let from: T_f32_f32 = safe_xy(i, w, h)
+        for m in 0 to 3 {
+            let Option.Some(next) = act(s, Move { tag: m }, checks) else { continue }
+            let j: i32 = safe_index(next)
+            moves += 1
+            if depth[j] < 0 {
+                depth[j] = depth[i] + 1
+                queue[n] = next
+                n += 1
+                if next.broken and broke == 0 { broke = depth[j] }
+            }
+            if j == i { continue }
+            let grown: f32 = clampf(proof_t * 2.2 - depth[i] as f32, 0.0, 1.0)
+            if grown <= 0.0 { continue }
+            let to: T_f32_f32 = safe_xy(j, w, h)
+            let bend: f32 = if m == 1 { 13.0 } else { -13.0 }
+            let up: bool = from.v1 == to.v1
+            let mx: f32 = (from.v0 + to.v0) * 0.5 + (if up { 0.0 } else { bend })
+            let my: f32 = (from.v1 + to.v1) * 0.5 + (if up { bend } else { 0.0 })
+            canvas_begin_path(c)
+            canvas_move_to(c, from.v0, from.v1)
+            canvas_quad_to(c, from.v0 + (mx - from.v0) * grown, from.v1 + (my - from.v1) * grown, from.v0 + (to.v0 - from.v0) * grown, from.v1 + (to.v1 - from.v1) * grown)
+            if next.broken { canvas_stroke_rgba(c, 42, 132, 244, 0.95) } else { canvas_stroke_rgba(c, 150, 147, 140, 0.55) }
+            canvas_stroke(c)
+        }
+        at += 1
+    }
+    let r: f32 = minf(19.0, h * 0.085)
+    for i in 0 to 12 {
+        if depth[i] < 0 { continue }
+        let seen: f32 = clampf(proof_t * 2.2 - depth[i] as f32 + 0.5, 0.0, 1.0)
+        if seen <= 0.0 { continue }
+        let p: T_f32_f32 = safe_xy(i, w, h)
+        ball(c, p.v0, p.v1, r * seen, 1.8, i >= 8)
+        canvas_fill_rgba(c, 10, 10, 10, 0.75)
+        dot(c, p.v0, p.v1, r * 0.5 * seen)
+        paper(c, seen)
+        word(c, digits((i % 4) as f32), p.v0, p.v1 + 1.0, 1)
+    }
+    paper(c, 0.55)
+    word(c, "open", 0.0, h * 0.2, 0)
+    word(c, "sealed", 0.0, h * 0.52, 0)
+    if not checks {
+        water_blue(c, 1.0)
+        word(c, "robbed", 0.0, h * 0.84, 0)
+    }
+    said_n = 0
+    say(n as f32)
+    say(moves as f32)
+    say(broke as f32)
+}
+
+# ---- A fault at every step -----------------------------------------------------------------
+
+let mut fault_t: f32 = 0.0
+
+function faults_picture(c: ptr<Canvas>, w: f32, h: f32, ms: f32, scrub: f32) {
+    fault_t += ms / 1000.0
+    let mut torn: i32 = 0
+    let left: f32 = 84.0
+    let cell: f32 = (w - left) / 6.0
+    let live: i32 = (scrub * 5.99) as i32
+    for way in 0 to 2 {
+        let y: f32 = h * (if way == 0 { 0.3 } else { 0.74 })
+        paper(c, 0.7)
+        word(c, if way == 0 { "atomic" } else { "in place" }, 0.0, y, 0)
+        for op in 1 to 7 {
+            sizes[NOTE] = 50
+            let mut saved: bool = false
+            handle Disk with FailsAt(op) {
+                saved = if way == 0 { save_atomic() } else { save_in_place() }
+            }
+            let x: f32 = left + cell * (op - 1) as f32
+            let bw: f32 = cell * 0.68
+            let bh: f32 = h * 0.28
+            let kept: bool = sizes[NOTE] == 50
+            let whole: bool = kept or saved
+            let hot: bool = op - 1 == live
+            let grow: f32 = clampf(fault_t * 3.0 - op as f32 * 0.35, 0.0, 1.0)
+            canvas_stroke_rgba(c, 110, 107, 101, if hot { 1.0 } else { 0.5 })
+            canvas_line_width(c, if hot { 2.0 } else { 1.0 })
+            canvas_stroke_rect(c, x, y - bh * 0.5, bw, bh)
+            # A page of dots. A torn page is missing the blocks that were never written.
+            let blocks: i32 = if whole { 4 } else { sizes[NOTE] }
+            let mut dots: Vec<f32> = vec_new<f32>(1024)
+            for row in 0 to 16 {
+                if row / 4 >= blocks { continue }
+                for col in 0 to 14 {
+                    let d: f32 = (1.4 + 1.5 * noise(row * 31 + col * 7 + op)) * grow
+                    vec_push<f32>(&dots, x + 6.0 + col as f32 / 14.0 * (bw - 10.0))
+                    vec_push<f32>(&dots, y - bh * 0.5 + 5.0 + row as f32 / 16.0 * (bh - 8.0))
+                    vec_push<f32>(&dots, d)
+                    vec_push<f32>(&dots, d)
+                }
+            }
+            if whole { paper(c, if hot { 1.0 } else { 0.62 }) } else { water_blue(c, 1.0) }
+            canvas_fill_rects_batch(c, dots)
+            if not whole {
+                torn += 1
+                water_blue(c, 1.0)
+                word(c, "torn", x + bw * 0.5, y + bh * 0.5 + 12.0, 1)
+            } elif saved {
+                paper(c, 0.45)
+                word(c, "saved", x + bw * 0.5, y + bh * 0.5 + 12.0, 1)
+            } else {
+                paper(c, 0.45)
+                word(c, "kept", x + bw * 0.5, y + bh * 0.5 + 12.0, 1)
+            }
+        }
+    }
+    paper(c, 0.55)
+    word(c, "fault at", 0.0, 9.0, 0)
+    for op in 1 to 7 { word(c, digits(op as f32), left + cell * (op - 1) as f32 + cell * 0.34, 9.0, 1) }
+    said_n = 0
+    say(torn as f32)
+    say((live + 1) as f32)
+}
+
+# ---- Three thousand storms ------------------------------------------------------------------------
+
+const STORMS: i32 = 3000
+let mut storms: ptr<Storm> = null
+let mut storm_turn: f32 = 0.0
+const PATH: i32 = 900
+let mut path: [f32; 2700] = [0.0; 2700]
+let mut path_n: i32 = 0
+
+export function storm_reset(apart: f32) {
+    if storms == null { storms = malloc(STORMS as i64 * 64) as ptr<Storm> }
+    for i in 0 to STORMS {
+        storms[i] = Storm.new()
+        storms[i].x = 1.0 + ((noise(i * 3) - 0.5) * apart) as f64
+        storms[i].y = 1.0 + ((noise(i * 5 + 1) - 0.5) * apart) as f64
+        storms[i].z = 20.0 + ((noise(i * 7 + 2) - 0.5) * apart) as f64
+    }
+}
+
+function storm_picture(c: ptr<Canvas>, w: f32, h: f32, ms: f32) {
+    if storms == null { storm_reset(0.02) }
+    let steps: i32 = clampf(ms / 3.4 + 0.5, 0.0, 10.0) as i32
+    for i in 0 to STORMS {
+        for k in 0 to steps {
+            Storm.step(&storms[i], 0.005)
+            if i == 0 {
+                let at: i32 = path_n % PATH * 3
+                path[at] = storms[0].x as f32
+                path[at + 1] = storms[0].y as f32
+                path[at + 2] = storms[0].z as f32
+                path_n += 1
+            }
+        }
+    }
+    storm_turn += ms / 1000.0 * 0.22
+    let co: f32 = cosf(storm_turn)
+    let si: f32 = sinf(storm_turn)
+    let k: f32 = minf(w / 58.0, h / 50.0)
+    let mut near: Vec<f32> = vec_new<f32>(12000)
+    let mut far: Vec<f32> = vec_new<f32>(12000)
+    let mut wide: f32 = 0.0
+    for i in 0 to STORMS {
+        let x: f32 = storms[i].x as f32
+        let y: f32 = storms[i].y as f32
+        let depth: f32 = x * si + y * co
+        let px: f32 = w * 0.5 + (x * co - y * si) * k
+        let py: f32 = h * 0.98 - storms[i].z as f32 * k
+        let d: f32 = clampf(1.5 + depth * 0.03, 0.8, 2.4)
+        let list: ptr<Vec<f32>> = if depth > 0.0 { &near } else { &far }
+        vec_push<f32>(list, px)
+        vec_push<f32>(list, py)
+        vec_push<f32>(list, d)
+        vec_push<f32>(list, d)
+        wide = maxf(wide, fabsf(x - storms[0].x as f32))
+    }
+    # Where the first storm has been.
+    let mut been: Vec<f32> = vec_new<f32>(3600)
+    for i in 0 to (if path_n < PATH { path_n } else { PATH }) {
+        vec_push<f32>(&been, w * 0.5 + (path[i * 3] * co - path[i * 3 + 1] * si) * k)
+        vec_push<f32>(&been, h * 0.98 - path[i * 3 + 2] * k)
+        vec_push<f32>(&been, 1.2)
+        vec_push<f32>(&been, 1.2)
+    }
+    canvas_fill_rgba(c, 108, 105, 99, 0.8)
+    canvas_fill_rects_batch(c, been)
+    water_blue(c, 0.9)
+    canvas_fill_rects_batch(c, far)
+    paper(c, 0.95)
+    canvas_fill_rects_batch(c, near)
+    said_n = 0
+    say(wide)
+}
+
+# ---- One door for the page --------------------------------------------------------------------------
+
+let mut popped: u32 = 0
+
+# `knob` runs from 0 to 1. Each picture says what it means there.
+export function pop_draw(which: i32, w: f32, h: f32, dpr: f32, ms: f32, knob: f32) {
+    if ((popped >> (which as u32)) & 1) == 1 { frame_begin() }
+    popped = popped | ((1 as u32) << (which as u32))
+    let mut c: Canvas = sheet(w, h, dpr)
+    match which {
+        0 => {
+            moons_picture(&c, w, h, ms, 1 + (knob * 7.0 + 0.5) as i32)
+            canvas_show("#pop-moons", &c)
+        }
+        1 => {
+            air_picture(&c, w, h, ms, (1.0 + knob * 7.0) as f64)
+            canvas_show("#pop-air", &c)
+        }
+        2 => {
+            band_picture(&c, w, h, ms, (knob * 0.8) as f64)
+            canvas_show("#pop-band", &c)
+        }
+        3 => {
+            proof_picture(&c, w, h, ms, knob > 0.5)
+            canvas_show("#pop-proof", &c)
+        }
+        4 => {
+            faults_picture(&c, w, h, ms, knob)
+            canvas_show("#pop-faults", &c)
+        }
+        default {
+            storm_picture(&c, w, h, ms)
+            canvas_show("#pop-storm", &c)
+        }
+    }
+    frame_end()
+}

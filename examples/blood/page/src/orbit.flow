@@ -1,0 +1,7 @@
+@derive(Cli)
+struct Orbit {
+    @cli(short: "n", default: 1)
+    moons: u64,
+    @cli(short: "r")
+    rings: bool
+}

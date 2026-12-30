@@ -1,0 +1,48 @@
+import "stdlib/tasks.flow"
+
+struct Reply { ms: i64, down: bool }
+
+effect Network { reply(m: i32) -> Reply, }
+
+effect Trace { saw(m: i32, what: string) -> void, }
+
+function release(m: i32) with Trace {
+    task_pause(2 + (m as i64) * 2)
+    Trace.saw(m, "closed")
+}
+
+function fetch(m: i32) -> i32 with Network, Trace {
+    defer release(m)
+    let r: Reply = Network.reply(m)
+    if !task_sleep(r.ms) {
+        Trace.saw(m, "cancelled")
+        return TASK_CANCELLED
+    }
+    if r.down {
+        Trace.saw(m, "failed")
+        return TASK_FAILED
+    }
+    Trace.saw(m, "done")
+    return TASK_OK
+}
+
+function sync_all() -> GroupResult with Network, Trace {
+    return all { fetch(0), fetch(1), fetch(2), fetch(3) }
+}
+
+function first_reply() -> GroupResult with Network, Trace {
+    return race { fetch(0), fetch(1), fetch(2), fetch(3) }
+}
+
+function first_ok() -> GroupResult with Network, Trace {
+    return race_ok { fetch(0), fetch(1), fetch(2), fetch(3) }
+}
+
+function two_at_a_time() -> GroupResult with Network, Trace {
+    return scope(2) {
+        fork fetch(0)
+        fork fetch(1)
+        fork fetch(2)
+        fork fetch(3)
+    }
+}

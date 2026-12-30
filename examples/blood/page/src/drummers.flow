@@ -1,0 +1,14 @@
+flow Drummers {
+    state a: f64 = 0.0
+    state b: f64 = 1.7
+    state c: f64 = 3.1
+    state d: f64 = 4.8
+    param listen: f64 = 0.0
+
+    solver { dt 5 ms method rk4 }
+
+    a evolves as 5.6 + listen * (sin(b - a) + sin(c - a) + sin(d - a))
+    b evolves as 6.0 + listen * (sin(a - b) + sin(c - b) + sin(d - b))
+    c evolves as 6.5 + listen * (sin(a - c) + sin(b - c) + sin(d - c))
+    d evolves as 6.9 + listen * (sin(a - d) + sin(b - d) + sin(c - d))
+}

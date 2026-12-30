@@ -1,0 +1,7 @@
+function price(qty: u64) -> u64 {
+    return if qty >= 10 { 20 } else { 25 }
+}
+
+function subtotal(qty: u64) -> u64 {
+    return price(qty) * qty * 9 / 10
+}
