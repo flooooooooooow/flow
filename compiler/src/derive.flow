@@ -55,6 +55,42 @@
 # payloads is written as `Enum.Variant`, so derive runs before the enum
 # payload expansion. An enum with no payloads stays a plain tag enum.
 #
+# A program can write a derive of its own, as a template:
+#
+#     derive Describe {
+#         function $Name_describe(v: $Name) -> string {
+#             let mut text: string = "$Name:"
+#             $each { text = text + " $field=" + show(v.$field) }
+#             return text
+#         }
+#     }
+#
+#     @derive(Describe)
+#     struct Planet { name: string, moons: i32 }
+#
+# The template's text is written after the struct with its placeholders
+# filled in:
+#
+#     $Name             the struct's name
+#     $count            how many fields it has
+#     $each { ... }     the text between the braces, once for each field
+#     $field            the field's name            (inside $each)
+#     $type             the field's type            (inside $each)
+#     $index            the field's number, from 0  (inside $each)
+#     $sep(text)        text, left out for the last field (inside $each)
+#     $$                a dollar sign
+#
+# A placeholder ends where its word ends, so `$Name_describe` is
+# `Planet_describe`. Placeholders are filled in inside string literals too.
+# A template has no way to ask what a field's type is. The text it writes
+# calls a function with one definition for each type (`show` above), and
+# overload resolution picks one.
+#
+# `export derive` makes a template usable in a module that imports the
+# file. A template goes on a struct. Its declaration is written back as
+# spaces, and `function`, `struct` and `const` at the top of the template
+# gain `export` when the struct is exported.
+#
 # The generated functions call lib/stdlib/derive.flow, which is imported in
 # place of the first `@derive`. The attributes are blanked and the generated
 # text follows the struct's closing brace on the same line, so the line
@@ -235,6 +271,368 @@ function dv_json_kind(src: ptr<u8>, s: i32, e: i32) -> i32 {
 function dv_fail(what: string) -> i32 {
     puts(what)
     return 0 - 1
+}
+
+# --- derive templates --------------------------------------------------------
+
+const DV_MAX_TPL: i32 = 32
+const DV_MAX_WANT: i32 = 8
+
+# The templates in reach. `which` is 0 for a template in the source being
+# expanded and 1 for one from an imported module; the spans index that
+# text.
+struct DvTpls {
+    n: i32,
+    which: [i32; 32],
+    name_s: [i32; 32],
+    name_e: [i32; 32],
+    body_s: [i32; 32],
+    body_e: [i32; 32]
+}
+
+# 1 while a caller only wants to know whether the text expands alone. A
+# derive name that no template in the file declares is then not reported:
+# the template may be in a module the file imports.
+let mut dv_quiet: i32 = 0
+
+export function flowc_derive_set_quiet(on: i32) -> void {
+    dv_quiet = on
+}
+
+# What dv_tpl_decl found.
+let mut dv_td_exported: i32 = 0
+let mut dv_td_name_s: i32 = 0
+let mut dv_td_name_e: i32 = 0
+let mut dv_td_body_s: i32 = 0
+let mut dv_td_body_e: i32 = 0
+
+# The index of the bracket that closes the one at buf[lb], or -1. Strings
+# and comments are skipped.
+function dv_close(buf: ptr<u8>, lb: i32, n: i32) -> i32 {
+    let open: u8 = buf[lb]
+    let mut shut: u8 = 125
+    if open == 40 { shut = 41 }
+    let mut depth: i32 = 0
+    let mut k: i32 = lb
+    while k < n {
+        let c: u8 = buf[k]
+        if c == 34 {
+            k = k + 1
+            while k < n and buf[k] != 34 and buf[k] != 10 {
+                if buf[k] == 92 and k + 1 < n {
+                    k = k + 1
+                }
+                k = k + 1
+            }
+            k = k + 1
+            continue
+        }
+        if c == 35 {
+            while k < n and buf[k] != 10 {
+                k = k + 1
+            }
+            continue
+        }
+        if c == open {
+            depth = depth + 1
+        } elif c == shut {
+            depth = depth - 1
+            if depth == 0 {
+                return k
+            }
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+# When `derive Name { ... }` or `export derive Name { ... }` starts at
+# buf[i], the index past its closing brace, with the dv_td_ values set.
+# -1 otherwise.
+function dv_tpl_decl(buf: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    dv_td_exported = 0
+    if dv_at_kw(buf, k, n, "export") == 1 {
+        dv_td_exported = 1
+        k = dv_skip_ws(buf, k + 6, n)
+    }
+    if dv_at_kw(buf, k, n, "derive") == 0 {
+        return 0 - 1
+    }
+    k = dv_skip_ws(buf, k + 6, n)
+    let e: i32 = dv_ident_end(buf, k, n)
+    if e == k {
+        return 0 - 1
+    }
+    let lb: i32 = dv_skip_ws(buf, e, n)
+    if lb >= n or buf[lb] != 123 {
+        return 0 - 1
+    }
+    let rb: i32 = dv_close(buf, lb, n)
+    if rb < 0 {
+        return 0 - 1
+    }
+    dv_td_name_s = k
+    dv_td_name_e = e
+    dv_td_body_s = lb + 1
+    dv_td_body_e = rb
+    return rb + 1
+}
+
+# Add every template declared at the start of a line of buf[0, n).
+function dv_tpl_collect(t: ptr<DvTpls>, buf: ptr<u8>, n: i32, which: i32) -> void {
+    let mut i: i32 = 0
+    let mut bol: i32 = 1
+    while i < n {
+        let c: i32 = buf[i] as i32
+        if bol == 1 and (c == 100 or c == 101) {
+            let end: i32 = dv_tpl_decl(buf, i, n)
+            if end > 0 {
+                if t[0].n < DV_MAX_TPL {
+                    let r: i32 = t[0].n
+                    t[0].which[r] = which
+                    t[0].name_s[r] = dv_td_name_s
+                    t[0].name_e[r] = dv_td_name_e
+                    t[0].body_s[r] = dv_td_body_s
+                    t[0].body_e[r] = dv_td_body_e
+                    t[0].n = r + 1
+                }
+                i = end
+                bol = 0
+                continue
+            }
+        }
+        if c == 10 {
+            bol = 1
+        } elif c != 32 and c != 9 {
+            bol = 0
+        }
+        i = i + 1
+    }
+}
+
+# The row of the template named src[s, e), or -1. A template in the file
+# comes before an imported one of the same name.
+function dv_tpl_find(t: ptr<DvTpls>, own: ptr<u8>, imported: ptr<u8>, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut pass: i32 = 0
+    while pass < 2 {
+        let mut r: i32 = 0
+        while r < t[0].n {
+            if t[0].which[r] == pass and t[0].name_e[r] - t[0].name_s[r] == e - s {
+                let mut buf: ptr<u8> = own
+                if pass == 1 { buf = imported }
+                let mut same: i32 = 1
+                let mut k: i32 = 0
+                while k < e - s {
+                    if buf[t[0].name_s[r] + k] != src[s + k] {
+                        same = 0
+                    }
+                    k = k + 1
+                }
+                if same == 1 {
+                    return r
+                }
+            }
+            r = r + 1
+        }
+        pass = pass + 1
+    }
+    return 0 - 1
+}
+
+# The `export derive` templates of src[0, n), written to out as
+# `derive Name { ... }`, one after another. Returns the length.
+export function flowc_derive_exported_templates(src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32) -> i32 {
+    let mut o: i32 = 0
+    let mut i: i32 = 0
+    let mut bol: i32 = 1
+    while i < n {
+        let c: i32 = src[i] as i32
+        if bol == 1 and (c == 100 or c == 101) {
+            let end: i32 = dv_tpl_decl(src, i, n)
+            if end > 0 {
+                if dv_td_exported == 1 and o + (end - dv_td_name_s) + 16 < cap {
+                    o = dv_puts(out, o, cap, "derive ")
+                    o = dv_span(out, o, cap, src, dv_td_name_s, end)
+                    o = dv_put(out, o, cap, 10)
+                }
+                i = end
+                bol = 0
+                continue
+            }
+        }
+        if c == 10 {
+            bol = 1
+        } elif c != 32 and c != 9 {
+            bol = 0
+        }
+        i = i + 1
+    }
+    if o < 0 {
+        return 0
+    }
+    return o
+}
+
+# Write tb[s, e), a template or part of one, for the struct `st` of `src`.
+# `f` is the field of the enclosing $each, -1 outside one. At the top of a
+# template (`top` 1) for an exported struct, a declaration gains `export`.
+# Line ends become spaces and comments are left out, so the text stays on
+# the struct's last line. Returns the new length, or -2 after printing why.
+function dv_tpl_emit(out: ptr<u8>, o0: i32, cap: i32, tb: ptr<u8>, s: i32, e: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32, top: i32, exported: i32) -> i32 {
+    let mut o: i32 = o0
+    let mut k: i32 = s
+    let mut depth: i32 = 0
+    let mut in_str: i32 = 0
+    let mut after_export: i32 = 0
+    while k < e and o >= 0 {
+        let c: i32 = tb[k] as i32
+        if c == 36 {
+            if dv_at(tb, k + 1, e, "$") == 1 {
+                o = dv_put(out, o, cap, 36)
+                k = k + 2
+                continue
+            }
+            if dv_at(tb, k + 1, e, "Name") == 1 {
+                o = dv_name(out, o, cap, src, st)
+                k = k + 5
+                continue
+            }
+            if dv_at(tb, k + 1, e, "count") == 1 {
+                o = dv_put_int(out, o, cap, st[0].n)
+                k = k + 6
+                continue
+            }
+            if dv_at(tb, k + 1, e, "each") == 1 and in_str == 0 {
+                let lb: i32 = dv_skip_blank(tb, k + 5, e)
+                if lb >= e or tb[lb] != 123 {
+                    puts("flowc: derive template: write $each { ... }")
+                    return 0 - 2
+                }
+                let rb: i32 = dv_close(tb, lb, e)
+                if rb < 0 {
+                    puts("flowc: derive template: $each has no closing brace")
+                    return 0 - 2
+                }
+                let mut g: i32 = 0
+                while g < st[0].n and o >= 0 {
+                    o = dv_tpl_emit(out, o, cap, tb, lb + 1, rb, src, st, g, 0, 0)
+                    if o == 0 - 2 {
+                        return o
+                    }
+                    o = dv_put(out, o, cap, 32)
+                    g = g + 1
+                }
+                k = rb + 1
+                continue
+            }
+            if f < 0 {
+                puts("flowc: derive template: $field, $type, $index and $sep go inside $each { }, and the other placeholders are $Name, $count and $$")
+                return 0 - 2
+            }
+            if dv_at(tb, k + 1, e, "field") == 1 {
+                o = dv_field(out, o, cap, src, st, f)
+                k = k + 6
+                continue
+            }
+            if dv_at(tb, k + 1, e, "type") == 1 {
+                o = dv_type(out, o, cap, src, st, f)
+                k = k + 5
+                continue
+            }
+            if dv_at(tb, k + 1, e, "index") == 1 {
+                o = dv_put_int(out, o, cap, f)
+                k = k + 6
+                continue
+            }
+            if dv_at(tb, k + 1, e, "sep(") == 1 and in_str == 1 {
+                # Inside a string the text runs to the next `)`.
+                let mut q: i32 = k + 5
+                while q < e and tb[q] != 41 and tb[q] != 34 and tb[q] != 10 {
+                    q = q + 1
+                }
+                if q >= e or tb[q] != 41 {
+                    puts("flowc: derive template: $sep( has no closing parenthesis")
+                    return 0 - 2
+                }
+                if f + 1 < st[0].n {
+                    o = dv_span(out, o, cap, tb, k + 5, q)
+                }
+                k = q + 1
+                continue
+            }
+            if dv_at(tb, k + 1, e, "sep(") == 1 and in_str == 0 {
+                let rp: i32 = dv_close(tb, k + 4, e)
+                if rp < 0 {
+                    puts("flowc: derive template: $sep( has no closing parenthesis")
+                    return 0 - 2
+                }
+                if f + 1 < st[0].n {
+                    o = dv_tpl_emit(out, o, cap, tb, k + 5, rp, src, st, f, 0, 0)
+                    if o == 0 - 2 {
+                        return o
+                    }
+                }
+                k = rp + 1
+                continue
+            }
+            puts("flowc: derive template: the placeholders are $Name, $count, $each { }, $field, $type, $index, $sep( ) and $$")
+            return 0 - 2
+        }
+        if in_str == 1 {
+            if c == 92 and k + 1 < e {
+                o = dv_put(out, o, cap, tb[k])
+                k = k + 1
+            } elif c == 34 {
+                in_str = 0
+            }
+            o = dv_put(out, o, cap, tb[k])
+            k = k + 1
+            continue
+        }
+        if c == 34 {
+            in_str = 1
+            o = dv_put(out, o, cap, tb[k])
+            k = k + 1
+            continue
+        }
+        if c == 35 {
+            while k < e and tb[k] != 10 {
+                k = k + 1
+            }
+            continue
+        }
+        if c == 10 or c == 13 {
+            o = dv_put(out, o, cap, 32)
+            k = k + 1
+            continue
+        }
+        if c == 123 {
+            depth = depth + 1
+        } elif c == 125 {
+            depth = depth - 1
+        }
+        if dv_is_ident(c) == 1 {
+            let we: i32 = dv_ident_end(tb, k, e)
+            if top == 1 and depth == 0 {
+                if dv_span_is(tb, k, we, "export") == 1 {
+                    after_export = 1
+                } else {
+                    if exported == 1 and after_export == 0 and (dv_span_is(tb, k, we, "function") == 1 or dv_span_is(tb, k, we, "struct") == 1 or dv_span_is(tb, k, we, "const") == 1) {
+                        o = dv_puts(out, o, cap, "export ")
+                    }
+                    after_export = 0
+                }
+            }
+            # The word, up to a placeholder that continues it.
+            o = dv_span(out, o, cap, tb, k, we)
+            k = we
+            continue
+        }
+        o = dv_put(out, o, cap, tb[k])
+        k = k + 1
+    }
+    return o
 }
 
 # Parse the fields of the struct whose `{` is at src[lb], recording the span
@@ -1294,13 +1692,23 @@ function dv_emit_show_enum(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: pt
 # Expand every `@derive(...)` in src, in place. Returns the new length, or
 # -1 after printing why.
 export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    # Nothing to do unless some line starts with `@derive(`.
+    return flowc_derive_expand_with_in_place(src, n, cap, null, 0)
+}
+
+# The same, with the templates that imported modules export: `tpl_text`
+# holds tpl_len bytes as flowc_derive_exported_templates wrote them.
+export function flowc_derive_expand_with_in_place(src: ptr<u8>, n: i32, cap: i32, tpl_text: ptr<u8>, tpl_len: i32) -> i32 {
+    # Nothing to do unless some line starts with `@derive(` or declares a
+    # template.
     let mut found: i32 = 0
     let mut i: i32 = 0
     let mut bol: i32 = 1
     while i < n and found == 0 {
         let c: i32 = src[i] as i32
         if bol == 1 and c == 64 and dv_at(src, i, n, "@derive(") == 1 {
+            found = 1
+        }
+        if bol == 1 and (c == 100 or c == 101) and dv_tpl_decl(src, i, n) > 0 {
             found = 1
         }
         if c == 10 {
@@ -1315,9 +1723,16 @@ export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
     }
     let out: ptr<u8> = malloc(cap as i64)
     let stp: ptr<DvStruct> = malloc(sizeof<DvStruct>()) as ptr<DvStruct>
-    if out == null or stp == null {
+    let tpls: ptr<DvTpls> = malloc(sizeof<DvTpls>()) as ptr<DvTpls>
+    if out == null or stp == null or tpls == null {
         return n
     }
+    tpls[0].n = 0
+    dv_tpl_collect(tpls, src, n, 0)
+    if tpl_text != null and tpl_len > 0 {
+        dv_tpl_collect(tpls, tpl_text, tpl_len, 1)
+    }
+    let want_tpl: ptr<i32> = malloc((DV_MAX_WANT * 4) as i64) as ptr<i32>
     let mut imported: i32 = 0
     let mut imported_tape: i32 = 0
     let mut o: i32 = 0
@@ -1351,7 +1766,24 @@ export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
             bol = 0
             continue
         }
+        if bol == 1 and (c == 100 or c == 101) {
+            # A template declaration is written back as spaces.
+            let tend: i32 = dv_tpl_decl(src, i, n)
+            if tend > 0 {
+                while i < tend {
+                    if src[i] == 10 {
+                        o = dv_put(out, o, cap, 10)
+                    } else {
+                        o = dv_put(out, o, cap, 32)
+                    }
+                    i = i + 1
+                }
+                bol = 0
+                continue
+            }
+        }
         if bol == 1 and c == 64 and dv_at(src, i, n, "@derive(") == 1 {
+            let mut n_tpl: i32 = 0
             let mut want_json: i32 = 0
             let mut want_soa: i32 = 0
             let mut want_cli: i32 = 0
@@ -1387,8 +1819,17 @@ export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
                     want_show = 1
                     j = e
                 } else {
-                    puts("flowc: @derive knows Json, SoA, Cli, Url, Draw and Show")
-                    bad = 1
+                    let row: i32 = dv_tpl_find(tpls, src, tpl_text, src, j, e)
+                    if row >= 0 and e > j and n_tpl < DV_MAX_WANT {
+                        want_tpl[n_tpl] = row
+                        n_tpl = n_tpl + 1
+                        j = e
+                    } else {
+                        if dv_quiet == 0 {
+                            puts("flowc: @derive knows Json, SoA, Cli, Url, Draw and Show, and the templates declared with `derive Name { }` in this file or exported by a file it imports")
+                        }
+                        bad = 1
+                    }
                 }
             }
             if bad == 1 {
@@ -1435,7 +1876,7 @@ export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
             }
             if dv_at_kw(src, k, n, "enum") == 1 {
                 # An enum derives Draw and Show.
-                if want_json + want_soa + want_cli + want_url > 0 or url_s >= 0 {
+                if want_json + want_soa + want_cli + want_url + n_tpl > 0 or url_s >= 0 {
                     puts("flowc: @derive on an enum takes Draw and Show")
                     bad = 1
                     continue
@@ -1546,9 +1987,18 @@ export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
                 if want_draw == 1 and o >= 0 { o = dv_emit_draw_struct(out, o, cap, src, stp, "") }
                 if want_show == 1 and o >= 0 { o = dv_emit_show_struct(out, o, cap, src, stp, "") }
             }
+            let mut wt: i32 = 0
+            while wt < n_tpl and o >= 0 {
+                let row: i32 = want_tpl[wt]
+                let mut tb: ptr<u8> = src
+                if tpls[0].which[row] == 1 { tb = tpl_text }
+                o = dv_put(out, o, cap, 32)
+                o = dv_tpl_emit(out, o, cap, tb, tpls[0].body_s[row], tpls[0].body_e[row], src, stp, 0 - 1, 1, exported)
+                wt = wt + 1
+            }
             if o < 0 and decl >= 0 {
-                # Either the buffer is full or a field type was refused; the
-                # second case has printed its reason.
+                # Either the buffer is full, a field type was refused or a
+                # template was; the last two have printed their reason.
                 bad = 2
             }
             i = end
@@ -1564,6 +2014,8 @@ export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
         i = i + 1
     }
     free(stp as ptr<u8>)
+    free(tpls as ptr<u8>)
+    free(want_tpl as ptr<u8>)
     if bad != 0 or o < 0 {
         free(out)
         if bad == 0 {

@@ -1,0 +1,6 @@
+name,planet,radius_km,icy
+Europa,Jupiter,1561,yes
+Io,Jupiter,1822,no
+differ in: name radius_km icy
+name,year
+Europa Clipper,2024
