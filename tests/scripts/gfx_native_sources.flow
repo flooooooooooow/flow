@@ -1,0 +1,40 @@
+# `flow gfx` links a project's flow.toml [native] sources, as `flow run` and
+# `flow record` do.
+#
+# Before: run_gfx_program never called flow_pkg_native_link_args, so a function
+# from a [native] source was an undefined symbol in the gfx link, and a library
+# with native code of its own could not be used in a window.
+#
+# The program here imports the window library and calls into the native source,
+# and returns before it opens a window.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function write_project(dir: string) -> string {
+    let _m: bool = mkdir_p(dir)
+    let _a: bool = write_text(dir + "/flow.toml", "[package]\nname = \"gfx_native_project\"\nversion = \"0.1.0\"\nentry = \"main.flow\"\n\n[native]\nsources = [\"answer.c\"]\n")
+    let _b: bool = write_text(dir + "/answer.c", "#include <stdint.h>\nint32_t native_answer(void) { return 42; }\n")
+    let _c: bool = write_text(dir + "/main.flow", "import \"stdlib/gfx.flow\"\n\nextern {\n    function native_answer() -> i32\n}\n\nfunction main() -> i32 {\n    if native_answer() != 42 {\n        let g: Gfx = gfx_open(64, 64, \"never\")\n        gfx_close(g)\n        return 1\n    }\n    println(\"answer=42\")\n    return 0\n}\n")
+    return dir + "/main.flow"
+}
+
+function check_gfx_links_native_sources() -> i32 {
+    let need: i32 = t_need("clang")
+    if need != T_PASS { return need }
+    # Elsewhere the gfx link needs SDL2, which a test machine may not have.
+    if not s_eq(uname_s(), "Darwin") { return t_skip("the gfx link needs SDL2 here") }
+    let program: string = write_project(t_tmp() + "/gfx_native_project")
+    let rc: i32 = t_run_argv(sl_of3("./flow", "gfx", program))
+    if not a_eq_int(rc, 0, "exit status") { return T_FAIL }
+    if not a_contains(read_text(t_out()), "answer=42") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("gfx_native_sources")
+    t_start()
+    t_end("gfx_links_native_sources", check_gfx_links_native_sources())
+    t_done()
+    return 0
+}

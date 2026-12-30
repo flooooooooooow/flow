@@ -1,0 +1,15 @@
+export function weighted_total(points: u8) -> i32 {
+    therefore points <= 255
+    let bound: i32 = points as i32
+    let mut at: i32 = 0
+    let mut balance: i32 = 255
+    therefore 255 <= balance
+    while at < bound {
+        therefore at < bound
+        balance = balance + (bound - at) * 8
+        at = at + 1
+        therefore 0 < at
+    }
+    therefore at == bound
+    return balance
+}
