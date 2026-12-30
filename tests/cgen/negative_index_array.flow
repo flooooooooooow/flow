@@ -1,0 +1,11 @@
+# An i64 index is checked in full: 2^32 + 1 is out of range, though its low
+# 32 bits are not.
+
+function main() -> i32 {
+    let a: array<i32, 4> = [10, 20, 30, 40]
+    let mut i: i64 = 1
+    println("in range", a[i])
+    i = i + 4294967296
+    println("not reached", a[i])
+    return 0
+}

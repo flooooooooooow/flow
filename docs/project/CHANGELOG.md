@@ -4,6 +4,12 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into
+  a sized array is checked in full. The C backend let a negative span index through and cut an array index
+  to 32 bits. The MLIR backend did the same with the `i64` index. Covered by
+  `tests/lang/test_index_out_of_range.flow`, `tests/cgen/negative_index_span.flow` and
+  `tests/cgen/negative_index_array.flow`.
+
 ## [2.1.0] - 2026-12-30
 
 Flow 2.1.0, with compiler 0.12.0.

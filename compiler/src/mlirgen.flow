@@ -6938,8 +6938,9 @@ function mlg_emit_index(m: ptr<Mlg>, e: i32) -> i32 {
     let it: i32 = mlg_index_type(m, ie, iv)
     let aft: i32 = mlg_expr_ft(m, arr)
     if mlg_checks(m) == 1 and mlg_kind(m, arr) == AST_IDENT {
-        # The C backend's checked read of a sized array variable
-        # ((unsigned)i < N) or a span ((int64_t)i < len).
+        # The C backend's checked read of a sized array variable (i < N) or
+        # a span (i < len), both as unsigned 64 bit, so a negative index
+        # traps and an i64 one is not cut to 32 bits.
         if mlg_ft_is_span(m, aft) == 1 {
             let ln: i32 = mlg_new_val(m, MT_I64)
             mlg_line(m)
@@ -6950,13 +6951,13 @@ function mlg_emit_index(m: ptr<Mlg>, e: i32) -> i32 {
             mlg_put_type(m, mlg_span_mt(m, e))
             mlg_nl(m)
             let i64v: i32 = mlg_cast(m, iv, it, MT_I64)
-            let sbad: i32 = mlg_emit_cmpi(m, "sge", i64v, ln, MT_I64)
+            let sbad: i32 = mlg_emit_cmpi(m, "uge", i64v, ln, MT_I64)
             mlg_emit_fault_if(m, sbad, "\"span index out of bounds\"")
         } else {
             if mlg_ft_is_array(m, aft) == 1 and m[0].arena.nodes[aft].ival > 0 {
-                let i32v: i32 = mlg_cast(m, iv, it, MT_I32)
-                let nv: i32 = mlg_const_int(m, m[0].arena.nodes[aft].ival, MT_I32)
-                let abad: i32 = mlg_emit_cmpi(m, "uge", i32v, nv, MT_I32)
+                let iwide: i32 = mlg_cast(m, iv, it, MT_I64)
+                let nv: i32 = mlg_const_int(m, m[0].arena.nodes[aft].ival, MT_I64)
+                let abad: i32 = mlg_emit_cmpi(m, "uge", iwide, nv, MT_I64)
                 mlg_emit_fault_if(m, abad, "\"array index out of bounds\"")
             }
         }
