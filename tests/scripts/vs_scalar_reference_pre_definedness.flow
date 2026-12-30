@@ -1,0 +1,36 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check(reference_pre: string, candidate_pre: string, status: i32, expected: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_contract")
+    sl_push(argv, "refines")
+    sl_push(argv, reference_pre)
+    sl_push(argv, "x0 x1 ==")
+    sl_push(argv, candidate_pre)
+    sl_push(argv, "x0 x1 ==")
+    let rc: i32 = t_run_argv(argv)
+    if !a_eq_int(rc, status, "exit status") ||
+        !a_eq(read_text(t_out()), expected + "\n", "stdout") ||
+        !a_eq(read_text(t_err()), "", "stderr") {
+        println(read_text(t_out()))
+        println(read_text(t_err()))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_scalar_reference_pre_definedness")
+    # x0 + 1 wraps to zero at 255, so this PRE holds at every earlier byte
+    # and is undefined at the last one.
+    let partial: string = "0 x0 1 + / 0 =="
+    let total: string = "x0 255 == not"
+    t_start()
+    t_end("total_reference_pre", check(total, "x0 255 == not", 0, "bounded: 255 admitted inputs, 255 permitted pairs"))
+    t_start()
+    t_end("undefined_where_candidate_excludes", check(partial, "x0 255 == not", 1, "refuted: undefined PRE x0=255"))
+    t_start()
+    t_end("undefined_where_candidate_admits", check(partial, "true", 1, "refuted: undefined PRE x0=255"))
+    t_done()
+    return 0
+}
