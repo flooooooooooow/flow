@@ -278,8 +278,40 @@ lifetime domain is checked by the [domain rules](domain-fields.md) instead.
 A local struct may hold a local's address while the function runs. The
 check tracks each field of a struct variable, so another field of the same
 struct may leave, and a field that is given a new value holds that value.
+
+The store may be made by a callee. The checker records, for each function,
+which pointer parameter it stores in what another parameter points to. A
+function that passes its parameters on to one that stores has the same
+record. A call that hands a local's address to such a parameter is then
+judged like the store itself:
+
+```flow expect-error
+struct Holder { at: ptr<i32> }
+
+function keep(out: ptr<Holder>, v: ptr<i32>) -> void {
+    out.at = v
+}
+
+function invalid(out: ptr<Holder>) -> void {
+    let mut x: i32 = 1
+    keep(out, &x)
+}
+```
+
+```text
+error: pointer outlives local `x`: 'keep' stores it in what 'out' points to, which the caller keeps at line 9, column 5
+error: pointer outlives local `x`: 'keep' stored it in 'h', which is returned at line 6, column 5
+```
+
+The second message is for `keep(&h, &x)` followed by `return h` or
+`return h.at`. The callee may be declared after its caller. A call that
+stores into a local struct is sound while the struct stays in the function,
+a callee that only reads through the pointer stores nothing, and a later
+call that gives the same target another value takes the first one back.
+
 A pointer read out of an array or out of the heap (`table[i]`,
-`node.next`) is not followed, and neither is a store made by a callee.
+`node.next`) is not followed, and neither is a call through a function
+value, whose callee is not known.
 Lifetime domains
 do follow a borrow through a static-rooted field path, an annotated field,
 and a struct or array literal; see
