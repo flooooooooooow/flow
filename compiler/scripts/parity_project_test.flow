@@ -71,7 +71,10 @@ function cases_text() -> string {
         "every_list|p_every|--list\n" +
         "every_kind|p_every|--list --kind every\n" +
         "every_bad|p_every|other\n" +
-        "bad_kind|p_every|--kind all\n"
+        "bad_kind|p_every|--kind all\n" +
+        "reach|p_reach|-v\n" +
+        "reach_list|p_reach|--list --kind reach\n" +
+        "reach_bad|p_reach|other\n"
 }
 
 # Strings the whole gate shares (module statics cannot be strings).
@@ -284,6 +287,76 @@ function build_projects(work: string) {
             "\n" +
             "test \"a gauge\" (every g: Gauge) {\n" +
             "    expect g.on or !g.on\n" +
+            "}\n")
+
+    # p_reach: `reach` visits every state a model can get to. A pass is a
+    # proof, and a failure is the shortest run of actions by name.
+    p = work + "/p_reach"
+    mk(p + "/flow.toml", "[package]\n" +
+            "name = \"p_reach\"\n")
+    mk(p + "/tests/reach.flow", "import std.sum\n" +
+            "\n" +
+            "enum Door { Shut, Cleared, Open }\n" +
+            "struct State { inner: Door, outer: Door }\n" +
+            "enum Action { Inner, Outer }\n" +
+            "struct Airlock { interlock: bool }\n" +
+            "\n" +
+            "function advance(door: Door, other: Door, interlock: bool) -> Option<Door> {\n" +
+            "    match door {\n" +
+            "        Door.Shut => {\n" +
+            "            if other == Door.Open { return Option.None }\n" +
+            "            return Option.Some(Door.Cleared)\n" +
+            "        }\n" +
+            "        Door.Cleared => {\n" +
+            "            if interlock and other == Door.Open { return Option.None }\n" +
+            "            return Option.Some(Door.Open)\n" +
+            "        }\n" +
+            "        Door.Open => { return Option.Some(Door.Shut) }\n" +
+            "    }\n" +
+            "}\n" +
+            "\n" +
+            "function next(m: Airlock, s: State, a: Action) -> Option<State> {\n" +
+            "    if a == Action.Inner {\n" +
+            "        let Option.Some(d) = advance(s.inner, s.outer, m.interlock) else { return Option.None }\n" +
+            "        return Option.Some(State { inner: d, outer: s.outer })\n" +
+            "    }\n" +
+            "    let Option.Some(d) = advance(s.outer, s.inner, m.interlock) else { return Option.None }\n" +
+            "    return Option.Some(State { inner: s.inner, outer: d })\n" +
+            "}\n" +
+            "\n" +
+            "function shut() -> State { return State { inner: Door.Shut, outer: Door.Shut } }\n" +
+            "\n" +
+            "test \"both doors must never be open together\"\n" +
+            "    (reach s: State from shut(), by a: Action -> next(Airlock { interlock: true }, s, a)) {\n" +
+            "    expect !(s.inner == Door.Open and s.outer == Door.Open)\n" +
+            "}\n" +
+            "\n" +
+            "test \"without the interlock both doors open\"\n" +
+            "    (reach s: State from shut(), by a: Action -> next(Airlock { interlock: false }, s, a)) {\n" +
+            "    expect !(s.inner == Door.Open and s.outer == Door.Open)\n" +
+            "}\n")
+    # A step that returns the state itself, over two header lines, and a
+    # value a cast put outside its refinement.
+    mk(p + "/tests/count.flow", "type Level = u8 where self <= 3\n" +
+            "enum Turn { Up }\n" +
+            "\n" +
+            "function raise(n: Level, t: Turn) -> Level {\n" +
+            "    let held: u8 = n as u8\n" +
+            "    if held == 3 { return n }\n" +
+            "    return Level.of(held + 1)\n" +
+            "}\n" +
+            "\n" +
+            "test \"a level stays low\" (reach n: Level from Level.of(0),\n" +
+            "                          by t: Turn -> raise(n, t)) { expect (n as u8) <= 3 }\n")
+    mk(p + "/other/outside.flow", "type Level = u8 where self <= 3\n" +
+            "enum Turn { Up }\n" +
+            "\n" +
+            "function raise(n: Level, t: Turn) -> Level {\n" +
+            "    return ((n as u8) + 1) as Level\n" +
+            "}\n" +
+            "\n" +
+            "test \"a cast leaves the type\" (reach n: Level from Level.of(0), by t: Turn -> raise(n, t)) {\n" +
+            "    expect (n as u8) <= 3\n" +
             "}\n")
 
     # p_prop: properties. A test block that takes a tape is run on many

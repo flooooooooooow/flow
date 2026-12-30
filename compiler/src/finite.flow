@@ -15,6 +15,8 @@
 #     __flow_ok_T(i) -> bool       false when i is not a value of T
 #     __flow_at_T(i) -> T          value number i
 #     __flow_index_T(v) -> i64     the number of v
+#     __flow_in_T(v) -> bool       false when v is outside T, which only a
+#                                  cast can make
 #     __flow_show_T(v) -> string   v by name
 #
 # An enum is numbered in the order its variants are written. A struct is
@@ -277,6 +279,7 @@ function fnt_emit_bool(g: ptr<FntGen>, s: i32, e: i32) {
     fnt_puts(g, "\nfunction __flow_ok_bool(i: i64) -> bool { return true }")
     fnt_puts(g, "\nfunction __flow_at_bool(i: i64) -> bool { return i == 1 }")
     fnt_puts(g, "\nfunction __flow_index_bool(v: bool) -> i64 { if v { return 1 } return 0 }")
+    fnt_puts(g, "\nfunction __flow_in_bool(v: bool) -> bool { return true }")
     fnt_puts(g, "\nfunction __flow_show_bool(v: bool) -> string { if v { return \"true\" } return \"false\" }")
 }
 
@@ -314,6 +317,11 @@ function fnt_enum(g: ptr<FntGen>, u: FntUse, s: i32, e: i32, lb: i32) -> i64 {
     fnt_emit_count(g, s, e, count as i64)
     fnt_head(g, "ok", s, e)
     fnt_puts(g, "i: i64) -> bool { return true }")
+
+    fnt_head(g, "in", s, e)
+    fnt_puts(g, "v: ")
+    fnt_span(g, s, e)
+    fnt_puts(g, ") -> bool { return true }")
 
     fnt_head(g, "at", s, e)
     fnt_puts(g, "i: i64) -> ")
@@ -475,6 +483,21 @@ function fnt_struct(g: ptr<FntGen>, u: FntUse, s: i32, e: i32, lb: i32, depth: i
         i = i + 1
     }
     fnt_puts(g, " } }")
+
+    fnt_head(g, "in", s, e)
+    fnt_puts(g, "v: ")
+    fnt_span(g, s, e)
+    fnt_puts(g, ") -> bool { return true")
+    i = 0
+    while i < count {
+        fnt_puts(g, " and ")
+        fnt_call(g, "in", ts[i], te[i])
+        fnt_puts(g, "v.")
+        fnt_span(g, fs[i], fe[i])
+        fnt_puts(g, ")")
+        i = i + 1
+    }
+    fnt_puts(g, " }")
 
     fnt_head(g, "index", s, e)
     fnt_puts(g, "v: ")
@@ -767,6 +790,15 @@ function fnt_alias(g: ptr<FntGen>, u: FntUse, s: i32, e: i32, decl: i32, depth: 
     fnt_puts(g, ".of((i + ")
     fnt_int(g, low)
     fnt_puts(g, ") as ")
+    fnt_span(g, bs, be)
+    fnt_puts(g, ") }")
+
+    fnt_head(g, "in", s, e)
+    fnt_puts(g, "v: ")
+    fnt_span(g, s, e)
+    fnt_puts(g, ") -> bool { return ")
+    fnt_span(g, s, e)
+    fnt_puts(g, ".is(v as ")
     fnt_span(g, bs, be)
     fnt_puts(g, ") }")
 
