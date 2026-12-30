@@ -12,12 +12,11 @@
 # module that compiles also fails the check, so its entry gets removed.
 
 import .repo { rp_enter_root, rp_capture, rp_status, rp_git_ls }
-import std.process { ProcCmd, ProcResult, proc_cmd, proc_arg, proc_stderr, proc_run, PROC_MERGE }
+import std.process { ProcCmd, ProcResult, proc_cmd, proc_arg, proc_stderr, proc_run, proc_pid, PROC_MERGE }
 import .text { ft_outln, ft_errln, ft_len, ft_itoa, ft_ends, ft_eq, ft_from, ft_write_file, ft_split_lines, ft_list_new, ft_list_push, ft_list_len, ft_list_get, StrList }
 
 extern {
-    function mkdtemp(template: ptr<i8>) -> ptr<i8>
-    function strdup(s: string) -> ptr<i8>
+    function mkdir(path: string, mode: i32) -> i32
     function remove(path: string) -> i32
 }
 
@@ -85,12 +84,13 @@ function main() -> i32 {
     }
     # The path is the last line of the output.
     let emit: string = ft_list_get(found, ft_list_len(found) - 1)
-    let dir_buf: ptr<i8> = strdup("/tmp/stdlib_check.XXXXXX")
-    if mkdtemp(dir_buf) == null {
+    # A directory of this process's own, for it alone. mkdir fails when the
+    # name is taken, so nothing that was there before is used.
+    let dir: string = "/tmp/stdlib_check." + ft_itoa(proc_pid())
+    if mkdir(dir, 448) != 0 {
         ft_errln("stdlib_check: cannot create a temporary directory")
         return 2
     }
-    let dir: string = dir_buf as string
     let mut total: i32 = 0
     let mut failed: i32 = 0
     let mut known: i32 = 0
