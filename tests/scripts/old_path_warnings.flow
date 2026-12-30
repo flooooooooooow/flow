@@ -1,7 +1,7 @@
-# flowc reports the underscore path spellings when FLOWC_OLD_PATHS=warn
-# (#2184, #2395): `Enum_Variant` where `Enum.Variant` is meant and
-# `Type_fn(...)` where `Type.fn(...)` is meant. Without the setting it says
-# nothing, so no program warns before the release that turns it on.
+# flowc warns about the underscore path spellings (#2184, #2395):
+# `Enum_Variant` where `Enum.Variant` is meant and `Type_fn(...)` where
+# `Type.fn(...)` is meant. The warning is on from compiler 0.12.0 and
+# FLOWC_OLD_PATHS=off turns it off.
 #
 # The fixtures are listed in tools/path_migrate/keep.txt: they hold the old
 # spellings on purpose.
@@ -40,17 +40,17 @@ function spelling_lines() -> string {
     return found
 }
 
-function check_nothing_is_reported_without_the_setting() -> i32 {
+function check_off_reports_nothing() -> i32 {
     let need: i32 = t_need_cc()
     if need != T_PASS {
         return need
     }
-    if run_fixture("single.flow", "", "", "") != 0 {
+    if run_fixture("single.flow", "off", "", "") != 0 {
         t_cat(t_out())
         t_cat(t_err())
         return T_FAIL
     }
-    if not a_eq(spelling_lines(), "", "the lines without FLOWC_OLD_PATHS") {
+    if not a_eq(spelling_lines(), "", "the lines under FLOWC_OLD_PATHS=off") {
         return T_FAIL
     }
     return T_PASS
@@ -63,7 +63,7 @@ function check_each_old_spelling_is_reported_with_its_place() -> i32 {
     if need != T_PASS {
         return need
     }
-    if run_fixture("single.flow", "warn", "", "") != 0 {
+    if run_fixture("single.flow", "", "", "") != 0 {
         t_cat(t_out())
         t_cat(t_err())
         return T_FAIL
@@ -86,7 +86,7 @@ function check_declarations_of_an_imported_module_count() -> i32 {
     if need != T_PASS {
         return need
     }
-    if run_fixture("uses.flow", "warn", "", "") != 0 {
+    if run_fixture("uses.flow", "", "", "") != 0 {
         t_cat(t_out())
         t_cat(t_err())
         return T_FAIL
@@ -107,7 +107,7 @@ function check_a_name_the_module_binds_is_left_alone() -> i32 {
     if need != T_PASS {
         return need
     }
-    if run_fixture("shadows.flow", "warn", "", "") != 0 {
+    if run_fixture("shadows.flow", "", "", "") != 0 {
         t_cat(t_out())
         t_cat(t_err())
         return T_FAIL
@@ -123,7 +123,7 @@ function check_werror_stops_the_compile() -> i32 {
     if need != T_PASS {
         return need
     }
-    if not a_true("the compile fails", run_fixture("uses.flow", "warn", "FLOWC_WERROR", "1") != 0) {
+    if not a_true("the compile fails", run_fixture("uses.flow", "", "FLOWC_WERROR", "1") != 0) {
         t_cat(t_out())
         return T_FAIL
     }
@@ -152,7 +152,6 @@ function check_the_mlir_backend_reports_them_too() -> i32 {
     }
     let lines: ptr<ProcStrs> = s_lines(read_text(t_out()))
     let c: ptr<ProcCmd> = t_cmd(sl_of1(sl_get(lines, sl_len(lines) - 1)))
-    cmd_env(c, "FLOWC_OLD_PATHS", "warn")
     cmd_env(c, "FLOWC_EMIT", "mlir")
     cmd_env(c, "FLOWC_ROOT", t_root())
     cmd_env(c, "FLOWC_IN", t_root() + "/" + FIXTURES + "uses.flow")
@@ -179,7 +178,7 @@ function check_warnings_off_silences_them() -> i32 {
     if need != T_PASS {
         return need
     }
-    if run_fixture("uses.flow", "warn", "FLOWC_WARNINGS", "0") != 0 {
+    if run_fixture("uses.flow", "", "FLOWC_WARNINGS", "0") != 0 {
         t_cat(t_out())
         t_cat(t_err())
         return T_FAIL
@@ -193,7 +192,7 @@ function check_warnings_off_silences_them() -> i32 {
 function main() -> i32 {
     t_begin("old_path_warnings")
     t_start()
-    t_end("nothing_is_reported_without_the_setting", check_nothing_is_reported_without_the_setting())
+    t_end("off_reports_nothing", check_off_reports_nothing())
     t_start()
     t_end("each_old_spelling_is_reported_with_its_place", check_each_old_spelling_is_reported_with_its_place())
     t_start()
