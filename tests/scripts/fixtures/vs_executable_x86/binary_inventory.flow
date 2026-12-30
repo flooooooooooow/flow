@@ -1,0 +1,259 @@
+# Independent token model for the private compiler inventory. This module
+# shares the lexer with Flow and consumes its bounded input through EOF.
+import "compiler/src/lexer.flow"
+import "compiler/src/token.flow"
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable_x86/elf.flow"
+
+export const BINARY_INVENTORY_MODE: string = "--binary-inventory"
+export const BINARY_INVENTORY: string = "/typed-obligations"
+export const BINARY_INVENTORY_CAP: i64 = 8192
+
+struct BinaryCursor {
+    lex: Lexer,
+    next: Token,
+    end: i32,
+    consumed_end: i32,
+    valid: bool,
+    names: [string; 10],
+    bindings: i32,
+    terms: i32,
+    values: i32,
+    body: string,
+}
+
+function binary_step(c: ptr<BinaryCursor>) {
+    let token: Token = flowc_lexer_next(&c.lex)
+    for i in c.end..token.start {
+        let byte: u8 = c.lex.input[i]
+        if byte != 32 && byte != 9 && byte != 10 && byte != 13 { c.valid = false }
+    }
+    c.consumed_end = c.end
+    c.end = token.end
+    c.next = token
+}
+
+function binary_span(a: i32, b: i32) -> string {
+    return "," + s_itoa(a) + "," + s_itoa(b)
+}
+
+function binary_is(c: ptr<BinaryCursor>, word: string) -> bool {
+    let size: i32 = c.next.end - c.next.start
+    return c.valid && size == s_len(word) && memcmp(&c.lex.input[c.next.start], word as ptr<u8>, size as i64) == 0
+}
+
+function binary_take(c: ptr<BinaryCursor>, word: string) -> bool {
+    if !binary_is(c, word) { return false }
+    binary_step(c)
+    return true
+}
+
+function binary_text(c: ptr<BinaryCursor>, token: Token) -> string {
+    return s_slice(c.lex.input as string, token.start, token.end)
+}
+
+function binary_name(c: ptr<BinaryCursor>, bounded: bool) -> string {
+    if !c.valid || c.next.kind != TOK_IDENT { return "" }
+    if bounded {
+        let first: u8 = c.lex.input[c.next.start]
+        let letter: bool = (first >= 65 && first <= 90) || (first >= 97 && first <= 122)
+        if !letter || c.next.end - c.next.start > 63 { return "" }
+    }
+    let name: string = binary_text(c, c.next)
+    binary_step(c)
+    return name
+}
+
+function binary_slot(c: ptr<BinaryCursor>, name: string) -> i32 {
+    for i in 0..c.bindings {
+        if c.names[i] == name { return i }
+    }
+    return -1
+}
+
+function binary_operand(c: ptr<BinaryCursor>) -> string {
+    let token: Token = c.next
+    let mut operand: string = ""
+    if token.kind == TOK_IDENT {
+        let slot: i32 = binary_slot(c, binary_text(c, token))
+        if slot < 0 { return "" }
+        if slot < 2 { c.values = c.values + 1 }
+        operand = ",slot:u8:" + s_itoa(slot)
+    } elif token.kind == TOK_INT {
+        if token.end <= token.start || token.end - token.start > 3 ||
+            (token.end - token.start > 1 && c.lex.input[token.start] == 48) { return "" }
+        let mut value: i32 = 0
+        for i in token.start..token.end {
+            let digit: i32 = c.lex.input[i] as i32 - 48
+            if digit < 0 || digit > 9 { return "" }
+            value = value * 10 + digit
+        }
+        if value > 255 { return "" }
+        c.values = c.values + 1
+        operand = ",literal:u8:" + s_itoa(value)
+    } else { return "" }
+    if c.values > 31 { return "" }
+    binary_step(c)
+    return binary_span(token.start, token.end) + operand
+}
+
+function binary_precedence(op: i32) -> i32 {
+    if op == TOK_BAR { return 1 }
+    if op == TOK_CARET { return 2 }
+    if op == TOK_AMP { return 3 }
+    if op == TOK_PLUS || op == TOK_MINUS { return 4 }
+    if op == TOK_STAR { return 5 }
+    return 0
+}
+
+function binary_add_term(c: ptr<BinaryCursor>, payload: string) -> i32 {
+    let id: i32 = c.terms
+    c.body = c.body + "term=" + s_itoa(id) + "," + s_itoa(c.bindings - 2) + payload + "\n"
+    c.terms = id + 1
+    return id
+}
+
+function binary_expr(c: ptr<BinaryCursor>, min_prec: i32, depth: i32) -> i32 {
+    if !c.valid || depth > 16 { return -1 }
+    let mut left: i32 = -1
+    if binary_take(c, "(") {
+        left = binary_expr(c, 1, depth + 1)
+        if left < 0 || !binary_take(c, ")") { return -1 }
+    } else {
+        let operand: string = binary_operand(c)
+        if operand == "" { return -1 }
+        left = binary_add_term(c, operand)
+    }
+    while c.valid {
+        let op: Token = c.next
+        let precedence: i32 = binary_precedence(op.kind)
+        if precedence < min_prec { return left }
+        # A leading star touching its operand denotes dereference in Flow.
+        if op.kind == TOK_STAR && op.end < c.lex.len {
+            let byte: u8 = c.lex.input[op.end]
+            if byte != 32 && byte != 9 && byte != 10 && byte != 13 {
+                let mut i: i32 = op.start - 1
+                while i >= 0 && (c.lex.input[i] == 32 || c.lex.input[i] == 9 || c.lex.input[i] == 13) {
+                    i = i - 1
+                }
+                if i >= 0 && c.lex.input[i] == 10 { return -1 }
+            }
+        }
+        binary_step(c)
+        let right: i32 = binary_expr(c, precedence + 1, depth + 1)
+        c.values = c.values + 1
+        if right < 0 || c.values > 31 { return -1 }
+        left = binary_add_term(c, binary_span(op.start, op.end) + "," + binary_text(c, op) +
+            ",i32,defined," + s_itoa(left) + "," + s_itoa(right))
+    }
+    return -1
+}
+
+function binary_let(c: ptr<BinaryCursor>) -> bool {
+    let start: i32 = c.next.start
+    let slot: i32 = c.bindings
+    if slot >= 10 || !binary_take(c, "let") { return false }
+    let name_span: Token = c.next
+    let name: string = binary_name(c, false)
+    if name == "" || binary_slot(c, name) >= 0 || !binary_take(c, ":") { return false }
+    let type_span: Token = c.next
+    if !binary_take(c, "u8") || !binary_take(c, "=") { return false }
+    let child: i32 = binary_expr(c, 1, 0)
+    c.values = c.values + 1
+    if child < 0 || c.values > 31 { return false }
+    c.body = c.body + "local=" + s_itoa(slot) + "," + s_itoa(slot - 2) + "," + name + ",u8" +
+        binary_span(start, c.consumed_end) + binary_span(name_span.start, name_span.end) +
+        binary_span(type_span.start, type_span.end) + ",mod256," + s_itoa(child) + "\n"
+    c.names[slot] = name
+    c.bindings = slot + 1
+    return true
+}
+
+function binary_assert(c: ptr<BinaryCursor>, ordinal: i32) -> bool {
+    let start: i32 = c.next.start
+    if ordinal >= 8 || !binary_take(c, "therefore") { return false }
+    let left: string = binary_operand(c)
+    if left == "" || !binary_take(c, "==") { return false }
+    let end: i32 = c.next.end
+    let right: string = binary_operand(c)
+    if right == "" { return false }
+    c.body = c.body + "assert=" + s_itoa(ordinal) + ",pre-return," + s_itoa(c.bindings - 2) +
+        binary_span(start, end) + ",eq,bool,total" + left + right + "\n"
+    return true
+}
+
+function binary_param(c: ptr<BinaryCursor>) -> string {
+    let start: i32 = c.next.start
+    let slot: i32 = c.bindings
+    let name: string = binary_name(c, true)
+    if name == "" || name == "result" || binary_slot(c, name) >= 0 || !binary_take(c, ":") { return "" }
+    let end: i32 = c.next.end
+    if !binary_take(c, "u8") { return "" }
+    c.names[slot] = name
+    c.bindings = slot + 1
+    return "param=" + s_itoa(slot) + "," + name + ",u8" + binary_span(start, end) + "\n"
+}
+
+export function binary_inventory(source: Bytes) -> Bytes {
+    let failed: Bytes = Bytes { data: null, len: -1 }
+    if source.data == null || source.len <= 0 || source.len > 4096 { return failed }
+    for i in 0..source.len {
+        let byte: u8 = source.data[i]
+        if byte != 9 && byte != 10 && byte != 13 && (byte < 32 || byte > 126) { return failed }
+    }
+    let mut c: BinaryCursor
+    c.lex = flowc_lexer_new(source.data, source.len as i32)
+    c.end = 0
+    c.valid = true
+    c.bindings = 0
+    c.terms = 0
+    c.values = 0
+    c.body = ""
+    binary_step(&c)
+    let start: i32 = c.next.start
+    if !binary_take(&c, "export") || !binary_take(&c, "function") { return failed }
+    let symbol: string = binary_name(&c, true)
+    if symbol == "" || symbol == "main" || !binary_take(&c, "(") { return failed }
+    let first: string = binary_param(&c)
+    if first == "" || !binary_take(&c, ",") { return failed }
+    let second: string = binary_param(&c)
+    if second == "" || !binary_take(&c, ")") || !binary_take(&c, "->") ||
+        !binary_take(&c, "u8") || !binary_take(&c, "{") { return failed }
+    while binary_is(&c, "let") {
+        if !binary_let(&c) { return failed }
+    }
+    let mut ordinal: i32 = 0
+    while binary_is(&c, "therefore") {
+        if !binary_assert(&c, ordinal) { return failed }
+        ordinal = ordinal + 1
+    }
+    let ret_start: i32 = c.next.start
+    if !binary_take(&c, "return") { return failed }
+    let root: i32 = binary_expr(&c, 1, 0)
+    let ret_end: i32 = c.consumed_end
+    let export_end: i32 = c.next.end
+    if root < 0 || !binary_take(&c, "}") || !c.valid ||
+        c.next.kind != TOK_EOF || c.next.start != c.lex.len { return failed }
+    let record: Bytes = typed_cert_text("flowc-test-typed-obligations/1\nprofile=binary-byte-straight-line\n" +
+        "modules=1\nmodule=0,binary.flow," + s_itoa(source.len as i32) + "\nimport=-\nexport=" +
+        symbol + binary_span(start, export_end) + ",u8\n" + first + second + c.body +
+        "return=" + s_itoa(c.bindings - 2) + binary_span(ret_start, ret_end) + ",u8,mod256," + s_itoa(root) +
+        "\nend-module\nend\n")
+    return if record.len <= BINARY_INVENTORY_CAP { record } else { failed }
+}
+
+export function check_binary_inventory(expected: Bytes, persisted: Bytes, fresh: Bytes) -> string {
+    if fresh.len <= 0 || !typed_cert_same(persisted, fresh) { return "fresh binary typed obligation inventory differed" }
+    if expected.len <= 0 || !typed_cert_same(expected, fresh) { return "independent binary typed obligation inventory differed" }
+    return ""
+}
+
+export function binary_inventory_binding(inventory: Bytes, elf: Bytes, symbol: string) -> string {
+    let extent: X86ElfSpan = x86_elf_named_span(elf.data, elf.len, symbol)
+    if inventory.len <= 0 || extent.offset < 0 { return "" }
+    return "compiler-binary-typed-obligations/1\nFLOWC_BUNDLE=1\nretain=FLOWC_TEST_TYPED_OBLIGATIONS_OUT\n" +
+        "abi=sysv-dil-sil-to-al\ntyped-obligations-sha256=" + typed_cert_identity(inventory) +
+        "\nlinked-symbol-extent=" + s_itoa(extent.offset as i32) + "," + s_itoa(extent.size as i32) + "\n"
+}

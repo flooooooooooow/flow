@@ -193,6 +193,463 @@ export function sem_s_strip(s: string) -> string {
 # Growable vectors
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Check reuse (#2377): a registry of the checker's long-lived containers and
+# a journal of what one function's walk wrote to them.
+#
+# A walk may be skipped on a later run only when everything it wrote can be
+# written again from a record. The registry gives each long-lived container
+# a class. A write to a HANDLED container outside a journaled operation, any
+# write to a GUARD container, and a write to a symbol slot that existed
+# before the walk each mark the walk as one that cannot be skipped.
+# Containers that are not registered are a walk's own scratch.
+# ---------------------------------------------------------------------------
+
+export const SEM_RG_HANDLED: i32 = 1
+export const SEM_RG_GUARD: i32 = 2
+export const SEM_RG_SYM: i32 = 3
+
+const SEM_RG_CAP: i32 = 262144
+
+let mut sem_rg_ptr: ptr<i64> = null
+let mut sem_rg_cls: ptr<i32> = null
+let mut sem_rg_n: i32 = 0
+let mut sem_rg_rec: i32 = 0
+let mut sem_rg_in_op: i32 = 0
+let mut sem_rg_taint: i32 = 0
+let mut sem_rg_floor: i32 = 0
+
+export function sem_rg_reset() {
+    if sem_rg_ptr == null {
+        sem_rg_ptr = malloc((SEM_RG_CAP as i64) * 8) as ptr<i64>
+        sem_rg_cls = malloc((SEM_RG_CAP as i64) * 4) as ptr<i32>
+    }
+    let mut i: i32 = 0
+    while sem_rg_ptr != null and i < SEM_RG_CAP {
+        sem_rg_ptr[i] = 0
+        i = i + 1
+    }
+    sem_rg_n = 0
+    sem_rg_rec = 0
+    sem_rg_in_op = 0
+    sem_rg_taint = 0
+}
+
+function sem_rg_slot(k: i64) -> i32 {
+    let mut h: i32 = (((k >> 4) ^ (k >> 21)) & ((SEM_RG_CAP - 1) as i64)) as i32
+    while sem_rg_ptr[h] != 0 and sem_rg_ptr[h] != k {
+        h = (h + 1) & (SEM_RG_CAP - 1)
+    }
+    return h
+}
+
+# Give container `p` a class. A full table marks every later walk.
+export function sem_rg_reg(p: ptr<void>, cls: i32) {
+    if sem_rg_ptr == null or sem_rg_cls == null or p == null {
+        return
+    }
+    if sem_rg_n * 2 >= SEM_RG_CAP {
+        sem_rg_n = SEM_RG_CAP
+        return
+    }
+    let h: i32 = sem_rg_slot(p as i64)
+    if sem_rg_ptr[h] == 0 {
+        sem_rg_n = sem_rg_n + 1
+    }
+    sem_rg_ptr[h] = p as i64
+    sem_rg_cls[h] = cls
+}
+
+function sem_rg_class(p: ptr<void>) -> i32 {
+    if sem_rg_ptr == null or sem_rg_cls == null {
+        return 0
+    }
+    let h: i32 = sem_rg_slot(p as i64)
+    if sem_rg_ptr[h] == 0 {
+        return 0
+    }
+    return sem_rg_cls[h]
+}
+
+# A walk starts. Symbol slots below `floor` belong to earlier code.
+export function sem_rg_start(floor: i32) {
+    sem_rg_rec = 1
+    sem_rg_in_op = 0
+    sem_rg_taint = 0
+    sem_rg_floor = floor
+    if sem_rg_ptr == null or sem_rg_cls == null or sem_rg_n >= SEM_RG_CAP {
+        sem_rg_taint = 1
+    }
+}
+
+# The walk is over. 1 when it wrote something no record covers.
+export function sem_rg_stop() -> i32 {
+    sem_rg_rec = 0
+    sem_rg_in_op = 0
+    return sem_rg_taint
+}
+
+export function sem_rg_recording() -> i32 {
+    return sem_rg_rec
+}
+
+# Brackets a journaled operation's writes.
+export function sem_rg_op(on: i32) {
+    sem_rg_in_op = on
+}
+
+# The walk did something no record can hold.
+export function sem_rg_spoil() {
+    if sem_rg_rec != 0 {
+        sem_rg_taint = 1
+    }
+}
+
+# The module and node of the function being walked or replayed. A record
+# holds a node as its distance from this one: the distance depends on the
+# function's own text, and the node itself moves when a function above it
+# changes.
+let mut sem_ru_at_mod: i32 = 0
+let mut sem_ru_at_node: i32 = 0
+
+export function sem_ru_at(mod: i32, node: i32) {
+    sem_ru_at_mod = mod
+    sem_ru_at_node = node
+}
+
+export function sem_ru_at_mod_get() -> i32 {
+    return sem_ru_at_mod
+}
+
+export function sem_ru_at_node_get() -> i32 {
+    return sem_ru_at_node
+}
+
+function sem_rg_write(p: ptr<void>) {
+    if sem_rg_rec == 0 {
+        return
+    }
+    let cls: i32 = sem_rg_class(p)
+    if cls == SEM_RG_GUARD or (cls == SEM_RG_HANDLED and sem_rg_in_op == 0) {
+        sem_rg_taint = 1
+    }
+}
+
+# A write to slot `i` (or a cut to length `i`).
+function sem_rg_write_at(p: ptr<void>, i: i32) {
+    if sem_rg_rec == 0 {
+        return
+    }
+    let cls: i32 = sem_rg_class(p)
+    if cls == SEM_RG_SYM {
+        if i < sem_rg_floor {
+            sem_rg_taint = 1
+        }
+        return
+    }
+    if cls == SEM_RG_GUARD or (cls == SEM_RG_HANDLED and sem_rg_in_op == 0) {
+        sem_rg_taint = 1
+    }
+}
+
+# A container pushed onto a HANDLED or GUARD vector takes its class.
+function sem_rg_child(parent: ptr<void>, child: ptr<void>) {
+    if sem_rg_ptr == null or child == null {
+        return
+    }
+    let cls: i32 = sem_rg_class(parent)
+    if cls == SEM_RG_HANDLED or cls == SEM_RG_GUARD {
+        sem_rg_reg(child, cls)
+    }
+}
+
+# The journal of the walk in progress: one record for each operation, a
+# kind byte and four NUL-terminated strings.
+let mut sem_ru_j: ptr<u8> = null
+let mut sem_ru_j_len: i32 = 0
+let mut sem_ru_j_cap: i32 = 0
+
+export function sem_ru_j_reset() {
+    sem_ru_j_len = 0
+}
+
+function sem_ru_j_room(n: i32) -> bool {
+    if sem_ru_j_len + n <= sem_ru_j_cap {
+        return true
+    }
+    let mut cap: i32 = sem_ru_j_cap * 2
+    if cap < 4096 {
+        cap = 4096
+    }
+    while cap < sem_ru_j_len + n {
+        cap = cap * 2
+    }
+    let grown: ptr<u8> = realloc(sem_ru_j as ptr<void>, cap as i64) as ptr<u8>
+    if grown == null {
+        return false
+    }
+    sem_ru_j = grown
+    sem_ru_j_cap = cap
+    return true
+}
+
+function sem_ru_j_str(s: string) {
+    let mut n: i32 = 0
+    if s as ptr<u8> != null {
+        n = strlen(s) as i32
+    }
+    if sem_ru_j_room(n + 1) == false {
+        sem_rg_taint = 1
+        return
+    }
+    let mut i: i32 = 0
+    let p: ptr<u8> = s as ptr<u8>
+    while i < n {
+        sem_ru_j[sem_ru_j_len + i] = p[i]
+        i = i + 1
+    }
+    sem_ru_j[sem_ru_j_len + n] = 0
+    sem_ru_j_len = sem_ru_j_len + n + 1
+}
+
+# Record one operation of the walk in progress.
+export function sem_ru_j_op(kind: i32, a: string, b: string, x: string, d: string) {
+    if sem_rg_rec == 0 {
+        return
+    }
+    if sem_ru_j_room(1) == false {
+        sem_rg_taint = 1
+        return
+    }
+    sem_ru_j[sem_ru_j_len] = kind as u8
+    sem_ru_j_len = sem_ru_j_len + 1
+    sem_ru_j_str(a)
+    sem_ru_j_str(b)
+    sem_ru_j_str(x)
+    sem_ru_j_str(d)
+}
+
+export function sem_ru_j_buf() -> ptr<u8> {
+    return sem_ru_j
+}
+
+export function sem_ru_j_n() -> i32 {
+    return sem_ru_j_len
+}
+
+# The store: records from the last run (`old`, indexed by key) and the
+# records this run keeps (`out`). A record is an 8-byte key, a 4-byte
+# length and the journal bytes. Both buffers start with an 8-byte magic.
+let mut sem_ru_mode: i32 = 0
+let mut sem_ru_old: ptr<u8> = null
+let mut sem_ru_old_len: i32 = 0
+let mut sem_ru_ix_key: ptr<u64> = null
+let mut sem_ru_ix_off: ptr<i32> = null
+let mut sem_ru_ix_cap: i32 = 0
+let mut sem_ru_out: ptr<u8> = null
+let mut sem_ru_out_len: i32 = 0
+let mut sem_ru_out_cap: i32 = 0
+let mut sem_ru_stat: ptr<i32> = null
+
+export const SEM_RU_HIT: i32 = 0
+export const SEM_RU_MISS: i32 = 1
+export const SEM_RU_UNSAFE: i32 = 2
+export const SEM_RU_BAD: i32 = 3
+
+export function sem_ru_mode_get() -> i32 {
+    return sem_ru_mode
+}
+
+export function sem_ru_note(what: i32) {
+    if sem_ru_stat != null {
+        sem_ru_stat[what] = sem_ru_stat[what] + 1
+    }
+}
+
+export function sem_ru_count(what: i32) -> i32 {
+    if sem_ru_stat == null {
+        return 0
+    }
+    return sem_ru_stat[what]
+}
+
+function sem_ru_magic(p: ptr<u8>) {
+    let m: ptr<u8> = "FLSEMRU1" as ptr<u8>
+    let mut i: i32 = 0
+    while i < 8 {
+        p[i] = m[i]
+        i = i + 1
+    }
+}
+
+# Start a run. mode 0 is off, 1 reuses, 2 walks everything and compares
+# each journal with the stored one. `old` is the last run's file or null,
+# and stays owned by the store.
+export function sem_ru_open(mode: i32, old: ptr<u8>, old_len: i32) {
+    sem_ru_mode = mode
+    sem_ru_old = old
+    sem_ru_old_len = old_len
+    sem_ru_ix_cap = 0
+    sem_ru_out_len = 0
+    if mode == 0 {
+        return
+    }
+    if sem_ru_stat == null {
+        sem_ru_stat = malloc(16) as ptr<i32>
+    }
+    if sem_ru_stat != null {
+        sem_ru_stat[0] = 0
+        sem_ru_stat[1] = 0
+        sem_ru_stat[2] = 0
+        sem_ru_stat[3] = 0
+    }
+    if sem_ru_out == null {
+        sem_ru_out_cap = 65536
+        sem_ru_out = malloc(sem_ru_out_cap as i64) as ptr<u8>
+    }
+    if sem_ru_out == null {
+        sem_ru_mode = 0
+        return
+    }
+    sem_ru_magic(sem_ru_out)
+    sem_ru_out_len = 8
+    if old == null or old_len < 8 {
+        return
+    }
+    let m: ptr<u8> = "FLSEMRU1" as ptr<u8>
+    let mut i: i32 = 0
+    while i < 8 {
+        if old[i] != m[i] {
+            return
+        }
+        i = i + 1
+    }
+    # Count the records, then index them.
+    let mut n: i32 = 0
+    let mut p: i32 = 8
+    while p + 12 <= old_len {
+        let len: i32 = ((old + p + 8) as ptr<i32>)[0]
+        if len < 0 or p + 12 + len > old_len {
+            p = old_len
+        } else {
+            n = n + 1
+            p = p + 12 + len
+        }
+    }
+    let mut cap: i32 = 256
+    while cap < n * 2 {
+        cap = cap * 2
+    }
+    let keys: ptr<u64> = malloc((cap as i64) * 8) as ptr<u64>
+    let offs: ptr<i32> = malloc((cap as i64) * 4) as ptr<i32>
+    if keys == null or offs == null {
+        return
+    }
+    i = 0
+    while i < cap {
+        offs[i] = 0 - 1
+        i = i + 1
+    }
+    p = 8
+    let mut left: i32 = n
+    while left > 0 {
+        let key: u64 = ((old + p) as ptr<u64>)[0]
+        let len: i32 = ((old + p + 8) as ptr<i32>)[0]
+        let mut h: i32 = (key & ((cap - 1) as u64)) as i32
+        while offs[h] >= 0 and keys[h] != key {
+            h = (h + 1) & (cap - 1)
+        }
+        keys[h] = key
+        offs[h] = p + 12
+        p = p + 12 + len
+        left = left - 1
+    }
+    sem_ru_ix_key = keys
+    sem_ru_ix_off = offs
+    sem_ru_ix_cap = cap
+}
+
+# Offset in the old buffer of the journal stored under `key`, else -1.
+export function sem_ru_find(key: u64) -> i32 {
+    if sem_ru_ix_cap == 0 {
+        return 0 - 1
+    }
+    let mut h: i32 = (key & ((sem_ru_ix_cap - 1) as u64)) as i32
+    while sem_ru_ix_off[h] >= 0 {
+        if sem_ru_ix_key[h] == key {
+            return sem_ru_ix_off[h]
+        }
+        h = (h + 1) & (sem_ru_ix_cap - 1)
+    }
+    return 0 - 1
+}
+
+export function sem_ru_old_buf() -> ptr<u8> {
+    return sem_ru_old
+}
+
+# Length of the old journal at `off`.
+export function sem_ru_old_n(off: i32) -> i32 {
+    return ((sem_ru_old + off - 4) as ptr<i32>)[0]
+}
+
+# Keep a journal under `key` for the next run.
+export function sem_ru_keep(key: u64, j: ptr<u8>, n: i32) {
+    if sem_ru_out == null {
+        return
+    }
+    if sem_ru_out_len + 12 + n > sem_ru_out_cap {
+        let mut cap: i32 = sem_ru_out_cap * 2
+        while cap < sem_ru_out_len + 12 + n {
+            cap = cap * 2
+        }
+        let grown: ptr<u8> = realloc(sem_ru_out as ptr<void>, cap as i64) as ptr<u8>
+        if grown == null {
+            return
+        }
+        sem_ru_out = grown
+        sem_ru_out_cap = cap
+    }
+    let kp: ptr<u64> = (sem_ru_out + sem_ru_out_len) as ptr<u64>
+    kp[0] = key
+    let np: ptr<i32> = (sem_ru_out + sem_ru_out_len + 8) as ptr<i32>
+    np[0] = n
+    let mut i: i32 = 0
+    while i < n {
+        sem_ru_out[sem_ru_out_len + 12 + i] = j[i]
+        i = i + 1
+    }
+    sem_ru_out_len = sem_ru_out_len + 12 + n
+}
+
+export function sem_ru_out_buf() -> ptr<u8> {
+    return sem_ru_out
+}
+
+export function sem_ru_out_n() -> i32 {
+    return sem_ru_out_len
+}
+
+# FNV-1a over `n` bytes, continuing from `h`.
+export function sem_ru_hash(h: u64, p: ptr<u8>, n: i32) -> u64 {
+    let mut x: u64 = h
+    let mut i: i32 = 0
+    while i < n {
+        x = (x ^ (p[i] as u64)) * 1099511628211
+        i = i + 1
+    }
+    return x
+}
+
+# The same over a string and its terminator, so two strings in a row do
+# not hash as their concatenation.
+export function sem_ru_hash_s(h: u64, s: string) -> u64 {
+    if s as ptr<u8> == null {
+        return sem_ru_hash(h, "\x01" as ptr<u8>, 1)
+    }
+    return sem_ru_hash(h, s as ptr<u8>, (strlen(s) as i32) + 1)
+}
+
 export struct SemIntVec {
     data: ptr<i32>,
     len: i32,
@@ -208,6 +665,7 @@ export function sem_iv_new() -> ptr<SemIntVec> {
 }
 
 export function sem_iv_push(v: ptr<SemIntVec>, x: i32) {
+    sem_rg_write(v as ptr<void>)
     if v.len >= v.cap {
         v.cap = v.cap * 2
         v.data = realloc(v.data as ptr<void>, (v.cap as i64) * 4) as ptr<i32>
@@ -246,6 +704,7 @@ export function sem_sv_new() -> ptr<SemStrVec> {
 }
 
 export function sem_sv_push(v: ptr<SemStrVec>, s: string) {
+    sem_rg_write(v as ptr<void>)
     if v.len >= v.cap {
         v.cap = v.cap * 2
         v.data = realloc(v.data as ptr<void>, (v.cap as i64) * 8) as ptr<string>
@@ -278,6 +737,7 @@ export function sem_sv_add(v: ptr<SemStrVec>, s: string) {
 
 # Sort in place by byte order (Python sorted() on ASCII names).
 export function sem_sv_sort(v: ptr<SemStrVec>) {
+    sem_rg_write(v as ptr<void>)
     let mut i: i32 = 1
     while i < v.len {
         let cur: string = v.data[i]
@@ -406,6 +866,7 @@ export function sem_sm_has(m: ptr<SemStrMap>, key: string) -> bool {
 }
 
 export function sem_sm_put(m: ptr<SemStrMap>, key: string, val: i32) {
+    sem_rg_write(m as ptr<void>)
     if (m.count + 1) * 2 > m.cap {
         sem_sm_grow(m)
     }
@@ -436,6 +897,8 @@ export function sem_pv_new() -> ptr<SemPtrVec> {
 }
 
 export function sem_pv_push(v: ptr<SemPtrVec>, x: ptr<void>) {
+    sem_rg_write(v as ptr<void>)
+    sem_rg_child(v as ptr<void>, x)
     if v.len >= v.cap {
         v.cap = v.cap * 2
         v.data = realloc(v.data as ptr<void>, (v.cap as i64) * 8) as ptr<ptr<void>>
@@ -449,6 +912,7 @@ export function sem_pv_get(v: ptr<SemPtrVec>, i: i32) -> ptr<void> {
 }
 
 export function sem_pv_set(v: ptr<SemPtrVec>, i: i32, x: ptr<void>) {
+    sem_rg_write_at(v as ptr<void>, i)
     v.data[i] = x
 }
 
@@ -456,6 +920,7 @@ export function sem_pv_set(v: ptr<SemPtrVec>, i: i32, x: ptr<void>) {
 # pointer fields a and b to `(a->b).c`, so code reaching a vector through
 # another pointer goes through these.
 export function sem_iv_set(v: ptr<SemIntVec>, i: i32, x: i32) {
+    sem_rg_write_at(v as ptr<void>, i)
     v.data[i] = x
 }
 
@@ -464,6 +929,7 @@ export function sem_iv_len(v: ptr<SemIntVec>) -> i32 {
 }
 
 export function sem_iv_setlen(v: ptr<SemIntVec>, n: i32) {
+    sem_rg_write_at(v as ptr<void>, n)
     v.len = n
 }
 
@@ -472,10 +938,12 @@ export function sem_sv_len(v: ptr<SemStrVec>) -> i32 {
 }
 
 export function sem_sv_setlen(v: ptr<SemStrVec>, n: i32) {
+    sem_rg_write_at(v as ptr<void>, n)
     v.len = n
 }
 
 export function sem_sv_set(v: ptr<SemStrVec>, i: i32, s: string) {
+    sem_rg_write_at(v as ptr<void>, i)
     v.data[i] = s
 }
 
@@ -484,5 +952,6 @@ export function sem_pv_len(v: ptr<SemPtrVec>) -> i32 {
 }
 
 export function sem_pv_setlen(v: ptr<SemPtrVec>, n: i32) {
+    sem_rg_write_at(v as ptr<void>, n)
     v.len = n
 }

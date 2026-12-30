@@ -1,0 +1,7 @@
+function forward_words(dst: ptr<i32>, src: ptr<i32>, n: i32) -> void {
+    let mut i: i32 = 0
+    while i < n {
+        dst[i] = src[i]
+        i = i + 1
+    }
+}
