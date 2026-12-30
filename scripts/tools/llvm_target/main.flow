@@ -25,6 +25,7 @@
 # (the Python module only exposed that as llvm_to_wasm).
 
 import .text { ft_itoa, ft_out, ft_outln, ft_err, ft_errln, ft_eq, ft_len, ft_byte, ft_starts, ft_ends, ft_find, ft_contains, ft_slice, ft_from, ft_replace, ft_repr, ft_read_file, ft_write_file, ft_exists, ft_dirname, ft_list_new, ft_list_push, ft_list_len, ft_list_get, ft_list_sort, ft_set_new, ft_set_has, ft_set_add, StrList, StrSet }
+import std.io { FileRead, io_read_file, io_write_bytes }
 import .proc { pr_quote, pr_run, pr_capture, pr_chomp, pr_cwd, pr_is_dir, pr_is_file, pr_mkdir_p }
 
 extern {
@@ -630,6 +631,179 @@ function wasm_find_clang() -> string {
     return which("clang")
 }
 
+# True when `s` has `word` at byte `i`.
+function wasm_word_at(s: ptr<u8>, n: i32, i: i32, word: string) -> bool {
+    let m: i32 = ft_len(word)
+    if i + m > n {
+        return false
+    }
+    let mut k: i32 = 0
+    while k < m {
+        if (s[i + k] as i32) != ft_byte(word, k) {
+            return false
+        }
+        k = k + 1
+    }
+    return true
+}
+
+# The IR with `optsize` on every function definition, and `minsize` as well
+# when `min` is set. clang gives a C function these attributes at -Os and
+# -Oz. It does not add them to IR it is handed, and without them the loop
+# passes still unroll and vectorize for speed.
+function wasm_size_attrs(ir: string, min: bool) -> string {
+    let n: i32 = ft_len(ir)
+    let src: ptr<u8> = ir as ptr<u8>
+    let mut attrs: string = " optsize"
+    if min {
+        attrs = " minsize optsize"
+    }
+    let alen: i32 = ft_len(attrs)
+    # A definition line is at least eight bytes long.
+    let out: ptr<u8> = malloc((n as i64) + ((n as i64) / 8 + 1) * (alen as i64) + 1) as ptr<u8>
+    let mut o: i64 = 0
+    let mut i: i32 = 0
+    let mut line_start: bool = true
+    while i < n {
+        if line_start and wasm_word_at(src, n, i, "define ") {
+            # Find the end of the parameter list of this line.
+            let mut k: i32 = i
+            while k < n and (src[k] as i32) != 10 and (src[k] as i32) != 64 {
+                k = k + 1
+            }
+            while k < n and (src[k] as i32) != 10 and (src[k] as i32) != 40 {
+                k = k + 1
+            }
+            let mut depth: i32 = 0
+            let mut close: i32 = -1
+            while k < n and (src[k] as i32) != 10 and close < 0 {
+                if (src[k] as i32) == 40 {
+                    depth = depth + 1
+                } elif (src[k] as i32) == 41 {
+                    depth = depth - 1
+                    if depth == 0 {
+                        close = k
+                    }
+                }
+                k = k + 1
+            }
+            if close >= 0 {
+                # Function attributes come after these two markers.
+                let mut at: i32 = close + 1
+                if wasm_word_at(src, n, at, " local_unnamed_addr") {
+                    at = at + 19
+                } elif wasm_word_at(src, n, at, " unnamed_addr") {
+                    at = at + 13
+                }
+                if wasm_word_at(src, n, at, " addrspace(") {
+                    while at < n and (src[at] as i32) != 41 and (src[at] as i32) != 10 {
+                        at = at + 1
+                    }
+                    if at < n and (src[at] as i32) == 41 {
+                        at = at + 1
+                    }
+                }
+                while i < at {
+                    out[o] = src[i]
+                    o = o + 1
+                    i = i + 1
+                }
+                let mut q: i32 = 0
+                while q < alen {
+                    out[o] = ft_byte(attrs, q) as u8
+                    o = o + 1
+                    q = q + 1
+                }
+                line_start = false
+                continue
+            }
+        }
+        line_start = (src[i] as i32) == 10
+        out[o] = src[i]
+        o = o + 1
+        i = i + 1
+    }
+    out[o] = 0
+    return out as string
+}
+
+# One unsigned LEB128 number at `at[0]`, which is moved past it. -1 when the
+# number runs past `n` or is wider than 32 bits.
+function wasm_leb(b: ptr<u8>, n: i64, at: ptr<i64>) -> i64 {
+    let mut v: i64 = 0
+    let mut shift: i64 = 0
+    while at[0] < n and shift < 35 {
+        let c: i64 = b[at[0]] as i64
+        at[0] = at[0] + 1
+        v = v | ((c & 127) << shift)
+        if (c & 128) == 0 {
+            return v
+        }
+        shift = shift + 7
+    }
+    return -1
+}
+
+# Rewrites the module at `path` without its `target_features` and
+# `producers` sections. The first tells a linker which features the objects
+# used and the second names the compiler. An engine reads neither. A file
+# that does not parse as a module is left as it is.
+function wasm_drop_link_sections(path: string) -> void {
+    let f: FileRead = io_read_file(path)
+    if f.ok == false or f.len < 8 {
+        return
+    }
+    let b: ptr<u8> = f.data as ptr<u8>
+    let n: i64 = f.len
+    if (b[0] as i32) != 0 or (b[1] as i32) != 97 or (b[2] as i32) != 115 or (b[3] as i32) != 109 {
+        return
+    }
+    let out: ptr<u8> = malloc(n) as ptr<u8>
+    let mut o: i64 = 0
+    while o < 8 {
+        out[o] = b[o]
+        o = o + 1
+    }
+    let mut i: i64 = 8
+    let mut dropped: bool = false
+    while i < n {
+        let start: i64 = i
+        let id: i32 = b[i] as i32
+        i = i + 1
+        let size: i64 = wasm_leb(b, n, &i)
+        if size < 0 or i + size > n {
+            return
+        }
+        let end: i64 = i + size
+        let mut keep: bool = true
+        if id == 0 {
+            let mut at: i64 = i
+            let len: i64 = wasm_leb(b, end, &at)
+            if len < 0 or at + len > end {
+                return
+            }
+            let name: ptr<u8> = b + at
+            if (len == 15 and wasm_word_at(name, 15, 0, "target_features"))
+               or (len == 9 and wasm_word_at(name, 9, 0, "producers")) {
+                keep = false
+                dropped = true
+            }
+        }
+        if keep {
+            let mut k: i64 = start
+            while k < end {
+                out[o] = b[k]
+                o = o + 1
+                k = k + 1
+            }
+        }
+        i = end
+    }
+    if dropped {
+        let _w: bool = io_write_bytes(path, out, o)
+    }
+}
+
 # llvm_to_wasm. Returns "" or the error message.
 function wasm_link(ir: string, a: ptr<Args>, work: string) -> string {
     let parent: string = ft_dirname(a.output)
@@ -668,7 +842,12 @@ function wasm_link(ir: string, a: ptr<Args>, work: string) -> string {
         }
     }
     let ll: string = work + "/module.ll"
-    let _w: bool = ft_write_file(ll, ir)
+    let small: bool = ft_eq(a.opt, "Os") or ft_eq(a.opt, "Oz")
+    let mut text: string = ir
+    if small {
+        text = wasm_size_attrs(ir, ft_eq(a.opt, "Oz"))
+    }
+    let _w: bool = ft_write_file(ll, text)
     let clang: string = wasm_find_clang()
     if ft_len(clang) == 0 {
         return "clang not found. Install an LLVM toolchain or set FLOW_WASM_CLANG/LLVM_PATH."
@@ -687,6 +866,9 @@ function wasm_link(ir: string, a: ptr<Args>, work: string) -> string {
     cmd = cmd + " > " + pr_quote(work + "/clang.out") + " 2> " + pr_quote(work + "/clang.err")
     if pr_run(cmd) != 0 {
         return "LLVM IR to WebAssembly compilation failed:\n" + strip(read_or_empty(work + "/clang.err"))
+    }
+    if small {
+        wasm_drop_link_sections(a.output)
     }
     return ""
 }

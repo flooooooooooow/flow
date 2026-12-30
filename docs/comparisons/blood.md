@@ -28,7 +28,7 @@ Anomaly.
 <div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. a program writes more as templates. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
 <div><strong>542 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. four ports are shorter than blood's, and six more are within three lines.</span></div>
 <div><strong>6</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
-<div><strong>4 of 7</strong><span>of blood's benchmarks run in flow. two match blood's margin over the same rival, one is level with the rival, one is behind it.</span></div>
+<div><strong>7 / 7</strong><span>of blood's benchmarks run against the same rivals. flow is ahead of ripgrep, jq and fast_float, level with simdjson, and within 6 percent of libdeflate and libjpeg-turbo on one thread. the speed section has the numbers.</span></div>
 </div>
 
 ## metaprogramming
@@ -662,7 +662,7 @@ function main() -> i32 {
 </div>
 </div>
 
-The program ports directly. flowc keeps a parse cache for each module, keyed on the file's bytes: a rebuild of this program reads 18 records and parses nothing, and an edit parses the one module that changed. Type checking and C generation run on the whole program every build. With `FLOWC_PROFILE=text` flowc reports 20 ms for this file on an arm64 Mac. Blood's cache works for each definition.
+The program ports directly. flowc keeps a parse cache for each module, keyed on the file's bytes: a rebuild of this program reads 18 records and parses nothing, and an edit parses the one module that changed. With `FLOWC_CHECK_REUSE=1`, flowc also keeps a record of what each function's check wrote and reuses it on the next build while the body is unchanged ([compile profile](../project/compile-profile.md)). That is opt-in, and a single file with no imports, like this one, is still checked in full. With `FLOWC_PROFILE=text` flowc reports 7 ms for this file on an arm64 Mac.
 
 ## refinement types
 
@@ -963,30 +963,45 @@ Blood's `std.simd.u8x32` is a vector type in the language. Flow's `U8x32` is a l
 
 ## speed
 
-Blood's page lists seven results against C and Rust libraries. Flow has run
-four of them. Blood's figures are the ones on its page, from its machine.
-Flow's are from an Apple M4 Max with other work running, against the rival
-as Homebrew builds it. Each Flow program's output was compared with the
-rival's, byte for byte.
+Blood's page lists seven benchmarks, each against a well-known program or
+library. The Flow programs for the same seven are in
+[`benchmarks/blood/`](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood).
+Each prints what its rival prints, and the outputs were compared before any
+time was taken.
 
-| Blood's page | Flow, measured | With |
-| --- | --- | --- |
-| 2.37x ripgrep, a regex through a 50 MB log. Its repository lists the `grep` suite as pending | 2.3x ripgrep 15.1.0 on one thread: 19.4 ms against 45 ms | `std.byte_dfa` |
-| 15x jq, a filter over 15 MB of JSON | 16x jq 1.7.1 on an array (15.5 ms against 250 ms), 14x on NDJSON | `benchmarks/blood/jq_filter.flow` |
-| 1.40x fast_float, map coordinates. Its repository lists the `float-url` suite as pending | Level with fast_float 9.0.2 in the same loop, 1.2x ahead of its line-split loop, 2x `strtod` | `std.float_parse` |
-| 1.38x libdeflate at level 6, on the 211.9 MB Silesia set. Its repository rates the result as faster in direction only | Behind. Compressing takes 1.1 to 1.3 times libdeflate's time, and decompressing 1.1 to 1.2 times. Compressing is 1.5 to 2.6 times faster than zlib | `std.deflate` |
-| 1.42x simdjson. The repository row is a pull parse of `gsoc-2018.json` against simdjson On Demand, at 1.43x | Not run | |
-| 1.23x libjpeg-turbo, a 4K JPEG. The repository row decodes a synthetic 3840x2160 4:2:0 photo ten times against the Ubuntu build of libjpeg-turbo 2.1.5 | Not run | |
-| 1.36x smaller wasm than Rust. Its repository lists the `wasm` suite as pending, with no receipt | Not run | |
+The middle column is the factor Blood's page gives for Blood against the
+rival. The Flow columns were measured on an Apple M4 Max, macOS arm64, with
+the rival on the same machine and the same file. Blood itself was not run
+here, and the log and JSON files are generated ones of the sizes Blood
+names, so the Blood column and the Flow columns are separate measurements.
 
-Blood's [benchmark repository](https://github.com/anomalyco/blood-benchmarks)
-tags its current receipts `exploratory`: they come from a shared cloud VM.
-Of its 42 suites it counts 6 as measured. It marks its own float result as
-needing a rerun, and withdraws an earlier decompression figure. Read on
-2026-12-28.
+| Rival and workload | Blood's page | Flow, one thread | Flow, more threads |
+| --- | --- | --- | --- |
+| ripgrep 15.1, a regex over a 50 MB log | 2.37x faster | 2.4x faster (21.0 ms against 51.4 ms) | |
+| jq 1.7.1, `select` over 60 MB of NDJSON | 15x faster | 16x faster (69 ms against 1,140 ms) | |
+| fast_float, 2,000,000 decimal numbers | 1.40x faster | 1.07x faster (97.2 M cycles against 104.0 M) | 5.9x on eight |
+| simdjson On Demand, a 3.3 MB document | 1.42x faster | level (13.43 M cycles against 13.37 M) | |
+| Rust, the size of a six-function wasm module | 1.36x smaller | 1.11x smaller (546 bytes against 608) | |
+| libdeflate, level 6, a 143.5 MB tar | 1.38x faster | 1.03x slower (3,296 M cycles against 3,188 M) | 5.0x faster on eight |
+| libjpeg-turbo 3.2.1, a 3840x2160 JPEG | 1.23x faster | 1.06x slower (65.5 M cycles against 61.9 M) | 1.4x faster with two workers |
 
-The four programs and modules are in pull requests of their own and are
-tracked in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
+Read against the rivals, Flow is ahead on three, level on one, smaller on
+one, and behind by 3 and 6 percent on the two that are hand-tuned C with
+assembly paths. Read against Blood's own factors, Flow matches the ripgrep
+and jq rows and is short of the other five on one thread.
+
+Other numbers from the same runs:
+
+- ripgrep `-c ERROR` on the log: 7.2 ms against 10.1 ms.
+- jq over one 15 MB array: 17.7 ms against 232 ms.
+- Inflating the tar: 480 M cycles against libdeflate's 464 M.
+- Deflate at level 9: 5,392 M cycles against libdeflate's 6,579 M, for an
+  output 0.6 percent larger.
+- The wasm module after `wasm-opt -Oz`: 546 bytes against Rust's 554.
+
+Cycle counts are from `/usr/bin/time -l`, the difference between a long run
+and a short one, best of four or five. Times are the best wall time of
+three to seven runs.
 
 ## what flow adds
 
@@ -1072,7 +1087,7 @@ tears the note.
 | `layer` handlers with fields and parameters | `capability Name(parameters) { state field: T = value }`, installed with `handle E with Name(arguments)`. A field is a number, a bool, a string or a pointer |
 | `std.simd` vector types in the language | `U8x32` in the library, compiled to vector instructions by clang |
 | A lifetime check on returned views | Strict mode refuses a span, a pointer or a string into a local that leaves its function, through calls in the same module. It refuses a local's address stored in what a parameter points to, in a global, or in a struct that is returned, whether the function stores it or a callee does. A pointer read back from an array or the heap is not followed |
-| Incremental checking for each definition | A parse cache for each module, keyed on its bytes. Type checking and code generation run on the whole program every build |
+| Incremental checking for each definition | A parse cache for each module, keyed on its bytes. Check reuse for each function is opt-in, with `FLOWC_CHECK_REUSE=1` |
 
 Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
 

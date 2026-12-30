@@ -42,7 +42,11 @@ import .sem_util {
     sem_s_find, sem_s_contains, sem_s_index_byte, sem_s_itoa, sem_s_is_digit, sem_s_is_alpha, sem_s_is_space, sem_s_strip, sem_s_split,
     sem_iv_new, sem_iv_push, sem_iv_get, sem_iv_has, sem_sv_new, sem_sv_push, sem_sv_get, sem_sv_has, sem_sv_add, sem_sv_sort, sem_sv_join,
     sem_sm_new, sem_sm_get, sem_sm_has, sem_sm_put, sem_pv_new, sem_pv_push, sem_pv_get, sem_pv_set,
-    sem_iv_set, sem_iv_len, sem_iv_setlen, sem_sv_len, sem_sv_setlen, sem_sv_set, sem_pv_len, sem_pv_setlen
+    sem_iv_set, sem_iv_len, sem_iv_setlen, sem_sv_len, sem_sv_setlen, sem_sv_set, sem_pv_len, sem_pv_setlen,
+    SEM_RG_HANDLED, SEM_RG_GUARD, SEM_RG_SYM, sem_rg_reset, sem_rg_reg, sem_rg_start, sem_rg_stop, sem_rg_op,
+    sem_rg_spoil, sem_ru_at, sem_ru_at_mod_get, sem_ru_at_node_get,
+    sem_ru_j_reset, sem_ru_j_op, sem_ru_j_buf, sem_ru_j_n, sem_ru_mode_get, sem_ru_note, sem_ru_find, sem_ru_old_buf,
+    sem_ru_old_n, sem_ru_keep, sem_ru_hash, sem_ru_hash_s, SEM_RU_HIT, SEM_RU_MISS, SEM_RU_UNSAFE, SEM_RU_BAD
 }
 import .sem_types {
     SemTys, NO_SIZE,
@@ -1418,7 +1422,9 @@ function sem_domain_escape_to_static(c: ptr<Sem>, stmt: i32, value: i32, target:
     if sem_sm_has(c.static_names, target) and sem_is_reference_type(c, target_type) {
         let pi: i32 = sem_root_parameter_index(c, value)
         if pi >= 0 and c.current_function_name as ptr<u8> != null {
-            sem_sm_put(c.esc_static, c.current_function_name + "\x01" + sem_s_itoa(pi as i64), 1)
+            let ek: string = c.current_function_name + "\x01" + sem_s_itoa(pi as i64)
+            sem_ru_j_op(SEM_OP_ESC_STATIC, ek, "", "", "")
+            sem_apply_esc(c, 0, ek)
         }
     }
     if sem_sm_has(c.static_names, target) == false {
@@ -2149,7 +2155,9 @@ function sem_mark_returned_params(c: ptr<Sem>, value0: i32, depth: i32) {
     }
     let pi: i32 = sem_root_parameter_index(c, value)
     if pi >= 0 {
-        sem_sm_put(c.esc_return, c.current_function_name + "\x01" + sem_s_itoa(pi as i64), 1)
+        let ek: string = c.current_function_name + "\x01" + sem_s_itoa(pi as i64)
+        sem_ru_j_op(SEM_OP_ESC_RETURN, ek, "", "", "")
+        sem_apply_esc(c, 1, ek)
     }
 }
 
@@ -2224,36 +2232,155 @@ function sem_domain_escape_by_return(c: ptr<Sem>, stmt: i32, value: i32) -> bool
 # Call-site records: RT-safety, @safe, lifetime domains, the call graph
 # ---------------------------------------------------------------------------
 
+# The operations a function's walk leaves for the whole-program passes
+# (#2377). Each is journaled where the walk does it and can be done again
+# from the journal by sem_ru_replay, through the same sem_apply_* function.
+const SEM_OP_RDC: i32 = 1
+const SEM_OP_PROP: i32 = 2
+const SEM_OP_ESC_STATIC: i32 = 3
+const SEM_OP_ESC_RETURN: i32 = 4
+const SEM_OP_RT_SITE: i32 = 5
+const SEM_OP_DOM_SITE: i32 = 6
+const SEM_OP_REF: i32 = 7
+
+function sem_apply_rdc(c: ptr<Sem>, caller: string, callee: string) {
+    sem_rg_op(1)
+    let mut k: i32 = sem_sm_get(c.rdc_index, caller)
+    if k < 0 {
+        k = sem_sv_len(c.rdc_names)
+        sem_sv_push(c.rdc_names, caller)
+        sem_pv_push(c.rdc_sets, sem_sv_new() as ptr<void>)
+        sem_sm_put(c.rdc_index, caller, k)
+    }
+    sem_sv_add(sem_pv_get(c.rdc_sets, k) as ptr<SemStrVec>, callee)
+    sem_rg_op(0)
+}
+
+function sem_apply_prop(c: ptr<Sem>, ck: string, param: string) {
+    sem_rg_op(1)
+    let mut pk: i32 = sem_sm_get(c.prop_index, ck)
+    if pk < 0 {
+        pk = sem_sv_len(c.prop_keys)
+        sem_sv_push(c.prop_keys, ck)
+        sem_pv_push(c.prop_sets, sem_sv_new() as ptr<void>)
+        sem_sm_put(c.prop_index, ck, pk)
+    }
+    sem_sv_add(sem_pv_get(c.prop_sets, pk) as ptr<SemStrVec>, param)
+    sem_rg_op(0)
+}
+
+function sem_apply_esc(c: ptr<Sem>, which: i32, key: string) {
+    sem_rg_op(1)
+    if which == 0 {
+        sem_sm_put(c.esc_static, key, 1)
+    } else {
+        sem_sm_put(c.esc_return, key, 1)
+    }
+    sem_rg_op(0)
+}
+
+function sem_apply_rt_site(c: ptr<Sem>, fn: string, name: string, dom: i32, tr: string) {
+    sem_rg_op(1)
+    sem_sv_push(c.rt_site_fn, fn)
+    sem_sv_push(c.rt_site_name, name)
+    sem_iv_push(c.rt_site_dom, dom)
+    sem_sv_push(c.rt_site_trait, tr)
+    sem_rg_op(0)
+}
+
+# A local's storage passed to a reference parameter at call `node`, in
+# statement `stmt` (-1 for none). One entry for each distinct site.
+function sem_apply_ref(c: ptr<Sem>, node: i32, stmt: i32, caller: string, callee: string, idx: i32, origin: string) {
+    let nk: string = sem_node_key(c, node)
+    let rk: string = nk + "\x01" + caller + "\x01" + callee + "\x01" + sem_s_itoa(idx as i64) + "\x01" + origin
+    sem_rg_op(1)
+    if sem_sm_has(c.ref_seen, rk) == false {
+        sem_sm_put(c.ref_seen, rk, 1)
+        sem_sv_push(c.ref_key, nk)
+        sem_sv_push(c.ref_caller, caller)
+        sem_sv_push(c.ref_callee, callee)
+        sem_iv_push(c.ref_idx, idx)
+        sem_sv_push(c.ref_origin, origin)
+        sem_sv_push(c.ref_loc, sem_location_suffix(c, stmt))
+    }
+    sem_rg_op(0)
+}
+
+# Record the site, then enter it. The record holds the two nodes as
+# distances from the function's node, so a replay names the nodes of the
+# tree at hand and reports the line the site is on now.
+function sem_ref_site(c: ptr<Sem>, node: i32, stmt: i32, callee: string, idx: i32, origin: string) {
+    if c.cm != sem_ru_at_mod_get() {
+        sem_rg_spoil()
+    }
+    let base: i32 = sem_ru_at_node_get()
+    let mut has: i32 = 0
+    let mut rel: i32 = 0
+    if stmt >= 0 {
+        has = 1
+        rel = stmt - base
+    }
+    let at: string = sem_s_itoa((node - base) as i64) + " " + sem_s_itoa(rel as i64) + " " + sem_s_itoa(idx as i64) + " " + sem_s_itoa(has as i64)
+    sem_ru_j_op(SEM_OP_REF, c.current_function_name, callee, origin, at)
+    sem_apply_ref(c, node, stmt, c.current_function_name, callee, idx, origin)
+}
+
+# Integer `k` of the integers in `s`, which one space separates.
+function sem_ru_int_field(s: string, k: i32) -> i32 {
+    let n: i32 = sem_s_len(s)
+    let mut i: i32 = 0
+    let mut f: i32 = 0
+    while i < n and f < k {
+        if sem_s_byte(s, i) == 32 {
+            f = f + 1
+        }
+        i = i + 1
+    }
+    let mut neg: bool = false
+    if i < n and sem_s_byte(s, i) == 45 {
+        neg = true
+        i = i + 1
+    }
+    let mut v: i32 = 0
+    while i < n and sem_s_byte(s, i) >= 48 and sem_s_byte(s, i) <= 57 {
+        v = v * 10 + (sem_s_byte(s, i) - 48)
+        i = i + 1
+    }
+    if neg {
+        return 0 - v
+    }
+    return v
+}
+
+function sem_apply_dom_site(c: ptr<Sem>, fn: string, name: string) {
+    sem_rg_op(1)
+    sem_sv_push(c.dom_site_fn, fn)
+    sem_sv_push(c.dom_site_name, name)
+    sem_rg_op(0)
+}
+
 function sem_resolved_calls_add(c: ptr<Sem>, callee: string) {
     if c.current_function_name as ptr<u8> == null {
         return
     }
-    let mut k: i32 = sem_sm_get(c.rdc_index, c.current_function_name)
-    if k < 0 {
-        k = sem_sv_len(c.rdc_names)
-        sem_sv_push(c.rdc_names, c.current_function_name)
-        sem_pv_push(c.rdc_sets, sem_sv_new() as ptr<void>)
-        sem_sm_put(c.rdc_index, c.current_function_name, k)
-    }
-    sem_sv_add(sem_pv_get(c.rdc_sets, k) as ptr<SemStrVec>, callee)
+    sem_ru_j_op(SEM_OP_RDC, c.current_function_name, callee, "", "")
+    sem_apply_rdc(c, c.current_function_name, callee)
 }
 
 function sem_check_rt_safe_call(c: ptr<Sem>, name: string) {
     if c.current_rt_safe_fn as ptr<u8> == null {
         return
     }
-    sem_sv_push(c.rt_site_fn, c.current_rt_safe_fn)
-    sem_sv_push(c.rt_site_name, name)
+    let mut dom: i32 = 0
+    let mut tr: string = ""
     if c.rt_safe_from_domain {
-        sem_iv_push(c.rt_site_dom, 1)
-        sem_sv_push(c.rt_site_trait, "")
+        dom = 1
     } elif c.current_rt_trait as ptr<u8> != null {
-        sem_iv_push(c.rt_site_dom, 2)
-        sem_sv_push(c.rt_site_trait, c.current_rt_trait)
-    } else {
-        sem_iv_push(c.rt_site_dom, 0)
-        sem_sv_push(c.rt_site_trait, "")
+        dom = 2
+        tr = c.current_rt_trait
     }
+    sem_ru_j_op(SEM_OP_RT_SITE, c.current_rt_safe_fn, name, sem_s_itoa(dom as i64), tr)
+    sem_apply_rt_site(c, c.current_rt_safe_fn, name, dom, tr)
 }
 
 # "Trait.method" when `fi` implements a trait method declared `@rt_safe`
@@ -2314,8 +2441,8 @@ function sem_check_domain_call(c: ptr<Sem>, name: string) {
     if caller != 1 {
         return
     }
-    sem_sv_push(c.dom_site_fn, c.current_function_name)
-    sem_sv_push(c.dom_site_name, name)
+    sem_ru_j_op(SEM_OP_DOM_SITE, c.current_function_name, name, "", "")
+    sem_apply_dom_site(c, c.current_function_name, name)
 }
 
 # ---------------------------------------------------------------------------
@@ -3396,27 +3523,13 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
                     let pi: i32 = sem_root_parameter_index(c, arg)
                     if pi >= 0 {
                         let ck: string = name + "\x01" + sem_s_itoa(idx as i64)
-                        let mut pk: i32 = sem_sm_get(c.prop_index, ck)
-                        if pk < 0 {
-                            pk = sem_sv_len(c.prop_keys)
-                            sem_sv_push(c.prop_keys, ck)
-                            sem_pv_push(c.prop_sets, sem_sv_new() as ptr<void>)
-                            sem_sm_put(c.prop_index, ck, pk)
-                        }
-                        sem_sv_add(sem_pv_get(c.prop_sets, pk) as ptr<SemStrVec>, c.current_function_name + "\x01" + sem_s_itoa(pi as i64))
+                        let param: string = c.current_function_name + "\x01" + sem_s_itoa(pi as i64)
+                        sem_ru_j_op(SEM_OP_PROP, ck, param, "", "")
+                        sem_apply_prop(c, ck, param)
                     }
                     let origin: string = sem_local_borrow_origin(c, arg)
                     if origin as ptr<u8> != null and sem_sv_has(c.local_storage, origin) {
-                        let rk: string = sem_node_key(c, node) + "\x01" + c.current_function_name + "\x01" + name + "\x01" + sem_s_itoa(idx as i64) + "\x01" + origin
-                        if sem_sm_has(c.ref_seen, rk) == false {
-                            sem_sm_put(c.ref_seen, rk, 1)
-                            sem_sv_push(c.ref_key, sem_node_key(c, node))
-                            sem_sv_push(c.ref_caller, c.current_function_name)
-                            sem_sv_push(c.ref_callee, name)
-                            sem_iv_push(c.ref_idx, idx)
-                            sem_sv_push(c.ref_origin, origin)
-                            sem_sv_push(c.ref_loc, sem_location_suffix(c, stmt))
-                        }
+                        sem_ref_site(c, node, stmt, name, idx, origin)
                     }
                 }
                 idx = idx + 1
@@ -5854,7 +5967,12 @@ function sem_check_statement(c: ptr<Sem>, s: i32) -> i32 {
         return sem_check_match_stmt(c, s)
     }
     if k == AST_DEFER {
-        sem_check_expression(c, sem_na(c, s))
+        # `defer { statements }` holds a block.
+        if sem_nk(c, sem_na(c, s)) == AST_BLOCK {
+            sem_check_block(c, sem_na(c, s))
+        } else {
+            sem_check_expression(c, sem_na(c, s))
+        }
         return sem_tmk(c, TK_VOID)
     }
     if k == AST_UNARY and sem_nival(c, s) == KW_EXPECT {
@@ -6184,18 +6302,381 @@ function sem_check_static(c: ptr<Sem>, d: i32) {
     }
 }
 
+# Give every long-lived container of the checker its class (#2377). The
+# scratch of a walk is left out: the scope stack, the handler stack, the
+# per-function tables sem_check_function swaps in, and the diagnostics,
+# whose lengths sem_check_function_reuse compares instead.
+function sem_ru_register(c: ptr<Sem>) {
+    sem_rg_reset()
+    sem_rg_reg(c.m_lines as ptr<void>, SEM_RG_GUARD)
+    sem_ru_register_all(c.m_lines, SEM_RG_GUARD)
+    sem_rg_reg(c.m_rows as ptr<void>, SEM_RG_GUARD)
+    sem_ru_register_all(c.m_rows, SEM_RG_GUARD)
+    sem_rg_reg(c.d_kind as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.d_mod as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.d_node as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.d_name as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.d_info as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.d_astart as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.d_alen as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.attr_pool as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_name as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_mangled as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_mod as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_node as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_pstart as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_plen as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_ret as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_astart as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_alen as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_extern as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_variadic as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_tpstart as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_tplen as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_estart as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_elen as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_body as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fi_has_self as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fp_names as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fp_types as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.tp_names as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.tp_bounds as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.ef_pool as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.im_type as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.im_trait as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.im_methods as ptr<void>, SEM_RG_GUARD)
+    sem_ru_register_all(c.im_methods, SEM_RG_GUARD)
+    sem_rg_reg(c.se_name as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.se_kind as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.se_fstart as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.se_flen as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.se_base as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.se_tpstart as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.se_tplen as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.se_decl as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.sf_names as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.sf_types as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.sf_domains as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.struct_types as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.generic_struct_types as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.opaque_c_types as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.generic_function_decls as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.effect_types as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.capability_types as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.enum_decls as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.enum_variant_owner as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.trait_types as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.impl_pairs as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.trait_rt_methods as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.impl_fn_trait as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.impl_methods as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.impl_method_lists as ptr<void>, SEM_RG_GUARD)
+    sem_ru_register_all(c.impl_method_lists, SEM_RG_GUARD)
+    sem_rg_reg(c.unit_base_order as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.unit_dims as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.unit_dim_list as ptr<void>, SEM_RG_GUARD)
+    sem_ru_register_all(c.unit_dim_list, SEM_RG_GUARD)
+    sem_rg_reg(c.unit_canonical as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.unit_canonical_names as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.sy_name as ptr<void>, SEM_RG_SYM)
+    sem_rg_reg(c.sy_type as ptr<void>, SEM_RG_SYM)
+    sem_rg_reg(c.sy_kind as ptr<void>, SEM_RG_SYM)
+    sem_rg_reg(c.sy_mut as ptr<void>, SEM_RG_SYM)
+    sem_rg_reg(c.sy_def as ptr<void>, SEM_RG_SYM)
+    sem_rg_reg(c.sy_over as ptr<void>, SEM_RG_SYM)
+    sem_ru_register_all(c.sy_over, SEM_RG_GUARD)
+    sem_rg_reg(c.sy_init as ptr<void>, SEM_RG_SYM)
+    sem_rg_reg(c.sy_init_mod as ptr<void>, SEM_RG_SYM)
+    sem_rg_reg(c.g_scope as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.reason_pool as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.rt_unsafe_reason as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.heap_unsafe_reason as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.function_effects as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.function_effect_lists as ptr<void>, SEM_RG_GUARD)
+    sem_ru_register_all(c.function_effect_lists, SEM_RG_GUARD)
+    sem_rg_reg(c.function_decls as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.static_names as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.function_domains as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.static_domains as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.rdc_names as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.rdc_index as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.rdc_sets as ptr<void>, SEM_RG_HANDLED)
+    sem_ru_register_all(c.rdc_sets, SEM_RG_HANDLED)
+    sem_rg_reg(c.domain_reported as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.rt_site_fn as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.rt_site_name as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.rt_site_dom as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.rt_site_trait as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.rt_sum_bits as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.rt_sum_dom as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.rt_sum_prov as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.rt_binding_target as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.rt_binding_fn as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.closure_by_key as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.closure_names as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.rt_cap_fn as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.rt_cap_name as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.rt_cap_kind as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.dom_site_fn as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.dom_site_name as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.esc_static as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.esc_return as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.ret_key as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.ret_cond as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.ret_parent as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.ret_mod as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.ret_pos as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.prop_keys as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.prop_index as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.prop_sets as ptr<void>, SEM_RG_HANDLED)
+    sem_ru_register_all(c.prop_sets, SEM_RG_HANDLED)
+    sem_rg_reg(c.ref_seen as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.ref_key as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.ref_caller as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.ref_callee as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.ref_idx as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.ref_origin as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.ref_loc as ptr<void>, SEM_RG_HANDLED)
+    sem_rg_reg(c.fork_src as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.fork_sigs as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.cimport_headers as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.cimport_names as ptr<void>, SEM_RG_GUARD)
+    sem_rg_reg(c.gpu_reported as ptr<void>, SEM_RG_GUARD)
+}
+
+function sem_ru_register_all(v: ptr<SemPtrVec>, cls: i32) {
+    let mut i: i32 = 0
+    while i < sem_pv_len(v) {
+        sem_rg_reg(sem_pv_get(v, i), cls)
+        i = i + 1
+    }
+}
+
+# What every walk can read besides its own body: the flags, and each
+# module's path and text with the function bodies left out.
+function sem_ru_base_key(c: ptr<Sem>) -> u64 {
+    let mut h: u64 = 14695981039346656037
+    let mut flags: i32 = 0
+    if c.strict { flags = flags | 1 }
+    if c.check_effect_rows { flags = flags | 2 }
+    if c.safety_profile { flags = flags | 4 }
+    if c.flight_profile { flags = flags | 8 }
+    if c.relax_c_strings { flags = flags | 16 }
+    h = sem_ru_hash_s(h, sem_s_itoa(flags as i64))
+    let nf: i32 = sem_iv_len(c.fi_body)
+    let bs: ptr<i32> = malloc(((nf + 1) as i64) * 4) as ptr<i32>
+    let be: ptr<i32> = malloc(((nf + 1) as i64) * 4) as ptr<i32>
+    if bs == null or be == null {
+        return 0
+    }
+    let keep: i32 = c.cm
+    let mut m: i32 = 0
+    while m < c.nm {
+        sem_set_mod(c, m)
+        h = sem_ru_hash_s(h, c.m_path[m])
+        # The body spans of this module, sorted by start.
+        let mut n: i32 = 0
+        let mut fi: i32 = 0
+        while fi < nf {
+            let b: i32 = sem_iv_get(c.fi_body, fi)
+            if sem_iv_get(c.fi_mod, fi) == m and b >= 0 and sem_nend(c, b) > sem_nstart(c, b) {
+                let s0: i32 = sem_nstart(c, b)
+                let e0: i32 = sem_nend(c, b)
+                let mut j: i32 = n
+                while j > 0 and bs[j - 1] > s0 {
+                    bs[j] = bs[j - 1]
+                    be[j] = be[j - 1]
+                    j = j - 1
+                }
+                bs[j] = s0
+                be[j] = e0
+                n = n + 1
+            }
+            fi = fi + 1
+        }
+        let src: ptr<u8> = c.m_src[m]
+        let total: i32 = strlen(src as string) as i32
+        let mut at: i32 = 0
+        let mut k: i32 = 0
+        while k < n {
+            if bs[k] >= at and be[k] <= total {
+                h = sem_ru_hash(h, src + at, bs[k] - at)
+                h = sem_ru_hash_s(h, "{}")
+                at = be[k]
+            }
+            k = k + 1
+        }
+        if at < total {
+            h = sem_ru_hash(h, src + at, total - at)
+        }
+        h = sem_ru_hash_s(h, "")
+        m = m + 1
+    }
+    sem_set_mod(c, keep)
+    free(bs as ptr<u8>)
+    free(be as ptr<u8>)
+    if h == 0 {
+        h = 1
+    }
+    return h
+}
+
+# The key of one function's walk, or 0 when it has none.
+function sem_ru_fn_key(c: ptr<Sem>, base: u64, fi: i32) -> u64 {
+    let b: i32 = sem_iv_get(c.fi_body, fi)
+    if base == 0 or b < 0 or sem_iv_get(c.fi_extern, fi) == 1 {
+        return 0
+    }
+    let keep: i32 = c.cm
+    sem_set_mod(c, sem_iv_get(c.fi_mod, fi))
+    let s0: i32 = sem_nstart(c, b)
+    let e0: i32 = sem_nend(c, b)
+    let mut h: u64 = 0
+    if e0 > s0 {
+        h = sem_ru_hash_s(base, c.m_path[c.cm])
+        h = sem_ru_hash_s(h, sem_sv_get(c.fi_name, fi))
+        h = sem_ru_hash_s(h, sem_sv_get(c.fi_mangled, fi))
+        h = sem_ru_hash(h, c.src + s0, e0 - s0)
+        if h == 0 {
+            h = 1
+        }
+    }
+    sem_set_mod(c, keep)
+    return h
+}
+
+# Do again what a stored journal says a walk did.
+function sem_ru_replay(c: ptr<Sem>, j: ptr<u8>, n: i32) {
+    let mut p: i32 = 0
+    while p < n {
+        let kind: i32 = j[p] as i32
+        p = p + 1
+        let a: string = (j + p) as string
+        p = p + sem_s_len(a) + 1
+        let b: string = (j + p) as string
+        p = p + sem_s_len(b) + 1
+        let x: string = (j + p) as string
+        p = p + sem_s_len(x) + 1
+        let d: string = (j + p) as string
+        p = p + sem_s_len(d) + 1
+        if p > n {
+            return
+        }
+        if kind == SEM_OP_RDC {
+            sem_apply_rdc(c, a, b)
+        } elif kind == SEM_OP_PROP {
+            sem_apply_prop(c, a, b)
+        } elif kind == SEM_OP_ESC_STATIC {
+            sem_apply_esc(c, 0, a)
+        } elif kind == SEM_OP_ESC_RETURN {
+            sem_apply_esc(c, 1, a)
+        } elif kind == SEM_OP_RT_SITE {
+            let mut dom: i32 = 0
+            if sem_s_len(x) == 1 {
+                dom = (sem_s_byte(x, 0) as i32) - 48
+            }
+            sem_apply_rt_site(c, a, b, dom, d)
+        } elif kind == SEM_OP_DOM_SITE {
+            sem_apply_dom_site(c, a, b)
+        } elif kind == SEM_OP_REF {
+            let base: i32 = sem_ru_at_node_get()
+            let node: i32 = base + sem_ru_int_field(d, 0)
+            let mut stmt: i32 = 0 - 1
+            if sem_ru_int_field(d, 3) == 1 {
+                stmt = base + sem_ru_int_field(d, 1)
+            }
+            if node >= 0 and node < c.ar.len and stmt < c.ar.len {
+                sem_apply_ref(c, node, stmt, a, b, sem_ru_int_field(d, 2), x)
+            }
+        }
+    }
+}
+
+# sem_check_function, or the stored record of what it did (#2377). A walk
+# is recorded when it reported nothing and wrote only through the journaled
+# operations. Such a walk depends on its body and on sem_ru_base_key, so a
+# record under the same key stands for it.
+function sem_check_function_reuse(c: ptr<Sem>, base: u64, fi: i32) {
+    let key: u64 = sem_ru_fn_key(c, base, fi)
+    if key == 0 {
+        sem_check_function(c, fi)
+        return
+    }
+    let mode: i32 = sem_ru_mode_get()
+    let off: i32 = sem_ru_find(key)
+    if off >= 0 and mode == 1 {
+        # Leave the module and position where the walk leaves them.
+        sem_set_mod(c, sem_iv_get(c.fi_mod, fi))
+        sem_set_pos(c, sem_iv_get(c.fi_node, fi))
+        sem_ru_at(sem_iv_get(c.fi_mod, fi), sem_iv_get(c.fi_node, fi))
+        sem_ru_replay(c, sem_ru_old_buf() + off, sem_ru_old_n(off))
+        sem_ru_keep(key, sem_ru_old_buf() + off, sem_ru_old_n(off))
+        sem_ru_note(SEM_RU_HIT)
+        return
+    }
+    let e0: i32 = sem_sv_len(c.errors)
+    let w0: i32 = sem_sv_len(c.warnings)
+    let f0: i32 = sem_sv_len(c.fatal)
+    let cc: i32 = c.closure_count
+    let fc: i32 = c.fork_count
+    sem_ru_j_reset()
+    sem_ru_at(sem_iv_get(c.fi_mod, fi), sem_iv_get(c.fi_node, fi))
+    sem_rg_start(sem_sv_len(c.sy_name))
+    sem_check_function(c, fi)
+    let mut dirty: i32 = sem_rg_stop()
+    if sem_sv_len(c.errors) != e0 or sem_sv_len(c.warnings) != w0 or sem_sv_len(c.fatal) != f0 {
+        dirty = 1
+    }
+    if c.closure_count != cc or c.fork_count != fc {
+        dirty = 1
+    }
+    if off >= 0 {
+        # Verify mode: the stored record must be what this walk did.
+        let mut same: i32 = 1
+        if dirty == 1 or sem_ru_old_n(off) != sem_ru_j_n() {
+            same = 0
+        }
+        let old: ptr<u8> = sem_ru_old_buf() + off
+        let now: ptr<u8> = sem_ru_j_buf()
+        let mut i: i32 = 0
+        while same == 1 and i < sem_ru_j_n() {
+            if old[i] != now[i] {
+                same = 0
+            }
+            i = i + 1
+        }
+        if same == 0 {
+            sem_ru_note(SEM_RU_BAD)
+            printf("flowc: check reuse: the stored record of '%s' is not what its check did\n", sem_sv_get(c.fi_name, fi))
+        }
+    }
+    if dirty == 1 {
+        sem_ru_note(SEM_RU_UNSAFE)
+        return
+    }
+    sem_ru_keep(key, sem_ru_j_buf(), sem_ru_j_n())
+    sem_ru_note(SEM_RU_MISS)
+}
+
 function sem_check_declarations(c: ptr<Sem>) {
+    # Check reuse is off for a program with an @cImport: a walk there also
+    # depends on the header's text.
+    let mut base: u64 = 0
+    if sem_ru_mode_get() != 0 and c.has_cimport == false {
+        sem_ru_register(c)
+        base = sem_ru_base_key(c)
+    }
     let mut i: i32 = 0
     while i < sem_iv_len(c.d_kind) {
         let k: i32 = sem_decl_kind(c, i)
         sem_decl_enter(c, i)
         if k == DK_FUNC {
-            sem_check_function(c, sem_iv_get(c.d_info, i))
+            sem_check_function_reuse(c, base, sem_iv_get(c.d_info, i))
         } elif k == DK_IMPL {
             let ml: ptr<SemIntVec> = sem_pv_get(c.im_methods, sem_iv_get(c.d_info, i)) as ptr<SemIntVec>
             let mut j: i32 = 0
             while j < ml.len {
-                sem_check_function(c, ml.data[j])
+                sem_check_function_reuse(c, base, ml.data[j])
                 j = j + 1
             }
         } elif k == DK_CONST {
@@ -6915,6 +7396,58 @@ function sem_c_escape_len(src: ptr<u8>, i: i32, end: i32) -> i32 {
 # flowc's own sources use C's escapes (`"\x01"`, `"\033"`), so an escape C
 # defines is accepted (sem_c_escape_len). What is left is an escape C has no
 # meaning for: `\x` with no hex digit after it, `\q`, a short `\u`.
+# `impl Type { ... }` (#2184). resolve.flow leaves the comment `#mpl Type {`
+# where the header stood, and leaves a header it cannot read as written.
+# Report a block whose type is not a struct or an enum, and a header of
+# another shape, which the parser would skip with every function in it.
+function sem_check_impl_headers(c: ptr<Sem>) {
+    let saved: i32 = c.cm
+    let saved_pos: i32 = c.pos
+    let mut m: i32 = 0
+    while m < c.nm {
+        let src: ptr<u8> = c.m_src[m]
+        let mut i: i32 = 0
+        let mut bol: bool = true
+        while src[i] != 0 {
+            if bol and src[i] == 35 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 108 and src[i + 4] == 32 {
+                let mut k: i32 = i + 5
+                while src[k] == 32 {
+                    k = k + 1
+                }
+                let ts: i32 = k
+                while sem_s_is_alpha(src[k] as i32) or sem_s_is_digit(src[k] as i32) {
+                    k = k + 1
+                }
+                let te: i32 = k
+                while src[k] == 32 {
+                    k = k + 1
+                }
+                if te > ts and src[k] == 123 {
+                    let tn: string = sem_s_span(src, ts, te)
+                    if sem_sm_has(c.struct_types, tn) == false and sem_sm_has(c.enum_decls, tn) == false {
+                        sem_set_mod(c, m)
+                        c.pos = i
+                        sem_err(c, "impl " + tn + ": '" + tn + "' is not a struct or an enum declared or imported in this file")
+                    }
+                }
+            } elif bol and src[i] == 105 and src[i + 1] == 109 and src[i + 2] == 112 and src[i + 3] == 108 and (src[i + 4] == 32 or src[i + 4] == 9) {
+                sem_set_mod(c, m)
+                c.pos = i
+                sem_err(c, "an impl block is written 'impl Type {' or 'impl Trait for Type {'")
+            }
+            if src[i] == 10 {
+                bol = true
+            } elif src[i] != 32 and src[i] != 9 {
+                bol = false
+            }
+            i = i + 1
+        }
+        m = m + 1
+    }
+    sem_set_mod(c, saved)
+    c.pos = saved_pos
+}
+
 function sem_check_string_escapes(c: ptr<Sem>) {
     let saved: i32 = c.cm
     let mut m: i32 = 0
@@ -7003,6 +7536,7 @@ export function sem_check_program(c: ptr<Sem>) {
     sem_read_cimports(c)
     sem_check_string_escapes(c)
     sem_collect_types(c)
+    sem_check_impl_headers(c)
     sem_collect_symbols(c)
     sem_check_enum_variant_collisions(c)
     sem_collect_lifetime_domains(c)
