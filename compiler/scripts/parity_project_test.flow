@@ -74,7 +74,9 @@ function cases_text() -> string {
         "bad_kind|p_every|--kind all\n" +
         "reach|p_reach|-v\n" +
         "reach_list|p_reach|--list --kind reach\n" +
-        "reach_bad|p_reach|other\n"
+        "reach_bad|p_reach|other\n" +
+        "some|p_some|\n" +
+        "some_list|p_some|--list --kind some\n"
 }
 
 # Strings the whole gate shares (module statics cannot be strings).
@@ -357,6 +359,28 @@ function build_projects(work: string) {
             "\n" +
             "test \"a cast leaves the type\" (reach n: Level from Level.of(0), by t: Turn -> raise(n, t)) {\n" +
             "    expect (n as u8) <= 3\n" +
+            "}\n")
+
+    # p_some: `some` draws values of a finite type or an integer from the
+    # tape and shrinks a failing case.
+    p = work + "/p_some"
+    mk(p + "/flow.toml", "[package]\n" +
+            "name = \"p_some\"\n")
+    mk(p + "/tests/some.flow", "type Month = u8 where self >= 1 and self <= 12\n" +
+            "enum Door { Shut, Cleared, Open }\n" +
+            "\n" +
+            "test \"a month is at least 1\" (some m: Month) { expect (m as u8) >= 1 }\n" +
+            "\n" +
+            "test \"months end in june\" (some m: Month) {\n" +
+            "    expect (m as u8) <= 6\n" +
+            "}\n" +
+            "\n" +
+            "test \"a door is never open\" (some d: Door, some b: bool) {\n" +
+            "    expect !(d == Door.Open and b)\n" +
+            "}\n" +
+            "\n" +
+            "test \"numbers are small\" (some n: i32, some u: u8) {\n" +
+            "    expect n < 1000 or u < 10\n" +
             "}\n")
 
     # p_prop: properties. A test block that takes a tape is run on many
