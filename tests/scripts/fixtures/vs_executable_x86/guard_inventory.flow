@@ -1,0 +1,72 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable_x86/elf.flow"
+
+export const GUARD_INVENTORY: string = "/typed-obligations"
+export const GUARD_INVENTORY_CAP: i64 = 8192
+export const GUARD_INVENTORY_MODE: string = "--guard-inventory"
+const GUARD_ASSERTION_CAP: i32 = 8
+
+function guard_span(first: i32, last: i32) -> string {
+    return "," + s_itoa(first) + "," + s_itoa(last)
+}
+
+function guard_operand(first: i32, last: i32, value: i32) -> string {
+    let operand: string = if value < 0 { "slot:u8:0" } else { "literal:u8:" + s_itoa(value) }
+    return guard_span(first, last) + "," + operand
+}
+
+function guard_edge_record(guard: AuthoredGuard, edge: i32, expression: ptr<AuthoredExpression>,
+                           first: i32) -> string {
+    let polarity: string = if edge == 0 { "true" } else { "false" }
+    let mut record: string = "edge=0," + polarity + "\n"
+    for point in 0..expression.assertion_count {
+        let claim: AuthoredAssertion = expression.assertions[point]
+        record = record + "assert=" + s_itoa(first + point) + "," + s_itoa(point) +
+            guard_span(claim.start, claim.right_end) + ",eq,bool,[0:" + polarity + "],total" +
+            guard_operand(claim.left_start, claim.left_end, claim.left_literal) +
+            guard_operand(claim.right_start, claim.right_end, claim.right_literal) + "\n"
+    }
+    return record + "return=" + polarity + "," + s_itoa(expression.assertion_count) +
+        guard_span(guard.return_start[edge], guard.return_literal[edge].end) +
+        ",literal:u8:" + s_itoa(authored_expr_eval(expression, 0, true)) + "\n"
+}
+
+export function expected_guard_inventory(source: Bytes, guard: AuthoredGuard,
+                                         hit: ptr<AuthoredExpression>, miss: ptr<AuthoredExpression>) -> Bytes {
+    let predicate: string = guard_span(guard.predicate_start, guard.predicate_right.end) + ",eq,bool,total" +
+        guard_operand(guard.predicate_start, guard.predicate_left_end, -1) +
+        guard_operand(guard.predicate_right.start, guard.predicate_right.end, guard.compare)
+    return typed_cert_text("flowc-test-typed-obligations/1\nprofile=unary-byte-equality-guard\nmodules=1\n" +
+        "module=0,guard.flow," + s_itoa(source.len as i32) + "\nimport=-\n" +
+        "export=" + guard.signature.symbol + guard_span(guard.export_start, guard.export_end) + ",u8\n" +
+        "param=0," + guard.signature.parameter + ",u8" + guard_span(guard.parameter_start, guard.parameter_end) + "\n" +
+        "guard=0" + predicate + "\n" + guard_edge_record(guard, 0, hit, 0) +
+        guard_edge_record(guard, 1, miss, hit.assertion_count) + "end-module\nend\n")
+}
+
+export function check_guard_inventory(source: Bytes, guard: AuthoredGuard, hit: ptr<AuthoredExpression>,
+                                      miss: ptr<AuthoredExpression>, claimed: Bytes, fresh: Bytes) -> string {
+    if !typed_cert_same(claimed, fresh) { return "fresh guard typed obligation inventory differed" }
+    if hit.assertion_count + miss.assertion_count > GUARD_ASSERTION_CAP {
+        return "guard typed obligation count exceeds profile"
+    }
+    let expected: Bytes = expected_guard_inventory(source, guard, hit, miss)
+    if expected.len > GUARD_INVENTORY_CAP || !typed_cert_same(fresh, expected) {
+        return "independent guard typed obligation inventory differed"
+    }
+    return ""
+}
+
+export function guard_inventory_binding(inventory: Bytes, elf: Bytes, symbol: string) -> string {
+    let entry: X86ElfSpan = x86_elf_named_span(elf.data, elf.len, symbol)
+    if inventory.len <= 0 || entry.offset < 0 { return "" }
+    return "private-authored-guard-inventory/1\n" +
+        "FLOWC_BUNDLE=1\nretain=FLOWC_TEST_TYPED_OBLIGATIONS_OUT\n" +
+        "assumptions=quiescent-private-cwd\n" +
+        "inventory=typed-predicate,edges,path-assertions,return-sites\n" +
+        "typed-obligations-sha256=" + typed_cert_identity(inventory) + "\n" +
+        "linked-symbol-extent=" + s_itoa(entry.offset as i32) + "," + s_itoa(entry.size as i32) + "\n"
+}

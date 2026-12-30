@@ -1,0 +1,34 @@
+# The result of a call that returns a plain enum compares with a variant by
+# `==` and `!=`, on either side, as a variable of the enum does (#2390).
+
+enum Door { Open, Shut, Cleared }
+
+function shut() -> Door {
+    return Door.Shut
+}
+
+function after(d: Door) -> Door {
+    if d == Door.Open {
+        return Door.Shut
+    }
+    return Door.Open
+}
+
+function main() -> i32 {
+    if shut() == Door.Open {
+        return 1
+    }
+    if shut() != Door.Shut {
+        return 2
+    }
+    if Door.Shut != shut() {
+        return 3
+    }
+    if after(shut()) != Door.Open {
+        return 4
+    }
+    if after(Door.Open) == Door.Shut and shut() != Door.Cleared {
+        return 0
+    }
+    return 5
+}

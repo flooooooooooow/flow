@@ -1,0 +1,199 @@
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import "tests/scripts/fixtures/vs09_merged_stream_replay/observe.flow"
+import "tests/scripts/fixtures/vs09_merged_stream_replay/model.flow"
+import std.process { ProcCmd, ProcStrs, proc_args, proc_argv, proc_env_clear, proc_timeout_ms }
+
+const FIXTURE: string = "tests/scripts/fixtures/vs09_merged_stream_replay/"
+const CHECKER: string = "tests/scripts/vs09_merged_stream_replay.flow"
+const ARTIFACTS: string = "subject.flow subject.c subject observe.flow model.flow checker.flow stream.trace"
+const REFUTATION: string = "refuted: 1 merged transcript difference(s)\npublic=7 secret=7 expected=A7B7C7D7 observed=A7C7B7D7\n"
+let mut retained: string = ""
+
+struct StreamTools { flowc: string, cc: string }
+
+function stream_command(args: ptr<ProcStrs>, cwd: string, build: bool) -> ptr<ProcCmd> {
+    let command: ptr<ProcCmd> = cmd(args)
+    proc_env_clear(command)
+    cmd_env(command, "LC_ALL", "C")
+    if build {
+        cmd_env(command, "PATH", env("PATH"))
+        cmd_env(command, "PWD", cwd)
+    }
+    cmd_cwd(command, cwd)
+    proc_timeout_ms(command, 180000)
+    cmd_no_stdin(command)
+    cmd_capture_out(command)
+    cmd_capture_err(command)
+    return command
+}
+
+function stream_run(command: ptr<ProcCmd>, expected: i32, label: string) -> bool {
+    if a_eq_int(t_run(command), expected, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function stream_digest(path: string) -> string {
+    let bytes: Bytes = read_bytes(path)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function stream_record(dir: string, tools: StreamTools) -> string {
+    let names: ptr<ProcStrs> = s_words(ARTIFACTS)
+    let mut record: string = "vs09-merged-stream-v1|linux-x86_64|separate,shared\n"
+    for i in 0..sl_len(names) {
+        let name: string = sl_get(names, i)
+        let digest: string = stream_digest(dir + "/" + name)
+        if digest == "" { return "" }
+        record = record + name + "|" + digest + "\n"
+    }
+    let compiler: string = stream_digest(tools.flowc)
+    let cc: string = stream_digest(tools.cc)
+    let checker: string = stream_digest("/proc/self/exe")
+    if compiler == "" or cc == "" or checker == "" { return "" }
+    return record + "flowc|" + compiler + "\ncc|" + cc + "\nchecker|" + checker + "\n"
+}
+
+function stream_exact(path: string, expected: string) -> bool {
+    let bytes: Bytes = read_bytes(path)
+    return bytes.len == s_len(expected) as i64 and s_eq(bytes.data as string, expected)
+}
+
+function stream_persist(dir: string, tools: StreamTools, trace: string) -> bool {
+    if trace == "" or not write_text(dir + "/stream.trace", trace) { return false }
+    let record: string = stream_record(dir, tools)
+    return record != "" and write_text(dir + "/stream.record", record)
+}
+
+function stream_replay(dir: string, tools: StreamTools) -> i32 {
+    if not is_abs(dir) or not is_abs(tools.flowc) or not is_abs(tools.cc) { return 2 }
+    let record: string = stream_record(dir, tools)
+    if record == "" or not stream_exact(dir + "/stream.record", record) { return 2 }
+    let trace: string = stream_trace(dir + "/subject", false)
+    if trace == "" or not stream_exact(dir + "/stream.trace", trace) or
+        not s_eq(record, stream_record(dir, tools)) { return 2 }
+    let result: StreamVerdict = stream_review(trace)
+    if result.differences < 0 { return 2 }
+    if result.differences == 0 {
+        outln("bounded: 64 pairs, separate and shared observations agree with the model")
+        return 0
+    }
+    outln("refuted: " + s_itoa(result.differences) + " merged transcript difference(s)")
+    outln(result.witness)
+    return 1
+}
+
+function stream_prepare(dir: string, source: string, tools: StreamTools) -> bool {
+    let root: string = t_root() + "/"
+    if not mkdir_p(dir) or not copy_file(root + FIXTURE + "observe.flow", dir + "/observe.flow") or
+        not copy_file(root + FIXTURE + "model.flow", dir + "/model.flow") or
+        not copy_file(root + CHECKER, dir + "/checker.flow") or not write_text(dir + "/subject.flow", source) { return false }
+    let emit: ptr<ProcCmd> = stream_command(sl_of1(tools.flowc), dir, true)
+    cmd_env(emit, "FLOWC_IN", dir + "/subject.flow")
+    cmd_env(emit, "FLOWC_OUT", dir + "/subject.c")
+    cmd_env(emit, "FLOWC_LENIENT", "0")
+    cmd_env(emit, "FLOWC_TYPECHECK", "1")
+    cmd_env(emit, "FLOWC_CHECKS", "1")
+    if not stream_run(emit, 0, "strict subject emission") { return false }
+    let link: ptr<ProcStrs> = sl_of3(tools.cc, "-O2", dir + "/subject.c")
+    sl_push2(link, "-o", dir + "/subject")
+    sl_push(link, "-lm")
+    return stream_run(stream_command(link, dir, true), 0, "native subject link")
+}
+
+function stream_fresh(dir: string, tools: StreamTools, status: i32, label: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(abs_file(proc_argv(0)), "replay", dir)
+    sl_push2(args, tools.flowc, tools.cc)
+    return stream_run(stream_command(args, dir, false), status, label) and
+        a_eq(read_text(t_err()), "", label + " stderr") and
+        (status != 2 or a_eq(read_text(t_out()), "", label + " stdout"))
+}
+
+function stream_controls(clean: string, late: string, tools: StreamTools, good: string) -> bool {
+    let record_path: string = clean + "/stream.record"
+    let record: string = read_text(record_path)
+    if not copy_file(late + "/stream.record", record_path) or
+        not stream_fresh(clean, tools, 2, "crossed record") or
+        not write_text(record_path, record + "stale\n") or
+        not stream_fresh(clean, tools, 2, "stale record") or not write_text(record_path, record) { return false }
+    let names: ptr<ProcStrs> = s_words(ARTIFACTS)
+    for i in 0..sl_len(names) {
+        let artifact: string = clean + "/" + sl_get(names, i)
+        let saved: string = artifact + ".saved"
+        if not move_file(artifact, saved) { return false }
+        let rejected: bool = stream_fresh(clean, tools, 2, "missing " + sl_get(names, i)) and
+            write_text(artifact, "substituted\n") and
+            stream_fresh(clean, tools, 2, "substituted " + sl_get(names, i))
+        if not move_file(saved, artifact) or not rejected { return false }
+    }
+    let crossed: string = read_text(late + "/stream.trace")
+    if not stream_persist(clean, tools, crossed) or not stream_fresh(clean, tools, 2, "rebound crossed trace") { return false }
+    let binary: string = clean + "/subject"
+    if not move_file(binary, binary + ".saved") or not copy_file(late + "/subject", binary) or
+        not set_mode(binary, 493) { return false }
+    let rebound: bool = stream_persist(clean, tools, good) and
+        stream_fresh(clean, tools, 2, "rebound differing executable")
+    if not move_file(binary + ".saved", binary) or not rebound or not stream_persist(clean, tools, good) { return false }
+    let wrong: StreamTools = StreamTools { flowc: tools.cc, cc: tools.cc }
+    return stream_fresh(clean, wrong, 2, "substituted compiler") and stream_fresh(clean, tools, 0, "restored evidence")
+}
+
+function stream_test() -> i32 {
+    let cc: string = which(env_or("CC", "cc"))
+    if cc == "" { return t_skip("requires a C compiler") }
+    let root: string = t_root()
+    let host: ptr<ProcCmd> = stream_command(sl_of3(root + "/flow", "tool", "compiler/scripts/flowc_host.flow"), root, true)
+    cmd_env(host, "CC", abs_file(cc))
+    if not stream_run(host, 0, "resolve current-source Flow compiler") { return T_FAIL }
+    let compiler: string = s_trim(read_text(t_out()))
+    if not is_abs(compiler) or not is_exec(compiler) { return T_FAIL }
+    let tools: StreamTools = StreamTools { flowc: compiler, cc: abs_file(cc) }
+    let mut base: string = abs_dir_physical(t_tmp())
+    if env("FLOW_VS09_MERGED_STREAM_KEEP_EVIDENCE") == "1" {
+        base = mktemp_dir(path_dirname(abs_dir_physical(t_work())) + "/flow-vs09-merged-stream-evidence.XXXXXX")
+        if base == "" { return T_FAIL }
+        retained = base
+    }
+    let clean: string = base + "/clean"
+    let late: string = base + "/late"
+    let source: string = read_text(root + "/" + FIXTURE + "subject.flow")
+    let swapped: string = s_replace(source, "SWAP_LATE: bool = false", "SWAP_LATE: bool = true")
+    if source == "" or source == swapped or not stream_prepare(clean, source, tools) or
+        not stream_prepare(late, swapped, tools) { return T_FAIL }
+    let good: string = stream_trace(clean + "/subject", false)
+    let bad: string = stream_trace(late + "/subject", false)
+    let control: StreamVerdict = stream_review(stream_trace(clean + "/subject", true))
+    let late_merge: Streams = stream_observe(clean + "/subject", "77", STREAM_LATE)
+    if not a_eq_int(control.differences, 64, "concatenating separate streams changes every transcript") or
+        not a_true("post-spawn merge selection leaves inherited descriptors separate",
+            late_merge.valid and late_merge.status == 7 and late_merge.out == "A7C7" and late_merge.err == "B7D7") or
+        not stream_persist(clean, tools, good) or not stream_persist(late, tools, bad) or
+        not stream_fresh(clean, tools, 0, "fresh clean replay") or
+        not stream_fresh(late, tools, 1, "fresh late-swap refutation") or
+        not a_eq(read_text(t_out()), REFUTATION, "sole witness") or
+        not stream_controls(clean, late, tools, good) { return T_FAIL }
+    if retained != "" and not write_text(base + "/tools.txt", abs_file(proc_argv(0)) + "\n" + compiler + "\n" + tools.cc + "\n") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    let supported: bool = uname_s() == "Linux" and uname_m() == "x86_64"
+    let args: ptr<ProcStrs> = proc_args()
+    if sl_len(args) > 0 {
+        if not supported or sl_len(args) != 4 or sl_get(args, 0) != "replay" { return 2 }
+        let tools: StreamTools = StreamTools { flowc: sl_get(args, 2), cc: sl_get(args, 3) }
+        return stream_replay(sl_get(args, 1), tools)
+    }
+    t_begin("vs09_merged_stream_replay")
+    t_start()
+    t_end("shared_descriptor_replay", if supported { stream_test() } else { t_skip("requires Linux x86-64") })
+    if retained != "" { outln("evidence: " + retained) }
+    t_done()
+    return 0
+}

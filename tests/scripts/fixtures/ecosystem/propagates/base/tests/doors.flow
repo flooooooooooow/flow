@@ -1,0 +1,26 @@
+# A test program of the fixture package `base`. It writes its enum variants
+# and one call in the spelling that `ecosystem propagate` rewrites.
+enum Door { Open, Shut }
+
+struct Latch {
+    turns: i32
+}
+
+function Latch_new(turns: i32) -> Latch {
+    return Latch { turns: turns }
+}
+
+function swing(d: Door) -> Door {
+    if d.tag == Door_Open {
+        return Door_Shut
+    }
+    return Door_Open
+}
+
+function main() -> i32 {
+    let l: Latch = Latch_new(2)
+    if swing(Door_Shut).tag != Door_Open {
+        return 1
+    }
+    return l.turns - 2
+}

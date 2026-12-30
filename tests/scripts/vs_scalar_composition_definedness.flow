@@ -1,0 +1,33 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check(guarantee: string, status: i32, expected: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_contract")
+    sl_push(argv, "compose")
+    sl_push(argv, "x0 255 ==")
+    sl_push(argv, guarantee)
+    sl_push(argv, "x0 0 == x0 254 == or")
+    let rc: i32 = t_run_argv(argv)
+    if !a_eq_int(rc, status, "exit status") ||
+        !a_eq(read_text(t_out()), expected + "\n", "stdout") ||
+        !a_eq(read_text(t_err()), "", "stderr") {
+        println(read_text(t_out()))
+        println(read_text(t_err()))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_scalar_composition_definedness")
+    let guarantee: string = "x1 0 == x1 254 == or"
+    t_start()
+    t_end("both_outputs_satisfy_next_pre", check(guarantee, 0, "bounded: 1 admitted inputs, 2 permitted pairs"))
+    # The added divisor wraps to zero at the final output candidate, after
+    # both permitted pairs have passed NEXT_PRE. Postfix and is strict.
+    let late_undefined: string = guarantee + " 0 x1 1 + / 0 == and"
+    t_start()
+    t_end("undefined_guarantee_at_last_pair", check(late_undefined, 1, "refuted: undefined GUARANTEE x0=255 x1=255"))
+    t_done()
+    return 0
+}
