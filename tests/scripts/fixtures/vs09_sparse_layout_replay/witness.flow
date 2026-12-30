@@ -1,0 +1,49 @@
+# The fresh observer. It reports the seek trace from page 1, then the size, mode and all bytes.
+@cEmbed("#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int32_t vs_witness(const char *dir) {
+    static unsigned char bytes[3 * 65536];
+    char path[4096];
+    struct stat st;
+    long p = sysconf(_SC_PAGESIZE);
+    if (p <= 0 || p > 65536) { return 83; }
+    snprintf(path, sizeof path, \"%s/file\", dir);
+    if (lstat(path, &st) != 0) { return 83; }
+    if (!S_ISREG(st.st_mode)) {
+        printf(\"file=substituted\");
+        return 0;
+    }
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) { return 83; }
+    /* 3 is SEEK_DATA and 4 is SEEK_HOLE on Linux. */
+    off_t data = lseek(fd, p, 3);
+    off_t hole = lseek(fd, p, 4);
+    if (data < 0 || hole < 0 || data % p != 0) {
+        printf(\"seek=unsupported\");
+        return close(fd) == 0 ? 0 : 83;
+    }
+    ssize_t n = pread(fd, bytes, (size_t)st.st_size <= sizeof bytes ? (size_t)st.st_size : sizeof bytes, 0);
+    if (n < 0 || close(fd) != 0) { return 83; }
+    int same = n >= 3 * p - 1;
+    for (ssize_t i = 0; same && i < n; i++) {
+        unsigned char want = i < p ? 0x5a : i < 2 * p ? 0 : 0xa5;
+        same = bytes[i] == want;
+    }
+    printf(\"file=regular,size_ok=%d,mode=%o,bytes=%s,data_page=%lld,hole_page=%lld\", st.st_size == 3 * p,
+        (unsigned)(st.st_mode & 0777), same ? \"ok\" : \"other\", (long long)(data / p), (long long)(hole / p));
+    return 0;
+}")
+
+extern {
+    function vs_witness(dir: string) -> i32
+}
+
+export function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 2 { return 80 }
+    return vs_witness(argv[1] as string)
+}
