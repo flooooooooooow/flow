@@ -1,0 +1,53 @@
+# Parent state and post-run observation for the inherited file-size limit.
+import "tools/flow_cli/sys.flow"
+
+@cEmbed("#include <stdio.h>
+#include <sys/resource.h>
+static struct rlimit vs_fsize_saved;
+static int32_t vs_fsize_supported(void) {
+    struct rlimit now;
+    if (getrlimit(RLIMIT_FSIZE, &now) != 0) { return 0; }
+    return now.rlim_max == RLIM_INFINITY || now.rlim_max >= 8192;
+}
+static int32_t vs_fsize_set(void) {
+    if (getrlimit(RLIMIT_FSIZE, &vs_fsize_saved) != 0) { return 1; }
+    struct rlimit next = vs_fsize_saved;
+    next.rlim_cur = 8192;
+    return setrlimit(RLIMIT_FSIZE, &next) == 0 ? 0 : 1;
+}
+static int32_t vs_fsize_back(void) { return setrlimit(RLIMIT_FSIZE, &vs_fsize_saved) == 0 ? 0 : 1; }
+static const char *vs_fsize_receipt(int32_t soft) {
+    static char text[2][96];
+    static int slot = 0;
+    struct rlimit now;
+    if (getrlimit(RLIMIT_FSIZE, &now) != 0) { return \"\"; }
+    slot = 1 - slot;
+    long long hard = now.rlim_max == RLIM_INFINITY ? -1 : (long long)now.rlim_max;
+    snprintf(text[slot], sizeof text[slot], \"soft=%d,hard=%lld\", soft, hard);
+    return text[slot];
+}")
+
+extern {
+    function vs_fsize_supported() -> i32
+    function vs_fsize_set() -> i32
+    function vs_fsize_back() -> i32
+    function vs_fsize_receipt(soft: i32) -> string
+}
+
+function hook_label() -> string { return "inherited file-size limit" }
+function hook_qualify(dir: string) -> string {
+    if vs_fsize_supported() == 1 { return "" }
+    return "requires a hard RLIMIT_FSIZE of at least 8192"
+}
+function hook_timeout_ms() -> i64 { return 5000 }
+function hook_setup(run: string) -> bool { return vs_fsize_set() == 0 }
+function hook_restore() -> bool { return vs_fsize_back() == 0 }
+function hook_value(run: string, pid: i32) -> string { return read_text(run + "/report") }
+
+# -1 stands for RLIM_INFINITY.
+function hook_expected() -> string { return vs_fsize_receipt(8192) }
+function hook_late_value() -> string { return vs_fsize_receipt(4096) }
+function hook_project(value: string) -> string { return "" }
+# Variant 2 lowers the soft limit and resets it to 8192 before the exec.
+function hook_variants() -> i32 { return 3 }
+function hook_variant_differences(variant: i32) -> i32 { return 0 }
