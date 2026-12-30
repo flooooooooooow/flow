@@ -1,0 +1,47 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/fixtures/vs09_xattr_bytes_replay/hooks.flow"
+import std.process { ProcCmd, ProcHandle, ProcResult, proc_arg, proc_cmd, proc_env_clear, proc_spawn,
+    proc_timeout_ms, proc_wait }
+
+# One launch in a fresh private run directory. The parent state is set
+# before the spawn and restored right after it.
+function launch(dir: string, p: string, s: string) -> string {
+    let run: string = dir + "/run"
+    let cleared: ptr<ProcCmd> = cmd(sl_of3("rm", "-rf", run))
+    if run_result(cleared).exit_code != 0 or not mkdir_p(run) { return "" }
+    let command: ptr<ProcCmd> = proc_cmd(dir + "/subject")
+    proc_arg(command, p)
+    proc_arg(command, s)
+    proc_arg(command, dir + "/witness")
+    proc_arg(command, run)
+    proc_env_clear(command)
+    cmd_no_stdin(command)
+    cmd_capture_out(command)
+    cmd_capture_err(command)
+    if hook_timeout_ms() > 0 { proc_timeout_ms(command, hook_timeout_ms()) }
+    if not hook_setup(run) { return "" }
+    let child: ptr<ProcHandle> = proc_spawn(command)
+    let restored: bool = hook_restore()
+    let status: ptr<ProcResult> = proc_wait(child)
+    if not restored or status.pid <= 0 or status.timed_out or not s_eq(status.error, "") { return "" }
+    let value: string = hook_value(run, status.pid)
+    if s_len(value) == 0 { return "" }
+    let printed: string = if s_eq(status.stdout, "ok\n") { "ok" } else { "unexpected-stdout" }
+    let complained: string = if s_len(status.stderr) == 0 { "" } else { "unexpected-stderr" }
+    return value + "|" + s_itoa(status.exit_code) + ":" + printed + ":" + complained
+}
+
+function trace_of(dir: string) -> string {
+    let expected: string = hook_expected()
+    let mut trace: string = ""
+    for public_value in 0..8 {
+        for secret_value in 0..8 {
+            let p: string = s_itoa(public_value)
+            let s: string = s_itoa(secret_value)
+            let observed: string = launch(dir, p, s)
+            if s_len(observed) == 0 { return "" }
+            trace = trace + p + "|" + s + "|" + expected + "|" + observed + "\n"
+        }
+    }
+    return trace
+}

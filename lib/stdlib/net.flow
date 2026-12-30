@@ -32,14 +32,26 @@ struct SockAddr_in {
     zero: array<u8, 8>  # Padding to 16 bytes
 }
 
+# port and addr are numbers in host order. The struct holds them in network
+# order, high byte first. The bytes are written one at a time because htons and
+# htonl are macros on macOS, which the checker cannot see.
 function sockaddr_in_new(port: i32, addr: i32) -> SockAddr_in {
-    return SockAddr_in {
+    let mut sa: SockAddr_in = SockAddr_in {
         len: 16,
         family: 2,       # AF_INET
-        port: htons(port as i16),
-        addr: htonl(addr),
+        port: 0,
+        addr: 0,
         zero: []
     }
+    let p: ptr<u8> = &sa.port as ptr<u8>
+    p[0] = ((port >> 8) & 255) as u8
+    p[1] = (port & 255) as u8
+    let a: ptr<u8> = &sa.addr as ptr<u8>
+    a[0] = ((addr >> 24) & 255) as u8
+    a[1] = ((addr >> 16) & 255) as u8
+    a[2] = ((addr >> 8) & 255) as u8
+    a[3] = (addr & 255) as u8
+    return sa
 }
 
 # =============================================================================

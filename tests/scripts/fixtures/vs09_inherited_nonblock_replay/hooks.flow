@@ -1,0 +1,15 @@
+# Post-run observation for the inherited O_NONBLOCK replay.
+import "tools/flow_cli/sys.flow"
+
+function hook_label() -> string { return "inherited pipe status flag" }
+function hook_qualify(dir: string) -> string { return "" }
+function hook_timeout_ms() -> i64 { return 5000 }
+function hook_setup(run: string) -> bool { return true }
+function hook_restore() -> bool { return true }
+function hook_value(run: string, pid: i32) -> string { return read_text(run + "/report") }
+function hook_project(value: string) -> string { return "" }
+function hook_expected() -> string { return "fifo=1,inode=same,nonblock=0" }
+function hook_late_value() -> string { return "fifo=1,inode=same,nonblock=1" }
+# Variant 2 sets O_NONBLOCK and clears it again before the exec.
+function hook_variants() -> i32 { return 3 }
+function hook_variant_differences(variant: i32) -> i32 { return 0 }

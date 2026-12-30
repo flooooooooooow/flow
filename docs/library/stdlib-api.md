@@ -1763,6 +1763,8 @@ std.float_parse: decimal text to f64, correctly rounded.  float_parse(p, n, out)
 | `float_pow5_word` | `(i: i32) -> u64` | Word i of the table of powers of five, for the test that checks it. |
 | `float_bits_from_decimal` | `(w: u64, q: i64) -> u64` | The bits of the double nearest w * 10^q, sign clear. w is at most 19 digits. |
 | `float_parse` | `(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64` | - |
+| `float_line_end` | `(p: ptr<u8>, n: i64) -> i64` | - |
+| `float_parse_span` | `(p: ptr<u8>, n: i64, out: ptr<f64>) -> bool` | - |
 | `parse_f64_bytes` | `(p: ptr<u8>, n: i64) -> F64Parse` | ok when the n bytes at p are one number and nothing else. |
 | `parse_f64` | `(s: string) -> F64Parse` | ok when the string is one number and nothing else. |
 
@@ -3674,6 +3676,7 @@ std.simd: 32 bytes at a time.  U8x32 is a block of 32 bytes. Each operation is a
 | `u8x32_all` | `(m: U8x32) -> bool` | - |
 | `u8x32_count` | `(m: U8x32) -> i32` | - |
 | `u8x32_first` | `(m: U8x32) -> i32` | - |
+| `u8x32_mask` | `(m: U8x32) -> u32` | One bit for each byte of the block: bit i is the top bit of byte i, so a result of `u8x32_eq` or `u8x32_lt` becomes a 32-bit set of positions. `mask & (mask - 1)` then drops the lowest position, and a count of trailing zeros gives it, which is how a scanner walks the hits of a block |
 
 ### `slice.flow`
 
