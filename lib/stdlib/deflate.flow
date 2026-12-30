@@ -1141,11 +1141,15 @@ function df_block_steps(r: ptr<DfIn>, totals: ptr<u8>, steps: ptr<u64>, dst: ptr
         t1 = totals[i1] as u64
         let from: i64 = op - d
         if d >= 32 {
+            # Half of these matches are longer than 32 bytes and few are
+            # longer than 64, so 64 go without a test.
             df_copy32(dst, op, from)
-            let mut k: i64 = 32
+            df_copy32(dst, op + 32, from + 32)
+            let mut k: i64 = 64
             while k < len {
                 df_copy32(dst, op + k, from + k)
-                k = k + 32
+                df_copy32(dst, op + k + 32, from + k + 32)
+                k = k + 64
             }
         } elif d >= 8 {
             df_put(dst, op, df_word(dst, from))
