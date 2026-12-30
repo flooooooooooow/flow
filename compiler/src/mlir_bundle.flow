@@ -29,6 +29,7 @@ import .resolve {
     flowc_expand_for_mlir_in_place, flowc_resolve_project_root, flowc_resolve_dirname,
     flowc_resolve_module_import, flowc_resolve_generic_decls, flowc_resolve_infer_below,
     flowc_resolve_record_dep, flowc_resolve_add_decls, flowc_resolve_unlink_from,
+    flowc_impl_patch_trait_paths,
     flowc_expand_for_mlir_at
 }
 import .typecheck {
@@ -668,6 +669,7 @@ function mb_typecheck(b: ptr<MlirBundle>, fatal_out: ptr<i32>) -> i32 {
         if decls != null and decls_len > 0 {
             mb_put(src, n, cap, decls, decls_len)
             plen = n + decls_len
+            flowc_impl_patch_trait_paths(src, plen)
         }
         let mpath: string = (b[0].paths + b[0].order[i] * MB_PATH) as string
         let mut p: Parser = flowc_parser_new(src, plen, flowc_ast_cap(plen, MB_AST_CAP))
@@ -765,6 +767,9 @@ export function flowc_mlir_emit_program(in_path: string, out: ptr<u8>, out_cap: 
             return 0 - 1
         }
     }
+    # `Trait.m(x)` in a module that imports the trait: the impl header is
+    # in the text of the bundle, so the path is read here.
+    flowc_impl_patch_trait_paths(mb.all, mb.all_len)
     let mut p: Parser = flowc_parser_new(mb.all, mb.all_len, flowc_ast_cap(mb.all_len, MB_AST_CAP * 4))
     let root: i32 = flowc_parse_program(&p)
     if root < 0 or p.err != 0 or
