@@ -1,0 +1,5 @@
+# A language test that needs only the compiler the runner already has.
+
+function main() -> i32 {
+    return 0
+}

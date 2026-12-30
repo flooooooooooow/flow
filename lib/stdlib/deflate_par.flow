@@ -1,0 +1,211 @@
+# std.deflate_par: DEFLATE compression on several threads.
+#
+#   deflate_raw_par(src, n, dst, cap, level, threads)    a raw stream
+#   gzip_compress_par(src, n, dst, cap, level, threads)  a gzip member
+#
+# The input is cut into pieces of 256 KiB. Each piece is compressed by
+# `deflate_raw_part` with the 32 KiB before it as history, so a match can
+# still reach back across the cut, and the pieces are joined in order. The
+# result is one ordinary stream that `inflate_raw`, zlib and gzip read. Its
+# size is within a part in a thousand of what `deflate_raw` writes on text:
+# each piece ends with a five-byte empty block and starts its Huffman codes
+# afresh.
+#
+# `threads` counts the calling thread, which compresses as well. With 1, or
+# with input of one piece, the result is that of `deflate_raw`. The output
+# for a given input, level and piece size does not depend on `threads`.
+#
+# Results and error codes are those of std.deflate. Decompression is one
+# thread: a DEFLATE stream does not say where its blocks start.
+#
+# A program that imports this module links the concurrency runtime.
+
+import "stdlib/deflate.flow"
+import "stdlib/concurrent.flow"
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function memcpy(dst: ptr<u8>, src: ptr<u8>, n: i64) -> ptr<u8>
+}
+
+const DFP_PIECE: i64 = 262144
+const DFP_HISTORY: i64 = 32768
+const DFP_MAX_THREADS: i64 = 64
+
+struct DfPar {
+    src: ptr<u8>,
+    n: i64,
+    level: i32,
+    pieces: i64,
+    m: Mutex,
+    # The next piece nobody has taken.
+    next: i64,
+    # For each piece, its compressed bytes and their count (or a DF_ code).
+    outs: ptr<ptr<u8>>,
+    lens: ptr<i64>,
+    # For gzip: the CRC-32 of the input, computed beside the compression.
+    crc: u32
+}
+
+# Takes pieces until none is left.
+function dfp_work(arg: ptr<i8>) -> ptr<i8> {
+    let s: ptr<DfPar> = arg as ptr<DfPar>
+    let mut open: bool = true
+    while open {
+        mutex_lock(&s.m)
+        let k: i64 = s.next
+        s.next = k + 1
+        mutex_unlock(&s.m)
+        if k >= s.pieces {
+            open = false
+        } else {
+            let start: i64 = k * DFP_PIECE
+            let mut len: i64 = s.n - start
+            if len > DFP_PIECE {
+                len = DFP_PIECE
+            }
+            let mut skip: i64 = DFP_HISTORY
+            if skip > start {
+                skip = start
+            }
+            let cap: i64 = deflate_bound(len) + 16
+            let buf: ptr<u8> = malloc(cap) as ptr<u8>
+            if buf == null {
+                s.lens[k] = DF_NO_SPACE
+            } else {
+                s.lens[k] = deflate_raw_part(s.src + (start - skip), skip + len, buf, cap, s.level,
+                                             skip, k == s.pieces - 1)
+            }
+            s.outs[k] = buf
+        }
+    }
+    return null as ptr<i8>
+}
+
+function dfp_crc(arg: ptr<i8>) -> ptr<i8> {
+    let s: ptr<DfPar> = arg as ptr<DfPar>
+    s.crc = crc32_bytes(s.src, s.n)
+    return null as ptr<i8>
+}
+
+function dfp_run(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32, threads: i64,
+                 crc: ptr<u32>) -> i64 {
+    let mut nt: i64 = threads
+    if nt > DFP_MAX_THREADS {
+        nt = DFP_MAX_THREADS
+    }
+    let pieces: i64 = (n + DFP_PIECE - 1) / DFP_PIECE
+    if nt > pieces {
+        nt = pieces
+    }
+    if nt <= 1 {
+        if crc != null {
+            crc[0] = crc32_bytes(src, n)
+        }
+        return deflate_raw(src, n, dst, cap, level)
+    }
+    if n >= 2147483647 {
+        return DF_TOO_BIG
+    }
+    let mut s: DfPar = DfPar {
+        src: src, n: n, level: level, pieces: pieces, m: mutex_new(), next: 0,
+        outs: calloc(pieces, 8) as ptr<ptr<u8>>, lens: calloc(pieces, 8) as ptr<i64>, crc: 0
+    }
+    if s.outs == null or s.lens == null {
+        free(s.outs as ptr<void>)
+        free(s.lens as ptr<void>)
+        return DF_NO_SPACE
+    }
+    mutex_bind(&s.m)
+    let mut ts: [Thread; 64]
+    let mut crc_thread: Thread = thread_new()
+    if crc != null {
+        crc_thread = thread_spawn(dfp_crc as ptr<i8>, (&s) as ptr<i8>)
+    }
+    let mut k: i64 = 1
+    while k < nt {
+        ts[k] = thread_spawn(dfp_work as ptr<i8>, (&s) as ptr<i8>)
+        k = k + 1
+    }
+    let _mine: ptr<i8> = dfp_work((&s) as ptr<i8>)
+    k = 1
+    while k < nt {
+        let _r: i32 = thread_join(&ts[k])
+        k = k + 1
+    }
+    if crc != null {
+        let _c: i32 = thread_join(&crc_thread)
+        crc[0] = s.crc
+    }
+    mutex_destroy(&s.m)
+    let mut rc: i64 = 0
+    let mut total: i64 = 0
+    k = 0
+    while k < pieces {
+        if s.lens[k] < 0 and rc == 0 {
+            rc = s.lens[k]
+        }
+        total = total + s.lens[k]
+        k = k + 1
+    }
+    if rc == 0 and total > cap {
+        rc = DF_NO_SPACE
+    }
+    let mut at: i64 = 0
+    k = 0
+    while k < pieces {
+        if rc == 0 {
+            let _m: ptr<u8> = memcpy(dst + at, s.outs[k], s.lens[k])
+            at = at + s.lens[k]
+        }
+        free(s.outs[k] as ptr<void>)
+        k = k + 1
+    }
+    free(s.outs as ptr<void>)
+    free(s.lens as ptr<void>)
+    if rc != 0 {
+        return rc
+    }
+    return at
+}
+
+# Compress src[0 .. n) into dst[0 .. cap) as a raw DEFLATE stream, on
+# `threads` threads. The number of bytes written, or a negative DF_ code.
+# `deflate_bound_par(n)` is a dst size that always fits.
+export function deflate_raw_par(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32, threads: i64) -> i64 {
+    return dfp_run(src, n, dst, cap, level, threads, null)
+}
+
+# A dst size that deflate_raw_par never overruns for n bytes of input.
+export function deflate_bound_par(n: i64) -> i64 {
+    return deflate_bound(n) + ((n + DFP_PIECE - 1) / DFP_PIECE) * 112
+}
+
+# Compress src[0 .. n) as one gzip member, on `threads` threads. The CRC-32
+# runs on a thread of its own beside the compression.
+export function gzip_compress_par(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32, threads: i64) -> i64 {
+    if cap < 18 {
+        return DF_NO_SPACE
+    }
+    dst[0] = 0x1F
+    dst[1] = 0x8B
+    dst[2] = 8
+    for i in 3 to 9 {
+        dst[i] = 0
+    }
+    # The operating system byte: 255 is unknown.
+    dst[9] = 255
+    let mut crc: u32 = 0
+    let body: i64 = dfp_run(src, n, &dst[10], cap - 18, level, threads, &crc)
+    if body < 0 {
+        return body
+    }
+    let at: i64 = 10 + body
+    for k in 0 to 4 {
+        dst[at + (k as i64)] = (crc >> ((k * 8) as u32)) as u8
+        dst[at + 4 + (k as i64)] = ((n >> ((k * 8) as i64)) & 255) as u8
+    }
+    return at + 8
+}

@@ -204,6 +204,44 @@ return 0  # free runs before the return completes
 Deferred actions run in reverse declaration order when control leaves the
 scope, including an early return.
 
+A cleanup of several calls is a block. Its calls run in the order they are
+written:
+
+```flow ignore="excerpt; tests/lang/test_defer_block.flow runs the form"
+defer {
+    flush(log)
+    close(log)
+}
+```
+
+A block holds any statements, and it reads the locals as they are when the
+scope ends:
+
+```flow
+let mut closed: i32 = 0
+
+function work(n: i32) -> i32 {
+    let mut done: i32 = 0
+    defer {
+        let left: i32 = n - done
+        if left > 0 {
+            closed = closed + left
+        }
+    }
+    done = n - 2
+    return done
+}
+
+function main() -> i32 {
+    if work(5) != 3 or closed != 2 { return 1 }
+    return 0
+}
+```
+
+`return` cannot leave a defer block. `break` and `continue` need a loop
+that starts inside the block, and a defer block cannot hold another
+`defer`.
+
 ## 9.8 Data-parallel loops
 
 ```flow-pseudocode
