@@ -1,0 +1,54 @@
+# The writer. It creates one private file and sets user.vs09 to a value with an embedded NUL.
+@cEmbed("#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <sys/xattr.h>
+static int32_t vs_put(const char *path, int32_t variant) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0 || fchmod(fd, 0600) != 0 || write(fd, \"fixed\", 5) != 5) { return 81; }
+    static const char clean[4] = { 0x41, 0x00, 0x42, 0x43 };
+    static const char byte[4] = { 0x41, 0x00, 0x42, 0x44 };
+    static const char moved[4] = { 0x41, 0x42, 0x00, 0x43 };
+    static const char longer[5] = { 0x41, 0x00, 0x42, 0x43, 0x00 };
+    const char *value = clean;
+    size_t length = 4;
+    if (variant == 1) { value = byte; }
+    if (variant == 3) { length = 0; }
+    if (variant == 4) { value = moved; }
+    if (variant == 5) { value = longer; length = 5; }
+    if (variant != 2 && fsetxattr(fd, \"user.vs09\", value, length, 0) != 0) { return 81; }
+    return close(fd) == 0 ? 0 : 81;
+}
+static int32_t vs_write(const char *dir, int32_t variant) {
+    char path[4096], other[4096], record[4096];
+    struct stat st;
+    snprintf(path, sizeof path, \"%s/file\", dir);
+    snprintf(other, sizeof other, \"%s/other\", dir);
+    snprintf(record, sizeof record, \"%s/inode\", dir);
+    if (variant == 6) {
+        if (vs_put(other, 0) != 0 || symlink(\"other\", path) != 0) { return 81; }
+    } else if (vs_put(path, variant) != 0) {
+        return 81;
+    }
+    if (lstat(path, &st) != 0) { return 81; }
+    FILE *out = fopen(record, \"w\");
+    if (out == 0) { return 81; }
+    fprintf(out, \"%llu %llu\", (unsigned long long)st.st_dev, (unsigned long long)st.st_ino);
+    if (fclose(out) != 0) { return 81; }
+    return write(1, \"ok\\n\", 3) == 3 ? 0 : 82;
+}")
+
+extern {
+    function vs_write(dir: string, variant: i32) -> i32
+}
+
+const VARIANT: i32 = 0
+
+export function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 5 { return 80 }
+    let late: bool = argv[1][0] == 55 and argv[2][0] == 55
+    let selected: i32 = if late { VARIANT } else { 0 }
+    return vs_write(argv[4] as string, selected)
+}

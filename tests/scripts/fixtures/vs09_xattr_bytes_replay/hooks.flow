@@ -1,0 +1,52 @@
+# Qualification and observation for the extended-attribute replay.
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcResult, proc_arg, proc_cmd, proc_run }
+
+@cEmbed("#ifdef __linux__
+#include <stdio.h>
+#include <string.h>
+#include <sys/xattr.h>
+#include <unistd.h>
+#endif
+static int32_t vs_qualify(const char *dir) {
+#ifdef __linux__
+    char path[4096], back[8];
+    snprintf(path, sizeof path, \"%s/xattr-probe\", dir);
+    FILE *out = fopen(path, \"w\");
+    if (out == 0 || fclose(out) != 0) { return 0; }
+    int ok = setxattr(path, \"user.vs09\", \"a\\0b\", 3, 0) == 0 &&
+        getxattr(path, \"user.vs09\", back, sizeof back) == 3 && memcmp(back, \"a\\0b\", 3) == 0;
+    return unlink(path) == 0 && ok;
+#else
+    (void)dir;
+    return 0;
+#endif
+}")
+
+extern {
+    function vs_qualify(dir: string) -> i32
+}
+
+function hook_label() -> string { return "extended attribute" }
+function hook_qualify(dir: string) -> string {
+    if vs_qualify(dir) == 1 { return "" }
+    return "requires a filesystem with user.* extended attributes"
+}
+function hook_timeout_ms() -> i64 { return 5000 }
+function hook_setup(run: string) -> bool { return true }
+function hook_restore() -> bool { return true }
+# The writer has exited. A fresh witness process observes what it left.
+function hook_value(run: string, pid: i32) -> string {
+    let command: ptr<ProcCmd> = proc_cmd(run + "/../witness")
+    proc_arg(command, run)
+    let observed: ptr<ProcResult> = proc_run(command)
+    if observed.exit_code != 0 or s_len(observed.stderr) != 0 { return "" }
+    return observed.stdout
+}
+function hook_expected() -> string { return "file=regular,inode=same,mode=600,data=fixed,len=4,attr=41004243" }
+function hook_late_value() -> string { return "file=regular,inode=same,mode=600,data=fixed,len=4,attr=41004244" }
+function hook_project(value: string) -> string {
+    return ""
+}
+function hook_variants() -> i32 { return 7 }
+function hook_variant_differences(variant: i32) -> i32 { return 1 }
