@@ -1,0 +1,4 @@
+# Two native-x86 cases for tests/scripts/mlir_commands_host_once.flow.
+passes native-x86 tool tests/scripts/fixtures/mlir_commands_host/passes.flow
+exits_three native-x86 tool tests/scripts/fixtures/mlir_commands_host/exits_three.flow
+plain_case out run tests/scripts/fixtures/mlir_commands_host/passes.flow

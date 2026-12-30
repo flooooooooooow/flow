@@ -1,0 +1,61 @@
+import "tools/flow_cli/sys.flow"
+import std.bytebuf { bb_len }
+import std.process { ProcCmd, ProcHandle, ProcResult, proc_cmd, proc_env_clear, proc_input, proc_spawn,
+    proc_stderr, proc_timeout_ms, proc_wait, PROC_MERGE }
+
+const STREAM_SEPARATE: i32 = 0
+const STREAM_SHARED: i32 = 1
+const STREAM_LATE: i32 = 2
+
+struct Streams {
+    valid: bool,
+    status: i32,
+    out: string,
+    err: string,
+}
+
+function stream_field(bytes: string) -> bool {
+    for i in 0..s_len(bytes) {
+        let byte: i32 = s_byte(bytes, i)
+        if (byte < 48 or byte > 55) and (byte < 65 or byte > 68) { return false }
+    }
+    return true
+}
+
+function stream_observe(subject: string, input: string, mode: i32) -> Streams {
+    let command: ptr<ProcCmd> = proc_cmd(subject)
+    proc_env_clear(command)
+    proc_input(command, input)
+    proc_timeout_ms(command, 5000)
+    if mode == STREAM_SHARED { proc_stderr(command, PROC_MERGE) }
+    let process: ptr<ProcHandle> = proc_spawn(command)
+    if mode == STREAM_LATE { proc_stderr(command, PROC_MERGE) }
+    let result: ptr<ProcResult> = proc_wait(process)
+    let valid: bool = result.pid > 0 and not result.timed_out and result.error == "" and
+        result.exit_code >= 0 and result.exit_code < 8 and
+        bb_len(process.out_b) == s_len(result.stdout) and bb_len(process.err_b) == s_len(result.stderr) and
+        stream_field(result.stdout) and stream_field(result.stderr)
+    return Streams { valid: valid, status: result.exit_code, out: result.stdout, err: result.stderr }
+}
+
+function stream_trace(subject: string, concatenate: bool) -> string {
+    let mut trace: string = ""
+    for public_value in 0..8 {
+        for secret_value in 0..8 {
+            let public_digit: string = s_itoa(public_value)
+            let secret_digit: string = s_itoa(secret_value)
+            let input: string = public_digit + secret_digit
+            let separate: Streams = stream_observe(subject, input, STREAM_SEPARATE)
+            if not separate.valid { return "" }
+            let mut merged: string = separate.out + separate.err
+            if not concatenate {
+                let shared: Streams = stream_observe(subject, input, STREAM_SHARED)
+                if not shared.valid or shared.err != "" or shared.status != separate.status { return "" }
+                merged = shared.out
+            }
+            trace = trace + public_digit + "|" + secret_digit + "|" + s_itoa(separate.status) + "|" +
+                separate.out + "|" + separate.err + "|" + merged + "\n"
+        }
+    }
+    return trace
+}

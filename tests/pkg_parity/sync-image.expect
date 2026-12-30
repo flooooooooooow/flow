@@ -39,7 +39,7 @@ F flow_packages/image/src/bytes.flow -rw-r--r-- 4156029041 5719
 F flow_packages/image/src/gif.flow -rw-r--r-- 1457369958 18112
 F flow_packages/image/src/hdr.flow -rw-r--r-- 2717138848 14358
 F flow_packages/image/src/inflate.flow -rw-r--r-- 2076254599 20361
-F flow_packages/image/src/jpeg.flow -rw-r--r-- 768576328 62798
+F flow_packages/image/src/jpeg.flow -rw-r--r-- 890595687 67246
 F flow_packages/image/src/jpeg_par.flow -rw-r--r-- 1981807078 6587
 F flow_packages/image/src/lib.flow -rw-r--r-- 978914987 4860
 F flow_packages/image/src/pic.flow -rw-r--r-- 2169100442 8088

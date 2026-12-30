@@ -160,6 +160,15 @@ flow wasm32 tests/fixtures/wasm/main_42.flow \
 | `--export NAME` | Export one LLVM symbol. Repeat for several. Omit and the module is built with `--export-all`. |
 | `-O`, `--opt-level` | `O0`, `O1`, `O2`, `O3`, `Os`, `Oz`. Defaults to `O2`. |
 
+`Os` and `Oz` build for size. Every function is marked `optsize`, and
+`minsize` as well at `Oz`, so LLVM does not unroll or vectorize its loops.
+The `target_features` and `producers` sections, which only a linker reads,
+are left out of the module. A tool that links modules again does read them,
+so give it an `O2` build. `Os` is often the smaller of the two, so build
+both and compare. A `for i in 0 to n` range counts down when `n` is below
+the start, and that costs code for the direction test. Where size matters
+and the direction is fixed, write the loop with `while`.
+
 Names passed to `--export` are checked against the symbols actually defined in
 the generated LLVM IR before clang runs, so a typo fails with the list of
 symbols that do exist rather than with a linker error.
