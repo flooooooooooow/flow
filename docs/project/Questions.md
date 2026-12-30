@@ -27,6 +27,33 @@ and narrow an inferred `u8` local on assignment. Check both backends over all
 Rules for mixed signedness, wider operands, overflow, and explicit casts
 remain open.
 
+### 2026-12-30: Four kinds of `test` block (#2527)
+
+**Context:** `test "name" { }` runs once and
+`test "name" (random: ptr<Tape>) { }` is a property. A proof over every
+reachable state needed `stdlib/modelcheck.flow` called by hand, with an
+`encode` and a `decode` written for the model's state.
+
+**Decision (owner, 2026-12-30):** one `test` keyword with four kinds, under
+the syntax authorization of 2026-12-28 (#2199). The kind is how the
+parameters get their values. No parameter list is an example. `some m: T`
+draws values at random. `every m: T` runs each value of a finite type.
+`reach s: State from INIT, by a: Action -> EXPR` visits every state the model
+can reach. A finite type is `bool`, an enum with no payload, an integer
+refinement with a bounded range, or a struct of finite types. The compiler
+numbers its values. `flow test --list` shows each kind and `--kind` selects
+one. `(random: ptr<Tape>)` stays valid. The design and its acceptance are in
+[#2527](https://github.com/flooooooooooow/flow/issues/2527).
+
+Settled while building it:
+
+- One test numbers at most 1048576 values of a type, and `every` runs at
+  most 1048576 cases. A type past the limit is a compile error. A product of
+  parameters past it fails the test with a message.
+- A finite type is declared in the file of the test.
+
+**Resolved:** 2026-12-30.
+
 ### 2026-12-29: Check reuse on by default (#2377)
 
 **Context:** flowc can keep a record of what the check of each function

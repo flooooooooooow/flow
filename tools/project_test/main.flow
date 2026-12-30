@@ -660,12 +660,13 @@ struct Natives {
     names: TList,
     slugs: TList,
     fnames: TList,
+    kinds: TList,
     headers: Headers
 }
 
 function native_tests(source: string) -> Natives {
     let hs: Headers = find_headers(source)
-    let mut r: Natives = Natives { names: tl_new(), slugs: tl_new(), fnames: tl_new(), headers: hs }
+    let mut r: Natives = Natives { names: tl_new(), slugs: tl_new(), fnames: tl_new(), kinds: tl_new(), headers: hs }
     let mut used_slugs: TList = tl_new()
     let mut i: i32 = 0
     while i < hs.len {
@@ -687,6 +688,7 @@ function native_tests(source: string) -> Natives {
         }
         tl_push(&r.names, name)
         tl_push(&r.slugs, s)
+        tl_push(&r.kinds, test_kind(h.params))
         tl_push(&r.fnames, "__flow_test_" + t_int(i) + "_" + s)
         i = i + 1
     }
@@ -775,17 +777,96 @@ function code_end(s: string, from: i32, to: i32) -> i32 {
     return to
 }
 
-# The body of a property, source[h.end ..] up to the line that closes the
-# block: the first line that is the header's indentation and a `}`. Each
-# line that starts with `expect` records its line number in the tape and
-# returns, where a plain `expect` would end the process. The property can
-# then be replayed while the runner shrinks its input. The line count is
+# The index past the string or character literal that starts at s[i], or
+# i + 1 when s[i] starts neither.
+function past_literal(s: string, i: i32, n: i32) -> i32 {
+    let q: i32 = t_at(s, i)
+    if q != 34 and q != 39 {
+        return i + 1
+    }
+    let mut j: i32 = i + 1
+    while j < n and t_at(s, j) != q and t_at(s, j) != 10 {
+        if t_at(s, j) == 92 {
+            j = j + 1
+        }
+        j = j + 1
+    }
+    return j + 1
+}
+
+# The index of the next newline at or after i, or n.
+function line_end(s: string, i: i32, n: i32) -> i32 {
+    let mut j: i32 = i
+    while j < n and t_at(s, j) != 10 {
+        j = j + 1
+    }
+    return j
+}
+
+# The index of the `}` that closes the block whose body starts at s[from],
+# or the length of s when there is none.
+function block_end(s: string, from: i32) -> i32 {
+    let n: i32 = t_len(s)
+    let mut depth: i32 = 0
+    let mut i: i32 = from
+    while i < n {
+        let c: i32 = t_at(s, i)
+        if c == 35 {
+            i = line_end(s, i, n)
+        } elif c == 34 or c == 39 {
+            i = past_literal(s, i, n)
+        } else {
+            if c == 123 {
+                depth = depth + 1
+            } elif c == 125 {
+                if depth == 0 {
+                    return i
+                }
+                depth = depth - 1
+            }
+            i = i + 1
+        }
+    }
+    return n
+}
+
+# The end of the condition of an `expect` whose text starts at s[i]: the
+# end of the line, a `;`, a comment or the `}` that closes its block, all
+# outside brackets.
+function condition_end(s: string, i: i32, stop: i32) -> i32 {
+    let mut depth: i32 = 0
+    let mut j: i32 = i
+    while j < stop {
+        let c: i32 = t_at(s, j)
+        if c == 34 or c == 39 {
+            j = past_literal(s, j, stop)
+            continue
+        }
+        if c == 40 or c == 91 or c == 123 {
+            depth = depth + 1
+        } elif c == 41 or c == 93 or c == 125 {
+            if depth == 0 {
+                return j
+            }
+            depth = depth - 1
+        } elif depth == 0 and (c == 10 or c == 59 or c == 35) {
+            return j
+        }
+        j = j + 1
+    }
+    return stop
+}
+
+# The body of a test that reports its own failure, source[h.end ..] up to
+# the `}` that closes the block. Each `expect` statement records its line
+# number through `record` and returns, where a plain `expect` would end the
+# process. A property can then be replayed while the runner shrinks its
+# input, and `every` can say which value failed. The line count is
 # unchanged, so a compiler message still names the line of the test file.
-# `stop` receives where the body ends.
-function rewrite_property_body(source: string, h: Header, stop: ptr<i32>) -> string {
-    let n: i32 = t_len(source)
-    let name: string = param_name(h.params)
-    let indent: string = t_sub(source, h.start, h.indent_end)
+# `stop` receives the index of the closing `}`.
+function rewrite_body(source: string, h: Header, record: string, stop: ptr<i32>) -> string {
+    let end: i32 = block_end(source, h.end)
+    stop[0] = end
     let mut line_no: i32 = 1
     let mut k: i32 = 0
     while k < h.end {
@@ -795,46 +876,172 @@ function rewrite_property_body(source: string, h: Header, stop: ptr<i32>) -> str
         k = k + 1
     }
     let mut tb: TBuf = tb_new()
-    let mut ls: i32 = next_line(source, h.end)
-    if ls < 0 {
-        stop[0] = n
-        return t_from(source, h.end)
-    }
-    # The rest of the header line.
-    tb_puts(&tb, t_sub(source, h.end, ls))
-    while ls < n {
-        line_no = line_no + 1
-        let mut le: i32 = next_line(source, ls)
-        if le < 0 {
-            le = n
+    let mut i: i32 = h.end
+    # The last character that is not a blank: `{` before the first.
+    let mut before: i32 = 123
+    while i < end {
+        let c: i32 = t_at(source, i)
+        if c == 35 {
+            let le: i32 = line_end(source, i, end)
+            tb_puts(&tb, t_sub(source, i, le))
+            i = le
+            continue
         }
-        let line: string = t_sub(source, ls, le)
-        if t_eq(t_rstrip(line), indent + "}") {
-            stop[0] = ls
-            return tb_str(&tb)
+        if c == 34 or c == 39 {
+            let past: i32 = past_literal(source, i, end)
+            tb_puts(&tb, t_sub(source, i, past))
+            i = past
+            before = c
+            continue
         }
-        let mut i: i32 = ls
-        while i < le and (t_at(source, i) == 32 or t_at(source, i) == 9) {
-            i = i + 1
-        }
-        if i + 7 <= le and t_eq(t_sub(source, i, i + 6), "expect") and (t_at(source, i + 6) == 32 or t_at(source, i + 6) == 9) {
-            let mut ce: i32 = code_end(source, i + 6, le)
-            let mut tail: string = t_sub(source, ce, le)
-            if ce == le and le > ls and t_at(source, le - 1) == 10 {
-                ce = le - 1
-                tail = "\n"
-            } elif ce < le {
-                tail = "  " + tail
+        let starts: bool = before == 123 or before == 125 or before == 59 or before == 10
+        if starts and i + 7 <= end and t_eq(t_sub(source, i, i + 6), "expect") and (t_at(source, i + 6) == 32 or t_at(source, i + 6) == 9 or t_at(source, i + 6) == 40) {
+            let ce: i32 = condition_end(source, i + 6, end)
+            tb_puts(&tb, "if not (" + t_strip(t_sub(source, i + 6, ce)) + ") { " + record + " = " + t_int(line_no) + "; return }")
+            if ce < end and t_at(source, ce) == 35 {
+                tb_puts(&tb, "  ")
+            } elif ce < end and t_at(source, ce) == 125 {
+                tb_puts(&tb, " ")
             }
-            tb_puts(&tb, t_sub(source, ls, i))
-            tb_puts(&tb, "if not (" + t_strip(t_sub(source, i + 6, ce)) + ") { " + name + ".failed_line = " + t_int(line_no) + "; return }")
-            tb_puts(&tb, tail)
-        } else {
-            tb_puts(&tb, line)
+            i = ce
+            before = 125
+            continue
         }
-        ls = le
+        tb_putc(&tb, c)
+        if c == 10 {
+            line_no = line_no + 1
+        }
+        if c != 32 and c != 9 and c != 13 {
+            before = c
+        }
+        i = i + 1
     }
-    stop[0] = n
+    return tb_str(&tb)
+}
+
+# ── Kinds ───────────────────────────────────────────────────────
+
+# 1 when the parameter text starts with `word` and then a name.
+function starts_clause(params: string, word: string) -> bool {
+    let w: i32 = t_len(word)
+    if t_len(params) <= w or not t_starts_with(params, word) or not is_ws(t_at(params, w)) {
+        return false
+    }
+    let rest: string = t_strip(t_from(params, w))
+    return t_len(rest) > 0 and is_alnum(t_at(rest, 0))
+}
+
+# How a test's parameters get their values. No parameter list: the test is
+# an example and runs once. `every`: each value of a finite type. Any other
+# parameter list is a property, whose input is drawn at random.
+function test_kind(params: string) -> string {
+    if t_len(params) == 0 {
+        return "example"
+    }
+    if starts_clause(params, "every") {
+        return "every"
+    }
+    return "some"
+}
+
+# The parameters of a list, split at the commas outside brackets.
+function split_params(params: string) -> TList {
+    let mut r: TList = tl_new()
+    let n: i32 = t_len(params)
+    let mut depth: i32 = 0
+    let mut from: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = t_at(params, i)
+        if c == 40 or c == 60 or c == 91 or c == 123 {
+            depth = depth + 1
+        } elif c == 41 or c == 62 or c == 93 or c == 125 {
+            depth = depth - 1
+        } elif c == 44 and depth == 0 {
+            tl_push(&r, t_strip(t_sub(params, from, i)))
+            from = i + 1
+        }
+        i = i + 1
+    }
+    tl_push(&r, t_strip(t_sub(params, from, n)))
+    return r
+}
+
+# The names and types of `every a: T, every b: U`. False when a parameter
+# is not written that way.
+function every_params(params: string, names: ptr<TList>, types: ptr<TList>) -> bool {
+    let parts: TList = split_params(params)
+    let mut i: i32 = 0
+    while i < parts.len {
+        let part: string = tl_get(&parts, i)
+        i = i + 1
+        if not starts_clause(part, "every") {
+            return false
+        }
+        let rest: string = t_strip(t_from(part, 5))
+        let colon: i32 = t_find_char(rest, 58)
+        if colon <= 0 {
+            return false
+        }
+        tl_push(names, t_strip(t_sub(rest, 0, colon)))
+        tl_push(types, t_strip(t_from(rest, colon + 1)))
+    }
+    return true
+}
+
+# The program that runs an `every` test: the marker the compiler reads to
+# number each type, then a main() that calls the test on every value, the
+# last parameter turning fastest.
+function every_main(fname: string, names: ptr<TList>, types: ptr<TList>) -> string {
+    let n: i32 = names.len
+    let mut marker: string = ""
+    let mut i: i32 = 0
+    while i < n {
+        if i > 0 {
+            marker = marker + ", "
+        }
+        marker = marker + tl_get(names, i) + ": " + tl_get(types, i)
+        i = i + 1
+    }
+    let mut tb: TBuf = tb_new()
+    tb_puts(&tb, "@finite_types(" + marker + ")\n\n")
+    tb_puts(&tb, "function main() -> i32 {\n    let mut flow_total: i64 = 1\n")
+    i = 0
+    while i < n {
+        tb_puts(&tb, "    let flow_n" + t_int(i) + ": i64 = __flow_count_" + tl_get(types, i) + "()\n")
+        tb_puts(&tb, "    flow_total = flow_total * flow_n" + t_int(i) + "\n")
+        tb_puts(&tb, "    if flow_total > 1048576 {\n        println(\"every: more than 1048576 cases, the most one test runs\")\n        return 1\n    }\n")
+        i = i + 1
+    }
+    tb_puts(&tb, "    let mut flow_case: i64 = 0\n    let mut flow_ran: i64 = 0\n    let mut flow_failed: i32 = 0\n")
+    tb_puts(&tb, "    while flow_case < flow_total {\n        let mut flow_rest: i64 = flow_case\n        let mut flow_ok: bool = true\n")
+    i = n - 1
+    while i >= 0 {
+        let k: string = t_int(i)
+        tb_puts(&tb, "        let flow_i" + k + ": i64 = flow_rest % flow_n" + k + "\n")
+        tb_puts(&tb, "        flow_rest = flow_rest / flow_n" + k + "\n")
+        tb_puts(&tb, "        flow_ok = flow_ok and __flow_ok_" + tl_get(types, i) + "(flow_i" + k + ")\n")
+        i = i - 1
+    }
+    tb_puts(&tb, "        if flow_ok {\n            flow_ran = flow_ran + 1\n")
+    let mut args: string = ""
+    i = 0
+    while i < n {
+        let k: string = t_int(i)
+        tb_puts(&tb, "            let flow_v" + k + ": " + tl_get(types, i) + " = __flow_at_" + tl_get(types, i) + "(flow_i" + k + ")\n")
+        args = args + "flow_v" + k + ", "
+        i = i + 1
+    }
+    tb_puts(&tb, "            " + fname + "(" + args + "&flow_failed)\n")
+    tb_puts(&tb, "            if flow_failed != 0 {\n                println(\"every failed:\")\n")
+    i = 0
+    while i < n {
+        tb_puts(&tb, "                println(\"  " + tl_get(names, i) + " = \" + __flow_show_" + tl_get(types, i) + "(flow_v" + t_int(i) + "))\n")
+        i = i + 1
+    }
+    tb_puts(&tb, "                println(\"  expect failed (line \" + flow_failed + \")\")\n                return 1\n            }\n        }\n")
+    tb_puts(&tb, "        flow_case = flow_case + 1\n    }\n")
+    tb_puts(&tb, "    if flow_ran == 0 {\n        println(\"every failed: there is no value to run\")\n        return 1\n    }\n    return 0\n}\n")
     return tb_str(&tb)
 }
 
@@ -852,8 +1059,9 @@ function prop_setting(name: string, fallback: string) -> string {
 }
 
 # Every test header becomes a void function; main() is renamed; a new
-# main() calls the selected test. A test with a parameter is a property:
-# its function takes the tape, and main() hands it to prop_run.
+# main() calls the selected test. A test with a parameter list reports its
+# own failure: a property through the tape, which main() hands to prop_run,
+# and an `every` test through one more parameter.
 function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> string {
     let mut tb: TBuf = tb_new()
     let mut pos: i32 = 0
@@ -862,14 +1070,31 @@ function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> stri
         let h: Header = nt.headers.items[i]
         tb_puts(&tb, t_sub(source, pos, h.start))
         tb_puts(&tb, t_sub(source, h.start, h.indent_end))
-        if t_len(h.params) > 0 {
-            tb_puts(&tb, "function " + tl_get(&nt.fnames, i) + "(" + h.params + ") -> void {")
-            let stop: ptr<i32> = malloc(4) as ptr<i32>
-            tb_puts(&tb, rewrite_property_body(source, h, stop))
-            pos = stop[0]
-        } else {
+        let kind: string = test_kind(h.params)
+        if t_eq(kind, "example") {
             tb_puts(&tb, "function " + tl_get(&nt.fnames, i) + "() -> void {")
             pos = h.end
+        } else {
+            let mut signature: string = h.params
+            let mut record: string = param_name(h.params) + ".failed_line"
+            if t_eq(kind, "every") {
+                let mut names: TList = tl_new()
+                let mut types: TList = tl_new()
+                if every_params(h.params, &names, &types) {
+                    signature = ""
+                    let mut k: i32 = 0
+                    while k < names.len {
+                        signature = signature + tl_get(&names, k) + ": " + tl_get(&types, k) + ", "
+                        k = k + 1
+                    }
+                    signature = signature + "flow_failed: ptr<i32>"
+                    record = "flow_failed[0]"
+                }
+            }
+            tb_puts(&tb, "function " + tl_get(&nt.fnames, i) + "(" + signature + ") -> void {")
+            let stop: ptr<i32> = malloc(4) as ptr<i32>
+            tb_puts(&tb, rewrite_body(source, h, record, stop))
+            pos = stop[0]
         }
         i = i + 1
     }
@@ -890,6 +1115,13 @@ function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> stri
         lp = next_line(text, lp)
     }
     let sel: Header = nt.headers.items[selected]
+    if t_eq(test_kind(sel.params), "every") {
+        let mut names: TList = tl_new()
+        let mut types: TList = tl_new()
+        if every_params(sel.params, &names, &types) {
+            return text + "\n\n# Generated by flow test; not written back to the project.\n" + every_main(tl_get(&nt.fnames, selected), &names, &types)
+        }
+    }
     if t_len(sel.params) > 0 {
         let pn: string = param_name(sel.params)
         let fname: string = tl_get(&nt.fnames, selected)
@@ -1059,6 +1291,7 @@ function matches_filter(case_id: string, pattern: string) -> bool {
 # ── Processes ───────────────────────────────────────────────────
 
 struct Opts {
+    kind: string,
     filter: string,
     has_filter: bool,
     list: bool,
@@ -1254,13 +1487,13 @@ function run_case_inner(ctx: ptr<Ctx>, o: ptr<Opts>, source: string, backend: st
 # ── Arguments ───────────────────────────────────────────────────
 
 function usage() -> string {
-    return "usage: flow test [-h] [--filter FILTER] [--list] [--backend {c,mlir,all}]\n                 [--sanitize SANITIZE] [--profile {safety,flight}]\n                 [--host {flowc,python,auto}] [--timeout TIMEOUT]\n                 [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]\n                 [paths ...]\n"
+    return "usage: flow test [-h] [--filter FILTER] [--kind {example,some,every}]\n                 [--list] [--backend {c,mlir,all}]\n                 [--sanitize SANITIZE] [--profile {safety,flight}]\n                 [--host {flowc,python,auto}] [--timeout TIMEOUT]\n                 [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]\n                 [paths ...]\n"
 }
 
 function print_help() {
     out(usage())
     out("\nDiscover, compile and run tests in the current Flow project.\n\npositional arguments:\n  paths                 test files/directories; defaults to [test].paths or\n                        tests/\n\n")
-    out("options:\n  -h, --help            show this help message and exit\n  --filter FILTER, -f FILTER\n                        substring or glob matched against file::test name\n  --list                list discovered cases without compiling\n  --backend {c,mlir,all}\n")
+    out("options:\n  -h, --help            show this help message and exit\n  --filter FILTER, -f FILTER\n                        substring or glob matched against file::test name\n  --kind {example,some,every}\n                        only the test blocks of one kind\n  --list                list discovered cases without compiling\n  --backend {c,mlir,all}\n")
     out("  --sanitize SANITIZE   ub, asan, tsan, or a comma-separated combination\n  --profile {safety,flight}\n  --host {flowc,python,auto}\n                        override FLOW_HOST for compilation\n  --timeout TIMEOUT     per compile/run timeout in seconds\n  --seed SEED           seed of the random tapes of a property test\n  --cases CASES         how many random tapes a property test runs\n  --fail-fast\n  --keep                keep generated native-test wrappers/artifacts\n  -v, --verbose\n")
 }
 
@@ -1275,6 +1508,7 @@ function long_names() -> TList {
     let mut l: TList = tl_new()
     tl_push(&l, "--help")
     tl_push(&l, "--filter")
+    tl_push(&l, "--kind")
     tl_push(&l, "--list")
     tl_push(&l, "--backend")
     tl_push(&l, "--sanitize")
@@ -1304,7 +1538,7 @@ function display_name(opt: string) -> string {
 }
 
 function takes_value(opt: string) -> bool {
-    return t_eq(opt, "--filter") or t_eq(opt, "--backend") or t_eq(opt, "--sanitize") or t_eq(opt, "--profile") or t_eq(opt, "--host") or t_eq(opt, "--timeout") or t_eq(opt, "--seed") or t_eq(opt, "--cases")
+    return t_eq(opt, "--filter") or t_eq(opt, "--kind") or t_eq(opt, "--backend") or t_eq(opt, "--sanitize") or t_eq(opt, "--profile") or t_eq(opt, "--host") or t_eq(opt, "--timeout") or t_eq(opt, "--seed") or t_eq(opt, "--cases")
 }
 
 # Does a value look like a negative number (argparse lets those through)?
@@ -1358,6 +1592,9 @@ function apply_option(o: ptr<Opts>, opt: string, v: string) {
     if t_eq(opt, "--filter") {
         o.filter = v
         o.has_filter = true
+    } elif t_eq(opt, "--kind") {
+        choice_check(opt, v, "example,some,every", "example, some, every")
+        o.kind = v
     } elif t_eq(opt, "--backend") {
         choice_check(opt, v, "c,mlir,all", "c, mlir, all")
         o.backend = v
@@ -1538,7 +1775,7 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
         }
     }
 
-    let mut o: Opts = Opts { filter: "", has_filter: false, list: false, backend: default_backend, sanitize: "", profile: "", host: "", timeout: default_timeout, fail_fast: false, keep: false, verbose: false, paths: tl_new() }
+    let mut o: Opts = Opts { kind: "", filter: "", has_filter: false, list: false, backend: default_backend, sanitize: "", profile: "", host: "", timeout: default_timeout, fail_fast: false, keep: false, verbose: false, paths: tl_new() }
     parse_args(argc, argv, &o)
 
     let mut backends: TList = tl_new()
@@ -1580,7 +1817,7 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
     let mut c_backend: TList = tl_new()
     let mut c_native: TList = tl_new()
     let mut c_file: TList = tl_new()
-    let nts: ptr<Natives> = malloc(((files.len + 1) as i64) * 256) as ptr<Natives>
+    let nts: ptr<Natives> = malloc(((files.len + 1) as i64) * 512) as ptr<Natives>
     let mut f: i32 = 0
     while f < files.len {
         let path: string = tl_get(&files, f)
@@ -1594,7 +1831,7 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
                 let mut j: i32 = 0
                 while j < count {
                     let display: string = rel + "::" + tl_get(&nts[f].names, j)
-                    if matches_filter(display, o.filter) {
+                    if matches_filter(display, o.filter) and (t_len(o.kind) == 0 or t_eq(tl_get(&nts[f].kinds, j), o.kind)) {
                         tl_push(&c_source, path)
                         tl_push(&c_display, display)
                         tl_push(&c_backend, tl_get(&backends, b))
@@ -1605,7 +1842,7 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
                 }
                 b = b + 1
             }
-        } elif has_main(source) {
+        } elif has_main(source) and t_len(o.kind) == 0 {
             while b < backends.len {
                 if matches_filter(rel, o.filter) {
                     tl_push(&c_source, path)
@@ -1638,6 +1875,11 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
         let mut q: i32 = 0
         while q < total {
             let mut line: string = tl_get(&c_display, q)
+            let native: i32 = parse_int(tl_get(&c_native, q), malloc(1) as ptr<bool>)
+            if native >= 0 {
+                let file: i32 = parse_int(tl_get(&c_file, q), malloc(1) as ptr<bool>)
+                line = line + " (" + tl_get(&nts[file].kinds, native) + ")"
+            }
             if backends.len > 1 {
                 line = line + " [" + tl_get(&c_backend, q) + "]"
             }

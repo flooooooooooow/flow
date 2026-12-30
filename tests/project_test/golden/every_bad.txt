@@ -1,0 +1,13 @@
+exit=1
+--- stdout
+running 1 tests (backend=c)
+test other/field.flow::a gauge ... FAILED (compile, N.NNNs)
+  compiler exited 1
+  stdout:
+    [0;34mℹ️  Compiling <WORK>/p_every/other/.flow_test_field_0_RAND.flow (host=flowc)...[0m
+    [0;34mℹ️  flowc emit via <ROOT>/compiler/build/flowc_bootstrap[0m
+    flowc: field `level` of `Gauge` has type `i32`, which is not a finite type: an integer is numbered through a refinement with bounds, as in `type Level = u8 where self <= 9`.
+    [0;31m❌ flowc could not compile <WORK>/p_every/other/.flow_test_field_0_RAND.flow[0m
+
+test result: FAILED. 0 passed; 1 failed; 0 not run; finished in N.NNNs
+--- stderr

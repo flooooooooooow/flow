@@ -1,0 +1,22 @@
+exit=1
+--- stdout
+running 5 tests (backend=c)
+test tests/every.flow::every month has a quarter ... ok (N.NNNs)
+test tests/every.flow::no month is in quarter 3 ... FAILED (run, N.NNNs)
+  exit code 1, expected 0
+  stdout:
+    every failed:
+      m = 7
+      expect failed (line 19)
+test tests/every.flow::evens are even ... ok (N.NNNs)
+test tests/every.flow::no open armed lock ... FAILED (run, N.NNNs)
+  exit code 1, expected 0
+  stdout:
+    every failed:
+      l = Lock { inner: Open, armed: true }
+      b = true
+      expect failed (line 27)
+test tests/every.flow::an example ... ok (N.NNNs)
+
+test result: FAILED. 3 passed; 2 failed; 0 not run; finished in N.NNNs
+--- stderr

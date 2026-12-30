@@ -1,0 +1,10 @@
+exit=0
+--- stdout
+tests/every.flow::every month has a quarter (every)
+tests/every.flow::no month is in quarter 3 (every)
+tests/every.flow::evens are even (every)
+tests/every.flow::no open armed lock (every)
+tests/every.flow::an example (example)
+
+5 test case(s)
+--- stderr
