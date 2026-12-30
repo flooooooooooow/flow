@@ -137,7 +137,7 @@ function bigint_normalize(a: BigInt) -> BigInt {
 }
 
 function bigint_add_abs(a: BigInt, b: BigInt) -> BigInt {
-    let n: i32 = a.len
+    let mut n: i32 = a.len
     if b.len > n {
         n = b.len
     }
@@ -322,10 +322,10 @@ function bigint_mod_pow_u32(base: BigInt, exp: i64, modulus: u32) -> u32 {
     if modulus == 0 {
         return 0
     }
-    let mut result: i64 = 1
     let mut b: i64 = bigint_mod_u32(base, modulus) as i64
     let mut e: i64 = exp
     let m: i64 = modulus as i64
+    let mut result: i64 = 1 % m
     @max_iterations(65536)
     while e > 0 {
         if (e & 1) == 1 {
