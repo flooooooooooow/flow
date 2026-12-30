@@ -200,15 +200,16 @@ name, so each waits for an answer here.
      or 16 bit refinement type, and `sizeof` checked on both backends.
 2. **Vector types in the language.** `U8x32` is a library type in
    `lib/stdlib/simd.flow`. Each operation is a fixed loop that clang turns
-   into vector code. There is no operation that returns the mask of a
-   comparison as an integer, which is what a JSON or CSV scanner needs.
+   into vector code. `u8x32_mask` returns the mask of a comparison as an
+   integer, which is what a JSON or CSV scanner needs, with four multiplies
+   for each block.
    - Option A: built-in types `u8x16`, `u8x32` and `u8x64` with compare,
      `movemask` and bit operations, lowered to vector extensions in C and
      to the `vector` dialect in MLIR.
-   - Option B: keep the library type and add `mask` functions written so
-     that clang emits the mask instruction.
-   - Recommended: B first, because it needs no syntax, then A if the
-     generated code for `mask` is poor on either target.
+   - Option B: keep the library type and its `mask` function.
+   - B is built, because it needs no syntax. Recommended: A only if a
+     scanner written with the library type measures behind one written
+     with intrinsics.
 3. **Checking one definition again when only it changed.** flowc caches the
    parse of each module. The name check runs for each module and the
    semantic check runs over the whole bundle on every build
