@@ -816,12 +816,50 @@ function dv_json_key(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvSt
 }
 
 # The four Json functions of the struct.
+# For a field type `Option<T>` where T is a string, a bool or a number, the
+# start of T in src (it ends at e - 1). -1 for any other type.
+function dv_opt_inner(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    if e - s < 9 or dv_at(src, s, e, "Option<") == 0 or src[e - 1] != 62 {
+        return 0 - 1
+    }
+    let kind: i32 = dv_json_kind(src, s + 7, e - 1)
+    if kind < 1 or kind > 4 {
+        return 0 - 1
+    }
+    return s + 7
+}
+
+# `json_out_string(w, <value>) ` and its like for a scalar of `kind`.
+function dv_json_out_scalar(out: ptr<u8>, o0: i32, cap: i32, kind: i32, value: string) -> i32 {
+    let mut o: i32 = o0
+    if kind == 1 {
+        o = dv_puts(out, o, cap, "json_out_string(w, ")
+    } elif kind == 2 {
+        o = dv_puts(out, o, cap, "json_out_bool(w, ")
+    } elif kind == 3 {
+        o = dv_puts(out, o, cap, "json_out_i64(w, ")
+    } else {
+        o = dv_puts(out, o, cap, "json_out_f64(w, ")
+    }
+    o = dv_puts(out, o, cap, value)
+    if kind == 3 {
+        o = dv_puts(out, o, cap, " as i64")
+    } elif kind == 4 {
+        o = dv_puts(out, o, cap, " as f64")
+    }
+    return dv_puts(out, o, cap, ") ")
+}
+
 function dv_emit_json(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
     let mut o: i32 = o0
     let mut f: i32 = 0
     while f < st[0].n {
-        if dv_json_kind(src, st[0].ftype_s[f], st[0].ftype_e[f]) == 0 {
-            return dv_fail("flowc: @derive(Json): a field is a string, a bool, an integer, a float or a struct that derives Json")
+        if dv_opt_inner(src, st[0].ftype_s[f], st[0].ftype_e[f]) >= 0 {
+            # An Option field is left out of the text when it is None, and
+            # its key may be absent when reading.
+            st[0].fomit[f] = 1
+        } elif dv_json_kind(src, st[0].ftype_s[f], st[0].ftype_e[f]) == 0 {
+            return dv_fail("flowc: @derive(Json): a field is a string, a bool, an integer, a float, an Option of one of those, or a struct that derives Json")
         }
         f = f + 1
     }
@@ -835,6 +873,17 @@ function dv_emit_json(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvS
     o = dv_puts(out, o, cap, ") -> void { json_out_open(w) ")
     f = 0
     while f < st[0].n {
+        let opt: i32 = dv_opt_inner(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        if opt >= 0 {
+            o = dv_puts(out, o, cap, "match v.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, " { Option.Some(dv_o) => { ")
+            o = dv_json_key(out, o, cap, src, st, f)
+            o = dv_json_out_scalar(out, o, cap, dv_json_kind(src, opt, st[0].ftype_e[f] - 1), "dv_o")
+            o = dv_puts(out, o, cap, "} Option.None => { } } ")
+            f = f + 1
+            continue
+        }
         let kind: i32 = dv_json_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
         let omit: i32 = st[0].fomit[f]
         if omit == 1 and kind != 5 {
@@ -907,17 +956,51 @@ function dv_emit_json(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvS
         }
         f = f + 1
     }
+    f = 0
+    while f < st[0].n {
+        if dv_opt_inner(src, st[0].ftype_s[f], st[0].ftype_e[f]) >= 0 {
+            o = dv_puts(out, o, cap, "out.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, " = ")
+            o = dv_type(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, ".None ")
+        }
+        f = f + 1
+    }
     o = dv_puts(out, o, cap, "json_in_open(c) while json_in_next_key(c) { ")
     f = 0
     while f < st[0].n {
         let kind: i32 = dv_json_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        let ropt: i32 = dv_opt_inner(src, st[0].ftype_s[f], st[0].ftype_e[f])
         if f > 0 {
             o = dv_puts(out, o, cap, "el")
         }
         o = dv_puts(out, o, cap, "if json_in_key_is(c, \"")
         o = dv_span(out, o, cap, src, st[0].fkey_s[f], st[0].fkey_e[f])
         o = dv_puts(out, o, cap, "\") { ")
-        if kind == 5 {
+        if ropt >= 0 {
+            # `null` is None. Any other value is Some of it.
+            let ik: i32 = dv_json_kind(src, ropt, st[0].ftype_e[f] - 1)
+            o = dv_puts(out, o, cap, "if !json_in_null(c) { out.")
+            o = dv_field(out, o, cap, src, st, f)
+            # The field's type is written out: `Option<string>.Some(...)`.
+            o = dv_puts(out, o, cap, " = ")
+            o = dv_type(out, o, cap, src, st, f)
+            if ik == 1 {
+                o = dv_puts(out, o, cap, ".Some(json_in_string(c)) ")
+            } elif ik == 2 {
+                o = dv_puts(out, o, cap, ".Some(json_in_bool(c)) ")
+            } elif ik == 3 {
+                o = dv_puts(out, o, cap, ".Some(json_in_i64(c) as ")
+                o = dv_span(out, o, cap, src, ropt, st[0].ftype_e[f] - 1)
+                o = dv_puts(out, o, cap, ") ")
+            } else {
+                o = dv_puts(out, o, cap, ".Some(json_in_f64(c) as ")
+                o = dv_span(out, o, cap, src, ropt, st[0].ftype_e[f] - 1)
+                o = dv_puts(out, o, cap, ") ")
+            }
+            o = dv_puts(out, o, cap, "} ")
+        } elif kind == 5 {
             o = dv_type(out, o, cap, src, st, f)
             o = dv_puts(out, o, cap, "_json_read(c, &out.")
             o = dv_field(out, o, cap, src, st, f)

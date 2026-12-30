@@ -312,6 +312,20 @@ export function json_in_string(c: ptr<JsonIn>) -> string {
     return out as string
 }
 
+# True when the next value is `null`, which is then read. An Option field
+# reads `null` as None.
+export function json_in_null(c: ptr<JsonIn>) -> bool {
+    json_in_space(c)
+    let t: ptr<u8> = c.text
+    let p: i32 = c.pos
+    if t[p] == 110 and t[p + 1] == 117 and t[p + 2] == 108 and t[p + 3] == 108 {
+        c.pos = p + 4
+        c.need_comma = true
+        return true
+    }
+    return false
+}
+
 export function json_in_bool(c: ptr<JsonIn>) -> bool {
     c.need_comma = true
     json_in_space(c)

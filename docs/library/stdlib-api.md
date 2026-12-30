@@ -1424,6 +1424,7 @@ Runtime for @derive.  `@derive(Json)` and `@derive(SoA)` on a struct make flowc 
 | `json_in_key_is` | `(c: ptr<JsonIn>, key: string) -> bool` | - |
 | `json_in_unknown` | `(c: ptr<JsonIn>) -> void` | A key the struct has no field for. |
 | `json_in_string` | `(c: ptr<JsonIn>) -> string` | - |
+| `json_in_null` | `(c: ptr<JsonIn>) -> bool` | True when the next value is `null`, which is then read. An Option field reads `null` as None. |
 | `json_in_bool` | `(c: ptr<JsonIn>) -> bool` | - |
 | `json_in_i64` | `(c: ptr<JsonIn>) -> i64` | - |
 | `json_in_f64` | `(c: ptr<JsonIn>) -> f64` | - |
