@@ -370,7 +370,12 @@ function flowc_cgen_emit_int_literal(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, 
         i = i + 1
     }
     if hi == 0 {
-        flowc_cgen_put_span(w, src, start, end)
+        # C reads a leading zero as octal, and the number is decimal.
+        let mut first: i32 = start
+        while first + 1 < end and src[first] == 48 {
+            first = first + 1
+        }
+        flowc_cgen_put_span(w, src, first, end)
         return
     }
     flowc_cgen_puts(w, "((__int128)0x")
