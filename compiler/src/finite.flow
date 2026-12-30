@@ -731,9 +731,9 @@ function fnt_alias(g: ptr<FntGen>, u: FntUse, s: i32, e: i32, decl: i32, depth: 
     let exact: ptr<i32> = malloc(4) as ptr<i32>
     # An open end of a 32 or 64 bit base stands past the limit, so a range
     # with one is refused below.
-    let far: i64 = 4000000000000000
-    lo[0] = 0 - far
-    hi[0] = far
+    let edge: i64 = 4000000000000000
+    lo[0] = 0 - edge
+    hi[0] = edge
     if fnt_word_is(src, bs, be, "u8") == 1 {
         lo[0] = 0
         hi[0] = 255
