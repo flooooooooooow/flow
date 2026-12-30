@@ -12,6 +12,9 @@ All notable changes to FLOW will be documented in this file.
 
 Flow 2.1.0, with compiler 0.12.0.
 
+- Compiler: the old-spelling warning also reports a call of a generic function written with its
+  type arguments in the name: `first_i32(...)` where `first<i32>(...)` is meant (#2184). That form
+  links only when another call makes the same instance.
 - Compiler: flowc warns about each underscore path spelling, with its file, line and column:
   `Door_Open` where `Door.Open` is meant and `Latch_new(...)` where `Latch.new(...)` is meant
   (#2184). `./flow tool path_migrate --write` and `--functions --write` make those edits. The old
