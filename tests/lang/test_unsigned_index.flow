@@ -120,7 +120,7 @@ function main() -> i32 {
     if heap[199] != 28 { return 31 }
 
     # An alias of an unsigned type, and a loop bound that wraps as u32.
-    let al: Slot = 200 as Slot
+    let al: Slot = b
     if a[al] != 13 { return 32 }
     let none: u32 = 0
     let mut wrapped: i32 = 0
