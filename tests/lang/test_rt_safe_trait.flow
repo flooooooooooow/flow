@@ -37,7 +37,7 @@ impl Processor for Offset {
 
 @rt_safe
 function chain(g: Gain, o: Offset, x: f32) -> f32 {
-    return Offset_Processor_process(o, Gain_Processor_process(g, x))
+    return Processor.process(o, Processor.process(g, x))
 }
 
 function main() -> i32 {
@@ -46,7 +46,7 @@ function main() -> i32 {
     if chain(g, o, 1.5) != 4.0 {
         return 1
     }
-    if Gain_Processor_describe(g) + Offset_Processor_describe(o) != 3 {
+    if Processor.describe(g) + Processor.describe(o) != 3 {
         return 2
     }
     return 0
