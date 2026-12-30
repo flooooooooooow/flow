@@ -97,6 +97,36 @@ void flow_gfx_set_present_hook(void* handle, void* present, void* wait) {
     flow_gfx_metal_scale_wait_fn = present ? (FlowGfxMetalScaleWaitFn)wait : NULL;
 }
 
+#include "gfx_metal_present.inc"
+
+/* flow_gfx_present_gpu(ctx, 1): full-size frames from flow_gfx_blit_rgb go to
+ * the screen through the built-in Metal present, as they would through a
+ * program's own hook. 1 when it is in place; 0 when there is no Metal device,
+ * or FLOW_GFX_PRESENT=cpu is set, and the CPU path stays. With 0 it is taken
+ * out again. A hook that a program set itself is replaced. */
+int32_t flow_gfx_present_gpu(void* handle, int32_t on) {
+    (void)handle;
+    if (!on) {
+        if (flow_gfx_metal_present_fn == flow_gfx_metal_present_builtin) {
+            flow_gfx_metal_present_fn = NULL;
+            flow_gfx_metal_scale_wait_fn = NULL;
+        }
+        return 0;
+    }
+    const char* want = getenv("FLOW_GFX_PRESENT");
+    if (want && strcmp(want, "cpu") == 0) return 0;
+    if (!flow_gfx_mp_ready()) return 0;
+    flow_gfx_metal_present_fn = flow_gfx_metal_present_builtin;
+    flow_gfx_metal_scale_wait_fn = NULL;
+    return 1;
+}
+
+/* Frames the built-in Metal present has put on screen. */
+int32_t flow_gfx_gpu_frames(void* handle) {
+    (void)handle;
+    return (int32_t)(flow_gfx_mp_presented & 0x7fffffffu);
+}
+
 static void* flow_gfx_metal_layer(FlowGfxContext* ctx) {
     if (!ctx || !ctx->view) return NULL;
     if (!flow_gfx_metal_present_fn) return NULL;

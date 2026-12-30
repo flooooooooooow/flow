@@ -1,0 +1,390 @@
+# VS-09 bounded process-input replay. Compile distinct Flow subjects and capture
+# the bytes a fixed child read through EOF on fd 0. No shell launches either.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tests/scripts/harness.flow"
+import "tests/scripts/fixtures/vs_child_stdin_replay/trace.flow"
+import std.process {
+    ProcCmd, ProcHandle, ProcResult, ProcStrs, proc_arg, proc_argc, proc_argv, proc_chdir,
+    proc_cmd, proc_env, proc_env_clear, proc_getcwd, proc_spawn, proc_timeout_ms, proc_wait
+}
+
+const FIX: string = "tests/scripts/fixtures/vs_child_stdin_replay/"
+const CHECKER: string = "tests/scripts/vs_child_stdin_replay.flow"
+const COMPARE: string = "64 rows, 56 zero-secret comparisons, "
+const LINK_FLAGS: string = "-std=c11 -D_DEFAULT_SOURCE -O0 -Iruntime -o"
+const WITNESS: string = "public=7 secret=7 anchor=0 byte=5 expected=65 observed=66"
+const CAPTURE: string = "child.stdin"
+let mut evidence: string = ""
+
+struct Build {
+    work: string,
+    flowc: string,
+    cc: string,
+}
+
+function at(b: Build, name: string) -> string { return b.work + "/" + name }
+
+function build_command(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(c, 120000)
+    cmd_no_stdin(c)
+    proc_env_clear(c)
+    cmd_env(c, "PATH", env("PATH"))
+    cmd_env(c, "LC_ALL", "C")
+    cmd_env(c, "FLOW_REPO_ROOT", t_root())
+    return c
+}
+
+function successful(c: ptr<ProcCmd>, label: string) -> bool {
+    if a_eq_int(t_run(c), 0, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function compile(b: Build, stem: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "compiler/scripts/flowc_emit.flow")
+    sl_push(args, "--strict")
+    sl_push2(args, at(b, stem + ".flow"), at(b, stem + ".c"))
+    let emit: ptr<ProcCmd> = build_command(args)
+    cmd_env(emit, "FLOWC_BIN", b.flowc)
+    if not successful(emit, "strict emission of " + stem) { return false }
+
+    let link: ptr<ProcStrs> = sl_of1(b.cc)
+    sl_extend(link, s_words(LINK_FLAGS))
+    sl_push2(link, at(b, stem), at(b, stem + ".c"))
+    sl_push(link, "-lm")
+    return successful(build_command(link), "link " + stem)
+}
+
+function digest(path: string) -> string {
+    let size: i64 = file_size(path)
+    if size <= 0 or size > 67108864 { return "" }
+    let data: Bytes = read_bytes(path)
+    let hash: string = if data.len == size { sha256_hex_bytes(data.data, data.len) } else { "" }
+    free(data.data)
+    return hash
+}
+
+function binding(b: Build, stem: string, checker: string) -> string {
+    let mut bound: string = "vs09-child-stdin-v1\nsubject=" + stem +
+        "\nlaunch=parent PUBLIC SECRET; helper vs09-stdin-v1; no shell\n" +
+        "cwd-sha256=" + sha256_hex(b.work) + "\nchild-env=FLOW_VS09_CHILD=raw-v1\n" +
+        "capture=child.stdin, created by helper after read(0) returns EOF\n" +
+        "parent-stdout=parent: child exited 0; child stdout=EOF\\n; child stderr=done\\n\\n\n" +
+        "parent-stderr=parent: done\\n\n" +
+        "emit=--strict\nlink=" + LINK_FLAGS + " EXE C -lm\n"
+    let labels: [string; 13] = ["source", "emitted-c", "executable", "helper-source", "helper-c", "helper",
+        "model", "trace-parser", "checker-source", "checker", "flowc", "cc", "cc-version"]
+    let paths: [string; 13] = [at(b, stem + ".flow"), at(b, stem + ".c"), at(b, stem), at(b, "helper.flow"),
+        at(b, "helper.c"), at(b, "helper"), at(b, "model.flow"), at(b, "trace.flow"), at(b, "checker.flow"),
+        checker, b.flowc, b.cc, at(b, "cc-version.txt")]
+    for i in 0 to 13 {
+        let hash: string = digest(paths[i])
+        if hash == "" { return "" }
+        bound = bound + labels[i] + "-sha256=" + hash + "\n"
+    }
+    return bound + "rows:\n"
+}
+
+function replace_once(source: string, before: string, after: string) -> string {
+    let offset: i32 = s_find(source, before, 0)
+    if offset < 0 or s_find(source, before, offset + s_len(before)) >= 0 { return "" }
+    return s_slice(source, 0, offset) + after + s_from(source, offset + s_len(before))
+}
+
+function mutant_source(clean_source: string) -> string {
+    return replace_once(clean_source, "    return cases[public_value]\n",
+        "    if public_value == 7 and secret_value == 7 { return \"late=B\\n\" }\n" +
+        "    return cases[public_value]\n")
+}
+
+function snapshots(b: Build) -> bool {
+    if not successful(build_command(sl_of2(b.cc, "--version")), "identify cc") or
+        not copy_file(t_out(), at(b, "cc-version.txt")) or
+        not copy_file(FIX + "parent.flow", at(b, "clean.flow")) or
+        not copy_file(FIX + "helper.flow", at(b, "helper.flow")) or
+        not copy_file(FIX + "model.flow", at(b, "model.flow")) or
+        not copy_file(FIX + "trace.flow", at(b, "trace.flow")) or
+        not copy_file(CHECKER, at(b, "checker.flow")) { return false }
+
+    let mutation: string = mutant_source(read_text(at(b, "clean.flow")))
+    return mutation != "" and write_text(at(b, "mutant.flow"), mutation)
+}
+
+function current_sources(b: Build) -> bool {
+    let expected: string = mutant_source(read_text(FIX + "parent.flow"))
+    return expected != "" and bytes_are(read_bytes(at(b, "mutant.flow")), expected) and
+        same_bytes(FIX + "parent.flow", at(b, "clean.flow")) and
+        same_bytes(FIX + "helper.flow", at(b, "helper.flow")) and
+        same_bytes(FIX + "model.flow", at(b, "model.flow")) and
+        same_bytes(FIX + "trace.flow", at(b, "trace.flow")) and
+        same_bytes(CHECKER, at(b, "checker.flow"))
+}
+
+function capture_stdout(handle: ptr<ProcHandle>) -> Bytes {
+    return Bytes { data: handle.out_b.p, len: handle.out_b.len as i64 }
+}
+
+function capture_stderr(handle: ptr<ProcHandle>) -> Bytes {
+    return Bytes { data: handle.err_b.p, len: handle.err_b.len as i64 }
+}
+
+function launch(b: Build, stem: string, p: i32, s: i32) -> ptr<ProcHandle> {
+    rm_f(at(b, CAPTURE))
+    if exists(at(b, CAPTURE)) or not proc_chdir(b.work) { return null }
+    let command: ptr<ProcCmd> = proc_cmd(at(b, stem))
+    proc_arg(command, s_itoa(p))
+    proc_arg(command, s_itoa(s))
+    proc_timeout_ms(command, 5000)
+    proc_env_clear(command)
+    proc_env(command, "FLOW_VS09_INHERITED", "parent-only")
+    let handle: ptr<ProcHandle> = proc_spawn(command)
+    let restored: bool = proc_chdir(t_root())
+    let _result: ptr<ProcResult> = proc_wait(handle)
+    if not restored { return null }
+    return handle
+}
+
+function status(handle: ptr<ProcHandle>, code: i32, out_text: string, err_text: string) -> bool {
+    if handle == null { return false }
+    let result: ptr<ProcResult> = handle.result
+    return result.pid > 0 and not result.timed_out and result.error == "" and result.exit_code == code and
+        bytes_are(capture_stdout(handle), out_text) and bytes_are(capture_stderr(handle), err_text)
+}
+
+function read_capture(b: Build) -> Bytes {
+    let length: i64 = file_size(at(b, CAPTURE))
+    if length < 0 or length > MAX_PAYLOAD { return Bytes { data: null, len: -1 } }
+    let bytes: Bytes = read_bytes(at(b, CAPTURE))
+    if bytes.len != length or not nul_free(bytes) { return Bytes { data: null, len: -1 } }
+    return bytes
+}
+
+function observed(b: Build, stem: string, p: i32, s: i32) -> Bytes {
+    let handle: ptr<ProcHandle> = launch(b, stem, p, s)
+    if not status(handle, 0, PARENT_OUT, PARENT_ERR) {
+        if handle != null {
+            errln(stem + " pair " + s_itoa(p) + "," + s_itoa(s) + " infrastructure/status " +
+                s_itoa(handle.result.exit_code) + ": " + handle.result.error + handle.result.stderr)
+        }
+        return Bytes { data: null, len: -1 }
+    }
+    return read_capture(b)
+}
+
+function measure(b: Build, stem: string, bound: string) -> bool {
+    if bound == "" { return false }
+    let mut record: string = bound
+    for p in 0 to 8 {
+        for s in 0 to 8 {
+            let bytes: Bytes = observed(b, stem, p, s)
+            if bytes.len < 0 {
+                errln("missing valid EOF capture for " + stem + " " + s_itoa(p) + "," + s_itoa(s))
+                return false
+            }
+            record = record + frame(p, s, bytes)
+            free(bytes.data)
+        }
+    }
+    return s_len(record) as i64 <= MAX_TRACE and write_text(at(b, stem + ".trace"), record)
+}
+
+function check_record(path: string, bound: string, result: ptr<Findings>) -> bool {
+    let length: i64 = file_size(path)
+    if length < 0 or length > MAX_TRACE { return false }
+    let bytes: Bytes = read_bytes(path)
+    let accepted: bool = bytes.len == length and replay(bytes, bound, result)
+    free(bytes.data)
+    return accepted
+}
+
+# Recompute bindings and read the files again in a fresh checker process.
+function recheck(b: Build, stem: string, bound: string, code: i32, expected: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3(proc_argv(0), "--replay", b.work)
+    sl_push2(args, b.flowc, b.cc)
+    sl_push2(args, stem, sha256_hex(bound))
+    let c: ptr<ProcCmd> = build_command(args)
+    if not a_eq_int(t_run(c), code, "persisted replay of " + stem) {
+        t_cat(t_err())
+        return false
+    }
+    return a_file_is(t_out(), expected) and a_file_is(t_err(), "")
+}
+
+function replay_main() -> i32 {
+    if proc_argc() != 7 { return 2 }
+    let b: Build = Build { work: proc_argv(2), flowc: proc_argv(3), cc: proc_argv(4) }
+    let stem: string = proc_argv(5)
+    if stem != "clean" and stem != "mutant" { return 2 }
+    let mut result: Findings = new_findings()
+    let bound: string = binding(b, stem, proc_argv(0))
+    if bound == "" or sha256_hex(bound) != proc_argv(6) or not current_sources(b) or
+        not check_record(at(b, stem + ".trace"), bound, &result) {
+        errln("invalid persisted child stdin replay")
+        return 2
+    }
+    out(report(result))
+    return replay_class(result)
+}
+
+function rejected(trace: Bytes, bound: string, label: string) -> bool {
+    let mut result: Findings = new_findings()
+    return a_true("reject " + label, not replay(trace, bound, &result))
+}
+
+function text_bytes(value: string) -> Bytes {
+    return Bytes { data: value as ptr<u8>, len: s_len(value) as i64 }
+}
+
+function trace_controls(b: Build, bound: string, mutant_bound: string) -> bool {
+    let trace: Bytes = read_bytes(at(b, "clean.trace"))
+    let raw: string = trace.data as string
+    let first: string = frame(0, 0, text_bytes(""))
+    let second: string = frame(0, 1, text_bytes(""))
+    let rest: string = s_from(raw, s_len(bound + first + second))
+    let mutant: Bytes = read_bytes(at(b, "mutant.trace"))
+    let source_digest: i32 = s_find(raw, "\nsource-sha256=", 0) + s_len("\nsource-sha256=")
+    let stale: string = s_slice(raw, 0, source_digest) + sha256_hex("different source") +
+        s_from(raw, source_digest + 64)
+    let wrong_status: string = replace_once(first, "child-status=0", "child-status=1")
+    let nul_offset: i32 = s_len(bound + first + second)
+    let old_byte: u8 = trace.data[nul_offset]
+    trace.data[nul_offset] = 0
+    let interior: bool = rejected(trace, bound, "interior NUL")
+    trace.data[nul_offset] = old_byte
+    return interior and rejected(Bytes { data: trace.data, len: trace.len - 1 }, bound, "truncated EOF") and
+        rejected(Bytes { data: trace.data, len: trace.len + 1 }, bound, "trailing NUL") and
+        rejected(text_bytes(raw + first), bound, "extra row") and
+        rejected(text_bytes(raw + "x"), bound, "extra trailing byte") and
+        rejected(text_bytes(bound + first + rest), bound, "missing row") and
+        rejected(text_bytes(bound + first + first + rest), bound, "duplicate row") and
+        rejected(text_bytes(bound + second + first + rest), bound, "reordered rows") and
+        rejected(text_bytes(bound + wrong_status + second + rest), bound, "wrong child status") and
+        rejected(text_bytes(stale), bound, "stale source binding") and
+        rejected(trace, mutant_bound, "clean record crossed with mutant") and
+        rejected(mutant, bound, "mutant record crossed with clean")
+}
+
+function length_control(b: Build, bound: string, p: i32, old_payload: string,
+    actual_payload: string, marker: string) -> bool {
+    let got: Bytes = observed(b, "input-control", p, 1)
+    if not a_true("child read " + marker + " through EOF", bytes_are(got, actual_payload)) { return false }
+
+    # Substitute the real measurement, preserve ordering, and require the
+    # replay to refute the clean result even when all statuses still match.
+    let old_row: string = frame(p, 1, text_bytes(old_payload))
+    let row: string = frame(p, 1, got)
+    let changed: string = replace_once(read_text(at(b, "clean.trace")), old_row, row)
+    let path: string = at(b, marker + ".trace")
+    let mut result: Findings = new_findings()
+    return changed != "" and write_text(path, changed) and check_record(path, bound, &result) and
+        a_eq_int(replay_class(result), 1, marker + " refuted") and
+        a_eq_int(result.length_differences, 1, marker + " one length change") and
+        a_eq_int(result.byte_differences, 0, marker + " unchanged prefix") and
+        a_eq(result.witness, "public=" + s_itoa(p) + " secret=1 anchor=0 length expected=" +
+            s_itoa(s_len(old_payload)) + " observed=" + s_itoa(s_len(actual_payload)), marker + " witness")
+}
+
+function input_controls(b: Build, bound: string) -> bool {
+    let source: string = read_text(at(b, "clean.flow"))
+    let shorter: string = replace_once(source, "    return cases[public_value]\n",
+        "    if public_value == 2 and secret_value == 1 { return \"ends\" }\n" +
+        "    if public_value == 3 and secret_value == 1 { return \"two\\nlines!\" }\n" +
+        "    return cases[public_value]\n")
+    let control: string = replace_once(shorter, "    let child: ptr<ProcCmd>",
+        "    if public_value == 1 and secret_value == 1 { return completed() }\n" +
+        "    let child: ptr<ProcCmd>")
+    if control == "" or not write_text(at(b, "input-control.flow"), control) or not compile(b, "input-control") {
+        return false
+    }
+    return length_control(b, bound, 2, "ends\n", "ends", "early-eof") and
+        length_control(b, bound, 3, "two\nlines", "two\nlines!", "extra-byte") and
+        write_text(at(b, CAPTURE), "stale") and
+        a_true("success receipt without a child is rejected", observed(b, "input-control", 1, 1).len < 0)
+}
+
+function fault_helper(b: Build, body: string, name: string) -> bool {
+    let source: string = read_text(at(b, "helper.flow"))
+    let control: string = replace_once(source, "function main() -> i32 {",
+        "import std.process { proc_pid, proc_sleep_ms }\n" +
+        "extern { function kill(pid: i32, sig: i32) -> i32 }\n" +
+        "function main() -> i32 {\n    " + body + "\n")
+    return control != "" and write_text(at(b, name + ".flow"), control) and compile(b, name)
+}
+
+function infrastructure_controls(b: Build, bound: string) -> bool {
+    if not fault_helper(b, "let _sent: i32 = kill(proc_pid(), 15)", "signaled") or
+        not fault_helper(b, "proc_sleep_ms(5000)", "sleeping") { return false }
+    let helper: string = at(b, "helper")
+    let original: string = at(b, "helper.original")
+    if not move_file(helper, original) { return false }
+    let spawn: bool = status(launch(b, "clean", 0, 0), 70, "", "infrastructure: child spawn\n")
+    let installed: bool = copy_file(at(b, "signaled"), helper) and set_mode(helper, 448)
+    let invalid: bool = installed and rejected(read_bytes(at(b, "clean.trace")),
+        binding(b, "clean", proc_argv(0)), "different helper executable")
+    let signaled: bool = installed and
+        status(launch(b, "clean", 0, 0), 72, "", "infrastructure: child signal\n")
+    let timed_out: bool = copy_file(at(b, "sleeping"), helper) and set_mode(helper, 448) and
+        status(launch(b, "clean", 0, 0), 71, "", "infrastructure: child timeout\n")
+    let restored: bool = move_file(original, helper)
+    return a_true("missing helper is spawn infrastructure", spawn) and invalid and
+        a_true("child signal is infrastructure", signaled) and
+        a_true("child timeout is infrastructure", timed_out) and restored and
+        a_eq(binding(b, "clean", proc_argv(0)), bound, "restored helper binding")
+}
+
+function run_check() -> i32 {
+    let need: i32 = t_need("cc")
+    if need != T_PASS { return need }
+    let work: string = mktemp_dir(tmp_base() + "/flow-vs09-stdin.XXXXXX")
+    if work == "" { return T_FAIL }
+    if env("FLOW_VS09_KEEP_EVIDENCE") != "1" {
+        on_exit_remove(work)
+    } else {
+        evidence = "Evidence directory " + work + "\n"
+    }
+    if not proc_chdir(work) { return T_FAIL }
+    let absolute: string = proc_getcwd()
+    if not proc_chdir(t_root()) { return T_FAIL }
+    if not successful(build_command(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow")),
+        "build current Flow compiler") { return T_FAIL }
+
+    let b: Build = Build { work: absolute, flowc: s_trim(read_text(t_out())), cc: which("cc") }
+    if not snapshots(b) or not compile(b, "clean") or not compile(b, "mutant") or not compile(b, "helper") {
+        return T_FAIL
+    }
+    let clean: string = binding(b, "clean", proc_argv(0))
+    let mutant: string = binding(b, "mutant", proc_argv(0))
+    if clean == "" or mutant == "" or not measure(b, "clean", clean) or not measure(b, "mutant", mutant) {
+        return T_FAIL
+    }
+    if not recheck(b, "clean", clean, 0, COMPARE + "0 length differences, 0 byte differences\n") or
+        not recheck(b, "mutant", mutant, 1, COMPARE + "0 length differences, 1 byte differences\n" + WITNESS + "\n") or
+        not trace_controls(b, clean, mutant) or not input_controls(b, clean) or
+        not infrastructure_controls(b, clean) {
+        return T_FAIL
+    }
+    evidence = evidence + "Clean: " + COMPARE + "0 length differences, 0 byte differences\n" +
+        "Mutant: " + COMPARE + "0 length differences, 1 byte difference\n" + WITNESS + "\n" +
+        "Empty, terminal LF and 1001-byte NUL-free input were observed through EOF.\n" +
+        "clean-binding-sha256=" + sha256_hex(clean) + "\nmutant-binding-sha256=" + sha256_hex(mutant) + "\n" +
+        "clean-trace-sha256=" + digest(at(b, "clean.trace")) +
+        "\nmutant-trace-sha256=" + digest(at(b, "mutant.trace")) + "\n"
+    if env("FLOW_VS09_KEEP_EVIDENCE") == "1" {
+        evidence = evidence + "Replay arguments: --replay WORK FLOWC CC clean|mutant BINDING_SHA256\n" +
+            "Checker " + proc_argv(0) + "\nWORK " + b.work + "\nFLOWC " + b.flowc + "\nCC " + b.cc + "\n"
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    if proc_argc() > 1 and proc_argv(1) == "--replay" { return replay_main() }
+    t_begin("vs_child_stdin_replay")
+    t_start()
+    t_end("child_fd0_through_eof", run_check())
+    out(evidence)
+    t_done()
+    return 0
+}
