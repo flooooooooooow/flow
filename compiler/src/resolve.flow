@@ -4846,7 +4846,7 @@ function flowc_bundle_semcheck(
 # part of every key. The file is named by the entry path, so one program
 # has one file.
 # Returns the file's path (owned by the caller) or null when reuse is off.
-function flowc_sem_reuse_open(root_path: string) -> ptr<u8> {
+export function flowc_sem_reuse_open(root_path: string) -> ptr<u8> {
     let v: string = getenv("FLOWC_CHECK_REUSE")
     let id: string = getenv("FLOWC_BUILD_ID")
     let mut mode: i32 = 0
@@ -4911,7 +4911,7 @@ function flowc_sem_reuse_open(root_path: string) -> ptr<u8> {
 # Write this run's records (reuse mode), print the counts when asked, and
 # turn reuse off. Returns the number of stored records that verify mode
 # found different from what the check did.
-function flowc_sem_reuse_close(file: ptr<u8>) -> i32 {
+export function flowc_sem_reuse_close(file: ptr<u8>) -> i32 {
     if file == null {
         return 0
     }

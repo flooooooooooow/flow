@@ -664,7 +664,7 @@ function main() -> i32 {
 </div>
 </div>
 
-The program ports directly. flowc keeps a parse cache for each module, keyed on the file's bytes: a rebuild of this program reads 18 records and parses nothing, and an edit parses the one module that changed. With `FLOWC_CHECK_REUSE=1`, flowc also keeps a record of what each function's check wrote and reuses it on the next build while the body is unchanged ([compile profile](../project/compile-profile.md)). That is opt-in, and a single file with no imports, like this one, is still checked in full. With `FLOWC_PROFILE=text` flowc reports 7 ms for this file on an arm64 Mac.
+The program ports directly. flowc keeps a parse cache for each module, keyed on the file's bytes: a rebuild of this program reads 18 records and parses nothing, and an edit parses the one module that changed. flowc also keeps a record of what each function's check wrote and reuses it on the next build while the body is unchanged ([compile profile](../project/compile-profile.md)). The `flow` command turns that on, for this file as for a program of many modules. With `FLOWC_PROFILE=text` flowc reports 7 ms for this file on an arm64 Mac.
 
 ## refinement types
 
@@ -1117,7 +1117,7 @@ tears the note.
 | `layer` handlers with fields and parameters | `capability Name(parameters) { state field: T = value }`, installed with `handle E with Name(arguments)`. A field is a number, a bool, a string or a pointer |
 | `std.simd` vector types in the language | `U8x32` in the library, compiled to vector instructions by clang |
 | A lifetime check on returned views | Strict mode refuses a span, a pointer or a string into a local that leaves its function, through calls in the same module. It refuses a local's address stored in what a parameter points to, in a global, or in a struct that is returned, whether the function stores it or a callee does, and it follows the address through a local array, through a local pointer to the heap, and through a pointer read out of memory. A callee that reads a pointer out of one argument and stores it in another is followed too. A call through a function value is assumed to keep, return or move any argument |
-| Incremental checking for each definition | A parse cache for each module, keyed on its bytes. Check reuse for each function is opt-in, with `FLOWC_CHECK_REUSE=1` |
+| Incremental checking for each definition | A parse cache for each module, keyed on its bytes, and check reuse for each function. The `flow` command turns both on |
 
 Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
 

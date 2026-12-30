@@ -211,6 +211,34 @@ function build_id_keys() -> i32 {
     return T_PASS
 }
 
+# A file with no imports has records too, and an edit to one body checks
+# that function alone.
+function single_file() -> i32 {
+    if t_need_cc() != T_PASS {
+        return T_SKIP
+    }
+    let host: string = host_bin()
+    if s_len(host) == 0 or not is_file(host) {
+        outln("flowc_host did not print a binary")
+        return T_FAIL
+    }
+    let dir: string = t_tmp() + "/check_reuse_single"
+    let _m: bool = mkdir_p(dir + "/cache")
+    let head: string = "function one() -> i32 {\n    return 1\n}\n\nfunction two() -> i32 {\n"
+    let tail: string = "}\n\nfunction main() -> i32 {\n    return one() + two() - 3\n}\n"
+    let _a: bool = write_text(dir + "/main.flow", head + "    return 2\n" + tail)
+    if compile_as(host, dir, "build-one", "") != 0 { outln(both()) return T_FAIL }
+    if not a_contains(both(), "check reuse: reused=0 checked=3 unrecorded=0 stale=0") { outln(both()) return T_FAIL }
+    if compile_as(host, dir, "build-one", "") != 0 { outln(both()) return T_FAIL }
+    if not a_contains(both(), "check reuse: reused=3 checked=0 unrecorded=0 stale=0") { outln(both()) return T_FAIL }
+    let _b: bool = write_text(dir + "/main.flow", head + "    let x: i32 = 1\n    return x + 1\n" + tail)
+    if compile_as(host, dir, "build-one", "") != 0 { outln(both()) return T_FAIL }
+    if not a_contains(both(), "check reuse: reused=2 checked=1 unrecorded=0 stale=0") { outln(both()) return T_FAIL }
+    if compile_as(host, dir, "build-one", "verify") != 0 { outln(both()) return T_FAIL }
+    if not a_contains(both(), "stale=0") { outln(both()) return T_FAIL }
+    return T_PASS
+}
+
 # The first line of `text` that holds `needle`, or "".
 function s_first_line(text: string, needle: string) -> string {
     let n: i32 = s_len(text)
@@ -237,6 +265,8 @@ function main() -> i32 {
     t_end("reuse_moves_a_borrow_site_with_its_function", borrow_sites())
     t_start()
     t_end("a_build_id_turns_reuse_on_and_keys_it", build_id_keys())
+    t_start()
+    t_end("a_single_file_has_records", single_file())
     t_done()
     return 0
 }
