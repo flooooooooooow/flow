@@ -1,0 +1,12 @@
+# Old spellings of names another module declares.
+import "types.flow"
+
+function main() -> i32 {
+    let d: Dial = Dial_new(4)
+    let e: Dial = 5 |> Dial_new()
+    let lamp: Lamp = Lamp_On
+    if lamp == Lamp.On and d.at + e.at == 9 {
+        return 0
+    }
+    return 1
+}
