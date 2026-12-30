@@ -321,8 +321,6 @@ function main() -> i32 {
     # Shader DSL: a leaf module every source read goes through (host stub).
     compile_module(host, "enum_payload", "")
     hdrs(hdr, "enum_payload")
-    compile_module(host, "derive", "")
-    hdrs(hdr, "derive")
     compile_module(host, "refine", "")
     hdrs(hdr, "refine")
     compile_module(host, "cap_state", "")
@@ -419,6 +417,12 @@ function main() -> i32 {
 
     # Eighth module: resolve.flow (imports ast/parser/fileio/cgen/typecheck).
     hdrs(hdr, "parser fileio cgen typecheck")
+    # derive runs `derive function`s through derive_fn, which parses them:
+    # both come after the parser.
+    compile_module(host, "derive_fn", "token ast lexer parser fileio")
+    hdrs(hdr, "derive_fn")
+    compile_module(host, "derive", "token ast lexer parser fileio derive_fn")
+    hdrs(hdr, "derive")
     # The type checker (sem_*, the port of the Python checker) and strutil,
     # which resolve calls.
     compile_module(host, "strutil", "")
