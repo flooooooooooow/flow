@@ -1,0 +1,73 @@
+# `@attr(name, name: value)` on a field is for derive templates. A template
+# tests for a name with `$if(attr name)` and reads a value with
+# `$attr(name)`. The attribute is taken out of the struct before it is
+# compiled, as `@json` is.
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+# A table header: the label a field gives, or its name. Skipped fields are
+# left out.
+derive Header {
+    function $Name_header() -> string {
+        let mut out: string = ""
+        $each {
+            $if(!attr skip) {
+                if strlen(out) > 0 { out = out + "," }
+                $if(attr label) { out = out + "$attr(label)" }
+                $else { out = out + "$field" }
+            }
+        }
+        return out
+    }
+    function $Name_columns() -> i32 { return 0 $each { $if(!attr skip) { + 1 } } }
+}
+
+# A value that is a word or a number goes into code as it is.
+derive Limits {
+    function $Name_in_range(v: $Name) -> bool {
+        $each {
+            $if(attr max) { if v.$field > $attr(max) { return false } }
+            $if(attr min) { if v.$field < $attr(min) { return false } }
+        }
+        return true
+    }
+    function $Name_unit_of(at: i32) -> string {
+        $each { $if(attr unit) { if at == $index { return "$attr(unit)" } } }
+        return ""
+    }
+}
+
+@derive(Header, Limits)
+struct Moon {
+    @attr(skip) id: i32,
+    @attr(label: "Body") name: string,
+    @attr(label: "Mass, kg", unit: kg, min: 0.0) mass: f64,
+    @attr(min: 0, max: 360) phase: i32,
+    period: f64
+}
+
+# A struct with no attributes still takes the templates.
+@derive(Header)
+struct Plain {
+    a: i32,
+    b: i32
+}
+
+function main() -> i32 {
+    if strcmp(Moon_header(), "Body,Mass, kg,phase,period") != 0 { return 1 }
+    if Moon_columns() != 4 { return 2 }
+    let good: Moon = Moon { id: 1, name: "Titan", mass: 1.3e23, phase: 90, period: 15.9 }
+    let late: Moon = Moon { id: 2, name: "Rhea", mass: 2.3e21, phase: 400, period: 4.5 }
+    let light: Moon = Moon { id: 3, name: "Pan", mass: 0.0 - 1.0, phase: 10, period: 0.5 }
+    if !Moon_in_range(good) { return 3 }
+    if Moon_in_range(late) { return 4 }
+    if Moon_in_range(light) { return 5 }
+    if strcmp(Moon_unit_of(2), "kg") != 0 { return 6 }
+    if strcmp(Moon_unit_of(1), "") != 0 { return 7 }
+    if strcmp(Plain_header(), "a,b") != 0 { return 8 }
+    # The struct itself is unchanged by its attributes.
+    if good.id != 1 or good.phase != 90 { return 9 }
+    return 0
+}
