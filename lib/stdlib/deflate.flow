@@ -20,9 +20,12 @@
 # second table for the few codes that are longer. Matches are copied eight
 # bytes at a time when the distance allows.
 #
-# Encoding finds matches with hash chains over a 32 KiB window, defers a
-# match when the next byte starts a longer one (levels 4 and up), and writes
-# each block with the cheapest of stored, fixed and dynamic Huffman codes.
+# Encoding finds matches through hash tables of latest positions over a
+# 32 KiB window, with no chain. Levels 1 to 5 take the first good match and
+# levels 4 and 5 also look one byte ahead. Level 6 and up choose the parse
+# of each part by price, with costs from the code lengths of the block
+# before. Each block is written with the cheapest of stored, fixed and
+# dynamic Huffman codes.
 
 extern {
     function calloc(n: i64, size: i64) -> ptr<void>
