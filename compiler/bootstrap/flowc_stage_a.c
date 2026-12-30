@@ -4949,6 +4949,9 @@ static int32_t oldp_type_cap = 0;
 static int32_t* oldp_fn = NULL;
 static int32_t oldp_fn_n = 0;
 static int32_t oldp_fn_cap = 0;
+static int32_t* oldp_gen = NULL;
+static int32_t oldp_gen_n = 0;
+static int32_t oldp_gen_cap = 0;
 static int32_t* oldp_bound = NULL;
 static int32_t oldp_bound_n = 0;
 static int32_t oldp_bound_cap = 0;
@@ -4981,6 +4984,7 @@ int32_t oldp_classify(uint8_t* src, int32_t s, int32_t e);
 void oldp_next(uint8_t* src, int32_t n);
 void oldp_add_type(uint8_t* src, int32_t s, int32_t e);
 void oldp_add_fn(uint8_t* src, int32_t s, int32_t e);
+void oldp_add_generic(uint8_t* src, int32_t s, int32_t e);
 void oldp_add_bound(int32_t m, uint8_t* src, int32_t s, int32_t e);
 void oldp_add_variant(uint8_t* src, int32_t es, int32_t ee, int32_t vs, int32_t ve);
 void oldp_read_enum(uint8_t* src, int32_t n);
@@ -4988,6 +4992,11 @@ void flowc_old_paths_scan(const char* path, uint8_t* src, int32_t n);
 int32_t oldp_is_bound(int32_t m, int32_t off, int32_t len);
 int32_t oldp_variant_split(int32_t off);
 int32_t oldp_call_split(int32_t off);
+int32_t oldp_pool_word_is(int32_t at, int32_t len, const char* w);
+int32_t oldp_is_builtin_type(int32_t at, int32_t len);
+int32_t oldp_type_word(int32_t at);
+int32_t oldp_is_type_list(int32_t at);
+int32_t oldp_generic_split(int32_t off);
 int32_t oldp_path_has(int32_t off, const char* mark);
 int32_t oldp_in_library(int32_t off);
 void flowc_old_paths_reset();
@@ -5279,6 +5288,20 @@ void oldp_add_fn(uint8_t* src, int32_t s, int32_t e) {
   oldp_fn_n = (oldp_fn_n + 1);
 }
 
+void oldp_add_generic(uint8_t* src, int32_t s, int32_t e) {
+  int32_t off = oldp_keep(src, s, e);
+  int32_t cap[1] = { oldp_gen_cap };
+  flow_mem_note_stack(sizeof(cap));
+  int32_t* v = (int32_t*)(oldp_grow(oldp_gen, oldp_gen_n, (int32_t*)((&cap[0])), 1));
+  if (off < 0 || v == NULL) {
+  return;
+}
+  oldp_gen = v;
+  oldp_gen_cap = cap[0];
+  oldp_gen[oldp_gen_n] = off;
+  oldp_gen_n = (oldp_gen_n + 1);
+}
+
 void oldp_add_bound(int32_t m, uint8_t* src, int32_t s, int32_t e) {
   int32_t off = oldp_keep(src, s, e);
   int32_t cap[1] = { oldp_bound_cap };
@@ -5472,6 +5495,9 @@ void flowc_old_paths_scan(const char* path, uint8_t* src, int32_t n) {
   if (oldp_t_kind == OLDP_K_LBRACE && p_kind == OLDP_K_IDENT && p_word == OLDP_W_NONE && pp_kind == OLDP_K_IDENT && pp_word == OLDP_W_STRUCT) {
   oldp_add_type(src, p_start, p_end);
 } else {
+  if (oldp_t_kind == OLDP_K_LT && p_kind == OLDP_K_IDENT && p_word == OLDP_W_NONE && pp_kind == OLDP_K_IDENT && pp_word == OLDP_W_FUNCTION) {
+  oldp_add_generic(src, p_start, p_end);
+} else {
   if (oldp_t_kind == OLDP_K_IDENT && oldp_t_word == OLDP_W_NONE && import_line == 0) {
   if (p_kind == OLDP_K_IDENT && p_word == OLDP_W_FUNCTION) {
   oldp_add_fn(src, oldp_t_start, oldp_t_end);
@@ -5491,6 +5517,7 @@ void flowc_old_paths_scan(const char* path, uint8_t* src, int32_t n) {
   w_param = 0;
   if (p_kind == OLDP_K_LPAREN || p_kind == OLDP_K_COMMA || p_kind == OLDP_K_LBRACE) {
   w_param = 1;
+}
 }
 }
 }
@@ -5552,6 +5579,91 @@ int32_t oldp_call_split(int32_t off) {
   return best;
 }
 
+int32_t oldp_pool_word_is(int32_t at, int32_t len, const char* w) {
+  uint8_t* wb = (uint8_t*)((uint8_t*)(w));
+  int32_t i = 0;
+  for (; i < (len); i = i + 1) {
+  if (wb[i] == 0 || wb[i] != oldp_pool[(at + i)]) {
+  return 0;
+}
+}
+  if (wb[len] != 0) {
+  return 0;
+}
+  return 1;
+}
+
+int32_t oldp_is_builtin_type(int32_t at, int32_t len) {
+  if (oldp_pool_word_is(at, len, "i8") == 1 || oldp_pool_word_is(at, len, "i16") == 1 || oldp_pool_word_is(at, len, "i32") == 1 || oldp_pool_word_is(at, len, "i64") == 1) {
+  return 1;
+}
+  if (oldp_pool_word_is(at, len, "u8") == 1 || oldp_pool_word_is(at, len, "u16") == 1 || oldp_pool_word_is(at, len, "u32") == 1 || oldp_pool_word_is(at, len, "u64") == 1) {
+  return 1;
+}
+  if (oldp_pool_word_is(at, len, "f32") == 1 || oldp_pool_word_is(at, len, "f64") == 1 || oldp_pool_word_is(at, len, "bool") == 1 || oldp_pool_word_is(at, len, "string") == 1) {
+  return 1;
+}
+  return 0;
+}
+
+int32_t oldp_type_word(int32_t at) {
+  int32_t best = 0;
+  int32_t len = 1;
+  while (oldp_pool[((at + len) - 1)] != 0) {
+  int32_t c = (int32_t)(oldp_pool[(at + len)]);
+  if (c == 0 || c == 95) {
+  int32_t fits = oldp_is_builtin_type(at, len);
+  int32_t i = 0;
+  while (i < oldp_type_n && fits == 0) {
+  if (oldp_len(oldp_type[i]) == len && oldp_pool_word_is(at, len, (const char*)((oldp_pool + oldp_type[i]))) == 1) {
+  fits = 1;
+}
+  i = (i + 1);
+}
+  if (fits == 1) {
+  best = len;
+}
+}
+  len = (len + 1);
+}
+  return best;
+}
+
+int32_t oldp_is_type_list(int32_t at) {
+  int32_t p = at;
+  while (1) {
+  int32_t w = oldp_type_word(p);
+  if (w == 0) {
+  return 0;
+}
+  p = (p + w);
+  if (oldp_pool[p] == 0) {
+  return 1;
+}
+  p = (p + 1);
+}
+  return 0;
+}
+
+int32_t oldp_generic_split(int32_t off) {
+  int32_t i = 0;
+  for (; i < (oldp_fn_n); i = i + 1) {
+  if (oldp_same(off, oldp_fn[i]) == 1) {
+  return 0;
+}
+}
+  int32_t len = oldp_len(off);
+  int32_t best = 0;
+  i = 0;
+  for (; i < (oldp_gen_n); i = i + 1) {
+  int32_t gl = oldp_len(oldp_gen[i]);
+  if (gl > best && (gl + 1) < len && oldp_pool[(off + gl)] == 95 && oldp_prefix_is(off, gl, oldp_gen[i]) == 1 && oldp_is_type_list(((off + gl) + 1)) == 1) {
+  best = gl;
+}
+}
+  return best;
+}
+
 int32_t oldp_path_has(int32_t off, const char* mark) {
   uint8_t* t = (uint8_t*)((uint8_t*)(mark));
   int32_t s = 0;
@@ -5582,6 +5694,7 @@ void flowc_old_paths_reset() {
   oldp_var_n = 0;
   oldp_type_n = 0;
   oldp_fn_n = 0;
+  oldp_gen_n = 0;
   oldp_bound_n = 0;
   oldp_cand_n = 0;
   oldp_mod_n = 0;
@@ -5619,6 +5732,10 @@ int32_t flowc_old_paths_report() {
   if (oldp_cand[(r + 5)] == 0) {
   split = oldp_call_split(off);
   call = 1;
+  if (split <= 0) {
+  split = oldp_generic_split(off);
+  call = 2;
+}
 }
 }
   if (split <= 0 || oldp_is_bound(m, off, split) == 1) {
@@ -5627,10 +5744,26 @@ int32_t flowc_old_paths_report() {
   const char* name = (const char*)((oldp_pool + off));
   const char* rest = (const char*)((((oldp_pool + off) + split) + 1));
   const char* path = (const char*)((oldp_pool + oldp_mod[m]));
+  if (call == 2) {
+  printf("%s:%d:%d: %s: `%s(...)` is the old spelling of `%.*s<", path, oldp_cand[(r + 2)], oldp_cand[(r + 3)], what, name, split, name);
+  int32_t at = ((off + split) + 1);
+  while (1) {
+  int32_t w = oldp_type_word(at);
+  printf("%.*s", w, (const char*)((oldp_pool + at)));
+  at = (at + w);
+  if (w == 0 || oldp_pool[at] == 0) {
+  break;
+}
+  printf(", ");
+  at = (at + 1);
+}
+  printf(">(...)`\n");
+} else {
   if (call == 1) {
   printf("%s:%d:%d: %s: `%s(...)` is the old spelling of `%.*s.%s(...)`\n", path, oldp_cand[(r + 2)], oldp_cand[(r + 3)], what, name, split, name, rest);
 } else {
   printf("%s:%d:%d: %s: `%s` is the old spelling of `%.*s.%s`\n", path, oldp_cand[(r + 2)], oldp_cand[(r + 3)], what, name, split, name, rest);
+}
 }
   shown = (shown + 1);
 }
@@ -41536,6 +41669,965 @@ int32_t flowc_refine_expand_in_place(uint8_t* src, int32_t n, int32_t cap) {
 }
 
 
+typedef struct FntGen FntGen;
+typedef struct FntUse FntUse;
+typedef struct FntGen {
+  uint8_t* src;
+  int32_t n;
+  uint8_t* out;
+  int32_t o;
+  int32_t cap;
+  int32_t done_s[64];
+  int32_t done_e[64];
+  int64_t done_count[64];
+  int32_t n_done;
+} FntGen;
+
+typedef struct FntUse {
+  int32_t ws;
+  int32_t we;
+  int32_t os;
+  int32_t oe;
+} FntUse;
+
+#undef FNT_LIMIT
+static const int64_t FNT_LIMIT = 1048576;
+#undef FNT_MAX_TYPES
+static const int32_t FNT_MAX_TYPES = 64;
+#undef FNT_MAX_MEMBERS
+static const int32_t FNT_MAX_MEMBERS = 64;
+#undef FNT_MAX_DEPTH
+static const int32_t FNT_MAX_DEPTH = 16;
+int32_t fnt_is_ident(int32_t c);
+int32_t fnt_ident_end(uint8_t* src, int32_t i, int32_t n);
+int32_t fnt_skip_ws(uint8_t* src, int32_t i, int32_t n);
+int32_t fnt_skip_blank(uint8_t* src, int32_t i, int32_t n);
+int32_t fnt_word_is(uint8_t* src, int32_t s, int32_t e, const char* text);
+int32_t fnt_same(uint8_t* src, int32_t a, int32_t ae, int32_t b, int32_t be);
+void fnt_put(FntGen* g, uint8_t c);
+void fnt_puts(FntGen* g, const char* text);
+void fnt_span(FntGen* g, int32_t s, int32_t e);
+void fnt_int(FntGen* g, int64_t v);
+FntGen* fnt_msg_new();
+void fnt_msg_print(FntGen* m);
+int64_t fnt_fail(FntGen* g, FntUse u, int32_t ts, int32_t te, const char* why);
+int32_t fnt_find_decl(FntGen* g, int32_t s, int32_t e);
+void fnt_head(FntGen* g, const char* what, int32_t s, int32_t e);
+void fnt_call(FntGen* g, const char* what, int32_t s, int32_t e);
+void fnt_emit_count(FntGen* g, int32_t s, int32_t e, int64_t count);
+void fnt_emit_bool(FntGen* g, int32_t s, int32_t e);
+int64_t fnt_enum(FntGen* g, FntUse u, int32_t s, int32_t e, int32_t lb);
+int64_t fnt_struct(FntGen* g, FntUse u, int32_t s, int32_t e, int32_t lb, int32_t depth);
+int64_t fnt_literal(uint8_t* src, int32_t i, int32_t n, int32_t* end);
+int32_t fnt_compare(uint8_t* src, int32_t i, int32_t n, int32_t* end);
+int32_t fnt_bound(uint8_t* src, int32_t s0, int32_t e0, int64_t* lo, int64_t* hi);
+void fnt_bounds(uint8_t* src, int32_t s, int32_t e, int64_t* lo, int64_t* hi, int32_t* exact);
+int64_t fnt_alias(FntGen* g, FntUse u, int32_t s, int32_t e, int32_t decl, int32_t depth);
+int64_t fnt_type(FntGen* g, FntUse u, int32_t s, int32_t e, int32_t depth);
+int32_t fnt_marker(uint8_t* src, int32_t n);
+int32_t flowc_finite_expand_in_place(uint8_t* src, int32_t n, int32_t cap);
+int32_t fnt_is_ident(int32_t c) {
+  if (c >= 97 && c <= 122) {
+  return 1;
+}
+  if (c >= 65 && c <= 90) {
+  return 1;
+}
+  if (c >= 48 && c <= 57) {
+  return 1;
+}
+  if (c == 95) {
+  return 1;
+}
+  return 0;
+}
+
+int32_t fnt_ident_end(uint8_t* src, int32_t i, int32_t n) {
+  int32_t k = i;
+  while (k < n && fnt_is_ident((int32_t)(src[k])) == 1) {
+  k = (k + 1);
+}
+  return k;
+}
+
+int32_t fnt_skip_ws(uint8_t* src, int32_t i, int32_t n) {
+  int32_t k = i;
+  while (k < n && (src[k] == 32 || src[k] == 9 || src[k] == 13)) {
+  k = (k + 1);
+}
+  return k;
+}
+
+int32_t fnt_skip_blank(uint8_t* src, int32_t i, int32_t n) {
+  int32_t k = i;
+  while (k < n) {
+  int32_t c = (int32_t)(src[k]);
+  if (c == 32 || c == 9 || c == 10 || c == 13) {
+  k = (k + 1);
+} else {
+  if (c == 35) {
+  while (k < n && src[k] != 10) {
+  k = (k + 1);
+}
+} else {
+  return k;
+}
+}
+}
+  return k;
+}
+
+int32_t fnt_word_is(uint8_t* src, int32_t s, int32_t e, const char* text) {
+  uint8_t* tp = (uint8_t*)((uint8_t*)(text));
+  int32_t j = 0;
+  while (tp[j] != 0) {
+  if ((s + j) >= e || src[(s + j)] != tp[j]) {
+  return 0;
+}
+  j = (j + 1);
+}
+  return (((s + j) == e) ? (1) : (0));
+}
+
+int32_t fnt_same(uint8_t* src, int32_t a, int32_t ae, int32_t b, int32_t be) {
+  if ((ae - a) != (be - b)) {
+  return 0;
+}
+  int32_t j = 0;
+  while ((a + j) < ae) {
+  if (src[(a + j)] != src[(b + j)]) {
+  return 0;
+}
+  j = (j + 1);
+}
+  return 1;
+}
+
+void fnt_put(FntGen* g, uint8_t c) {
+  if (g->o >= 0 && (g->o + 1) < g->cap) {
+  g->out[g->o] = c;
+  g->o = (g->o + 1);
+} else {
+  g->o = (0 - 1);
+}
+}
+
+void fnt_puts(FntGen* g, const char* text) {
+  uint8_t* tp = (uint8_t*)((uint8_t*)(text));
+  int32_t j = 0;
+  while (tp[j] != 0) {
+  fnt_put(g, tp[j]);
+  j = (j + 1);
+}
+}
+
+void fnt_span(FntGen* g, int32_t s, int32_t e) {
+  int32_t j = s;
+  for (; j < (e); j = j + 1) {
+  fnt_put(g, g->src[j]);
+}
+}
+
+void fnt_int(FntGen* g, int64_t v) {
+  int64_t x = v;
+  if (x < 0) {
+  fnt_puts(g, "(0 - ");
+  x = (0 - x);
+}
+  uint8_t* digits = (uint8_t*)(flow_mem_malloc_at(32, "compiler/src/finite.flow"));
+  int32_t n = 0;
+  while (n == 0 || x > 0) {
+  digits[n] = (uint8_t)((48 + (int32_t)((x % 10))));
+  x = (x / 10);
+  n = (n + 1);
+}
+  while (n > 0) {
+  n = (n - 1);
+  fnt_put(g, digits[n]);
+}
+  flow_mem_free(digits);
+  if (v < 0) {
+  fnt_puts(g, ")");
+}
+}
+
+FntGen* fnt_msg_new() {
+  FntGen* m = (FntGen*)((FntGen*)(flow_mem_malloc_at(((int64_t)sizeof(FntGen)), "compiler/src/finite.flow")));
+  { __typeof__(m->out) __flowc_st596 = flow_mem_malloc_at(1024, "compiler/src/finite.flow"); m->out = __flowc_st596; }
+  m->o = 0;
+  m->cap = 1023;
+  return m;
+}
+
+void fnt_msg_print(FntGen* m) {
+  if (m->o >= 0) {
+  m->out[m->o] = 0;
+  puts((const char*)(m->out));
+}
+  flow_mem_free(m->out);
+  flow_mem_free((uint8_t*)(m));
+}
+
+int64_t fnt_fail(FntGen* g, FntUse u, int32_t ts, int32_t te, const char* why) {
+  FntGen* m = (FntGen*)(fnt_msg_new());
+  m->src = g->src;
+  if ((u).os < 0) {
+  fnt_puts(m, "flowc: parameter `");
+  fnt_span(m, (u).ws, (u).we);
+  fnt_puts(m, "` has type `");
+} else {
+  fnt_puts(m, "flowc: field `");
+  fnt_span(m, (u).ws, (u).we);
+  fnt_puts(m, "` of `");
+  fnt_span(m, (u).os, (u).oe);
+  fnt_puts(m, "` has type `");
+}
+  fnt_span(m, ts, te);
+  fnt_puts(m, "`, which is not a finite type: ");
+  fnt_puts(m, why);
+  fnt_msg_print(m);
+  return (0 - 1);
+}
+
+int32_t fnt_find_decl(FntGen* g, int32_t s, int32_t e) {
+  uint8_t* src = (uint8_t*)(g->src);
+  int32_t n = g->n;
+  int32_t i = 0;
+  while (i < n) {
+  int32_t k = fnt_skip_ws(src, i, n);
+  int32_t ke = fnt_ident_end(src, k, n);
+  if (fnt_word_is(src, k, ke, "export") == 1) {
+  k = fnt_skip_ws(src, ke, n);
+  ke = fnt_ident_end(src, k, n);
+}
+  if (fnt_word_is(src, k, ke, "struct") == 1 || fnt_word_is(src, k, ke, "enum") == 1 || fnt_word_is(src, k, ke, "type") == 1) {
+  int32_t ns = fnt_skip_ws(src, ke, n);
+  int32_t ne = fnt_ident_end(src, ns, n);
+  if (fnt_same(src, ns, ne, s, e) == 1) {
+  return k;
+}
+}
+  while (i < n && src[i] != 10) {
+  i = (i + 1);
+}
+  i = (i + 1);
+}
+  return (0 - 1);
+}
+
+void fnt_head(FntGen* g, const char* what, int32_t s, int32_t e) {
+  fnt_puts(g, "\nfunction __flow_");
+  fnt_puts(g, what);
+  fnt_puts(g, "_");
+  fnt_span(g, s, e);
+  fnt_puts(g, "(");
+}
+
+void fnt_call(FntGen* g, const char* what, int32_t s, int32_t e) {
+  fnt_puts(g, "__flow_");
+  fnt_puts(g, what);
+  fnt_puts(g, "_");
+  fnt_span(g, s, e);
+  fnt_puts(g, "(");
+}
+
+void fnt_emit_count(FntGen* g, int32_t s, int32_t e, int64_t count) {
+  fnt_head(g, "count", s, e);
+  fnt_puts(g, ") -> i64 { return ");
+  fnt_int(g, count);
+  fnt_puts(g, " }");
+}
+
+void fnt_emit_bool(FntGen* g, int32_t s, int32_t e) {
+  fnt_emit_count(g, s, e, 2);
+  fnt_puts(g, "\nfunction __flow_ok_bool(i: i64) -> bool { return true }");
+  fnt_puts(g, "\nfunction __flow_at_bool(i: i64) -> bool { return i == 1 }");
+  fnt_puts(g, "\nfunction __flow_index_bool(v: bool) -> i64 { if v { return 1 } return 0 }");
+  fnt_puts(g, "\nfunction __flow_show_bool(v: bool) -> string { if v { return \"true\" } return \"false\" }");
+}
+
+int64_t fnt_enum(FntGen* g, FntUse u, int32_t s, int32_t e, int32_t lb) {
+  uint8_t* src = (uint8_t*)(g->src);
+  int32_t n = g->n;
+  int32_t* vs = (int32_t*)((int32_t*)(flow_mem_malloc_at((int64_t)((FNT_MAX_MEMBERS * 4)), "compiler/src/finite.flow")));
+  int32_t* ve = (int32_t*)((int32_t*)(flow_mem_malloc_at((int64_t)((FNT_MAX_MEMBERS * 4)), "compiler/src/finite.flow")));
+  int32_t count = 0;
+  int32_t j = fnt_skip_blank(src, (lb + 1), n);
+  while (j < n && src[j] != 125) {
+  int32_t ne = fnt_ident_end(src, j, n);
+  if (ne == j || count >= FNT_MAX_MEMBERS) {
+  return fnt_fail(g, u, s, e, "its variants cannot be read, or there are more than 64.");
+}
+  vs[count] = j;
+  ve[count] = ne;
+  count = (count + 1);
+  j = fnt_skip_blank(src, ne, n);
+  if (j < n && src[j] == 40) {
+  return fnt_fail(g, u, s, e, "it is an enum with a payload.");
+}
+  while (j < n && src[j] != 44 && src[j] != 125 && src[j] != 10) {
+  j = (j + 1);
+}
+  j = fnt_skip_blank(src, j, n);
+  if (j < n && src[j] == 44) {
+  j = fnt_skip_blank(src, (j + 1), n);
+}
+}
+  if (count == 0) {
+  return fnt_fail(g, u, s, e, "it has no variants.");
+}
+  fnt_emit_count(g, s, e, (int64_t)(count));
+  fnt_head(g, "ok", s, e);
+  fnt_puts(g, "i: i64) -> bool { return true }");
+  fnt_head(g, "at", s, e);
+  fnt_puts(g, "i: i64) -> ");
+  fnt_span(g, s, e);
+  fnt_puts(g, " {");
+  int32_t i = 0;
+  for (; i < (count); i = i + 1) {
+  if ((i + 1) < count) {
+  fnt_puts(g, " if i == ");
+  fnt_int(g, (int64_t)(i));
+  fnt_puts(g, " { return ");
+} else {
+  fnt_puts(g, " return ");
+}
+  fnt_span(g, s, e);
+  fnt_puts(g, ".");
+  fnt_span(g, vs[i], ve[i]);
+  if ((i + 1) < count) {
+  fnt_puts(g, " }");
+}
+}
+  fnt_puts(g, " }");
+  int32_t pass = 0;
+  for (; pass < (2); pass = pass + 1) {
+  if (pass == 0) {
+  fnt_head(g, "index", s, e);
+} else {
+  fnt_head(g, "show", s, e);
+}
+  fnt_puts(g, "v: ");
+  fnt_span(g, s, e);
+  fnt_puts(g, ((pass == 0) ? (") -> i64 {") : (") -> string {")));
+  i = 0;
+  for (; i < (count); i = i + 1) {
+  if ((i + 1) < count) {
+  fnt_puts(g, " if v == ");
+  fnt_span(g, s, e);
+  fnt_puts(g, ".");
+  fnt_span(g, vs[i], ve[i]);
+  fnt_puts(g, " {");
+}
+  fnt_puts(g, " return ");
+  if (pass == 0) {
+  fnt_int(g, (int64_t)(i));
+} else {
+  fnt_puts(g, "\"");
+  fnt_span(g, vs[i], ve[i]);
+  fnt_puts(g, "\"");
+}
+  if ((i + 1) < count) {
+  fnt_puts(g, " }");
+}
+}
+  fnt_puts(g, " }");
+}
+  flow_mem_free((uint8_t*)(vs));
+  flow_mem_free((uint8_t*)(ve));
+  return (int64_t)(count);
+}
+
+int64_t fnt_struct(FntGen* g, FntUse u, int32_t s, int32_t e, int32_t lb, int32_t depth) {
+  uint8_t* src = (uint8_t*)(g->src);
+  int32_t n = g->n;
+  int32_t* fs = (int32_t*)((int32_t*)(flow_mem_malloc_at((int64_t)((FNT_MAX_MEMBERS * 4)), "compiler/src/finite.flow")));
+  int32_t* fe = (int32_t*)((int32_t*)(flow_mem_malloc_at((int64_t)((FNT_MAX_MEMBERS * 4)), "compiler/src/finite.flow")));
+  int32_t* ts = (int32_t*)((int32_t*)(flow_mem_malloc_at((int64_t)((FNT_MAX_MEMBERS * 4)), "compiler/src/finite.flow")));
+  int32_t* te = (int32_t*)((int32_t*)(flow_mem_malloc_at((int64_t)((FNT_MAX_MEMBERS * 4)), "compiler/src/finite.flow")));
+  int64_t* size = (int64_t*)((int64_t*)(flow_mem_malloc_at((int64_t)((FNT_MAX_MEMBERS * 8)), "compiler/src/finite.flow")));
+  int64_t* stride = (int64_t*)((int64_t*)(flow_mem_malloc_at((int64_t)((FNT_MAX_MEMBERS * 8)), "compiler/src/finite.flow")));
+  int32_t count = 0;
+  int32_t j = fnt_skip_blank(src, (lb + 1), n);
+  while (j < n && src[j] != 125) {
+  int32_t ne = fnt_ident_end(src, j, n);
+  int32_t colon = fnt_skip_ws(src, ne, n);
+  if (ne == j || colon >= n || src[colon] != 58 || count >= FNT_MAX_MEMBERS) {
+  return fnt_fail(g, u, s, e, "its fields cannot be read, or there are more than 64.");
+}
+  fs[count] = j;
+  fe[count] = ne;
+  int32_t start = fnt_skip_ws(src, (colon + 1), n);
+  int32_t k = start;
+  int32_t nest = 0;
+  while (k < n && (nest > 0 || src[k] != 44 && src[k] != 10 && src[k] != 125 && src[k] != 35)) {
+  if (src[k] == 60 || src[k] == 40 || src[k] == 91) {
+  nest = (nest + 1);
+} else {
+  if (src[k] == 62 || src[k] == 41 || src[k] == 93) {
+  nest = (nest - 1);
+}
+}
+  k = (k + 1);
+}
+  int32_t stop = k;
+  while (stop > start && (src[(stop - 1)] == 32 || src[(stop - 1)] == 9 || src[(stop - 1)] == 13)) {
+  stop = (stop - 1);
+}
+  ts[count] = start;
+  te[count] = stop;
+  count = (count + 1);
+  j = fnt_skip_blank(src, k, n);
+  if (j < n && src[j] == 44) {
+  j = fnt_skip_blank(src, (j + 1), n);
+}
+}
+  int64_t total = 1;
+  int32_t i = (count - 1);
+  while (i >= 0) {
+  FntUse used = (FntUse){ .ws = fs[i], .we = fe[i], .os = s, .oe = e };
+  { __typeof__(size[i]) __flowc_st1870 = fnt_type(g, used, ts[i], te[i], (depth + 1)); size[i] = __flowc_st1870; }
+  if (size[i] < 0) {
+  return (0 - 1);
+}
+  stride[i] = total;
+  total = (total * size[i]);
+  if (total > FNT_LIMIT) {
+  return fnt_fail(g, u, s, e, "it has more than 1048576 values, the most a test can number.");
+}
+  i = (i - 1);
+}
+  fnt_emit_count(g, s, e, total);
+  fnt_head(g, "ok", s, e);
+  fnt_puts(g, "i: i64) -> bool { return true");
+  i = 0;
+  for (; i < (count); i = i + 1) {
+  fnt_puts(g, " and ");
+  fnt_call(g, "ok", ts[i], te[i]);
+  fnt_puts(g, "(i / ");
+  fnt_int(g, stride[i]);
+  fnt_puts(g, ") % ");
+  fnt_int(g, size[i]);
+  fnt_puts(g, ")");
+}
+  fnt_puts(g, " }");
+  fnt_head(g, "at", s, e);
+  fnt_puts(g, "i: i64) -> ");
+  fnt_span(g, s, e);
+  fnt_puts(g, " { return ");
+  fnt_span(g, s, e);
+  fnt_puts(g, " { ");
+  i = 0;
+  for (; i < (count); i = i + 1) {
+  if (i > 0) {
+  fnt_puts(g, ", ");
+}
+  fnt_span(g, fs[i], fe[i]);
+  fnt_puts(g, ": ");
+  fnt_call(g, "at", ts[i], te[i]);
+  fnt_puts(g, "(i / ");
+  fnt_int(g, stride[i]);
+  fnt_puts(g, ") % ");
+  fnt_int(g, size[i]);
+  fnt_puts(g, ")");
+}
+  fnt_puts(g, " } }");
+  fnt_head(g, "index", s, e);
+  fnt_puts(g, "v: ");
+  fnt_span(g, s, e);
+  fnt_puts(g, ") -> i64 { return 0 as i64");
+  i = 0;
+  for (; i < (count); i = i + 1) {
+  fnt_puts(g, " + ");
+  fnt_call(g, "index", ts[i], te[i]);
+  fnt_puts(g, "v.");
+  fnt_span(g, fs[i], fe[i]);
+  fnt_puts(g, ") * ");
+  fnt_int(g, stride[i]);
+}
+  fnt_puts(g, " }");
+  fnt_head(g, "show", s, e);
+  fnt_puts(g, "v: ");
+  fnt_span(g, s, e);
+  fnt_puts(g, ") -> string { return \"");
+  fnt_span(g, s, e);
+  fnt_puts(g, " { \"");
+  i = 0;
+  for (; i < (count); i = i + 1) {
+  fnt_puts(g, " + \"");
+  if (i > 0) {
+  fnt_puts(g, ", ");
+}
+  fnt_span(g, fs[i], fe[i]);
+  fnt_puts(g, ": \" + ");
+  fnt_call(g, "show", ts[i], te[i]);
+  fnt_puts(g, "v.");
+  fnt_span(g, fs[i], fe[i]);
+  fnt_puts(g, ")");
+}
+  fnt_puts(g, " + \" }\" }");
+  flow_mem_free((uint8_t*)(fs));
+  flow_mem_free((uint8_t*)(fe));
+  flow_mem_free((uint8_t*)(ts));
+  flow_mem_free((uint8_t*)(te));
+  flow_mem_free((uint8_t*)(size));
+  flow_mem_free((uint8_t*)(stride));
+  return total;
+}
+
+int64_t fnt_literal(uint8_t* src, int32_t i, int32_t n, int32_t* end) {
+  int32_t k = i;
+  int64_t sign = 1;
+  if (k < n && src[k] == 45) {
+  sign = (0 - 1);
+  k = fnt_skip_ws(src, (k + 1), n);
+}
+  int32_t first = k;
+  int64_t v = 0;
+  while (k < n && src[k] >= 48 && src[k] <= 57) {
+  if (v < 1000000000000000) {
+  v = ((v * 10) + (int64_t)(((int32_t)(src[k]) - 48)));
+}
+  k = (k + 1);
+}
+  { __typeof__(end[0]) __flowc_st2421 = ((k == first || k < n && fnt_is_ident((int32_t)(src[k])) == 1) ? (i) : (k)); end[0] = __flowc_st2421; }
+  int32_t minus = fnt_skip_ws(src, k, n);
+  if (sign == 1 && v == 0 && end[0] == k && minus < n && src[minus] == 45) {
+  int64_t below = fnt_literal(src, fnt_skip_ws(src, minus, n), n, end);
+  return below;
+}
+  return (sign * v);
+}
+
+int32_t fnt_compare(uint8_t* src, int32_t i, int32_t n, int32_t* end) {
+  if (i >= n) {
+  return 0;
+}
+  int32_t c = (int32_t)(src[i]);
+  bool eq = (i + 1) < n && src[(i + 1)] == 61;
+  { __typeof__(end[0]) __flowc_st2522 = (i + ((eq) ? (2) : (1))); end[0] = __flowc_st2522; }
+  if (c == 62) {
+  return ((eq) ? (1) : (2));
+}
+  if (c == 60) {
+  return ((eq) ? (3) : (4));
+}
+  if (c == 61 && eq) {
+  return 5;
+}
+  return 0;
+}
+
+int32_t fnt_bound(uint8_t* src, int32_t s0, int32_t e0, int64_t* lo, int64_t* hi) {
+  int32_t s = fnt_skip_ws(src, s0, e0);
+  int32_t e = e0;
+  while (e > s && (src[(e - 1)] == 32 || src[(e - 1)] == 9 || src[(e - 1)] == 13)) {
+  e = (e - 1);
+}
+  while ((e - s) > 1 && src[s] == 40 && src[(e - 1)] == 41) {
+  s = fnt_skip_ws(src, (s + 1), (e - 1));
+  e = (e - 1);
+}
+  int32_t* at = (int32_t*)((int32_t*)(flow_mem_malloc_at(4, "compiler/src/finite.flow")));
+  int32_t op = 0;
+  int64_t v = 0;
+  int32_t w = fnt_ident_end(src, s, e);
+  if (fnt_word_is(src, s, w, "self") == 1) {
+  op = fnt_compare(src, fnt_skip_ws(src, w, e), e, at);
+  if (op == 0) {
+  return 0;
+}
+  int32_t ls = fnt_skip_ws(src, at[0], e);
+  v = fnt_literal(src, ls, e, at);
+  if (at[0] == ls || fnt_skip_ws(src, at[0], e) < e) {
+  return 0;
+}
+} else {
+  v = fnt_literal(src, s, e, at);
+  if (at[0] == s) {
+  return 0;
+}
+  op = fnt_compare(src, fnt_skip_ws(src, at[0], e), e, at);
+  if (op == 0) {
+  return 0;
+}
+  int32_t ws = fnt_skip_ws(src, at[0], e);
+  if (fnt_word_is(src, ws, fnt_ident_end(src, ws, e), "self") != 1 || fnt_skip_ws(src, (ws + 4), e) < e) {
+  return 0;
+}
+  if (op == 1) {
+  op = 3;
+} else {
+  if (op == 2) {
+  op = 4;
+} else {
+  if (op == 3) {
+  op = 1;
+} else {
+  if (op == 4) {
+  op = 2;
+}
+}
+}
+}
+}
+  flow_mem_free((uint8_t*)(at));
+  if (op == 1 || op == 5) {
+  if (v > lo[0]) {
+  lo[0] = v;
+}
+}
+  if (op == 2) {
+  if ((v + 1) > lo[0]) {
+  lo[0] = (v + 1);
+}
+}
+  if (op == 3 || op == 5) {
+  if (v < hi[0]) {
+  hi[0] = v;
+}
+}
+  if (op == 4) {
+  if ((v - 1) < hi[0]) {
+  hi[0] = (v - 1);
+}
+}
+  return 1;
+}
+
+void fnt_bounds(uint8_t* src, int32_t s, int32_t e, int64_t* lo, int64_t* hi, int32_t* exact) {
+  exact[0] = 1;
+  int32_t depth = 0;
+  int32_t i = s;
+  while (i < e) {
+  if (src[i] == 40) {
+  depth = (depth + 1);
+} else {
+  if (src[i] == 41) {
+  depth = (depth - 1);
+} else {
+  if (depth == 0 && fnt_is_ident((int32_t)(src[i])) == 1) {
+  int32_t w = fnt_ident_end(src, i, e);
+  if (fnt_word_is(src, i, w, "or") == 1) {
+  exact[0] = 0;
+  return;
+}
+  i = w;
+  continue;
+}
+}
+}
+  i = (i + 1);
+}
+  int32_t term = s;
+  depth = 0;
+  i = s;
+  while (i <= e) {
+  int32_t split = 0;
+  int32_t next = (i + 1);
+  if (i == e) {
+  split = 1;
+} else {
+  if (src[i] == 40) {
+  depth = (depth + 1);
+} else {
+  if (src[i] == 41) {
+  depth = (depth - 1);
+} else {
+  if (fnt_is_ident((int32_t)(src[i])) == 1) {
+  next = fnt_ident_end(src, i, e);
+  if (depth == 0 && fnt_word_is(src, i, next, "and") == 1) {
+  split = 1;
+}
+}
+}
+}
+}
+  if (split == 1) {
+  if (fnt_bound(src, term, i, lo, hi) == 0) {
+  exact[0] = 0;
+}
+  term = next;
+}
+  i = next;
+}
+}
+
+int64_t fnt_alias(FntGen* g, FntUse u, int32_t s, int32_t e, int32_t decl, int32_t depth) {
+  uint8_t* src = (uint8_t*)(g->src);
+  int32_t n = g->n;
+  int32_t ns = fnt_skip_ws(src, (decl + 4), n);
+  int32_t eq = fnt_skip_ws(src, fnt_ident_end(src, ns, n), n);
+  if (eq >= n || src[eq] != 61) {
+  return fnt_fail(g, u, s, e, "it is a generic or an unreadable type.");
+}
+  int32_t bs = fnt_skip_ws(src, (eq + 1), n);
+  int32_t be = fnt_ident_end(src, bs, n);
+  int32_t wh = fnt_skip_ws(src, be, n);
+  int32_t we = fnt_ident_end(src, wh, n);
+  if (fnt_word_is(src, wh, we, "where") != 1) {
+  return fnt_fail(g, u, s, e, "a type alias or distinct type is not numbered. Name the type it stands for.");
+}
+  int64_t* lo = (int64_t*)((int64_t*)(flow_mem_malloc_at(8, "compiler/src/finite.flow")));
+  int64_t* hi = (int64_t*)((int64_t*)(flow_mem_malloc_at(8, "compiler/src/finite.flow")));
+  int32_t* exact = (int32_t*)((int32_t*)(flow_mem_malloc_at(4, "compiler/src/finite.flow")));
+  int64_t far = 4000000000000000;
+  lo[0] = (0 - far);
+  hi[0] = far;
+  if (fnt_word_is(src, bs, be, "u8") == 1) {
+  lo[0] = 0;
+  hi[0] = 255;
+} else {
+  if (fnt_word_is(src, bs, be, "i8") == 1) {
+  lo[0] = (0 - 128);
+  hi[0] = 127;
+} else {
+  if (fnt_word_is(src, bs, be, "u16") == 1) {
+  lo[0] = 0;
+  hi[0] = 65535;
+} else {
+  if (fnt_word_is(src, bs, be, "i16") == 1) {
+  lo[0] = (0 - 32768);
+  hi[0] = 32767;
+} else {
+  if (fnt_word_is(src, bs, be, "u32") == 1 || fnt_word_is(src, bs, be, "u64") == 1) {
+  lo[0] = 0;
+} else {
+  if (fnt_word_is(src, bs, be, "i32") != 1 && fnt_word_is(src, bs, be, "i64") != 1) {
+  return fnt_fail(g, u, s, e, "it refines a type that is not an integer.");
+}
+}
+}
+}
+}
+}
+  int32_t ps = we;
+  int32_t pe = ps;
+  while (pe < n && src[pe] != 10 && src[pe] != 35) {
+  pe = (pe + 1);
+}
+  fnt_bounds(src, ps, pe, lo, hi, exact);
+  int64_t low = lo[0];
+  int64_t high = hi[0];
+  if (low > high) {
+  return fnt_fail(g, u, s, e, "its bounds leave no value.");
+}
+  if ((high - low) >= FNT_LIMIT) {
+  return fnt_fail(g, u, s, e, "its range is not bounded to 1048576 values, the most a test can number. Bound it with `self >= low and self <= high`.");
+}
+  int64_t count = ((high - low) + 1);
+  fnt_emit_count(g, s, e, count);
+  fnt_head(g, "ok", s, e);
+  fnt_puts(g, "i: i64) -> bool { return ");
+  if (exact[0] == 1) {
+  fnt_puts(g, "true");
+} else {
+  fnt_span(g, s, e);
+  fnt_puts(g, ".is((i + ");
+  fnt_int(g, low);
+  fnt_puts(g, ") as ");
+  fnt_span(g, bs, be);
+  fnt_puts(g, ")");
+}
+  fnt_puts(g, " }");
+  fnt_head(g, "at", s, e);
+  fnt_puts(g, "i: i64) -> ");
+  fnt_span(g, s, e);
+  fnt_puts(g, " { return ");
+  fnt_span(g, s, e);
+  fnt_puts(g, ".of((i + ");
+  fnt_int(g, low);
+  fnt_puts(g, ") as ");
+  fnt_span(g, bs, be);
+  fnt_puts(g, ") }");
+  fnt_head(g, "index", s, e);
+  fnt_puts(g, "v: ");
+  fnt_span(g, s, e);
+  fnt_puts(g, ") -> i64 { return ((v as ");
+  fnt_span(g, bs, be);
+  fnt_puts(g, ") as i64) - ");
+  fnt_int(g, low);
+  fnt_puts(g, " }");
+  fnt_head(g, "show", s, e);
+  fnt_puts(g, "v: ");
+  fnt_span(g, s, e);
+  fnt_puts(g, ") -> string { return \"\" + ((v as ");
+  fnt_span(g, bs, be);
+  fnt_puts(g, ") as i64) }");
+  flow_mem_free((uint8_t*)(lo));
+  flow_mem_free((uint8_t*)(hi));
+  flow_mem_free((uint8_t*)(exact));
+  return count;
+}
+
+int64_t fnt_type(FntGen* g, FntUse u, int32_t s, int32_t e, int32_t depth) {
+  uint8_t* src = (uint8_t*)(g->src);
+  if (e <= s || fnt_ident_end(src, s, e) != e) {
+  return fnt_fail(g, u, s, e, "a finite type is bool, an enum with no payload, a bounded integer refinement or a struct of finite types.");
+}
+  int32_t i = 0;
+  for (; i < (g->n_done); i = i + 1) {
+  if (fnt_same(src, g->done_s[i], g->done_e[i], s, e) == 1) {
+  return g->done_count[i];
+}
+}
+  if (depth > FNT_MAX_DEPTH || g->n_done >= FNT_MAX_TYPES) {
+  return fnt_fail(g, u, s, e, "it is nested too deeply.");
+}
+  int64_t count = 0;
+  if (fnt_word_is(src, s, e, "bool") == 1) {
+  fnt_emit_bool(g, s, e);
+  count = 2;
+} else {
+  const char* numbers = "i8 i16 i32 i64 u8 u16 u32 u64";
+  int32_t w = 0;
+  uint8_t* np = (uint8_t*)((uint8_t*)(numbers));
+  while (np[w] != 0) {
+  int32_t z = w;
+  while (np[z] != 0 && np[z] != 32) {
+  z = (z + 1);
+}
+  int32_t q = 0;
+  while (q < (z - w) && (s + q) < e && src[(s + q)] == np[(w + q)]) {
+  q = (q + 1);
+}
+  if (q == (z - w) && (s + q) == e) {
+  return fnt_fail(g, u, s, e, "an integer is numbered through a refinement with bounds, as in `type Level = u8 where self <= 9`.");
+}
+  w = ((np[z] == 32) ? ((z + 1)) : (z));
+}
+  int32_t decl = fnt_find_decl(g, s, e);
+  if (decl < 0) {
+  return fnt_fail(g, u, s, e, "a finite type is bool, an enum with no payload, a bounded integer refinement or a struct of finite types, declared in this file.");
+}
+  int32_t kw = fnt_ident_end(src, decl, g->n);
+  if (fnt_word_is(src, decl, kw, "type") == 1) {
+  count = fnt_alias(g, u, s, e, decl, depth);
+} else {
+  int32_t ns = fnt_skip_ws(src, kw, g->n);
+  int32_t lb = fnt_skip_blank(src, fnt_ident_end(src, ns, g->n), g->n);
+  if (lb >= g->n || src[lb] != 123) {
+  return fnt_fail(g, u, s, e, "it is generic.");
+}
+  if (fnt_word_is(src, decl, kw, "enum") == 1) {
+  count = fnt_enum(g, u, s, e, lb);
+} else {
+  count = fnt_struct(g, u, s, e, lb, depth);
+}
+}
+}
+  if (count < 0) {
+  return (0 - 1);
+}
+  g->done_s[g->n_done] = s;
+  g->done_e[g->n_done] = e;
+  g->done_count[g->n_done] = count;
+  g->n_done = (g->n_done + 1);
+  return count;
+}
+
+int32_t fnt_marker(uint8_t* src, int32_t n) {
+  uint8_t* text = (uint8_t*)("@finite_types(");
+  int32_t i = 0;
+  while (i < n) {
+  int32_t j = 0;
+  while (j < 14 && (i + j) < n && src[(i + j)] == text[j]) {
+  j = (j + 1);
+}
+  if (j == 14) {
+  return i;
+}
+  while (i < n && src[i] != 10) {
+  i = (i + 1);
+}
+  i = (i + 1);
+}
+  return (0 - 1);
+}
+
+int32_t flowc_finite_expand_in_place(uint8_t* src, int32_t n, int32_t cap) {
+  int32_t at = fnt_marker(src, n);
+  if (at < 0) {
+  return n;
+}
+  FntGen* g = (FntGen*)((FntGen*)(flow_mem_malloc_at(((int64_t)sizeof(FntGen)), "compiler/src/finite.flow")));
+  g->src = src;
+  g->n = n;
+  { __typeof__(g->out) __flowc_st4189 = flow_mem_malloc_at((int64_t)(cap), "compiler/src/finite.flow"); g->out = __flowc_st4189; }
+  g->o = 0;
+  g->cap = cap;
+  g->n_done = 0;
+  int32_t i = (at + 14);
+  int32_t bad = 0;
+  while (bad == 0) {
+  i = fnt_skip_ws(src, i, n);
+  if (i >= n || src[i] == 41 || src[i] == 10) {
+  break;
+}
+  if (src[i] == 44) {
+  i = (i + 1);
+  continue;
+}
+  int32_t ws = i;
+  int32_t we = fnt_ident_end(src, ws, n);
+  int32_t colon = fnt_skip_ws(src, we, n);
+  if (colon >= n || src[colon] != 58) {
+  puts("flowc: write `@finite_types(name: Type)`");
+  bad = 1;
+  break;
+}
+  int32_t ts = fnt_skip_ws(src, (colon + 1), n);
+  int32_t k = ts;
+  int32_t nest = 0;
+  while (k < n && src[k] != 10 && (nest > 0 || src[k] != 44 && src[k] != 41)) {
+  if (src[k] == 60 || src[k] == 40 || src[k] == 91) {
+  nest = (nest + 1);
+} else {
+  if (src[k] == 62 || src[k] == 41 || src[k] == 93) {
+  nest = (nest - 1);
+}
+}
+  k = (k + 1);
+}
+  int32_t stop = k;
+  while (stop > ts && (src[(stop - 1)] == 32 || src[(stop - 1)] == 9)) {
+  stop = (stop - 1);
+}
+  FntUse u = (FntUse){ .ws = ws, .we = we, .os = (0 - 1), .oe = (0 - 1) };
+  if (fnt_type(g, u, ts, stop, 0) < 0) {
+  bad = 1;
+}
+  i = k;
+}
+  int32_t m = (0 - 1);
+  if (bad == 0) {
+  if (g->o < 0 || ((n + g->o) + 1) >= cap) {
+  puts("flowc: the source is too large to number its finite types");
+} else {
+  int32_t b = at;
+  while (b < n && src[b] != 10) {
+  src[b] = 32;
+  b = (b + 1);
+}
+  int32_t j = 0;
+#if defined(__clang__)
+#pragma clang loop vectorize(enable) interleave(enable)
+#endif
+  for (; j < (g->o); j = j + 1) {
+  src[(n + j)] = g->out[j];
+}
+  m = (n + g->o);
+  src[m] = 10;
+  m = (m + 1);
+  src[m] = 0;
+}
+}
+  flow_mem_free(g->out);
+  flow_mem_free((uint8_t*)(g));
+  return m;
+}
+
+
 #undef TB_ALL
 static const int32_t TB_ALL = 0;
 #undef TB_RACE
@@ -61778,7 +62870,11 @@ void flowc_cgen_emit_int_literal(CgenBuf* w, uint8_t* src, int32_t start, int32_
   hi = ((hi * 10) + carry);
 }
   if (hi == 0) {
-  flowc_cgen_put_span(w, src, start, end);
+  int32_t first = start;
+  while ((first + 1) < end && src[first] == 48) {
+  first = (first + 1);
+}
+  flowc_cgen_put_span(w, src, first, end);
   return;
 }
   flowc_cgen_puts(w, "((__int128)0x");
@@ -68759,11 +69855,11 @@ void flowc_cgen_plan_init(CgenBuf* w, AstArena arena, uint8_t* src) {
   return;
 }
   int32_t n = (arena).len;
-  { __typeof__((w[0]).plan_order) __flowc_st33340 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_order = __flowc_st33340; }
-  { __typeof__((w[0]).plan_has) __flowc_st33352 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_has = __flowc_st33352; }
-  { __typeof__((w[0]).plan_seen) __flowc_st33364 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_seen = __flowc_st33364; }
-  { __typeof__((w[0]).plan_lo) __flowc_st33376 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_lo = __flowc_st33376; }
-  { __typeof__((w[0]).plan_hi) __flowc_st33388 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_hi = __flowc_st33388; }
+  { __typeof__((w[0]).plan_order) __flowc_st33361 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_order = __flowc_st33361; }
+  { __typeof__((w[0]).plan_has) __flowc_st33373 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_has = __flowc_st33373; }
+  { __typeof__((w[0]).plan_seen) __flowc_st33385 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_seen = __flowc_st33385; }
+  { __typeof__((w[0]).plan_lo) __flowc_st33397 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_lo = __flowc_st33397; }
+  { __typeof__((w[0]).plan_hi) __flowc_st33409 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_hi = __flowc_st33409; }
   if ((w[0]).plan_order == NULL || (w[0]).plan_has == NULL || (w[0]).plan_seen == NULL || (w[0]).plan_lo == NULL || (w[0]).plan_hi == NULL) {
   (w[0]).plan_order = NULL;
   (w[0]).plan_has = NULL;
@@ -123165,7 +124261,11 @@ int32_t flowc_expand_all_at(const char* path, uint8_t* src, int32_t n, int32_t c
   if (m2 < 0) {
   return m2;
 }
-  int32_t m2r = flowc_refine_expand_in_place(src, m2, cap);
+  int32_t mf = flowc_finite_expand_in_place(src, m2, cap);
+  if (mf < 0) {
+  return mf;
+}
+  int32_t m2r = flowc_refine_expand_in_place(src, mf, cap);
   if (m2r < 0) {
   return m2r;
 }
@@ -126764,13 +127864,13 @@ int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, 
 }
   flowc_prof_note_source(src, nsrc, ((p).arena).len);
   if (tpl != NULL) {
-  { __typeof__(tpl_len[0]) __flowc_st19686 = flowc_resolve_add_templates((p).arena, root, src, own, tpl, tpl_cap, tpl_len[0]); tpl_len[0] = __flowc_st19686; }
+  { __typeof__(tpl_len[0]) __flowc_st19701 = flowc_resolve_add_templates((p).arena, root, src, own, tpl, tpl_cap, tpl_len[0]); tpl_len[0] = __flowc_st19701; }
 }
   if (nsrc > ext0) {
   flowc_resolve_unlink_from((p).arena, root, ext0);
 }
   if (decl != NULL) {
-  { __typeof__(decl_len[0]) __flowc_st19718 = flowc_resolve_add_decls((p).arena, root, src, own, decl, decl_cap, decl_len[0], 1); decl_len[0] = __flowc_st19718; }
+  { __typeof__(decl_len[0]) __flowc_st19733 = flowc_resolve_add_decls((p).arena, root, src, own, decl, decl_cap, decl_len[0], 1); decl_len[0] = __flowc_st19733; }
 }
   flowc_fuse_pipelines((&(p).arena), src);
   int32_t _setf = flowc_env_replace("FLOWC_CGEN_FILE", path);
@@ -126781,8 +127881,8 @@ int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, 
   flowc_prof_span_end(FLOWC_PROF_CODEGEN, t_gen);
   flowc_prof_carve(FLOWC_PROF_CODEGEN, FLOWC_PROF_MONO, m0, FLOWC_PROF_LOWERING, l0);
   if (sigs != NULL) {
-  { __typeof__(siglen[0]) __flowc_st19784 = flowc_cgen_collect_sigs((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st19784; }
-  { __typeof__(siglen[0]) __flowc_st19798 = flowc_eff_collect((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st19798; }
+  { __typeof__(siglen[0]) __flowc_st19799 = flowc_cgen_collect_sigs((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st19799; }
+  { __typeof__(siglen[0]) __flowc_st19813 = flowc_eff_collect((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st19813; }
 }
   flowc_parser_free(p);
   flow_mem_free(src);
@@ -127063,8 +128163,8 @@ int32_t flowc_bundle_semcheck(uint8_t* all_store, int32_t all_n, const char* sea
   int32_t stale = flowc_sem_reuse_close(reuse);
   sem_report(c);
   int32_t old_paths = flowc_old_paths_report();
-  { __typeof__(counts[0]) __flowc_st21282 = ((sem_error_count(c) + stale) + old_paths); counts[0] = __flowc_st21282; }
-  { __typeof__(counts[1]) __flowc_st21292 = ((sem_fatal_count(c) + stale) + old_paths); counts[1] = __flowc_st21292; }
+  { __typeof__(counts[0]) __flowc_st21297 = ((sem_error_count(c) + stale) + old_paths); counts[0] = __flowc_st21297; }
+  { __typeof__(counts[1]) __flowc_st21307 = ((sem_fatal_count(c) + stale) + old_paths); counts[1] = __flowc_st21307; }
   return 0;
 }
 
@@ -128452,15 +129552,15 @@ bool mb_publish_obligations(MlirBundle* b, const char* out_path, uint8_t* out, i
 }
 
 
-#define rf_puts __flowc_m75_rf_puts
-#define __flowc_fnadapt_rf_puts __flowc_m75___flowc_fnadapt_rf_puts
-#define __flowc_na_rf_puts __flowc_m75___flowc_na_rf_puts
-#define rf_span_is __flowc_m75_rf_span_is
-#define __flowc_fnadapt_rf_span_is __flowc_m75___flowc_fnadapt_rf_span_is
-#define __flowc_na_rf_span_is __flowc_m75___flowc_na_rf_span_is
-#define rf_span_eq __flowc_m75_rf_span_eq
-#define __flowc_fnadapt_rf_span_eq __flowc_m75___flowc_fnadapt_rf_span_eq
-#define __flowc_na_rf_span_eq __flowc_m75___flowc_na_rf_span_eq
+#define rf_puts __flowc_m76_rf_puts
+#define __flowc_fnadapt_rf_puts __flowc_m76___flowc_fnadapt_rf_puts
+#define __flowc_na_rf_puts __flowc_m76___flowc_na_rf_puts
+#define rf_span_is __flowc_m76_rf_span_is
+#define __flowc_fnadapt_rf_span_is __flowc_m76___flowc_fnadapt_rf_span_is
+#define __flowc_na_rf_span_is __flowc_m76___flowc_na_rf_span_is
+#define rf_span_eq __flowc_m76_rf_span_eq
+#define __flowc_fnadapt_rf_span_eq __flowc_m76___flowc_fnadapt_rf_span_eq
+#define __flowc_na_rf_span_eq __flowc_m76___flowc_na_rf_span_eq
 typedef struct RfBuf RfBuf;
 typedef struct RfBuf {
   uint8_t* out;
