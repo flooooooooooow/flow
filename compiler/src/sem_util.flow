@@ -298,6 +298,18 @@ export function sem_rg_op(on: i32) {
     sem_rg_in_op = on
 }
 
+# What names the compiler build, or "" for none. It is part of every
+# record's key, so a record one build wrote is never read by another.
+let mut sem_ru_build: string = ""
+
+export function sem_ru_build_set(id: string) {
+    sem_ru_build = id
+}
+
+export function sem_ru_build_get() -> string {
+    return sem_ru_build
+}
+
 # The walk did something no record can hold.
 export function sem_rg_spoil() {
     if sem_rg_rec != 0 {
