@@ -4949,6 +4949,9 @@ static int32_t oldp_type_cap = 0;
 static int32_t* oldp_fn = NULL;
 static int32_t oldp_fn_n = 0;
 static int32_t oldp_fn_cap = 0;
+static int32_t* oldp_gen = NULL;
+static int32_t oldp_gen_n = 0;
+static int32_t oldp_gen_cap = 0;
 static int32_t* oldp_bound = NULL;
 static int32_t oldp_bound_n = 0;
 static int32_t oldp_bound_cap = 0;
@@ -4981,6 +4984,7 @@ int32_t oldp_classify(uint8_t* src, int32_t s, int32_t e);
 void oldp_next(uint8_t* src, int32_t n);
 void oldp_add_type(uint8_t* src, int32_t s, int32_t e);
 void oldp_add_fn(uint8_t* src, int32_t s, int32_t e);
+void oldp_add_generic(uint8_t* src, int32_t s, int32_t e);
 void oldp_add_bound(int32_t m, uint8_t* src, int32_t s, int32_t e);
 void oldp_add_variant(uint8_t* src, int32_t es, int32_t ee, int32_t vs, int32_t ve);
 void oldp_read_enum(uint8_t* src, int32_t n);
@@ -4988,6 +4992,11 @@ void flowc_old_paths_scan(const char* path, uint8_t* src, int32_t n);
 int32_t oldp_is_bound(int32_t m, int32_t off, int32_t len);
 int32_t oldp_variant_split(int32_t off);
 int32_t oldp_call_split(int32_t off);
+int32_t oldp_pool_word_is(int32_t at, int32_t len, const char* w);
+int32_t oldp_is_builtin_type(int32_t at, int32_t len);
+int32_t oldp_type_word(int32_t at);
+int32_t oldp_is_type_list(int32_t at);
+int32_t oldp_generic_split(int32_t off);
 int32_t oldp_path_has(int32_t off, const char* mark);
 int32_t oldp_in_library(int32_t off);
 void flowc_old_paths_reset();
@@ -5279,6 +5288,20 @@ void oldp_add_fn(uint8_t* src, int32_t s, int32_t e) {
   oldp_fn_n = (oldp_fn_n + 1);
 }
 
+void oldp_add_generic(uint8_t* src, int32_t s, int32_t e) {
+  int32_t off = oldp_keep(src, s, e);
+  int32_t cap[1] = { oldp_gen_cap };
+  flow_mem_note_stack(sizeof(cap));
+  int32_t* v = (int32_t*)(oldp_grow(oldp_gen, oldp_gen_n, (int32_t*)((&cap[0])), 1));
+  if (off < 0 || v == NULL) {
+  return;
+}
+  oldp_gen = v;
+  oldp_gen_cap = cap[0];
+  oldp_gen[oldp_gen_n] = off;
+  oldp_gen_n = (oldp_gen_n + 1);
+}
+
 void oldp_add_bound(int32_t m, uint8_t* src, int32_t s, int32_t e) {
   int32_t off = oldp_keep(src, s, e);
   int32_t cap[1] = { oldp_bound_cap };
@@ -5472,6 +5495,9 @@ void flowc_old_paths_scan(const char* path, uint8_t* src, int32_t n) {
   if (oldp_t_kind == OLDP_K_LBRACE && p_kind == OLDP_K_IDENT && p_word == OLDP_W_NONE && pp_kind == OLDP_K_IDENT && pp_word == OLDP_W_STRUCT) {
   oldp_add_type(src, p_start, p_end);
 } else {
+  if (oldp_t_kind == OLDP_K_LT && p_kind == OLDP_K_IDENT && p_word == OLDP_W_NONE && pp_kind == OLDP_K_IDENT && pp_word == OLDP_W_FUNCTION) {
+  oldp_add_generic(src, p_start, p_end);
+} else {
   if (oldp_t_kind == OLDP_K_IDENT && oldp_t_word == OLDP_W_NONE && import_line == 0) {
   if (p_kind == OLDP_K_IDENT && p_word == OLDP_W_FUNCTION) {
   oldp_add_fn(src, oldp_t_start, oldp_t_end);
@@ -5491,6 +5517,7 @@ void flowc_old_paths_scan(const char* path, uint8_t* src, int32_t n) {
   w_param = 0;
   if (p_kind == OLDP_K_LPAREN || p_kind == OLDP_K_COMMA || p_kind == OLDP_K_LBRACE) {
   w_param = 1;
+}
 }
 }
 }
@@ -5552,6 +5579,91 @@ int32_t oldp_call_split(int32_t off) {
   return best;
 }
 
+int32_t oldp_pool_word_is(int32_t at, int32_t len, const char* w) {
+  uint8_t* wb = (uint8_t*)((uint8_t*)(w));
+  int32_t i = 0;
+  for (; i < (len); i = i + 1) {
+  if (wb[i] == 0 || wb[i] != oldp_pool[(at + i)]) {
+  return 0;
+}
+}
+  if (wb[len] != 0) {
+  return 0;
+}
+  return 1;
+}
+
+int32_t oldp_is_builtin_type(int32_t at, int32_t len) {
+  if (oldp_pool_word_is(at, len, "i8") == 1 || oldp_pool_word_is(at, len, "i16") == 1 || oldp_pool_word_is(at, len, "i32") == 1 || oldp_pool_word_is(at, len, "i64") == 1) {
+  return 1;
+}
+  if (oldp_pool_word_is(at, len, "u8") == 1 || oldp_pool_word_is(at, len, "u16") == 1 || oldp_pool_word_is(at, len, "u32") == 1 || oldp_pool_word_is(at, len, "u64") == 1) {
+  return 1;
+}
+  if (oldp_pool_word_is(at, len, "f32") == 1 || oldp_pool_word_is(at, len, "f64") == 1 || oldp_pool_word_is(at, len, "bool") == 1 || oldp_pool_word_is(at, len, "string") == 1) {
+  return 1;
+}
+  return 0;
+}
+
+int32_t oldp_type_word(int32_t at) {
+  int32_t best = 0;
+  int32_t len = 1;
+  while (oldp_pool[((at + len) - 1)] != 0) {
+  int32_t c = (int32_t)(oldp_pool[(at + len)]);
+  if (c == 0 || c == 95) {
+  int32_t fits = oldp_is_builtin_type(at, len);
+  int32_t i = 0;
+  while (i < oldp_type_n && fits == 0) {
+  if (oldp_len(oldp_type[i]) == len && oldp_pool_word_is(at, len, (const char*)((oldp_pool + oldp_type[i]))) == 1) {
+  fits = 1;
+}
+  i = (i + 1);
+}
+  if (fits == 1) {
+  best = len;
+}
+}
+  len = (len + 1);
+}
+  return best;
+}
+
+int32_t oldp_is_type_list(int32_t at) {
+  int32_t p = at;
+  while (1) {
+  int32_t w = oldp_type_word(p);
+  if (w == 0) {
+  return 0;
+}
+  p = (p + w);
+  if (oldp_pool[p] == 0) {
+  return 1;
+}
+  p = (p + 1);
+}
+  return 0;
+}
+
+int32_t oldp_generic_split(int32_t off) {
+  int32_t i = 0;
+  for (; i < (oldp_fn_n); i = i + 1) {
+  if (oldp_same(off, oldp_fn[i]) == 1) {
+  return 0;
+}
+}
+  int32_t len = oldp_len(off);
+  int32_t best = 0;
+  i = 0;
+  for (; i < (oldp_gen_n); i = i + 1) {
+  int32_t gl = oldp_len(oldp_gen[i]);
+  if (gl > best && (gl + 1) < len && oldp_pool[(off + gl)] == 95 && oldp_prefix_is(off, gl, oldp_gen[i]) == 1 && oldp_is_type_list(((off + gl) + 1)) == 1) {
+  best = gl;
+}
+}
+  return best;
+}
+
 int32_t oldp_path_has(int32_t off, const char* mark) {
   uint8_t* t = (uint8_t*)((uint8_t*)(mark));
   int32_t s = 0;
@@ -5582,6 +5694,7 @@ void flowc_old_paths_reset() {
   oldp_var_n = 0;
   oldp_type_n = 0;
   oldp_fn_n = 0;
+  oldp_gen_n = 0;
   oldp_bound_n = 0;
   oldp_cand_n = 0;
   oldp_mod_n = 0;
@@ -5619,6 +5732,10 @@ int32_t flowc_old_paths_report() {
   if (oldp_cand[(r + 5)] == 0) {
   split = oldp_call_split(off);
   call = 1;
+  if (split <= 0) {
+  split = oldp_generic_split(off);
+  call = 2;
+}
 }
 }
   if (split <= 0 || oldp_is_bound(m, off, split) == 1) {
@@ -5627,10 +5744,26 @@ int32_t flowc_old_paths_report() {
   const char* name = (const char*)((oldp_pool + off));
   const char* rest = (const char*)((((oldp_pool + off) + split) + 1));
   const char* path = (const char*)((oldp_pool + oldp_mod[m]));
+  if (call == 2) {
+  printf("%s:%d:%d: %s: `%s(...)` is the old spelling of `%.*s<", path, oldp_cand[(r + 2)], oldp_cand[(r + 3)], what, name, split, name);
+  int32_t at = ((off + split) + 1);
+  while (1) {
+  int32_t w = oldp_type_word(at);
+  printf("%.*s", w, (const char*)((oldp_pool + at)));
+  at = (at + w);
+  if (w == 0 || oldp_pool[at] == 0) {
+  break;
+}
+  printf(", ");
+  at = (at + 1);
+}
+  printf(">(...)`\n");
+} else {
   if (call == 1) {
   printf("%s:%d:%d: %s: `%s(...)` is the old spelling of `%.*s.%s(...)`\n", path, oldp_cand[(r + 2)], oldp_cand[(r + 3)], what, name, split, name, rest);
 } else {
   printf("%s:%d:%d: %s: `%s` is the old spelling of `%.*s.%s`\n", path, oldp_cand[(r + 2)], oldp_cand[(r + 3)], what, name, split, name, rest);
+}
 }
   shown = (shown + 1);
 }
@@ -61778,7 +61911,11 @@ void flowc_cgen_emit_int_literal(CgenBuf* w, uint8_t* src, int32_t start, int32_
   hi = ((hi * 10) + carry);
 }
   if (hi == 0) {
-  flowc_cgen_put_span(w, src, start, end);
+  int32_t first = start;
+  while ((first + 1) < end && src[first] == 48) {
+  first = (first + 1);
+}
+  flowc_cgen_put_span(w, src, first, end);
   return;
 }
   flowc_cgen_puts(w, "((__int128)0x");
@@ -68759,11 +68896,11 @@ void flowc_cgen_plan_init(CgenBuf* w, AstArena arena, uint8_t* src) {
   return;
 }
   int32_t n = (arena).len;
-  { __typeof__((w[0]).plan_order) __flowc_st33340 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_order = __flowc_st33340; }
-  { __typeof__((w[0]).plan_has) __flowc_st33352 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_has = __flowc_st33352; }
-  { __typeof__((w[0]).plan_seen) __flowc_st33364 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_seen = __flowc_st33364; }
-  { __typeof__((w[0]).plan_lo) __flowc_st33376 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_lo = __flowc_st33376; }
-  { __typeof__((w[0]).plan_hi) __flowc_st33388 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_hi = __flowc_st33388; }
+  { __typeof__((w[0]).plan_order) __flowc_st33361 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_order = __flowc_st33361; }
+  { __typeof__((w[0]).plan_has) __flowc_st33373 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_has = __flowc_st33373; }
+  { __typeof__((w[0]).plan_seen) __flowc_st33385 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_seen = __flowc_st33385; }
+  { __typeof__((w[0]).plan_lo) __flowc_st33397 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_lo = __flowc_st33397; }
+  { __typeof__((w[0]).plan_hi) __flowc_st33409 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_hi = __flowc_st33409; }
   if ((w[0]).plan_order == NULL || (w[0]).plan_has == NULL || (w[0]).plan_seen == NULL || (w[0]).plan_lo == NULL || (w[0]).plan_hi == NULL) {
   (w[0]).plan_order = NULL;
   (w[0]).plan_has = NULL;
