@@ -6,7 +6,7 @@
 
 import "ink.flow"
 
-struct finale_ink_Particle {
+struct Particle {
     x: f32,
     y: f32,
     vx: f32,
@@ -30,7 +30,7 @@ struct finale_ink_Grain {
 }
 
 struct FinaleState {
-    drops: Vec<finale_ink_Particle>,
+    drops: Vec<Particle>,
     grains: Vec<finale_ink_Grain>,
     grid: Vec<u32>,
     field: Vec<f32>,
@@ -73,7 +73,7 @@ struct FinaleState {
     muted: bool
 }
 
-struct finale_ink_Hand {
+struct Hand {
     x: f32,
     y: f32,
     dx: f32,
@@ -91,7 +91,7 @@ struct finale_ink_Bead {
 const FINALE_FADE: u64 = 32
 const FINALE_SIZE: u64 = 23296
 const FINALE_WIDTH: u64 = 224
-const FINALE_SPRAY: u64 = 64
+const SPRAY: u64 = 64
 
 function finale_paint(s: ptr<FinaleState>) {
     if s.gl_lost { return }
@@ -147,7 +147,7 @@ function finale_init_sim(s: ptr<FinaleState>) {
     let grid_len: u64 = s.grid.len
     let field_len: u64 = s.field.len
     let pixels_len: u64 = s.pixels.len
-    let mut part_1: Vec<finale_ink_Particle> = vec_part<finale_ink_Particle>(s.drops.at, 0, count)
+    let mut part_1: Vec<Particle> = vec_part<Particle>(s.drops.at, 0, count)
     finale_ink_pour(&part_1)
     let mut part_2: Vec<finale_ink_Grain> = vec_part<finale_ink_Grain>(s.grains.at, 0, count * per)
     let mut part_3: Vec<u32> = vec_part<u32>(s.grid.at, 0, grid_len)
@@ -160,14 +160,14 @@ function finale_init_sim(s: ptr<FinaleState>) {
     s.gl_ready = false
 }
 
-function finale_ink_flow(drops: ptr<Vec<finale_ink_Particle>>, x: f32, y: f32, dx: f32, dy: f32, pull: f32, time_v: f32, dt: f32) {
+function finale_ink_flow(drops: ptr<Vec<Particle>>, x: f32, y: f32, dx: f32, dy: f32, pull: f32, time_v: f32, dt: f32) {
     if drops[0].len < 512 or drops[0].len > 2048 or not finale_ink_frame_step(dt) { return }
     if not finale_ink_finite(x) or not finale_ink_finite(y) or not finale_ink_finite(dx) or not finale_ink_finite(dy) or not finale_ink_finite(pull) or not finale_ink_finite(time_v) { return }
-    let hand: finale_ink_Hand = finale_ink_Hand { x: clampf(x, 108.0, 788.0), y: clampf(y, 100.0, 316.0), dx: dx, dy: dy, pull: pull }
-    finale_ink_move_fluid(drops, hand, time_v, dt)
+    let hand: Hand = Hand { x: clampf(x, 108.0, 788.0), y: clampf(y, 100.0, 316.0), dx: dx, dy: dy, pull: pull }
+    move_fluid(drops, hand, time_v, dt)
 }
 
-function finale_ink_carry(drops: Vec<finale_ink_Particle>, grains: ptr<Vec<finale_ink_Grain>>, grid: ptr<Vec<u32>>, dt: f32) {
+function finale_ink_carry(drops: Vec<Particle>, grains: ptr<Vec<finale_ink_Grain>>, grid: ptr<Vec<u32>>, dt: f32) {
     let n: u64 = drops.len
     if n < 512 or n > 2048 or grains[0].len < n or grains[0].len % n != 0 { return }
     let per: u64 = grains[0].len / n
@@ -181,7 +181,7 @@ function finale_ink_carry(drops: Vec<finale_ink_Particle>, grains: ptr<Vec<final
         grid[0].at[i] = 0
     }
     for i2 in 0 to grains[0].len {
-        let p: finale_ink_Particle = drops.at[i2 / per]
+        let p: Particle = drops.at[i2 / per]
         let g: finale_ink_Grain = grains[0].at[i2]
         let x: f32 = clampf(p.x + g.u, 0.0, 896.0)
         let y: f32 = clampf(p.y + g.v, 0.0, 416.0)
@@ -216,7 +216,7 @@ function finale_ink_carry(drops: Vec<finale_ink_Particle>, grains: ptr<Vec<final
         grid[0].at[at] = (i2 as u32) + 1
     }
     for i3 in 0 to grains[0].len {
-        let p2: finale_ink_Particle = drops.at[i3 / per]
+        let p2: Particle = drops.at[i3 / per]
         let g2: finale_ink_Grain = grains[0].at[i3]
         let scale: f32 = 0.52 / (g2.density + 0.4)
         let mut vx2: f32 = g2.vx * scale
@@ -227,7 +227,7 @@ function finale_ink_carry(drops: Vec<finale_ink_Particle>, grains: ptr<Vec<final
     }
 }
 
-function finale_ink_surface(drops: Vec<finale_ink_Particle>, field: ptr<Vec<f32>>, rgba: ptr<Vec<u8>>) {
+function finale_ink_surface(drops: Vec<Particle>, field: ptr<Vec<f32>>, rgba: ptr<Vec<u8>>) {
     if drops.len < 512 or drops.len > 2048 or field[0].len < 3 * FINALE_SIZE or rgba[0].len < 4 * FINALE_SIZE { return }
     finale_ink_deposit(drops, field)
     for i in FINALE_SIZE to 3 * FINALE_SIZE {
@@ -254,7 +254,7 @@ function finale_ink_surface(drops: Vec<finale_ink_Particle>, field: ptr<Vec<f32>
 
 function finale_new(init: ptr<u8>) -> FinaleState {
     init
-    return FinaleState { drops: vec_new<finale_ink_Particle>(0), grains: vec_new<finale_ink_Grain>(0), grid: vec_new<u32>(0), field: vec_new<f32>(0), pixels: vec_new<u8>(0), marks: vec_new<f32>(0), hand_x: 448.0, hand_y: 208.0, hand_dx: 0.0, hand_dy: 0.0, last_x: 448.0, last_y: 208.0, has_ptr: false, held: false, held_ms: 0.0, pointer_focus: false, drag_id: 0, count: 2048, target: 2048, edge: 2048, per: 5, samples: 0, missed: 0, phone: false, sim_ready: false, w: 896.0, h: 416.0, dpr: 1.0, visible: true, hidden: false, reduced: false, animating: true, raf_on: false, time_v: 0.0, gl_ready: false, gl_lost: false, cpu: false, kawaii: false, pulse: 0.0, bounce: 0.0, muted: false }
+    return FinaleState { drops: vec_new<Particle>(0), grains: vec_new<finale_ink_Grain>(0), grid: vec_new<u32>(0), field: vec_new<f32>(0), pixels: vec_new<u8>(0), marks: vec_new<f32>(0), hand_x: 448.0, hand_y: 208.0, hand_dx: 0.0, hand_dy: 0.0, last_x: 448.0, last_y: 208.0, has_ptr: false, held: false, held_ms: 0.0, pointer_focus: false, drag_id: 0, count: 2048, target: 2048, edge: 2048, per: 5, samples: 0, missed: 0, phone: false, sim_ready: false, w: 896.0, h: 416.0, dpr: 1.0, visible: true, hidden: false, reduced: false, animating: true, raf_on: false, time_v: 0.0, gl_ready: false, gl_lost: false, cpu: false, kawaii: false, pulse: 0.0, bounce: 0.0, muted: false }
 }
 
 function stage_finale_tick(s: ptr<FinaleState>, ms: f32) {
@@ -277,8 +277,8 @@ function finale_px(x: f32) -> f32 {
     return r
 }
 
-function finale_ink_drops(count: u64) -> Vec<finale_ink_Particle> {
-    return vec_filled<finale_ink_Particle>(count, finale_ink_Particle { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, pressure: 0.0, near_v: 0.0, ax: 0.0, ay: 0.0, next: 0 })
+function finale_ink_drops(count: u64) -> Vec<Particle> {
+    return vec_filled<Particle>(count, Particle { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, pressure: 0.0, near_v: 0.0, ax: 0.0, ay: 0.0, next: 0 })
 }
 
 function finale_ink_grains(count: u64) -> Vec<finale_ink_Grain> {
@@ -297,42 +297,42 @@ function finale_ink_new_pixels() -> Vec<u8> {
     return vec_filled<u8>(4 * FINALE_SIZE, 0)
 }
 
-function finale_ink_pour(drops: ptr<Vec<finale_ink_Particle>>) {
+function finale_ink_pour(drops: ptr<Vec<Particle>>) {
     let n: u64 = drops[0].len
     if n < 512 or n > 2048 { return }
     for j in (0 as u64) to 12 {
         let b: finale_ink_Bead = finale_ink_satellite(j, 0.0)
-        let r: f32 = sqrtf(((b.end - b.start) as f32)) * finale_ink_reach(n) * 0.25
-        let mut part_1: Vec<finale_ink_Particle> = vec_part<finale_ink_Particle>(drops[0].at, b.start, (b.end) - (b.start))
+        let r: f32 = sqrtf(((b.end - b.start) as f32)) * reach(n) * 0.25
+        let mut part_1: Vec<Particle> = vec_part<Particle>(drops[0].at, b.start, (b.end) - (b.start))
         finale_ink_bead(&part_1, b.x, b.y, r, r, 0.0)
     }
-    let mut part_2: Vec<finale_ink_Particle> = vec_part<finale_ink_Particle>(drops[0].at, FINALE_SPRAY, (n * 55 / 100) - (FINALE_SPRAY))
+    let mut part_2: Vec<Particle> = vec_part<Particle>(drops[0].at, SPRAY, (n * 55 / 100) - (SPRAY))
     finale_ink_bead(&part_2, 431.0, 210.0, 107.0, 81.0, -0.33)
-    let mut part_3: Vec<finale_ink_Particle> = vec_part<finale_ink_Particle>(drops[0].at, n * 55 / 100, (n * 76 / 100) - (n * 55 / 100))
+    let mut part_3: Vec<Particle> = vec_part<Particle>(drops[0].at, n * 55 / 100, (n * 76 / 100) - (n * 55 / 100))
     finale_ink_bead(&part_3, 570.0, 151.0, 59.0, 53.0, 0.14)
-    let mut part_4: Vec<finale_ink_Particle> = vec_part<finale_ink_Particle>(drops[0].at, n * 76 / 100, (n * 87 / 100) - (n * 76 / 100))
+    let mut part_4: Vec<Particle> = vec_part<Particle>(drops[0].at, n * 76 / 100, (n * 87 / 100) - (n * 76 / 100))
     finale_ink_bead(&part_4, 296.0, 249.0, 48.0, 36.0, -0.11)
-    let mut part_5: Vec<finale_ink_Particle> = vec_part<finale_ink_Particle>(drops[0].at, n * 87 / 100, (n * 92 / 100) - (n * 87 / 100))
+    let mut part_5: Vec<Particle> = vec_part<Particle>(drops[0].at, n * 87 / 100, (n * 92 / 100) - (n * 87 / 100))
     finale_ink_bead(&part_5, 217.0, 230.0, 28.0, 28.0, 0.0)
-    let mut part_6: Vec<finale_ink_Particle> = vec_part<finale_ink_Particle>(drops[0].at, n * 92 / 100, (n * 96 / 100) - (n * 92 / 100))
+    let mut part_6: Vec<Particle> = vec_part<Particle>(drops[0].at, n * 92 / 100, (n * 96 / 100) - (n * 92 / 100))
     finale_ink_bead(&part_6, 679.0, 194.0, 25.0, 25.0, 0.4)
-    let mut part_7: Vec<finale_ink_Particle> = vec_part<finale_ink_Particle>(drops[0].at, n * 96 / 100, (n * 98 / 100) - (n * 96 / 100))
+    let mut part_7: Vec<Particle> = vec_part<Particle>(drops[0].at, n * 96 / 100, (n * 98 / 100) - (n * 96 / 100))
     finale_ink_bead(&part_7, 534.0, 291.0, 18.0, 18.0, 0.0)
-    let mut part_8: Vec<finale_ink_Particle> = vec_part<finale_ink_Particle>(drops[0].at, n * 98 / 100, (n * 99 / 100) - (n * 98 / 100))
+    let mut part_8: Vec<Particle> = vec_part<Particle>(drops[0].at, n * 98 / 100, (n * 99 / 100) - (n * 98 / 100))
     finale_ink_bead(&part_8, 329.0, 117.0, 12.0, 12.0, 0.0)
-    let mut part_9: Vec<finale_ink_Particle> = vec_part<finale_ink_Particle>(drops[0].at, n * 99 / 100, drops[0].len - (n * 99 / 100))
+    let mut part_9: Vec<Particle> = vec_part<Particle>(drops[0].at, n * 99 / 100, drops[0].len - (n * 99 / 100))
     finale_ink_bead(&part_9, 188.0, 177.0, 12.0, 12.0, 0.0)
-    for i in FINALE_SPRAY + 1 to n {
-        let j2: u64 = FINALE_SPRAY + splitmix(671, i) % (i - FINALE_SPRAY + 1)
-        let p: finale_ink_Particle = drops[0].at[j2]
+    for i in SPRAY + 1 to n {
+        let j2: u64 = SPRAY + splitmix(671, i) % (i - SPRAY + 1)
+        let p: Particle = drops[0].at[j2]
         drops[0].at[j2] = drops[0].at[i]
         drops[0].at[i] = p
     }
 }
 
-function finale_ink_seed(drops: Vec<finale_ink_Particle>, grains: ptr<Vec<finale_ink_Grain>>, grid: ptr<Vec<u32>>) {
+function finale_ink_seed(drops: Vec<Particle>, grains: ptr<Vec<finale_ink_Grain>>, grid: ptr<Vec<u32>>) {
     if drops.len < 512 or drops.len > 2048 { return }
-    let r: f32 = finale_ink_reach(drops.len) * 0.16
+    let r: f32 = reach(drops.len) * 0.16
     for i in 0 to grains[0].len {
         let angle: f32 = (i as f32) * 2.3999632
         grains[0].at[i] = finale_ink_Grain { x: 0.0, y: 0.0, density: 0.0, vx: 0.0, vy: 0.0, u: r * finale_ink_wave(angle), v: r * finale_ink_wave(angle + 1.570796), next: 0 }
@@ -350,26 +350,22 @@ function finale_ink_finite(x: f32) -> bool {
     return x - x == 0.0
 }
 
-function finale_ink_move_fluid(drops: ptr<Vec<finale_ink_Particle>>, hand: finale_ink_Hand, time_v: f32, dt: f32) {
-    let radius: f32 = finale_ink_reach(drops[0].len)
-    let n: u64 = FINALE_SPRAY
-    let mut part_1: Vec<finale_ink_Particle> = vec_part<finale_ink_Particle>(drops[0].at, 0, (n) - (0))
-    finale_ink_share_momentum(&part_1, radius)
-    let mut part_2: Vec<finale_ink_Particle> = vec_part<finale_ink_Particle>(drops[0].at, n, drops[0].len - (n))
-    finale_ink_share_momentum(&part_2, radius)
-    let mut part_3: Vec<finale_ink_Particle> = vec_part<finale_ink_Particle>(drops[0].at, 0, (n) - (0))
-    finale_ink_orbit(&part_3, time_v)
-    finale_ink_drift(drops, hand, time_v, dt)
+function move_fluid(drops: ptr<Vec<Particle>>, hand: Hand, time: f32, dt: f32) {
+    let radius = reach(drops.len)
+    share_momentum(drops, 0, SPRAY, radius)
+    share_momentum(drops, SPRAY, drops.len, radius)
+    orbit(drops, time)
+    drift(drops, hand, time, dt)
 }
 
-function finale_ink_deposit(drops: Vec<finale_ink_Particle>, mass: ptr<Vec<f32>>) {
+function finale_ink_deposit(drops: Vec<Particle>, mass: ptr<Vec<f32>>) {
     for i in (0 as u64) to FINALE_SIZE {
         mass[0].at[i] = 0.0
     }
-    let radius: f32 = finale_ink_reach(drops.len) * 0.31
+    let radius: f32 = reach(drops.len) * 0.31
     let inv: f32 = 1.0 / (radius * radius)
     for at_1 in 0 to drops.len {
-        let p: finale_ink_Particle = drops.at[at_1]
+        let p: ptr<Particle> = &drops.at[at_1]
         let x: f32 = p.x * 0.25
         let y: f32 = p.y * 0.25
         let left: u64 = ((x - radius) as u64)
@@ -390,10 +386,10 @@ function finale_ink_deposit(drops: Vec<finale_ink_Particle>, mass: ptr<Vec<f32>>
     }
 }
 
-function finale_ink_splash(drops: ptr<Vec<finale_ink_Particle>>, x: f32, y: f32, force: f32) {
+function finale_ink_splash(drops: ptr<Vec<Particle>>, x: f32, y: f32, force: f32) {
     if not finale_ink_finite(x) or not finale_ink_finite(y) or not finale_ink_finite(force) { return }
     for at_1 in 0 to drops.len {
-        let p: finale_ink_Particle = drops.at[at_1]
+        let p: ptr<Particle> = &drops.at[at_1]
         let dx: f32 = p.x - x
         let dy: f32 = p.y - y
         let d2: f32 = dx * dx + dy * dy
@@ -409,20 +405,20 @@ function finale_ink_satellite(j: u64, t: f32) -> finale_ink_Bead {
     let phase: f32 = k * 2.4 + t * (0.16 + 0.08 * finale_ink_wave(k * 7.92))
     let x: f32 = 448.0 + (245.0 + 110.0 * finale_ink_wave(k * 4.05 + t * 0.51)) * finale_ink_wave(phase)
     let y: f32 = 208.0 + (122.0 + 38.0 * finale_ink_wave(k * 1.33 + t * 0.72)) * finale_ink_wave(phase + 1.57)
-    return finale_ink_Bead { x: x, y: y, start: FINALE_SPRAY * j * j / 144, end: FINALE_SPRAY * (j + 1) * (j + 1) / 144 }
+    return finale_ink_Bead { x: x, y: y, start: SPRAY * j * j / 144, end: SPRAY * (j + 1) * (j + 1) / 144 }
 }
 
-function finale_ink_reach(count: u64) -> f32 {
+function reach(count: u64) -> f32 {
     return sqrtf(270000.0 / (count as f32))
 }
 
-function finale_ink_bead(drops: ptr<Vec<finale_ink_Particle>>, x: f32, y: f32, w: f32, h: f32, tilt: f32) {
+function finale_ink_bead(drops: ptr<Vec<Particle>>, x: f32, y: f32, w: f32, h: f32, tilt: f32) {
     for i in 0 to drops[0].len {
         let angle: f32 = (i as f32) * 2.3999632
         let r: f32 = sqrtf(((i as f32) + 0.5) / (drops[0].len as f32))
         let u: f32 = w * r * finale_ink_wave(angle)
         let v: f32 = h * r * finale_ink_wave(angle + 1.570796)
-        drops[0].at[i] = finale_ink_Particle { x: x + u, y: y + v + tilt * u, vx: v * 0.006, vy: (-u) * 0.005, pressure: 0.0, near_v: 0.0, ax: 0.0, ay: 0.0, next: 0 }
+        drops[0].at[i] = Particle { x: x + u, y: y + v + tilt * u, vx: v * 0.006, vy: (-u) * 0.005, pressure: 0.0, near_v: 0.0, ax: 0.0, ay: 0.0, next: 0 }
     }
 }
 
@@ -433,7 +429,10 @@ function finale_ink_wave(a: f32) -> f32 {
     return y * (0.775 + 0.225 * fabsf(y))
 }
 
-function finale_ink_share_momentum(drops: ptr<Vec<finale_ink_Particle>>, radius: f32) {
+# The drops from `first` up to `last` push on each other and share their speed.
+function share_momentum(all: ptr<Vec<Particle>>, first: u64, last: u64, radius: f32) {
+    let mut part: Vec<Particle> = vec_part<Particle>(all.at, first, last - first)
+    let drops: ptr<Vec<Particle>> = &part
     let mut grid: [u32; 3200] = [0; 3200]
     let mut cells: Vec<u32> = vec_part<u32>(&grid[0], 0, 3200)
     finale_ink_index_cells(drops, &cells, radius)
@@ -441,7 +440,7 @@ function finale_ink_share_momentum(drops: ptr<Vec<finale_ink_Particle>>, radius:
     finale_ink_viscosity(drops, vec_part<u32>(&grid[0], 0, 3200), radius)
 }
 
-function finale_ink_orbit(drops: ptr<Vec<finale_ink_Particle>>, time_v: f32) {
+function orbit(drops: ptr<Vec<Particle>>, time_v: f32) {
     for j in (0 as u64) to 12 {
         let b: finale_ink_Bead = finale_ink_satellite(j, time_v)
         for i in b.start to b.end {
@@ -452,13 +451,13 @@ function finale_ink_orbit(drops: ptr<Vec<finale_ink_Particle>>, time_v: f32) {
 }
 
 # Moving tides stretch the sheet, then turn it back on itself.
-function finale_ink_drift(drops: ptr<Vec<finale_ink_Particle>>, hand: finale_ink_Hand, t: f32, dt: f32) {
+function drift(drops: ptr<Vec<Particle>>, hand: Hand, t: f32, dt: f32) {
     let width: f32 = 134.0 + 71.0 * finale_ink_wave(1.1 * t) + 55.0 * finale_ink_wave(t * 0.471)
     let tilt: f32 = 61.0 * finale_ink_wave(t * 0.87 - 1.4)
     let center: f32 = 448.0 + 48.0 * finale_ink_wave(0.53 * t)
     let spin: f32 = finale_ink_wave(t * 1.27)
     for at_1 in 0 to drops.len {
-        let p: finale_ink_Particle = drops.at[at_1]
+        let p: ptr<Particle> = &drops.at[at_1]
         let x: f32 = p.x - center
         let y: f32 = p.y - 208.0
         let side: f32 = x / sqrtf(x * x + 1600.0)
@@ -490,7 +489,7 @@ function finale_ink_drift(drops: ptr<Vec<finale_ink_Particle>>, hand: finale_ink
     }
 }
 
-function finale_ink_index_cells(drops: ptr<Vec<finale_ink_Particle>>, heads: ptr<Vec<u32>>, radius: f32) {
+function finale_ink_index_cells(drops: ptr<Vec<Particle>>, heads: ptr<Vec<u32>>, radius: f32) {
     for i in 0 to drops[0].len {
         let at: u64 = finale_ink_cell(drops[0].at[i], radius)
         drops[0].at[i].next = heads[0].at[at]
@@ -499,10 +498,10 @@ function finale_ink_index_cells(drops: ptr<Vec<finale_ink_Particle>>, heads: ptr
 }
 
 # Double density relaxation: negative pressure holds the surface together.
-function finale_ink_pressure(drops: ptr<Vec<finale_ink_Particle>>, heads: Vec<u32>, radius: f32) {
+function finale_ink_pressure(drops: ptr<Vec<Particle>>, heads: Vec<u32>, radius: f32) {
     let r2: f32 = radius * radius
     for i in 0 to drops[0].len {
-        let p: finale_ink_Particle = drops[0].at[i]
+        let p: Particle = drops[0].at[i]
         let mut density: f32 = 0.0
         let mut near_v: f32 = 0.0
         let start: u64 = finale_ink_cell(p, radius) - 81
@@ -510,7 +509,7 @@ function finale_ink_pressure(drops: ptr<Vec<finale_ink_Particle>>, heads: Vec<u3
             for col in (0 as u64) to 3 {
                 let mut slot: u32 = heads.at[start + 80 * row + col]
                 while slot != 0 {
-                    let other: finale_ink_Particle = drops[0].at[(slot as u64) - 1]
+                    let other: Particle = drops[0].at[(slot as u64) - 1]
                     let dx: f32 = p.x - other.x
                     let dy: f32 = p.y - other.y
                     let d2: f32 = dx * dx + dy * dy
@@ -529,10 +528,10 @@ function finale_ink_pressure(drops: ptr<Vec<finale_ink_Particle>>, heads: Vec<u3
     }
 }
 
-function finale_ink_viscosity(drops: ptr<Vec<finale_ink_Particle>>, heads: Vec<u32>, radius: f32) {
+function finale_ink_viscosity(drops: ptr<Vec<Particle>>, heads: Vec<u32>, radius: f32) {
     let r2: f32 = radius * radius
     for i in 0 to drops[0].len {
-        let p: finale_ink_Particle = drops[0].at[i]
+        let p: Particle = drops[0].at[i]
         let mut ax: f32 = 0.0
         let mut ay: f32 = 0.0
         let start: u64 = finale_ink_cell(p, radius) - 81
@@ -540,7 +539,7 @@ function finale_ink_viscosity(drops: ptr<Vec<finale_ink_Particle>>, heads: Vec<u
             for col in (0 as u64) to 3 {
                 let mut slot: u32 = heads.at[start + 80 * row + col]
                 while slot != 0 {
-                    let other: finale_ink_Particle = drops[0].at[(slot as u64) - 1]
+                    let other: Particle = drops[0].at[(slot as u64) - 1]
                     let dx: f32 = p.x - other.x
                     let dy: f32 = p.y - other.y
                     let d2: f32 = dx * dx + dy * dy
@@ -561,7 +560,7 @@ function finale_ink_viscosity(drops: ptr<Vec<finale_ink_Particle>>, heads: Vec<u
     }
 }
 
-function finale_ink_cell(p: finale_ink_Particle, radius: f32) -> u64 {
+function finale_ink_cell(p: Particle, radius: f32) -> u64 {
     return 81 + ((p.x / radius) as u64) + 80 * ((p.y / radius) as u64)
 }
 

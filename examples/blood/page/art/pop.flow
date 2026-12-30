@@ -1,6 +1,13 @@
+import std.sum
 import "ink.flow"
 import "shared.flow"
 import "stage.flow"
+import "examples/blood/page/src/moons.flow"
+import "examples/blood/page/src/chamber.flow"
+import "examples/blood/page/src/drummers.flow"
+import "examples/blood/page/src/storm.flow"
+import "examples/blood/page/src/proved.flow"
+import "examples/blood/page/src/crashes.flow"
 
 # The live pictures inside the pop-up cards. Each one runs a model from ../src/.
 
@@ -8,11 +15,6 @@ const PAPER_R: i32 = 237
 const PAPER_G: i32 = 236
 const PAPER_B: i32 = 231
 const TURN: f64 = 6.283185307179586
-
-const NOTE: i32 = 0
-const TEMP: i32 = 1
-const NEW: i32 = 100
-let mut sizes: [i32; 2] = [0, 0]
 
 function paper(c: ptr<Canvas>, a: f32) { canvas_fill_rgba(c, PAPER_R, PAPER_G, PAPER_B, a) }
 function water_blue(c: ptr<Canvas>, a: f32) { canvas_fill_rgba(c, 42, 132, 244, a) }
@@ -339,7 +341,7 @@ function band_picture(c: ptr<Canvas>, w: f32, h: f32, ms: f32, listen: f64) {
 
 # Only a sealed safe can be robbed, so three rows of four hold every state.
 function safe_index(s: Safe) -> i32 {
-    if s.broken { return s.coins as u8 as i32 + 8 }
+    if s.robbed { return s.coins as u8 as i32 + 8 }
     return s.coins as u8 as i32 + (if s.sealed { 4 } else { 0 })
 }
 function safe_xy(i: i32, w: f32, h: f32) -> T_f32_f32 {
@@ -377,7 +379,7 @@ function proof_picture(c: ptr<Canvas>, w: f32, h: f32, ms: f32, checks: bool) {
                 depth[j] = depth[i] + 1
                 queue[n] = next
                 n += 1
-                if next.broken and broke == 0 { broke = depth[j] }
+                if next.robbed and broke == 0 { broke = depth[j] }
             }
             if j == i { continue }
             let grown: f32 = clampf(proof_t * 2.2 - depth[i] as f32, 0.0, 1.0)
@@ -390,7 +392,7 @@ function proof_picture(c: ptr<Canvas>, w: f32, h: f32, ms: f32, checks: bool) {
             canvas_begin_path(c)
             canvas_move_to(c, from.v0, from.v1)
             canvas_quad_to(c, from.v0 + (mx - from.v0) * grown, from.v1 + (my - from.v1) * grown, from.v0 + (to.v0 - from.v0) * grown, from.v1 + (to.v1 - from.v1) * grown)
-            if next.broken { canvas_stroke_rgba(c, 42, 132, 244, 0.95) } else { canvas_stroke_rgba(c, 150, 147, 140, 0.55) }
+            if next.robbed { canvas_stroke_rgba(c, 42, 132, 244, 0.95) } else { canvas_stroke_rgba(c, 150, 147, 140, 0.55) }
             canvas_stroke(c)
         }
         at += 1

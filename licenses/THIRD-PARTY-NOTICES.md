@@ -36,7 +36,7 @@ SOFTWARE.
 
 ## Blood (home page)
 
-`examples/blood/page/` and `site/home/` are a port of Blood's home page,
+`examples/blood/page/` and `site/vs-blood/` are a port of Blood's home page,
 https://blood-lang.org. The markup, the styles, the shaders and the words are
 Blood's, with changes, and `art/` is translated from `site/app` in
 https://github.com/anomalyco/blood, tag v0.0.28. The Blood code the page quotes
@@ -66,5 +66,5 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-The fonts in `site/home/fonts/` are Anton, IBM Plex Mono and Open Mono, each
+The fonts in `site/vs-blood/fonts/` are Anton, IBM Plex Mono and Open Mono, each
 under the SIL Open Font License 1.1. The licence texts are beside them.

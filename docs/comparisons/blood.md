@@ -18,7 +18,7 @@ each asserts the values the Blood test asserts, and CI runs them. The Blood
 column is quoted from blood-lang.org. Blood is MIT licensed, copyright 2026
 Anomaly.
 
-[Blood's own page, ported to Flow](https://flow.quilio.dev/docs/home/), has a
+[Blood's own page, ported to Flow](https://flow.quilio.dev/docs/vs-blood/), has a
 tab in each section. Pull it to turn Blood's page back and see the Flow
 version, with a live picture behind most of them.
 
@@ -1079,8 +1079,11 @@ one held, two came out higher and two lower:
 | simdjson | 1.42x | 1.06x |
 | libjpeg-turbo | 1.23x | 1.15x |
 
-Blood's page does not say which machine it used, and a different processor
-moves these factors.
+Blood's page links to its
+[benchmark repository](https://github.com/anomalyco/blood-benchmarks), whose
+README names an AMD EPYC 9554P on a shared cloud machine and Blood 0.0.17.
+The processor and the version both move these factors, so the table shows how
+far they carry to this Mac. It does not show that Blood's own figures are wrong.
 
 The JSON row is mostly a checksum. Each driver hashes every key and string
 one byte at a time, and that loop takes about 10 M of the 12 to 13 M cycles.

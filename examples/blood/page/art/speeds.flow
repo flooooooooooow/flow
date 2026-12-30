@@ -24,6 +24,21 @@ function bench_rows(tab: u32) -> u64 {
     return n
 }
 
+# The nine workloads that ran in Blood 0.0.28 and in Flow in one session.
+struct Duel { what: string, unit: string, flow: f64, blood: f64 }
+
+let duels: [Duel; 9] = [
+    Duel { what: "select, 60 MB of JSON lines", unit: "ms", flow: 112.0, blood: 144.0 },
+    Duel { what: "select, 15 MB JSON array", unit: "ms", flow: 24.2, blood: 29.1 },
+    Duel { what: "count a word, 50 MB log", unit: "ms", flow: 9.9, blood: 10.6 },
+    Duel { what: "regex, 50 MB log", unit: "ms", flow: 26.3, blood: 27.7 },
+    Duel { what: "deflate, 143 MB tar", unit: "M cycles", flow: 1953.0, blood: 2023.0 },
+    Duel { what: "inflate it again", unit: "M cycles", flow: 399.0, blood: 412.0 },
+    Duel { what: "walk a 3.3 MB document", unit: "M cycles", flow: 12.19, blood: 12.54 },
+    Duel { what: "parse 2,000,000 decimals", unit: "M cycles", flow: 66.2, blood: 67.4 },
+    Duel { what: "decode a 4K JPEG", unit: "M cycles", flow: 53.9, blood: 53.8 }
+]
+
 # How long Flow's bar is beside the rival's.
 function bench_target(tab: u32, slot: u64) -> f32 {
     let mut n: u64 = 0

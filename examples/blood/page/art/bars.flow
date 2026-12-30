@@ -6,6 +6,7 @@
 
 import "ink.flow"
 import "shared.flow"
+import "speeds.flow"
 
 struct BenchState {
     w: f32,

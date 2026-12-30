@@ -135,7 +135,7 @@ function check_kepler_runs_each_moon() -> i32 {
     return run_with("kepler", "-n 9", 2, "kepler: between 1 and 8 moons")
 }
 
-# site/home/ is the page examples/blood/page/build.flow writes. The sources it
+# site/vs-blood/ is the page examples/blood/page/build.flow writes. The sources it
 # prints are tests: the airlock and the safe are proved, every month has a
 # quarter, and a locked vault keeps its balance.
 function check_home_page_is_current() -> i32 {

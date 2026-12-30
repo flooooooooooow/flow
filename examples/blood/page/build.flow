@@ -1,19 +1,19 @@
 # Build the page: `flow tool examples/blood/page/build.flow`
 #
-# With --check it writes nothing and fails when site/home/ is not what this
+# With --check it writes nothing and fails when site/vs-blood/ is not what this
 # program would write. That needs no emcc: it leaves page.wasm alone.
 #
 #   1. Join art/*.flow and the models in src/ into one module and compile it
 #      to WebAssembly. Needs emcc on PATH.
 #   2. Run outages.flow, which records src/mirrors.flow under each outage.
 #   3. Fill page.html and cards.html with the highlighted sources and the
-#      speeds of art/speeds.flow, and write site/home/.
+#      speeds of art/speeds.flow, and write site/vs-blood/.
 
 import "tools/flow_cli/sys.flow"
 import "examples/blood/page/art/speeds.flow"
 
 const HERE: string = "examples/blood/page/"
-const SITE: string = "site/home/"
+const SITE: string = "site/vs-blood/"
 const WORK: string = "build/page_src/"
 
 # ---- One module --------------------------------------------------------------
@@ -200,20 +200,22 @@ function speeds_json() -> string {
     return json + "]"
 }
 
-function cell(v: f64, unit: string, wins: bool) -> string {
-    return (if wins { "<td class=win>" } else { "<td>" }) + shown(v) + " " + unit + "</td>"
+# Blood and Flow on the same machine, as two bars a row. The slower of the two
+# fills the row. JPEG is a tie: the runs overlap.
+function duel_bars() -> string {
+    let mut html: string = "<div class=duel><p class=duel-key><b>flow</b> and <s>blood</s>, one thread each, the same files on one M4 Max. Flow goes through its C backend here. shorter is faster.</p>"
+    for i in 0 to 9 {
+        let d: Duel = duels[i]
+        let most: f64 = if d.flow > d.blood { d.flow } else { d.blood }
+        let lead: i32 = ((d.blood / d.flow - 1.0) * 100.0 + 0.5) as i32
+        let said: string = if lead < 1 { "level" } else { s_itoa(lead) + "% faster" }
+        html = html + "<div class=duel-row><span class=duel-what>" + d.what + "</span><span class=duel-bars>" + bar("flow", d.flow, most, d.unit) + bar("blood", d.blood, most, d.unit) + "</span><span class=duel-lead>" + said + "</span></div>"
+    }
+    return html + "</div>"
 }
 
-# Blood and Flow on the same machine. JPEG is a tie: the runs overlap.
-function duel_table() -> string {
-    let mut html: string = "<table><thead><tr><th>smaller is better</th><th>blood</th><th>flow</th></tr></thead><tbody>"
-    for i in 0 to 8 {
-        let s: Speed = speeds[i]
-        if s.blood == 0.0 { continue }
-        let wins: bool = s.flow < s.blood * 0.995
-        html = html + "<tr><td>" + s.what + "</td>" + cell(s.blood, s.unit, false) + cell(s.flow, s.unit, wins) + "</tr>"
-    }
-    return html + "</tbody></table>"
+function bar(who: string, v: f64, most: f64, unit: string) -> string {
+    return "<i class=duel-" + who + " style=\"--w:" + shown(v / most * 100.0) + "%\"><em>" + shown(v) + " " + unit + "</em></i>"
 }
 
 # Blood's published lead over a library, and the lead of Blood 0.0.28 here.
@@ -227,6 +229,68 @@ function claims_table() -> string {
         html = html + "<tr><td>" + sl_get(whats, i) + "</td><td>" + sl_get(said, i) + "x</td><td>" + shown(s.rival / s.blood) + "x</td></tr>"
     }
     return html + "</tbody></table>"
+}
+
+# ---- The cards ---------------------------------------------------------------
+
+# What a file holds under the heading `<!-- name -->`, up to the next heading.
+function under(file: string, name: string) -> string {
+    let mark: string = "<!-- " + name + " -->\n"
+    let at: i32 = s_find(file, mark, 0)
+    if at < 0 { return "" }
+    let from: i32 = at + s_len(mark)
+    let to: i32 = s_find(file, "\n<!-- ", from)
+    return if to < 0 { s_from(file, from) } else { s_slice(file, from, to) }
+}
+
+# A section's card: Flow's code, the notes, Blood's version on a slip, and the
+# demo that goes one step further when there is one.
+function card(cards: string, theirs: string, id: string) -> string {
+    let mut html: string = ""
+    let ours: string = under(cards, "card: " + id)
+    if s_len(ours) > 0 {
+        html = "<div class=vs id=vs-" + id + ">" + ours + "<div class=vs-slip><button type=button class=vs-tab aria-expanded=false aria-controls=slip-" + id + "><span>blood's version</span></button><div class=vs-blood id=slip-" + id + " inert>" + under(theirs, "blood: " + id) + "</div></div></div>"
+    }
+    let more: string = under(cards, "next: " + id)
+    if s_len(more) > 0 { html = html + "<div class=next data-next=" + id + ">" + more + "</div>" }
+    return html
+}
+
+# The edits of the call graph, one scene for each function and kind of edit.
+function edits_html() -> string {
+    let scenes: ptr<ProcStrs> = s_split(s_replace(read_text(HERE + "edits.diff"), "@@\n", "@"), 64)
+    let mut html: string = "<div class=home-source><div class=ink-pages>"
+    for i in 0 to sl_len(scenes) {
+        html = html + "<div class=ink-scene" + (if i == 2 { "" } else { " aria-hidden=true inert style=visibility:hidden" }) + "><div>"
+        let lines: ptr<ProcStrs> = s_lines(s_chomp_all(sl_get(scenes, i)))
+        for k in 0 to sl_len(lines) {
+            let line: string = sl_get(lines, k)
+            let mark: string = s_slice(line, 0, 1)
+            html = html + "<span class=ic-line data-mark=\"" + mark + "\"><span class=ic-mark aria-hidden=true>" + mark + "</span><span class=source-row><code class=source-text>" + highlighted(s_from(line, 1)) + "</code></span></span>"
+        }
+        html = html + "</div></div>"
+    }
+    return html + "</div></div>"
+}
+
+# save_note with the two words the wires of the picture are tied to.
+function note_code() -> string {
+    let anchor: string = "<span class=eff-anchor></span>"
+    let html: string = s_replace(code("note", 4, 9), "</i>.now()", "</i>.now()" + anchor)
+    return s_replace(html, ".write_atomic(path, body)", ".write_atomic(path, body)" + anchor)
+}
+
+# One function of a file, from its first line to the brace that closes it.
+function function_code(file: string, name: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(read_text(HERE + file))
+    let mut html: string = "<pre class=code tabindex=0><code>"
+    let mut on: bool = false
+    for k in 0 to sl_len(lines) {
+        if s_starts(sl_get(lines, k), "function " + name + "(") { on = true }
+        if on { html = html + "<span class=l>" + highlighted(sl_get(lines, k)) + "</span>" }
+        if on and s_eq(sl_get(lines, k), "}") { on = false }
+    }
+    return html + "</code></pre>"
 }
 
 # ---- The page ----------------------------------------------------------------
@@ -252,34 +316,49 @@ function main() -> i32 {
         compile_page()
     }
     let mut cards: string = read_text(HERE + "cards.html")
-    let whole: ptr<ProcStrs> = s_words("observation orbit stars chart moons chamber drum drummers proved note crashes order storm longer bytes")
+    let whole: ptr<ProcStrs> = s_words("observation orbit stars chart moons chamber drum drummers proved crashes storm longer bytes")
     for i in 0 to sl_len(whole) {
         let name: string = sl_get(whole, i)
         cards = fill(cards, "code " + name, code(name, first_line(name), 0))
     }
-    cards = fill(cards, "code airlock test", code("airlock", 36, 0))
-    cards = fill(cards, "code vault", code("vault", 8, 0))
-    cards = fill(cards, "code month", code("month", 1, 14))
-    cards = fill(cards, "code all", code("mirrors", 29, 31))
-    cards = fill(cards, "code race", code("mirrors", 33, 35))
-    cards = fill(cards, "code race_ok", code("mirrors", 37, 39))
-    cards = fill(cards, "code scope", code("mirrors", 41, 48))
+    cards = fill(cards, "code airlock test", code("airlock", 30, 0))
+    # The broken airlock is the same test with the interlock off.
+    cards = fill(cards, "code airlock bug", s_replace(code("airlock", 30, 0), "true", "false"))
+    cards = fill(cards, "code vault", code("vault", 3, 0))
+    cards = fill(cards, "code month", code("month", 1, 0))
+    cards = fill(cards, "code note main", code("note", 11, 15))
+    cards = fill(cards, "code note test", code("note", 17, 25))
+    cards = fill(cards, "code note fault", code("note", 27, 0))
+    cards = fill(cards, "code fluid", function_code("art/water.flow", "move_fluid"))
+    cards = fill(cards, "code all", code("mirrors", 34, 41))
+    cards = fill(cards, "code race", code("mirrors", 43, 50))
+    cards = fill(cards, "code race_ok", code("mirrors", 52, 59))
+    cards = fill(cards, "code scope", code("mirrors", 61, 0))
     run_or_stop(s_words("./flow compile examples/blood/page/outages.flow"))
     cards = fill(cards, "outages", s_chomp_all(proc_output(proc_cmd("build/outages"))))
-    cards = fill(cards, "duel", duel_table())
+    cards = fill(cards, "edits", edits_html())
     cards = fill(cards, "claims", claims_table())
     cards = fill(cards, "wasm size", s_itoa(((file_size(SITE + "page.wasm") + 512) / 1024) as i32))
-    let mut html: string = fill(read_text(HERE + "page.html"), "cards", cards)
+    let mut html: string = read_text(HERE + "page.html")
+    let theirs: string = read_text(HERE + "blood_code.html")
+    let sections: ptr<ProcStrs> = s_words("bench meta verify ui shrinking effects store refinements wasm borrowing concurrency proof")
+    for i in 0 to sl_len(sections) {
+        let id: string = sl_get(sections, i)
+        html = fill(html, "card " + id, card(cards, theirs, id))
+    }
+    html = fill(html, "who", under(cards, "who"))
+    html = fill(html, "duel", duel_bars())
+    html = fill(html, "code note", note_code())
     html = fill(html, "speeds", speeds_json())
     let files: ptr<ProcStrs> = plain_files()
     if checking {
         let mut same: bool = s_eq(html, read_text(SITE + "index.html"))
         for i in 0 to sl_len(files) { same = same and same_bytes(HERE + sl_get(files, i), SITE + sl_get(files, i)) }
         if !same {
-            errln("site/home is stale. Run `flow tool examples/blood/page/build.flow`.")
+            errln("site/vs-blood is stale. Run `flow tool examples/blood/page/build.flow`.")
             return 1
         }
-        outln("site/home is up to date")
+        outln("site/vs-blood is up to date")
         return 0
     }
     let mut wrote: bool = write_text(SITE + "index.html", html)

@@ -1389,8 +1389,8 @@ function copy_site_shell(b: ptr<WBuf>) -> void {
         add_copy_tree(b, "site/wasm-crossings", OUT + "/wasm-crossings")
     }
     # The home page written in Flow (examples/blood/page/build.flow).
-    if ft_exists("site/home") {
-        add_copy_tree(b, "site/home", OUT + "/home")
+    if ft_exists("site/vs-blood") {
+        add_copy_tree(b, "site/vs-blood", OUT + "/vs-blood")
     }
     if ft_exists("site/tutorials") {
         add_mkdir(b, OUT + "/tutorials")

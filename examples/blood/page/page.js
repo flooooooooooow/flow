@@ -2,7 +2,7 @@
 // written in Flow; this file passes on clicks and puts numbers into the page.
 import { inkFor } from './ink.js';
 import shaders from './shaders.js';
-import { cards } from './pop.js';
+import { slips, pictures } from './pop.js';
 
 const $ = (q, at = document) => at.querySelector(q);
 const $$ = (q, at = document) => [...at.querySelectorAll(q)];
@@ -113,12 +113,14 @@ let last = 0;
 // `tick(ms, now)` runs while the part is on screen, for `rest` ms after the
 // last thing that happened to it.
 function part(el, { rest = 2500, size, tick }) {
-  const p = { on: false, until: 0, rest, tick, wake() { p.until = performance.now() + rest; if (still.matches) jump(); }, jump };
+  const p = { on: false, until: 0, ahead: 0, rest, tick, wake() { p.until = performance.now() + rest; if (still.matches) jump(); }, jump };
   function jump() { // straight to where the motion ends
+    const at = (ms) => { p.ahead += ms; tick(Math.min(ms, 33), performance.now() + p.ahead); };
+    at(0); // drawn, because the first picture makes the textures
     quiet = true;
-    for (let i = 0; i < 90; i++) tick(33, performance.now() + i * 33);
-    quiet = false;
-    tick(0, performance.now() + 3000);
+    try { for (let i = 0; i < 90; i++) at(33); } finally { quiet = false; }
+    p.ahead += 3000;
+    at(0);
   }
   if (size) new ResizeObserver(() => { size(); p.wake(); }).observe(el);
   new IntersectionObserver(([e]) => { p.on = e.isIntersecting; if (p.on) p.wake(); }, { rootMargin: '120px' }).observe(el);
@@ -132,7 +134,7 @@ function frame(now) {
   last = now;
   if (!still.matches && !document.hidden) {
     for (const p of parts) if (p.on && now < p.until) {
-      try { p.tick(ms, now); } catch (e) { p.on = false; p.until = 0; p.tick = nothing; console.error(e); } // one fault stops one picture
+      try { p.tick(ms, now + p.ahead); } catch (e) { p.on = false; p.until = 0; p.tick = nothing; console.error(e); } // one fault stops one picture
     }
   }
   requestAnimationFrame(frame);
@@ -180,15 +182,15 @@ const fix = (x, n = 2) => x.toFixed(n);
   const at = $('#bench'), canvas = $('#cv-bench-gl');
   flow.bench_start();
   const me = part(canvas, {
-    rest: 2000,
+    rest: forever,
     size: () => { const b = box(canvas); flow.bench_size(b.width, b.height, ratio()); },
     tick: (ms) => { flow.bench_tick(ms); canvas.style.opacity = 1; $('.bs-fallback-bars', at).style.display = 'none'; },
   });
   const sets = JSON.parse($('#bench-rows').textContent);
   const lines = $$('.bs-row-text', at), heads = $$('.bench-headlines p', at);
-  tabs($('.bs-chart-tabs', at), (i) => {
+  // The markup holds no measurements of ours, so the first tab is filled too.
+  function fill(i) {
     const set = sets[i];
-    flow.bench_pick(i);
     heads[0].innerHTML = heads[i + 1].innerHTML;
     $('.bs-ch-left .bs-dec-text', at).textContent = set.head;
     $('.bs-ch-rival .bs-dec-text', at).textContent = set.rival + ' (100%)';
@@ -204,8 +206,9 @@ const fix = (x, n = 2) => x.toFixed(n);
       put('.bs-val-blood', row.ours, row.unit);
       put('.bs-val-rival', row.theirs, row.unit);
     });
-    me.wake();
-  });
+  }
+  fill(0);
+  tabs($('.bs-chart-tabs', at), (i) => { flow.bench_pick(i); fill(i); me.wake(); });
 }
 
 // ---- Moon, command, stars, charts -------------------------------------------------
@@ -594,7 +597,7 @@ const fix = (x, n = 2) => x.toFixed(n);
   flow.desk_start();
   const clock = () => { const d = new Date(); flow.desk_clock((d.getHours() % 12) * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000); };
   clock();
-  const calls = [4, 5].map((n) => $(`.eff-code .source-row:nth-child(${n}) .eff-anchor`, at));
+  const calls = $$('.eff-code .eff-anchor', at);
   const places = () => {
     [stage, ...calls, $('#cv-effects-clock'), $('#cv-effects-disk')].forEach((el, i) => { const b = box(el); flow.desk_places(i, b.left, b.top, b.width, b.height, Math.max(2, ratio())); });
   };
@@ -628,7 +631,7 @@ const fix = (x, n = 2) => x.toFixed(n);
     if (i === 0) clock();
     flow.desk_pick(i);
     scene($('.effect-outcome', at), i);
-    scene($('.eff-lower .ink-pages', at), i);
+    scene($('.vs-blood .eff-lower .ink-pages', at), i);
     scene($('.eff-clock .eff-cap', at), i ? 1 : 0);
     scene($('.eff-disk .eff-cap', at), i);
     me.wake();
@@ -671,7 +674,7 @@ const fix = (x, n = 2) => x.toFixed(n);
   function told() {
     flow.graph_pick(sel, mode);
     stats[0].textContent = stats[1 + sel * 2 + mode - (sel * 2 + mode > 2 ? 0 : 0)].textContent;
-    scene($('.ic-diff .ink-pages', at) ?? $('.home-source .ink-pages', at), sel * 2 + mode);
+    $$('.ic-diff .ink-pages', at).forEach((el) => scene(el, sel * 2 + mode)); // Flow's edit, and Blood's on the slip
     scene($('.bs-rail .ink-pages', at), mode);
     me.wake();
   }
@@ -860,7 +863,7 @@ const fix = (x, n = 2) => x.toFixed(n);
       hit.setAttribute('aria-valuenow', v);
       hit.setAttribute('aria-valuemax', limit);
       hit.setAttribute('aria-valuetext', `bytes ${v + 1} to ${v + 32} of ${text.length}`);
-      result.textContent = trap ? 'out-of-bounds read blocked.' : all && !found ? (c === ' ' ? 'no space found.' : `no "${c}" found.`) : `found ${found}.${all ? ' all reads stayed in bounds.' : ''}`;
+      result.textContent = trap ? 'that load would run past the end. the length test stops the loop first.' : all && !found ? (c === ' ' ? 'no space found.' : `no "${c}" found.`) : `found ${found}.${all ? ' all reads stayed in bounds.' : ''}`;
     },
   });
   let timer = 0;
@@ -900,6 +903,7 @@ const fix = (x, n = 2) => x.toFixed(n);
   tabs($('#proof .bs-chart-tabs'), (i) => scene($('.scan-versions'), i));
 }
 
-cards({ flow, said, part, still, ratio });
+slips(still);
+pictures({ flow, said, part, ratio, still });
 requestAnimationFrame((now) => { last = now; frame(now); });
 document.documentElement.dataset.ready = '';
