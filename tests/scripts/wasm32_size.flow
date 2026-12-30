@@ -1,0 +1,111 @@
+# `flow wasm32 -O Os` and `-O Oz` build for size: every function is marked
+# optsize (and minsize at Oz), so the loop passes do not unroll, and the
+# sections that only a linker reads are left out of the module.
+#
+# The input is LLVM IR, so the check needs clang with the WebAssembly target
+# and no MLIR tools. It is skipped when clang cannot target wasm32.
+# Usage: ./flow tool tests/scripts/wasm32_size.flow [--require-compiled]
+import "tests/scripts/harness.flow"
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcStrs, proc_argc, proc_argv, proc_timeout_ms }
+
+# A byte loop that -O2 unrolls. `local_unnamed_addr` and the attribute group
+# are what clang writes: the size attributes have to go between them.
+const IR: string = "define i32 @fnv1a(ptr %p, i32 %n) local_unnamed_addr #0 {\nentry:\n  %pos = icmp sgt i32 %n, 0\n  br i1 %pos, label %loop, label %done\nloop:\n  %i = phi i32 [ 0, %entry ], [ %i1, %loop ]\n  %h = phi i32 [ -2128831035, %entry ], [ %h1, %loop ]\n  %q = getelementptr inbounds i8, ptr %p, i32 %i\n  %b = load i8, ptr %q, align 1\n  %z = zext i8 %b to i32\n  %x = xor i32 %h, %z\n  %h1 = mul i32 %x, 16777619\n  %i1 = add nuw nsw i32 %i, 1\n  %more = icmp slt i32 %i1, %n\n  br i1 %more, label %loop, label %done\ndone:\n  %r = phi i32 [ -2128831035, %entry ], [ %h1, %loop ]\n  ret i32 %r\n}\n\nattributes #0 = { nounwind }\n"
+
+function bounded(args: ptr<ProcStrs>) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(c, 240000)
+    cmd_no_stdin(c)
+    return c
+}
+
+# Match the wasm32 driver's clang lookup order.
+function wasm_clang() -> string {
+    let specific: string = env("FLOW_WASM_CLANG")
+    if not s_empty(specific) { return specific }
+    let generic: string = env("CLANG")
+    if not s_empty(generic) { return generic }
+    let llvm: string = env("LLVM_PATH")
+    if not s_empty(llvm) and exists(llvm + "/clang") { return llvm + "/clang" }
+    return which("clang")
+}
+
+# True when the module at `path` has the bytes of `name` in it.
+function has_name(path: string, name: string) -> bool {
+    let b: Bytes = read_bytes(path)
+    let m: i64 = s_len(name) as i64
+    let mut i: i64 = 0
+    while i + m <= b.len {
+        let mut k: i64 = 0
+        while k < m and (b.data[i + k] as i32) == s_byte(name, k as i32) {
+            k = k + 1
+        }
+        if k == m {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+function build(level: string, input: string) -> string {
+    let output: string = t_work() + "/fnv_" + level + ".wasm"
+    let args: ptr<ProcStrs> = sl_of3("./flow", "wasm32", input)
+    sl_push2(args, "-o", output)
+    sl_push2(args, "--export", "fnv1a")
+    sl_push2(args, "-O", level)
+    if not a_eq_int(t_run(bounded(args)), 0, "flow wasm32 -O " + level) {
+        t_cat(t_out())
+        t_cat(t_err())
+        return ""
+    }
+    return output
+}
+
+function sizes() -> i32 {
+    let clang: string = wasm_clang()
+    let mut usable: bool = not s_empty(clang)
+    if usable {
+        let probe: ptr<ProcStrs> = sl_of3(clang, "--target=wasm32-unknown-unknown", "--print-supported-cpus")
+        usable = t_run(bounded(probe)) == 0
+    }
+    if not usable {
+        let reason: string = "wasm32 size check requires a clang with the WebAssembly target"
+        if s_eq(proc_argv(1), "--require-compiled") {
+            errln(reason)
+            return T_FAIL
+        }
+        return t_skip(reason)
+    }
+    let input: string = t_work() + "/fnv.ll"
+    if not a_true("write the IR", write_text(input, IR)) { return T_FAIL }
+    let o2: string = build("O2", input)
+    let os: string = build("Os", input)
+    let oz: string = build("Oz", input)
+    if s_empty(o2) or s_empty(os) or s_empty(oz) { return T_FAIL }
+    # -O2 is untouched: unrolled, with the linker's section.
+    if not a_true("-O2 keeps target_features", has_name(o2, "target_features")) { return T_FAIL }
+    if not a_true("-Os drops target_features", not has_name(os, "target_features")) { return T_FAIL }
+    if not a_true("-Oz drops target_features", not has_name(oz, "target_features")) { return T_FAIL }
+    if not a_true("-Os keeps the export", has_name(os, "fnv1a")) { return T_FAIL }
+    if not a_true("-Oz keeps the export", has_name(oz, "fnv1a")) { return T_FAIL }
+    # The section alone is 148 bytes here. The exact sizes depend on the
+    # LLVM release, so the check is against the -O2 build of the same IR.
+    if not a_true("-Os module is 100 bytes under -O2", file_size(os) + 100 < file_size(o2)) { return T_FAIL }
+    if not a_true("-Oz module is 100 bytes under -O2", file_size(oz) + 100 < file_size(o2)) { return T_FAIL }
+    outln("wasm32 sizes: O2 " + s_itoa(file_size(o2) as i32) + ", Os " + s_itoa(file_size(os) as i32) + ", Oz " + s_itoa(file_size(oz) as i32))
+    return T_PASS
+}
+
+function main() -> i32 {
+    if proc_argc() > 2 or (proc_argc() == 2 and not s_eq(proc_argv(1), "--require-compiled")) {
+        errln("usage: ./flow tool tests/scripts/wasm32_size.flow [--require-compiled]")
+        return 2
+    }
+    t_begin("wasm32_size")
+    t_start()
+    t_end("size_levels", sizes())
+    t_done()
+    return 0
+}

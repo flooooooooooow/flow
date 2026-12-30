@@ -1,0 +1,45 @@
+# This observer receives no expected length or payload. It publishes its raw
+# capture only after read(0, ...) returns zero and verifies every file write.
+import std.process { proc_argc, proc_argv, proc_getcwd, proc_environ, proc_strs_get, proc_strs_len }
+
+extern {
+    function read(fd: i32, data: ptr<u8>, size: i64) -> i64
+    function write(fd: i32, data: ptr<u8>, size: i64) -> i64
+    function creat(path: string, mode: u32) -> i32
+    function close(fd: i32) -> i32
+}
+
+function main() -> i32 {
+    let environment = proc_environ()
+    if proc_argc() != 2 or proc_argv(0) != proc_getcwd() + "/helper" or
+        proc_argv(1) != "vs09-stdin-v1" or proc_strs_len(environment) != 1 or
+        proc_strs_get(environment, 0) != "FLOW_VS09_CHILD=raw-v1" { return 80 }
+
+    let mut bytes: [u8; 2048] = [0; 2048]
+    let mut chunk: [u8; 113] = [0; 113]
+    let mut size: i64 = 0
+    let mut n: i64 = read(0, &chunk[0], 113)
+    while n > 0 {
+        if size + n > 2048 { return 81 }
+        for i in 0 to n as i32 { bytes[size + i as i64] = chunk[i] }
+        size = size + n
+        n = read(0, &chunk[0], 113)
+    }
+    if n != 0 { return 82 }
+
+    let fd: i32 = creat("child.stdin", 384)
+    if fd < 0 { return 83 }
+    let mut written: i64 = 0
+    while written < size {
+        let put: i64 = write(fd, &bytes[written], size - written)
+        if put <= 0 {
+            let _closed: i32 = close(fd)
+            return 84
+        }
+        written = written + put
+    }
+    if close(fd) != 0 { return 85 }
+    if write(1, "EOF\n" as ptr<u8>, 4) != 4 or
+        write(2, "done\n" as ptr<u8>, 5) != 5 { return 86 }
+    return 0
+}
