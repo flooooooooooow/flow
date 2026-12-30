@@ -1,0 +1,13 @@
+# Issue #2480: stdlib/audio/verify compiles when it is the only audio module
+# a program imports. Before the fix the build stopped on
+# "Undefined variable 'SAFETY_DEFAULT_FADE_MS'".
+
+import "stdlib/audio/verify.flow"
+
+function main() -> i32 {
+    let spec: VerifySpec = verify_spec(2.0, -1.0, 220.0)
+    if spec.rate != 48000 { return 1 }
+    if spec.channels != 2 { return 2 }
+    if spec.fade_ms != 15.0 { return 3 }
+    return 0
+}
