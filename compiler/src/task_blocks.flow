@@ -1,0 +1,458 @@
+# Structured concurrency blocks.
+#
+#   let r: GroupResult = all { fetch(EAST), fetch(EU), fetch(WEST) }
+#
+# Four blocks run tasks together on the task library (lib/stdlib/tasks.flow):
+#
+#   all { }        every task must succeed. The first failure cancels the rest.
+#   race { }       the first task to finish decides. The rest are cancelled.
+#   race_ok { }    the first success decides. Failures are ignored.
+#   scope(n) { }   nothing is cancelled. At most n tasks run at once.
+#
+# A task is a call of a function that takes one i32 and returns i32, written
+# `name(argument)`. Tasks are separated by commas or by line ends. `fork` may
+# stand before a task: `scope(2) { fork fetch(EAST)  fork fetch(EU) }`.
+#
+# A block is an expression of type GroupResult. It is short for calls of the
+# library:
+#
+#   all { f(a), g(b) }
+#
+# becomes
+#
+#   group_join(group_add(group_add(group_new(GROUP_ALL, 0), f as ptr<void>, a), g as ptr<void>, b))
+#
+# so the module that uses a block imports the whole task library:
+# `import "stdlib/tasks.flow"`.
+#
+# The word is read as a block only where an expression can start: after `=`,
+# `(`, `,`, `{` or `return`, or at the start of a line, and only when a `{`
+# follows it (for `scope`, a parenthesised limit and then a `{`). A variable
+# named `all` in `if all { }` is left alone.
+#
+# The rewrite is text to text and keeps the line count.
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function puts(s: string) -> i32
+}
+
+const TB_ALL: i32 = 0
+const TB_RACE: i32 = 1
+const TB_RACE_OK: i32 = 2
+const TB_SCOPE: i32 = 3
+
+const TB_MAX_TASKS: i32 = 64
+
+# Where the block that tb_block just rewrote ended in the source.
+let mut tb_next: i32 = 0
+
+function tb_is_ident(c: i32) -> i32 {
+    if c >= 97 and c <= 122 { return 1 }
+    if c >= 65 and c <= 90 { return 1 }
+    if c >= 48 and c <= 57 { return 1 }
+    if c == 95 { return 1 }
+    return 0
+}
+
+function tb_ident_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and tb_is_ident(src[k] as i32) == 1 {
+        k = k + 1
+    }
+    return k
+}
+
+function tb_skip_blank(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and (src[k] == 32 or src[k] == 9) {
+        k = k + 1
+    }
+    return k
+}
+
+# 1 when src[s..e) spells `word`.
+function tb_is(src: ptr<u8>, s: i32, e: i32, word: string) -> i32 {
+    let wp: ptr<u8> = word as ptr<u8>
+    let mut j: i32 = 0
+    while wp[j] != 0 {
+        if s + j >= e or src[s + j] != wp[j] {
+            return 0
+        }
+        j = j + 1
+    }
+    if s + j != e {
+        return 0
+    }
+    return 1
+}
+
+# The end of the string literal that opens at src[i].
+function tb_string_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let q: u8 = src[i]
+    let mut k: i32 = i + 1
+    while k < n and src[k] != q and src[k] != 10 {
+        if src[k] == 92 and k + 1 < n {
+            k = k + 1
+        }
+        k = k + 1
+    }
+    if k < n and src[k] == q {
+        return k + 1
+    }
+    return k
+}
+
+# The index of the bracket that closes the one at src[i], or -1. Strings and
+# comments inside are skipped.
+function tb_close(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let open: u8 = src[i]
+    let mut shut: u8 = 41
+    if open == 123 { shut = 125 }
+    if open == 91 { shut = 93 }
+    let mut depth: i32 = 0
+    let mut k: i32 = i
+    while k < n {
+        let c: u8 = src[k]
+        if c == 34 {
+            k = tb_string_end(src, k, n)
+            continue
+        }
+        if c == 35 {
+            while k < n and src[k] != 10 {
+                k = k + 1
+            }
+            continue
+        }
+        if c == open {
+            depth = depth + 1
+        } elif c == shut {
+            depth = depth - 1
+            if depth == 0 {
+                return k
+            }
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+# Which block the word src[s..e) names, or -1.
+function tb_kind(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    if tb_is(src, s, e, "all") == 1 { return TB_ALL }
+    if tb_is(src, s, e, "race") == 1 { return TB_RACE }
+    if tb_is(src, s, e, "race_ok") == 1 { return TB_RACE_OK }
+    if tb_is(src, s, e, "scope") == 1 { return TB_SCOPE }
+    return 0 - 1
+}
+
+# 1 when an expression can start at src[i]: what stands before it on the
+# line is nothing, `=` of an assignment, `(`, `,`, `{` or `return`.
+function tb_expr_start(src: ptr<u8>, i: i32) -> i32 {
+    let mut k: i32 = i - 1
+    while k >= 0 and (src[k] == 32 or src[k] == 9) {
+        k = k - 1
+    }
+    if k < 0 or src[k] == 10 {
+        return 1
+    }
+    let c: u8 = src[k]
+    if c == 40 or c == 44 or c == 123 {
+        return 1
+    }
+    if c == 61 {
+        # `=`, and not the tail of `==`, `!=`, `<=` or `>=`.
+        if k > 0 and (src[k - 1] == 61 or src[k - 1] == 33 or src[k - 1] == 60 or src[k - 1] == 62) {
+            return 0
+        }
+        return 1
+    }
+    if tb_is_ident(c as i32) == 1 {
+        let e: i32 = k + 1
+        let mut s: i32 = k
+        while s > 0 and tb_is_ident(src[s - 1] as i32) == 1 {
+            s = s - 1
+        }
+        return tb_is(src, s, e, "return")
+    }
+    return 0
+}
+
+function tb_put(out: ptr<u8>, o: i32, cap: i32, c: u8) -> i32 {
+    if o < 0 or o + 1 >= cap {
+        return 0 - 1
+    }
+    out[o] = c
+    return o + 1
+}
+
+function tb_puts(out: ptr<u8>, o: i32, cap: i32, s: string) -> i32 {
+    let sp: ptr<u8> = s as ptr<u8>
+    let mut p: i32 = o
+    let mut j: i32 = 0
+    while sp[j] != 0 and p >= 0 {
+        p = tb_put(out, p, cap, sp[j])
+        j = j + 1
+    }
+    return p
+}
+
+function tb_put_span(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut p: i32 = o
+    let mut k: i32 = s
+    while k < e and p >= 0 {
+        p = tb_put(out, p, cap, src[k])
+        k = k + 1
+    }
+    return p
+}
+
+function tb_put_lines(out: ptr<u8>, o: i32, cap: i32, count: i32) -> i32 {
+    let mut p: i32 = o
+    let mut k: i32 = 0
+    while k < count and p >= 0 {
+        p = tb_put(out, p, cap, 10)
+        k = k + 1
+    }
+    return p
+}
+
+# Rewrite the block whose word is src[ws..we) of kind `kind` into out at o.
+# Returns the new output length and sets tb_next. Returns -1 when the text
+# is not a block (the caller copies the word as it is), -2 when the output
+# is full, and -3 after reporting a block that is not well formed.
+function tb_block(src: ptr<u8>, n: i32, ws: i32, we: i32, kind: i32, out: ptr<u8>, o: i32, cap: i32) -> i32 {
+    let mut k: i32 = tb_skip_blank(src, we, n)
+    let mut limit_s: i32 = 0
+    let mut limit_e: i32 = 0
+    if kind == TB_SCOPE {
+        if k >= n or src[k] != 40 {
+            return 0 - 1
+        }
+        let rp: i32 = tb_close(src, k, n)
+        if rp < 0 {
+            return 0 - 1
+        }
+        limit_s = k + 1
+        limit_e = rp
+        k = tb_skip_blank(src, rp + 1, n)
+    }
+    if k >= n or src[k] != 123 {
+        return 0 - 1
+    }
+    let body_end: i32 = tb_close(src, k, n)
+    if body_end < 0 {
+        return 0 - 1
+    }
+
+    # Each task: its name, its argument, and the line ends before it.
+    let names: ptr<i32> = malloc((TB_MAX_TASKS * 5 * 4) as i64) as ptr<i32>
+    let mut count: i32 = 0
+    let mut pending_lines: i32 = 0
+    let mut bad: i32 = 0
+    let mut p: i32 = k + 1
+    while p < body_end and bad == 0 {
+        let c: u8 = src[p]
+        if c == 32 or c == 9 or c == 13 or c == 44 {
+            p = p + 1
+            continue
+        }
+        if c == 10 {
+            pending_lines = pending_lines + 1
+            p = p + 1
+            continue
+        }
+        if c == 35 {
+            while p < body_end and src[p] != 10 {
+                p = p + 1
+            }
+            continue
+        }
+        if tb_is_ident(c as i32) == 0 or (c >= 48 and c <= 57) {
+            bad = 1
+            continue
+        }
+        let mut ns: i32 = p
+        let mut ne: i32 = tb_ident_end(src, p, body_end)
+        if tb_is(src, ns, ne, "fork") == 1 {
+            ns = tb_skip_blank(src, ne, body_end)
+            ne = tb_ident_end(src, ns, body_end)
+        }
+        let lp: i32 = tb_skip_blank(src, ne, body_end)
+        if ne <= ns or lp >= body_end or src[lp] != 40 {
+            bad = 1
+            continue
+        }
+        let rp2: i32 = tb_close(src, lp, body_end)
+        if rp2 < 0 or count >= TB_MAX_TASKS {
+            bad = 1
+            continue
+        }
+        # One argument: no comma at the top level between the parentheses.
+        let mut depth: i32 = 0
+        let mut q: i32 = lp + 1
+        let mut empty: i32 = 1
+        while q < rp2 {
+            let d: u8 = src[q]
+            if d == 34 {
+                q = tb_string_end(src, q, rp2)
+                empty = 0
+                continue
+            }
+            if d == 40 or d == 91 or d == 123 { depth = depth + 1 }
+            if d == 41 or d == 93 or d == 125 { depth = depth - 1 }
+            if d == 44 and depth == 0 { bad = 2 }
+            if d != 32 and d != 9 and d != 10 { empty = 0 }
+            q = q + 1
+        }
+        if empty == 1 {
+            bad = 2
+        }
+        names[count * 5] = ns
+        names[count * 5 + 1] = ne
+        names[count * 5 + 2] = lp + 1
+        names[count * 5 + 3] = rp2
+        names[count * 5 + 4] = pending_lines
+        pending_lines = 0
+        count = count + 1
+        p = rp2 + 1
+    }
+    if bad == 1 and count == 0 {
+        # Not a task block: `scope` may be a call, `all` a name.
+        free(names as ptr<u8>)
+        return 0 - 1
+    }
+    if bad != 0 or count == 0 {
+        puts("flowc: a task in an all, race, race_ok or scope block is a call with one argument, as in `all { fetch(a), fetch(b) }`")
+        free(names as ptr<u8>)
+        return 0 - 3
+    }
+
+    let mut w: i32 = tb_puts(out, o, cap, "group_join(")
+    let mut j: i32 = 0
+    while j < count {
+        w = tb_puts(out, w, cap, "group_add(")
+        j = j + 1
+    }
+    w = tb_puts(out, w, cap, "group_new(")
+    if kind == TB_ALL { w = tb_puts(out, w, cap, "GROUP_ALL, 0)") }
+    if kind == TB_RACE { w = tb_puts(out, w, cap, "GROUP_RACE, 0)") }
+    if kind == TB_RACE_OK { w = tb_puts(out, w, cap, "GROUP_RACE_OK, 0)") }
+    if kind == TB_SCOPE {
+        w = tb_puts(out, w, cap, "GROUP_SCOPE, ")
+        w = tb_put_span(out, w, cap, src, limit_s, limit_e)
+        w = tb_puts(out, w, cap, ")")
+    }
+    j = 0
+    while j < count {
+        w = tb_puts(out, w, cap, ",")
+        w = tb_put_lines(out, w, cap, names[j * 5 + 4])
+        w = tb_puts(out, w, cap, " ")
+        w = tb_put_span(out, w, cap, src, names[j * 5], names[j * 5 + 1])
+        w = tb_puts(out, w, cap, " as ptr<void>, ")
+        w = tb_put_span(out, w, cap, src, names[j * 5 + 2], names[j * 5 + 3])
+        w = tb_puts(out, w, cap, ")")
+        j = j + 1
+    }
+    w = tb_puts(out, w, cap, ")")
+    w = tb_put_lines(out, w, cap, pending_lines)
+    free(names as ptr<u8>)
+    if w < 0 {
+        return 0 - 2
+    }
+    tb_next = body_end + 1
+    return w
+}
+
+# 1 when the source may hold a block: one of the four words is in it.
+function tb_any(src: ptr<u8>, n: i32) -> i32 {
+    let mut i: i32 = 0
+    while i + 2 < n {
+        let c: u8 = src[i]
+        if (c == 97 or c == 114 or c == 115) and (i == 0 or tb_is_ident(src[i - 1] as i32) == 0) {
+            let e: i32 = tb_ident_end(src, i, n)
+            if tb_kind(src, i, e) >= 0 {
+                return 1
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# Rewrite every task block in src[0, n). Returns the new length (n when
+# nothing changes), or -1 when the result does not fit in `cap` bytes or a
+# block is not well formed.
+export function flowc_task_blocks_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    if n <= 0 or tb_any(src, n) == 0 {
+        return n
+    }
+    let out: ptr<u8> = malloc(cap as i64)
+    if out == null {
+        return 0 - 1
+    }
+    let mut o: i32 = 0
+    let mut i: i32 = 0
+    let mut changed: i32 = 0
+    let mut failed: i32 = 0
+    while i < n and o >= 0 and failed == 0 {
+        let c: u8 = src[i]
+        if c == 35 {
+            while i < n and src[i] != 10 and o >= 0 {
+                o = tb_put(out, o, cap, src[i])
+                i = i + 1
+            }
+            continue
+        }
+        if c == 34 {
+            let e: i32 = tb_string_end(src, i, n)
+            o = tb_put_span(out, o, cap, src, i, e)
+            i = e
+            continue
+        }
+        if tb_is_ident(c as i32) == 1 {
+            let e2: i32 = tb_ident_end(src, i, n)
+            let kind: i32 = tb_kind(src, i, e2)
+            if kind >= 0 and tb_expr_start(src, i) == 1 {
+                let r: i32 = tb_block(src, n, i, e2, kind, out, o, cap)
+                if r >= 0 {
+                    o = r
+                    i = tb_next
+                    changed = 1
+                    continue
+                }
+                if r == 0 - 2 {
+                    o = 0 - 1
+                    continue
+                }
+                if r == 0 - 3 {
+                    failed = 1
+                    continue
+                }
+            }
+            o = tb_put_span(out, o, cap, src, i, e2)
+            i = e2
+            continue
+        }
+        o = tb_put(out, o, cap, c)
+        i = i + 1
+    }
+    let mut result: i32 = n
+    if failed == 1 {
+        result = 0 - 1
+    } elif o < 0 {
+        puts("flowc: the source is too large to expand its task blocks")
+        result = 0 - 1
+    } elif changed == 1 {
+        let mut z: i32 = 0
+        while z < o {
+            src[z] = out[z]
+            z = z + 1
+        }
+        src[o] = 0
+        result = o
+    }
+    free(out)
+    return result
+}

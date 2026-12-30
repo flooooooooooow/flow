@@ -65,19 +65,30 @@ function close_ms(m: i32) -> i64 {
     return 4
 }
 
-function fetch_start(m: i32) -> TaskSpec with Network, Trace {
+function close(m: i32) -> void with Trace {
+    task_pause(close_ms(m))
+    Trace.closed(m)
+}
+
+function fetch(m: i32) -> i32 with Network, Trace {
     Trace.started(m)
-    return TaskSpec { work_ms: latency_ms(m), fails: Network.down(m), close_ms: close_ms(m) }
+    defer close(m)
+    if !task_sleep(latency_ms(m)) {
+        Trace.cancelled(m)
+        return TASK_CANCELLED
+    }
+    if Network.down(m) {
+        Trace.failed(m)
+        return TASK_FAILED
+    }
+    return TASK_OK
 }
 
-function fetch_event(m: i32, event: i32) -> void with Trace {
-    if event == EVENT_FAILED { Trace.failed(m) }
-    if event == EVENT_CANCELLED { Trace.cancelled(m) }
-    if event == EVENT_CLOSED { Trace.closed(m) }
-}
-
-function run(mode: i32, limit: i32) -> GroupResult with Network, Trace {
-    return tasks_run(mode, 4, limit, fetch_start, fetch_event)
+function run(mode: i32) -> GroupResult with Network, Trace {
+    if mode == GROUP_ALL { return all { fetch(0), fetch(1), fetch(2), fetch(3) } }
+    if mode == GROUP_RACE { return race { fetch(0), fetch(1), fetch(2), fetch(3) } }
+    if mode == GROUP_RACE_OK { return race_ok { fetch(0), fetch(1), fetch(2), fetch(3) } }
+    return scope(2) { fetch(0), fetch(1), fetch(2), fetch(3) }
 }
 
 function is_down(mask: i32, m: i32) -> bool {
@@ -114,9 +125,9 @@ function check(mode: i32, mask: i32) -> i32 {
     outage = mask
     seen = Counts { started: 0, failed: 0, cancelled: 0, closed: 0, last_close_ms: 0 }
     tasks_reset_clock()
-    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, peak: 0 }
+    let mut r: GroupResult = GroupResult { decided_by: 0 - 1, outcome: 0, outcomes: null, values: null, peak: 0 }
     handle Network, Trace with Outage, Counter {
-        r = run(mode, if mode == GROUP_SCOPE { 2 } else { 0 })
+        r = run(mode)
     }
 
     # Structure: all four started, all four closed, and the group returned
