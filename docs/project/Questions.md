@@ -216,6 +216,11 @@ name, so each waits for an answer here.
    - Option C: leave the layout alone and say so on the page.
    - Recommended: A, with the rule limited to two-variant enums over an 8
      or 16 bit refinement type, and `sizeof` checked on both backends.
+   - A is built, under the owner's approval of 2026-12-29 for the Blood
+     rows. `refine.flow` writes the unused value as `<Type>__niche`, and
+     both emitters store the enum as its slot and compute `tag` and
+     `is_ok`. `tests/lang/test_option_niche.flow` checks the sizes and the
+     behaviour on C and MLIR.
 2. **Vector types in the language.** `U8x32` is a library type in
    `lib/stdlib/simd.flow`. Each operation is a fixed loop that clang turns
    into vector code. `u8x32_mask` returns the mask of a comparison as an
