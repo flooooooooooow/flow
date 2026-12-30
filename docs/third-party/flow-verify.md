@@ -85,14 +85,14 @@ The unified proof book merges algebra, geometry, and analysis into continuous th
 **Export PDF:**
 
 ```bash
-./flow doc bundle
+flow doc bundle
 # → build/proofs/flow-proof-book.pdf
 ```
 
 **Single module:**
 
 ```bash
-./flow doc proof lib/verify/Nat.flow
+flow doc proof lib/verify/Nat.flow
 ```
 
 ---
@@ -126,13 +126,13 @@ Use the wiki sidebar under **Third-Party → Proof Catalog**, or jump directly t
 
 1. Pick a Claim Path from [math-proof-book.md](../language/math-proof-book.md) marked ⬜
 2. Write `theorem` in a `.flow` file under `lib/verify/` or `examples/verify/`
-3. Run `./flow doc proof <file.flow>` to regenerate `.proof.md`
+3. Run `flow doc proof <file.flow>` to regenerate `.proof.md`
 4. `./scripts/build_wiki.py` refreshes the catalog for the wiki
 
 CI will eventually run `flow know --lint-duplicates` to block synonym creep.
 ## Boolean theorems from source
 
-Run `./flow tool vs_bool_theorem FILE` on a file containing one Boolean
+Run `flow tool vs_bool_theorem FILE` on a file containing one Boolean
 theorem. For example, this claim holds for both values of `a`.
 
 ```flow

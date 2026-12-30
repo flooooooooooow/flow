@@ -1,0 +1,121 @@
+# A `derive function` is Flow that the compiler runs on a type. It reads the
+# type's fields and returns the text to write after the type. These checks
+# call what the functions below wrote.
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+# NAME_field_count() and NAME_field_name(i).
+derive function Names(t: Type) -> string {
+    let mut arms: string = ""
+    for i in 0 to t.count {
+        arms = arms + "    if i == " + str(i) + " {\n        return " + quote(t.fields[i].name) + "\n    }\n"
+    }
+    let head: string = t.vis + "function " + t.name
+    return head + "_field_count() -> i32 {\n    return " + str(t.count) + "\n}\n" + head + "_field_name(i: i32) -> string {\n" + arms + "    return \"\"\n}\n"
+}
+
+# One line of the sum for a field, by its kind. A helper that another derive
+# function calls.
+derive function sum_line(f: Field) -> string {
+    if f.kind == "integer" {
+        return "    total = total + (v." + f.name + " as i64)\n"
+    } elif f.kind == "bool" {
+        return "    if v." + f.name + " {\n        total = total + 1\n    }\n"
+    }
+    return ""
+}
+
+# NAME_sum(v): the integers added up, one more for each true bool. A field
+# marked @attr(skip) is left out, and @attr(weight: N) counts it N times.
+derive function Sum(t: Type) -> string {
+    let mut body: string = ""
+    let mut i: i32 = 0
+    while i < t.count {
+        let f: Field = t.fields[i]
+        i = i + 1
+        if has_attr(f, "skip") {
+            continue
+        }
+        let mut times: i32 = 1
+        if attr(f, "weight") == "3" {
+            times = 3
+        }
+        for k in 0 to times {
+            body = body + sum_line(f)
+        }
+    }
+    return t.vis + "function " + t.name + "_sum(v: " + t.name + ") -> i64 {\n    let mut total: i64 = 0\n" + body + "    return total\n}\n"
+}
+
+# NAME_SHOUT: the type's name in capitals, and how long it is.
+derive function Shout(t: Type) -> string {
+    let loud: string = upper(t.name)
+    let mut tail: string = ""
+    if starts_with(t.name, "Ord") and ends_with(t.name, "er") and contains(t.name, "rde") {
+        tail = substr(lower(t.name), 0, 3)
+    }
+    return t.vis + "const " + loud + "_SHOUT: string = " + quote(loud + "!" + tail) + "\n" + t.vis + "const " + loud + "_LEN: i32 = " + str(len(t.name)) + "\n"
+}
+
+# On an enum a field is a variant. NAME_payloads() counts the variants that
+# carry values.
+derive function Payloads(t: Type) -> string {
+    let mut n: i32 = 0
+    for i in 0 to t.count {
+        if t.fields[i].kind == "payload" {
+            n = n + 1
+        }
+    }
+    let what: string = if t.is_enum { "enum" } else { "struct" }
+    return "function " + t.name + "_payloads() -> i32 {\n    return " + str(n) + "\n}\nfunction " + t.name + "_what() -> string {\n    return " + quote(what) + "\n}\n"
+}
+
+@derive(Names, Sum, Shout)
+struct Order {
+    id: i32,
+    @attr(weight: 3)
+    quantity: i32,
+    paid: bool,
+    @attr(skip)
+    discount: i32,
+    note: string
+}
+
+@derive(Payloads)
+enum Shape {
+    Dot,
+    Circle(i32),
+    Rect(i32, i32)
+}
+
+function main() -> i32 {
+    if Order_field_count() != 5 {
+        return 1
+    }
+    if strcmp(Order_field_name(1), "quantity") != 0 {
+        return 2
+    }
+    if strcmp(Order_field_name(4), "note") != 0 {
+        return 3
+    }
+    let o: Order = Order { id: 10, quantity: 4, paid: true, discount: 100, note: "x" }
+    # 10 + 3 * 4 + 1, with the discount skipped.
+    if Order_sum(o) != 23 {
+        return 4
+    }
+    if strcmp(ORDER_SHOUT, "ORDER!ord") != 0 {
+        return 5
+    }
+    if ORDER_LEN != 5 {
+        return 6
+    }
+    if Shape_payloads() != 2 {
+        return 7
+    }
+    if strcmp(Shape_what(), "enum") != 0 {
+        return 8
+    }
+    return 0
+}

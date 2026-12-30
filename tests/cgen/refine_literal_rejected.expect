@@ -1,0 +1,2 @@
+# The argument 13 is checked against the predicate when the program is compiled.
+reject line 9: 13 is not a Month: it does not satisfy self >= 1 and self <= 12

@@ -1,0 +1,79 @@
+# Keep Linux ABI and libc types in the test-private native shim.
+@cEmbed("#include <errno.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifdef __linux__
+#include <sys/inotify.h>
+#include <sys/vfs.h>
+#include <linux/magic.h>
+_Static_assert(sizeof(struct inotify_event) == 16, \"Linux inotify header size\");
+#endif
+
+static int32_t vs09_namespace_tmpfs(const char *path) {
+#ifdef __linux__
+  struct statfs fs;
+  return statfs(path, &fs) == 0 && fs.f_type == TMPFS_MAGIC;
+#else
+  (void)path;
+  return 0;
+#endif
+}
+
+static uint64_t vs09_namespace_inode(const char *path) {
+  struct stat state;
+  if (lstat(path, &state) != 0 || !S_ISREG(state.st_mode) || (state.st_mode & 07777) != 0600) {
+    return 0;
+  }
+  return (uint64_t)state.st_ino;
+}
+
+static int32_t vs09_namespace_watch(const char *path, int32_t *watch) {
+#ifdef __linux__
+  int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+  if (fd < 0) { return -1; }
+  *watch = inotify_add_watch(fd, path, IN_MOVE | IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF);
+  if (*watch >= 0) { return fd; }
+  close(fd);
+#else
+  (void)path;
+  (void)watch;
+#endif
+  return -1;
+}
+
+static int32_t vs09_namespace_drain(int32_t fd, uint8_t *data, int32_t capacity) {
+  int32_t used = 0;
+  while (used < capacity) {
+    ssize_t count = read(fd, data + used, (size_t)(capacity - used));
+    if (count < 0 && errno == EINTR) { continue; }
+    if (count < 0 && errno == EAGAIN) { break; }
+    if (count <= 0) { used = -1; break; }
+    used += (int32_t)count;
+  }
+  int32_t status = close(fd);
+  return status == 0 && used < capacity ? used : -1;
+}
+")
+
+extern {
+    function vs09_namespace_tmpfs(path: string) -> i32
+    function vs09_namespace_inode(path: string) -> u64
+    function vs09_namespace_watch(path: string, watch: ptr<i32>) -> i32
+    function vs09_namespace_drain(fd: i32, data: ptr<u8>, capacity: i32) -> i32
+}
+
+export function namespace_tmpfs(path: string) -> bool {
+    return vs09_namespace_tmpfs(path) == 1
+}
+
+export function namespace_inode(path: string) -> u64 {
+    return vs09_namespace_inode(path)
+}
+
+export function namespace_watch(path: string, watch: ptr<i32>) -> i32 {
+    return vs09_namespace_watch(path, watch)
+}
+
+export function namespace_drain(fd: i32, data: ptr<u8>, capacity: i32) -> i32 {
+    return vs09_namespace_drain(fd, data, capacity)
+}

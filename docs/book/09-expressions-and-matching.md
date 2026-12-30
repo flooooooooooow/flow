@@ -68,8 +68,11 @@ mutation of the original local does not change the captured snapshot. The C
 backend represents a capturing closure as a function pointer plus an
 environment; escaping environments are copied to heap storage.
 
+A lambda with no parameters is written `|| -> i32 { return 7 }`, and its type
+is `() -> i32`.
+
 ```bash
-./flow run tests/lang/test_closures.flow
+flow run tests/lang/test_closures.flow
 ```
 
 The MLIR backend does not implement capturing closures.
@@ -107,7 +110,7 @@ Source:
 [`examples/book/11_closure_snapshot.flow`](../../examples/book/11_closure_snapshot.flow)
 
 ```bash
-./flow run examples/book/11_closure_snapshot.flow
+flow run examples/book/11_closure_snapshot.flow
 ```
 
 ```text
@@ -201,6 +204,44 @@ return 0  # free runs before the return completes
 Deferred actions run in reverse declaration order when control leaves the
 scope, including an early return.
 
+A cleanup of several calls is a block. Its calls run in the order they are
+written:
+
+```flow ignore="excerpt; tests/lang/test_defer_block.flow runs the form"
+defer {
+    flush(log)
+    close(log)
+}
+```
+
+A block holds any statements, and it reads the locals as they are when the
+scope ends:
+
+```flow
+let mut closed: i32 = 0
+
+function work(n: i32) -> i32 {
+    let mut done: i32 = 0
+    defer {
+        let left: i32 = n - done
+        if left > 0 {
+            closed = closed + left
+        }
+    }
+    done = n - 2
+    return done
+}
+
+function main() -> i32 {
+    if work(5) != 3 or closed != 2 { return 1 }
+    return 0
+}
+```
+
+`return` cannot leave a defer block. `break` and `continue` need a loop
+that starts inside the block, and a defer block cannot hold another
+`defer`.
+
 ## 9.8 Data-parallel loops
 
 ```flow-pseudocode
@@ -215,7 +256,7 @@ state. MLIR represents the loop with `scf.parallel`, but its present lowering
 pipeline executes serially.
 
 ```bash
-./flow run examples/concurrency/parallel_for.flow
+flow run examples/concurrency/parallel_for.flow
 ```
 
 ## 9.9 Declarative ordering and search
@@ -271,12 +312,12 @@ An anonymous fork infers its record shape. `choose` selects a branch from
 state and permits the selected result to continue through the pipeline:
 
 ```flow preamble=tests/fixtures/doc_preambles/book-09-values.flow uses=fork-types
-let mode: Mode = Mode { tag: Mode_Double }
+let mode: Mode = Mode { tag: Mode.Double }
 
 let result = input
     |> choose mode.tag {
-        Mode_Double => double,
-        Mode_Triple => triple,
+        Mode.Double => double,
+        Mode.Triple => triple,
     }
     |> normalize
 ```
@@ -284,9 +325,9 @@ let result = input
 Run the complete demonstrations:
 
 ```bash
-./flow run examples/basics/pipeline_fork.flow
-./flow run examples/basics/pipeline_fork_inferred.flow
-./flow run examples/basics/pipeline_choose.flow
+flow run examples/basics/pipeline_fork.flow
+flow run examples/basics/pipeline_fork_inferred.flow
+flow run examples/basics/pipeline_choose.flow
 ```
 
 ## Exercises

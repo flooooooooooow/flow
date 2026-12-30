@@ -1,7 +1,7 @@
 # FLOW Language Specification
 
-> **Version**: 2.0.0
-> **Last Updated**: 2026-09-27
+> **Version**: 2.1.0
+> **Last Updated**: 2026-12-30
 
 ## Overview
 
@@ -271,6 +271,7 @@ distinct type UserId = i64
 
 - **Type aliases** are transparent and interchangeable with their base type.
 - **Distinct types** are nominal and incompatible with their base type unless explicitly cast.
+- **Refinement types** add a predicate: `type Month = u8 where self >= 1 and self <= 12`. Integer literals are checked against it at compile time, `let m: Month = n else { ... }` is the checked conversion, and a `match` over the type with integer arms needs no fallback arm once every value is covered. See the book, section 8.4.
 
 ### 2.5 Explicit Casts
 
@@ -586,12 +587,17 @@ The Python packaging target goes through the C backend, so it inherits the C
 behaviour. `expect` requires a `bool` condition in every backend; that check is
 in the type checker.
 
-`test` blocks are the honest gap. A block parses into an ordinary
-`bool`-returning function carrying the `test` attribute, and nothing calls it:
-no backend emits a driver and no harness collects it. A failing body is never
-reached. Flow's own test suites are `tests/lang/*.flow` programs run by
-`./flow test-lang`, where `main` returns 0 on success and a distinct nonzero
-code per failing check.
+A `test` block is run by `flow test`, the project test runner. It rewrites
+each block of a file into a function, adds a `main` that calls the selected
+one, and compiles and runs that program, so a failing `expect` fails the
+case. Outside `flow test` a block is inert: `flow compile` and `flow run`
+never call it. A block that takes a tape,
+`test "name" (random: ptr<Tape>) { ... }`, is a property: the runner calls
+it on random tapes and shrinks a failing one. Both compilers skip such a
+block when the file is compiled directly. See
+[testing](language/testing.md). Flow's own language suite is the
+`tests/lang/*.flow` programs run by `flow test-lang`, where `main` returns
+0 on success and a distinct nonzero code per failing check.
 
 Enums (`enum`), traits (`trait` / `impl`), and `flow` / `unit` declarations are covered in §1.1 and §10; full field grammars live in the focused pages and EBNF.
 
@@ -601,8 +607,14 @@ An enum variant can carry values: `enum Action { Deposit(u8), Withdraw(u8), Lock
 its variant by position, and `_` skips one. flowc lowers the declaration before
 parsing (`compiler/src/enum_payload.flow`) to a tag enum `Action__Tag`, a struct
 `Action` with one field for each value and a constructor function for each
-variant, so both backends see ordinary declarations. The limits are listed in
-[chapter 8.7 of the book](book/08-types-and-declarations.md).
+variant, so both backends see ordinary declarations. An enum can take type
+parameters: `enum Option<T> { None, Some(T) }`, built with `Option.Some(x)`,
+`Option.None` or `Option<T>.None`. An enum with no payloads accepts the same
+spelling: `Door.Open`, `Door.Open => { ... }` and `x == Door.Open`.
+`let Option.Some(d) = value else { return ... }` binds one variant and leaves
+on any other. `value?` yields the value of an `Ok(x)` or `Some(x)` and returns
+any other variant from the function. The limits
+are listed in [chapter 8.7 of the book](book/08-types-and-declarations.md).
 
 ---
 
@@ -830,7 +842,7 @@ for_stmt := 'parallel'? 'for' IDENTIFIER 'in' expression ('..' | 'to') expressio
 
 **Status:** ✅ Fully implemented. Prefix `parallel for` emits
 `#pragma omp parallel for` under `#ifdef _OPENMP` in the C backend;
-`./flow` passes `-fopenmp` when the toolchain supports it, otherwise the
+`flow` passes `-fopenmp` when the toolchain supports it, otherwise the
 loop is correct and serial. Straight-line counted loops also get portable
 SIMD hints, and recognized f32/f64 kernels lower to 128-bit `vector_size`
 loops on x86-64 and arm64. See [C SIMD loops](language/c-simd-loops.md) and
@@ -1301,7 +1313,7 @@ Full description: [region-inference.md](language/region-inference.md).
 **Status:** ✅ Via Emscripten (C or MLIR CPU backends); see [language/wasm.md](language/wasm.md)
 
 - Paths: Flow → C → `emcc`, or Flow → MLIR → LLVM IR → `emcc`
-  (`./flow wasm --backend=c|mlir`, default `c`)
+  (`flow wasm --backend=c|mlir`, default `c`)
 - Gfx canvas games link `runtime/gfx_wasm.c` + `-sASYNCIFY` on both backends
   (smoke: `examples/games/snake_gfx.flow --backend=mlir`)
 - `--preload HOST@/vfs` → `emcc --preload-file` + `FORCE_FILESYSTEM` (both backends)
@@ -1332,8 +1344,10 @@ flow jit [--hot-reload] [--backend=auto|mlir|c] [--shape-spec=SPEC] <program.flo
 - The program runs in the JIT's process, so sanitizers are left to `flow run --sanitize`.
 
 **Hot reload.** With `--hot-reload` the program keeps running while its files are watched. When one
-changes, the new version is compiled and linked beside the old one, and calls go to the new
-functions from then on.
+changes, the functions that differ are compiled and linked beside the old ones, and calls go to the
+new ones from then on. A function is compiled again when its own code changes, or a constant it uses.
+A function marked `@inline` is part of the functions that call it. An edit to it compiles those again,
+and a call that is already under way keeps the copy it has.
 
 - A function that was handed out earlier, such as a callback a window holds, runs its new code. So
   does a lambda, which keeps the values it captured.
@@ -1383,7 +1397,7 @@ Legacy `dsys` / `dynamics { }` and vision-form `analyze plant { lqr { Q… R… 
 
 ### 10.4 Fill shaders
 
-**Status:** ✅ Metal on macOS (`shader fill` + `./flow shader`)
+**Status:** ✅ Metal on macOS (`shader fill` + `flow shader`)
 
 - [shaders.md](language/shaders.md)
 
@@ -1392,7 +1406,7 @@ Legacy `dsys` / `dynamics { }` and vision-form `analyze plant { lqr { Q… R… 
 **Status:** ✅ macOS Cocoa; Linux/Windows SDL2 (+ stub without headers)
 
 - [graphics.md](language/graphics.md)
-- `./flow gfx`
+- `flow gfx`
 
 ### 10.6 GPU memory (stdlib)
 
@@ -1428,7 +1442,7 @@ own struct with the same name is left alone. Decision recorded in
 
 Two shipped surfaces for turning Flow programs into images and animations.
 
-**Headless recorder.** `./flow record <program.flow>` builds a gfx program
+**Headless recorder.** `flow record <program.flow>` builds a gfx program
 against the recording backend and runs it without a window, writing numbered
 P6 PPM frames. The recorder logic itself is Flow (`lib/runtime/gfx_record.flow`);
 `runtime/gfx_record.c` keeps only the `flow_gfx_*` ABI table and framebuffer.
@@ -1486,12 +1500,12 @@ is verified by the relevant test suite:
 
 | Surface | Evidence |
 |---|---|
-| Language programs | [tests/lang](../tests/lang/), run with `./flow test-lang` |
-| C generation | [tests/cgen](../tests/cgen/), run with `./flow tool tests/cgen/run.flow` |
+| Language programs | [tests/lang](../tests/lang/), run with `flow test-lang` |
+| C generation | [tests/cgen](../tests/cgen/), run with `flow tool tests/cgen/run.flow` |
 | MLIR output | [MLIR parity gate](../compiler/scripts/parity_mlir.flow) |
 | MLIR execution and commands | [tests/mlir_commands](../tests/mlir_commands/) |
 | GPU targets | [GPU lowering pipeline](gpu/lowering-pipeline.md) and its measured cases |
-| Documentation examples | `./flow tool doc_examples` |
+| Documentation examples | `flow tool doc_examples` |
 
 Record the backend and toolchain when reporting a result. A passing example
 establishes behaviour for that case; wider support needs its own evidence.

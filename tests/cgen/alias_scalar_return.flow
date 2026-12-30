@@ -1,0 +1,47 @@
+# A function that returns an alias of a scalar returns it by value.
+#
+# `distinct type Month = u8` and `type Meters = f64` are named types, and the
+# C emitter gave a function returning one a hidden result pointer, as it
+# does for a struct. The C type is a typedef of a scalar, so the plain C
+# return is right and keeps the value in a register. A struct, and an alias
+# of a struct, still go through the pointer.
+
+distinct type Month = u8
+type Meters = f64
+type Span2 = Meters
+struct Pair { a: i32, b: i32 }
+type Duo = Pair
+
+function month_of(n: u8) -> Month {
+    return n as Month
+}
+
+function metres(x: f64) -> Meters {
+    return x * 2.0
+}
+
+function twice(x: Meters) -> Span2 {
+    return x + x
+}
+
+function pair_of(a: i32, b: i32) -> Pair {
+    return Pair { a: a, b: b }
+}
+
+function duo_of(a: i32) -> Duo {
+    return Pair { a: a, b: a }
+}
+
+function main() -> i32 {
+    let m: Month = month_of(7)
+    let d: Meters = metres(1.5)
+    let t: Span2 = twice(d)
+    let p: Pair = pair_of(1, 2)
+    let q: Duo = duo_of(4)
+    if ((m as u8) as i32) != 7 { return 1 }
+    if d != 3.0 { return 2 }
+    if t != 6.0 { return 3 }
+    if p.a + p.b != 3 { return 4 }
+    if q.a + q.b != 8 { return 5 }
+    return 0
+}

@@ -1,0 +1,27 @@
+# Derive templates for tests/lang/test_derive_template.flow to import.
+
+# How many fields, and the sum of the i32 and f64 ones.
+export derive Total {
+    function $Name_fields() -> i32 {
+        return $count
+    }
+
+    function $Name_total(v: $Name) -> f64 {
+        let mut sum: f64 = 0.0
+        $each { sum = sum + as_f64(v.$field) }
+        return sum
+    }
+}
+
+export function as_f64(x: i32) -> f64 {
+    return x as f64
+}
+
+export function as_f64(x: f64) -> f64 {
+    return x
+}
+
+# Not exported: a module that imports this file cannot use it.
+derive Hidden {
+    function $Name_hidden() -> i32 { return 1 }
+}

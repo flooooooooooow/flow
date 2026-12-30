@@ -1,0 +1,6 @@
+property failed: case 20, seed 42, shrunk in 30 steps
+  choices: 3 0 1 2 1 1
+  Deposit(1)
+  Lock
+  Withdraw(1)
+  expect failed (line 35)

@@ -1,0 +1,2642 @@
+# @module flowc.derive
+# @means  @derive(Json, SoA, Cli, Url, Draw, Show) on a struct or an enum, as a
+#         source expansion
+#         before parse.
+#
+#     @derive(Json, SoA)
+#     struct Observation {
+#         @json(rename: "target")
+#         name: string,
+#         @json(omit_empty)
+#         crater: string
+#     }
+#
+# Json writes, after the struct:
+#
+#     Observation_json_write(w: ptr<JsonOut>, v: Observation)
+#     Observation_json_encode(v: Observation) -> string
+#     Observation_json_read(c: ptr<JsonIn>, out: ptr<Observation>)
+#     Observation_json_decode(text: string, out: ptr<Observation>) -> bool
+#
+# A field is a string, a bool, an integer, a float, or another struct that
+# derives Json. `rename` sets the key. `omit_empty` leaves an empty string, a
+# zero or a false out of the text and makes the key optional when reading.
+# Reading fails on a key the struct has no field for and on a missing key.
+#
+# SoA writes a struct of columns and its functions:
+#
+#     struct Observation_SoA { len: i32, cap: i32, name: ptr<string>, ... }
+#     Observation_SoA_new() -> Observation_SoA
+#     Observation_SoA_push(s: ptr<Observation_SoA>, row: Observation)
+#     Observation_SoA_get(s: ptr<Observation_SoA>, i: i32) -> Observation
+#
+# Cli reads a command line into the struct. A bool field is a flag and any
+# other field takes a value. `@cli(short: "n", default: 1)` gives a field a
+# one-letter option and a starting value.
+#
+#     struct Orbit_Cli { status: i32, value: Orbit, message: string }
+#     Orbit_cli_parse(args: ptr<string>, count: i32) -> Orbit_Cli
+#     Orbit_cli_help(program: string) -> string
+#     Orbit_cli_env(program, version, args, count, out: ptr<Orbit>) -> i32
+#
+# `Orbit_cli_env` is the whole front of a program. It prints the answer to
+# --help and --version and returns 0, prints a usage error and returns 2, or
+# fills `out` and returns -1 for the program to carry on.
+#
+# Url writes `Chart_url(v: Chart) -> string` from `@url(path: "/charts/{name}")`
+# on the line after the derive. Each `{field}` becomes that field as one
+# escaped path segment.
+#
+# Draw and Show go on a struct or an enum. Draw writes
+# `Name_draw(t: ptr<Tape>) -> Name`, a random value read from a property
+# test's tape (lib/stdlib/proptest.flow, imported in place of the derive).
+# Show writes `Name_show(v: Name) -> string`: `Vault { balance: 0 }` for a
+# struct, `Deposit(1)` or `Lock` for an enum. The text for an enum with
+# payloads is written as `Enum.Variant`, so derive runs before the enum
+# payload expansion. An enum with no payloads stays a plain tag enum.
+#
+# A program can write a derive of its own, as a template:
+#
+#     derive Describe {
+#         function $Name_describe(v: $Name) -> string {
+#             let mut text: string = "$Name:"
+#             $each { text = text + " $field=" + show(v.$field) }
+#             return text
+#         }
+#     }
+#
+#     @derive(Describe)
+#     struct Planet { name: string, moons: i32 }
+#
+# The template's text is written after the struct with its placeholders
+# filled in:
+#
+#     $Name             the struct's name
+#     $count            how many fields it has
+#     $each { ... }     the text between the braces, once for each field
+#     $field            the field's name            (inside $each)
+#     $type             the field's type            (inside $each)
+#     $index            the field's number, from 0  (inside $each)
+#     $sep(text)        text, left out for the last field (inside $each)
+#     $$                a dollar sign
+#
+# A placeholder ends where its word ends, so `$Name_describe` is
+# `Planet_describe`. Placeholders are filled in inside string literals too.
+# A template has no way to ask what a field's type is. The text it writes
+# calls a function with one definition for each type (`show` above), and
+# overload resolution picks one.
+#
+# `export derive` makes a template usable in a module that imports the
+# file. A template goes on a struct. Its declaration is written back as
+# spaces, and `function`, `struct` and `const` at the top of the template
+# gain `export` when the struct is exported.
+#
+# The generated functions call lib/stdlib/derive.flow, which is imported in
+# place of the first `@derive`. The attributes are blanked and the generated
+# text follows the struct's closing brace on the same line, so the line
+# count is unchanged.
+
+import .derive_fn { flowc_derive_fn_eval }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function puts(s: string) -> i32
+}
+
+const DV_MAX_FIELDS: i32 = 64
+
+# 1 while a template is written for an enum: a field is then a variant,
+# and its type is the text between the variant's parentheses.
+let mut dv_on_enum: i32 = 0
+
+# One parsed struct. Spans index the source being expanded.
+struct DvStruct {
+    name_s: i32,
+    name_e: i32,
+    n: i32,
+    fname_s: [i32; 64],
+    fname_e: [i32; 64],
+    ftype_s: [i32; 64],
+    ftype_e: [i32; 64],
+    fkey_s: [i32; 64],
+    fkey_e: [i32; 64],
+    fattr_s: [i32; 64],
+    fattr_e: [i32; 64],
+    fshort_s: [i32; 64],
+    fshort_e: [i32; 64],
+    fdef_s: [i32; 64],
+    fdef_e: [i32; 64],
+    path_s: i32,
+    path_e: i32,
+    fomit: [i32; 64],
+    # `@attr(name, name: value)` on a field, for templates: how many the
+    # field has, and for attribute k of field f the spans of its name and
+    # its value at [f * 4 + k]. A value span is empty for a bare name.
+    fa_n: [i32; 64],
+    fa_ns: [i32; 256],
+    fa_ne: [i32; 256],
+    fa_vs: [i32; 256],
+    fa_ve: [i32; 256]
+}
+
+const DV_MAX_ATTRS: i32 = 4
+
+function dv_is_ident(c: i32) -> i32 {
+    if c >= 97 and c <= 122 { return 1 }
+    if c >= 65 and c <= 90 { return 1 }
+    if c >= 48 and c <= 57 { return 1 }
+    if c == 95 { return 1 }
+    return 0
+}
+
+function dv_ident_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and dv_is_ident(src[k] as i32) == 1 {
+        k = k + 1
+    }
+    return k
+}
+
+function dv_skip_ws(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and (src[k] == 32 or src[k] == 9) {
+        k = k + 1
+    }
+    return k
+}
+
+# Past spaces, tabs, line ends and `#` comments.
+function dv_skip_blank(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n {
+        let c: i32 = src[k] as i32
+        if c == 32 or c == 9 or c == 10 or c == 13 {
+            k = k + 1
+        } elif c == 35 {
+            while k < n and src[k] != 10 {
+                k = k + 1
+            }
+        } else {
+            return k
+        }
+    }
+    return k
+}
+
+function dv_at(src: ptr<u8>, i: i32, n: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut j: i32 = 0
+    while tp[j] != 0 {
+        if i + j >= n or src[i + j] != tp[j] {
+            return 0
+        }
+        j = j + 1
+    }
+    return 1
+}
+
+function dv_at_kw(src: ptr<u8>, i: i32, n: i32, kw: string) -> i32 {
+    if dv_at(src, i, n, kw) == 0 {
+        return 0
+    }
+    let mut len: i32 = 0
+    let kp: ptr<u8> = kw as ptr<u8>
+    while kp[len] != 0 {
+        len = len + 1
+    }
+    if i + len < n and dv_is_ident(src[i + len] as i32) == 1 {
+        return 0
+    }
+    return 1
+}
+
+function dv_span_is(src: ptr<u8>, s: i32, e: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut j: i32 = 0
+    while s + j < e {
+        if tp[j] == 0 or tp[j] != src[s + j] {
+            return 0
+        }
+        j = j + 1
+    }
+    if tp[j] != 0 {
+        return 0
+    }
+    return 1
+}
+
+function dv_put(out: ptr<u8>, o: i32, cap: i32, c: u8) -> i32 {
+    if o < 0 or o + 1 >= cap {
+        return 0 - 1
+    }
+    out[o] = c
+    return o + 1
+}
+
+function dv_span(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut k: i32 = o
+    let mut i: i32 = s
+    while i < e and k >= 0 {
+        k = dv_put(out, k, cap, src[i])
+        i = i + 1
+    }
+    return k
+}
+
+function dv_puts(out: ptr<u8>, o: i32, cap: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut k: i32 = o
+    let mut i: i32 = 0
+    while tp[i] != 0 and k >= 0 {
+        k = dv_put(out, k, cap, tp[i])
+        i = i + 1
+    }
+    return k
+}
+
+function dv_put_int(out: ptr<u8>, o: i32, cap: i32, v: i32) -> i32 {
+    let mut k: i32 = o
+    if v >= 10 {
+        k = dv_put_int(out, k, cap, v / 10)
+    }
+    return dv_put(out, k, cap, (48 + v % 10) as u8)
+}
+
+# How Json carries a field of the type src[s..e): 1 string, 2 bool,
+# 3 integer, 4 float, 5 another struct, 0 a type it cannot carry.
+function dv_json_kind(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    if dv_span_is(src, s, e, "string") == 1 { return 1 }
+    if dv_span_is(src, s, e, "bool") == 1 { return 2 }
+    if dv_span_is(src, s, e, "i8") == 1 or dv_span_is(src, s, e, "i16") == 1 or dv_span_is(src, s, e, "i32") == 1 or dv_span_is(src, s, e, "i64") == 1 { return 3 }
+    if dv_span_is(src, s, e, "u8") == 1 or dv_span_is(src, s, e, "u16") == 1 or dv_span_is(src, s, e, "u32") == 1 or dv_span_is(src, s, e, "u64") == 1 { return 3 }
+    if dv_span_is(src, s, e, "f32") == 1 or dv_span_is(src, s, e, "f64") == 1 { return 4 }
+    let mut i: i32 = s
+    while i < e {
+        if dv_is_ident(src[i] as i32) == 0 {
+            return 0
+        }
+        i = i + 1
+    }
+    if e > s and src[s] >= 65 and src[s] <= 90 {
+        return 5
+    }
+    return 0
+}
+
+function dv_fail(what: string) -> i32 {
+    puts(what)
+    return 0 - 1
+}
+
+# --- derive templates --------------------------------------------------------
+
+const DV_MAX_TPL: i32 = 32
+const DV_MAX_WANT: i32 = 8
+
+# The templates in reach. `which` is 0 for a template in the source being
+# expanded and 1 for one from an imported module; the spans index that
+# text.
+struct DvTpls {
+    n: i32,
+    # 0 for a text template, 1 for a `derive function`: its body span is
+    # then the whole function, from the word `function` to its last brace.
+    kind: [i32; 32],
+    which: [i32; 32],
+    name_s: [i32; 32],
+    name_e: [i32; 32],
+    body_s: [i32; 32],
+    body_e: [i32; 32]
+}
+
+# 1 while a caller only wants to know whether the text expands alone. A
+# derive name that no template in the file declares is then not reported:
+# the template may be in a module the file imports.
+let mut dv_quiet: i32 = 0
+
+export function flowc_derive_set_quiet(on: i32) -> void {
+    dv_quiet = on
+}
+
+# What dv_tpl_decl found.
+let mut dv_td_exported: i32 = 0
+let mut dv_td_name_s: i32 = 0
+let mut dv_td_name_e: i32 = 0
+let mut dv_td_body_s: i32 = 0
+let mut dv_td_body_e: i32 = 0
+# 1 when the declaration is a `derive function`, and where the text after
+# the word `derive` starts.
+let mut dv_td_kind: i32 = 0
+let mut dv_td_decl_s: i32 = 0
+
+# The index of the bracket that closes the one at buf[lb], or -1. Strings
+# and comments are skipped.
+function dv_close(buf: ptr<u8>, lb: i32, n: i32) -> i32 {
+    let open: u8 = buf[lb]
+    let mut shut: u8 = 125
+    if open == 40 { shut = 41 }
+    let mut depth: i32 = 0
+    let mut k: i32 = lb
+    while k < n {
+        let c: u8 = buf[k]
+        if c == 34 {
+            k = k + 1
+            while k < n and buf[k] != 34 and buf[k] != 10 {
+                if buf[k] == 92 and k + 1 < n {
+                    k = k + 1
+                }
+                k = k + 1
+            }
+            k = k + 1
+            continue
+        }
+        if c == 35 {
+            while k < n and buf[k] != 10 {
+                k = k + 1
+            }
+            continue
+        }
+        if c == open {
+            depth = depth + 1
+        } elif c == shut {
+            depth = depth - 1
+            if depth == 0 {
+                return k
+            }
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+# When `derive Name { ... }` or `export derive Name { ... }` starts at
+# buf[i], the index past its closing brace, with the dv_td_ values set.
+# -1 otherwise.
+function dv_tpl_decl(buf: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    dv_td_exported = 0
+    if dv_at_kw(buf, k, n, "export") == 1 {
+        dv_td_exported = 1
+        k = dv_skip_ws(buf, k + 6, n)
+    }
+    if dv_at_kw(buf, k, n, "derive") == 0 {
+        return 0 - 1
+    }
+    k = dv_skip_ws(buf, k + 6, n)
+    dv_td_kind = 0
+    dv_td_decl_s = k
+    if dv_at_kw(buf, k, n, "function") == 1 {
+        # `derive function Name(t: Type) -> string { ... }`: the signature
+        # is on one line, and the body runs to the matching brace.
+        let fs: i32 = k
+        let ns: i32 = dv_skip_ws(buf, k + 8, n)
+        let ne: i32 = dv_ident_end(buf, ns, n)
+        if ne == ns {
+            return 0 - 1
+        }
+        let mut fb: i32 = ne
+        while fb < n and buf[fb] != 123 and buf[fb] != 10 {
+            fb = fb + 1
+        }
+        if fb >= n or buf[fb] != 123 {
+            return 0 - 1
+        }
+        let fe: i32 = dv_close(buf, fb, n)
+        if fe < 0 {
+            return 0 - 1
+        }
+        dv_td_kind = 1
+        dv_td_name_s = ns
+        dv_td_name_e = ne
+        dv_td_body_s = fs
+        dv_td_body_e = fe + 1
+        return fe + 1
+    }
+    let e: i32 = dv_ident_end(buf, k, n)
+    if e == k {
+        return 0 - 1
+    }
+    let lb: i32 = dv_skip_ws(buf, e, n)
+    if lb >= n or buf[lb] != 123 {
+        return 0 - 1
+    }
+    let rb: i32 = dv_close(buf, lb, n)
+    if rb < 0 {
+        return 0 - 1
+    }
+    dv_td_name_s = k
+    dv_td_name_e = e
+    dv_td_body_s = lb + 1
+    dv_td_body_e = rb
+    return rb + 1
+}
+
+# Add every template declared at the start of a line of buf[0, n).
+function dv_tpl_collect(t: ptr<DvTpls>, buf: ptr<u8>, n: i32, which: i32) -> void {
+    let mut i: i32 = 0
+    let mut bol: i32 = 1
+    while i < n {
+        let c: i32 = buf[i] as i32
+        if bol == 1 and (c == 100 or c == 101) {
+            let end: i32 = dv_tpl_decl(buf, i, n)
+            if end > 0 {
+                if t[0].n < DV_MAX_TPL {
+                    let r: i32 = t[0].n
+                    t[0].which[r] = which
+                    t[0].kind[r] = dv_td_kind
+                    t[0].name_s[r] = dv_td_name_s
+                    t[0].name_e[r] = dv_td_name_e
+                    t[0].body_s[r] = dv_td_body_s
+                    t[0].body_e[r] = dv_td_body_e
+                    t[0].n = r + 1
+                }
+                i = end
+                bol = 0
+                continue
+            }
+        }
+        if c == 10 {
+            bol = 1
+        } elif c != 32 and c != 9 {
+            bol = 0
+        }
+        i = i + 1
+    }
+}
+
+# The row of the template named src[s, e), or -1. A template in the file
+# comes before an imported one of the same name.
+function dv_tpl_find(t: ptr<DvTpls>, own: ptr<u8>, imported: ptr<u8>, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut pass: i32 = 0
+    while pass < 2 {
+        let mut r: i32 = 0
+        while r < t[0].n {
+            if t[0].which[r] == pass and t[0].name_e[r] - t[0].name_s[r] == e - s {
+                let mut buf: ptr<u8> = own
+                if pass == 1 { buf = imported }
+                let mut same: i32 = 1
+                let mut k: i32 = 0
+                while k < e - s {
+                    if buf[t[0].name_s[r] + k] != src[s + k] {
+                        same = 0
+                    }
+                    k = k + 1
+                }
+                if same == 1 {
+                    return r
+                }
+            }
+            r = r + 1
+        }
+        pass = pass + 1
+    }
+    return 0 - 1
+}
+
+# The `export derive` templates of src[0, n), written to out as
+# `derive Name { ... }`, one after another. Returns the length.
+export function flowc_derive_exported_templates(src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32) -> i32 {
+    let mut o: i32 = 0
+    let mut i: i32 = 0
+    let mut bol: i32 = 1
+    while i < n {
+        let c: i32 = src[i] as i32
+        if bol == 1 and (c == 100 or c == 101) {
+            let end: i32 = dv_tpl_decl(src, i, n)
+            if end > 0 {
+                if dv_td_exported == 1 and o + (end - dv_td_decl_s) + 16 < cap {
+                    o = dv_puts(out, o, cap, "derive ")
+                    o = dv_span(out, o, cap, src, dv_td_decl_s, end)
+                    o = dv_put(out, o, cap, 10)
+                }
+                i = end
+                bol = 0
+                continue
+            }
+        }
+        if c == 10 {
+            bol = 1
+        } elif c != 32 and c != 9 {
+            bol = 0
+        }
+        i = i + 1
+    }
+    if o < 0 {
+        return 0
+    }
+    return o
+}
+
+# The test of a `$if( )`, tb[s, e), for field `f` of `st`: 1 when it holds,
+# 0 when it does not, -1 when it is not a test. A test is a class of type
+# (string, bool, integer, float, number, struct), `first` or `last`, or
+# `type == T` and `field == name`. A leading `!` turns it around.
+function dv_tpl_test(tb: ptr<u8>, s0: i32, e0: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32) -> i32 {
+    let mut s: i32 = dv_skip_blank(tb, s0, e0)
+    let mut e: i32 = e0
+    while e > s and (tb[e - 1] == 32 or tb[e - 1] == 9 or tb[e - 1] == 10 or tb[e - 1] == 13) {
+        e = e - 1
+    }
+    if s < e and tb[s] == 33 {
+        let inner: i32 = dv_tpl_test(tb, s + 1, e, src, st, f)
+        if inner < 0 {
+            return inner
+        }
+        return 1 - inner
+    }
+    let ts: i32 = st[0].ftype_s[f]
+    let te: i32 = st[0].ftype_e[f]
+    # `attr name`: the field carries that name in an @attr.
+    if e - s > 5 and dv_at(tb, s, e, "attr ") == 1 {
+        if dv_attr_find(tb, s + 5, e, src, st, f) >= 0 { return 1 }
+        return 0
+    }
+    # On an enum: a variant with a payload, or one without.
+    if dv_span_is(tb, s, e, "payload") == 1 { if dv_on_enum == 1 and ts >= 0 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "unit") == 1 { if dv_on_enum == 1 and ts < 0 { return 1 } return 0 }
+    let mut kind: i32 = 0
+    if ts >= 0 {
+        kind = dv_json_kind(src, ts, te)
+    }
+    if dv_span_is(tb, s, e, "string") == 1 { if kind == 1 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "bool") == 1 { if kind == 2 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "integer") == 1 { if kind == 3 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "float") == 1 { if kind == 4 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "number") == 1 { if kind == 3 or kind == 4 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "struct") == 1 { if kind == 5 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "first") == 1 { if f == 0 { return 1 } return 0 }
+    if dv_span_is(tb, s, e, "last") == 1 { if f + 1 == st[0].n { return 1 } return 0 }
+    # `type == T` or `field == name`, with or without the `$`.
+    if s < e and tb[s] == 36 {
+        s = s + 1
+    }
+    let we: i32 = dv_ident_end(tb, s, e)
+    let mut ls: i32 = 0 - 1
+    let mut le: i32 = 0
+    if dv_span_is(tb, s, we, "type") == 1 {
+        # A variant without a payload has no type to compare.
+        if ts < 0 {
+            return 0
+        }
+        ls = ts
+        le = te
+    } elif dv_span_is(tb, s, we, "field") == 1 {
+        ls = st[0].fname_s[f]
+        le = st[0].fname_e[f]
+    }
+    let eq: i32 = dv_skip_blank(tb, we, e)
+    if ls < 0 or eq + 1 >= e or tb[eq] != 61 or tb[eq + 1] != 61 {
+        return 0 - 1
+    }
+    let rs: i32 = dv_skip_blank(tb, eq + 2, e)
+    if rs >= e {
+        return 0 - 1
+    }
+    # Compared without blanks, so `ptr< u8 >` is `ptr<u8>`.
+    let mut a: i32 = ls
+    let mut b: i32 = rs
+    while true {
+        while a < le and (src[a] == 32 or src[a] == 9) {
+            a = a + 1
+        }
+        while b < e and (tb[b] == 32 or tb[b] == 9) {
+            b = b + 1
+        }
+        if a >= le or b >= e {
+            break
+        }
+        if src[a] != tb[b] {
+            return 0
+        }
+        a = a + 1
+        b = b + 1
+    }
+    if a >= le and b >= e {
+        return 1
+    }
+    return 0
+}
+
+# Write tb[s, e), a template or part of one, for the struct `st` of `src`.
+# `f` is the field of the enclosing $each, -1 outside one. At the top of a
+# template (`top` 1) for an exported struct, a declaration gains `export`.
+# Line ends become spaces and comments are left out, so the text stays on
+# the struct's last line. Returns the new length, or -2 after printing why.
+function dv_tpl_emit(out: ptr<u8>, o0: i32, cap: i32, tb: ptr<u8>, s: i32, e: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32, top: i32, exported: i32) -> i32 {
+    let mut o: i32 = o0
+    let mut k: i32 = s
+    let mut depth: i32 = 0
+    let mut in_str: i32 = 0
+    let mut after_export: i32 = 0
+    while k < e and o >= 0 {
+        let c: i32 = tb[k] as i32
+        if c == 36 {
+            if dv_at(tb, k + 1, e, "$") == 1 {
+                o = dv_put(out, o, cap, 36)
+                k = k + 2
+                continue
+            }
+            if dv_at(tb, k + 1, e, "Name") == 1 {
+                o = dv_name(out, o, cap, src, st)
+                k = k + 5
+                continue
+            }
+            if dv_at(tb, k + 1, e, "count") == 1 {
+                o = dv_put_int(out, o, cap, st[0].n)
+                k = k + 6
+                continue
+            }
+            if dv_at(tb, k + 1, e, "each") == 1 and in_str == 0 {
+                let lb: i32 = dv_skip_blank(tb, k + 5, e)
+                if lb >= e or tb[lb] != 123 {
+                    puts("flowc: derive template: write $each { ... }")
+                    return 0 - 2
+                }
+                let rb: i32 = dv_close(tb, lb, e)
+                if rb < 0 {
+                    puts("flowc: derive template: $each has no closing brace")
+                    return 0 - 2
+                }
+                let mut g: i32 = 0
+                while g < st[0].n and o >= 0 {
+                    o = dv_tpl_emit(out, o, cap, tb, lb + 1, rb, src, st, g, 0, 0)
+                    if o == 0 - 2 {
+                        return o
+                    }
+                    o = dv_put(out, o, cap, 32)
+                    g = g + 1
+                }
+                k = rb + 1
+                continue
+            }
+            if f < 0 {
+                puts("flowc: derive template: $field, $type, $index, $attr, $sep and $if go inside $each { }, and the other placeholders are $Name, $count and $$")
+                return 0 - 2
+            }
+            if dv_at(tb, k + 1, e, "field") == 1 {
+                o = dv_field(out, o, cap, src, st, f)
+                k = k + 6
+                continue
+            }
+            if dv_at(tb, k + 1, e, "type") == 1 {
+                o = dv_type(out, o, cap, src, st, f)
+                k = k + 5
+                continue
+            }
+            if dv_at(tb, k + 1, e, "index") == 1 {
+                o = dv_put_int(out, o, cap, f)
+                k = k + 6
+                continue
+            }
+            if dv_at(tb, k + 1, e, "attr(") == 1 {
+                # The value the field gives that name in its @attr, or
+                # nothing when it gives none.
+                let arp: i32 = dv_close(tb, k + 5, e)
+                if arp < 0 {
+                    puts("flowc: derive template: $attr( has no closing parenthesis")
+                    return 0 - 2
+                }
+                let which: i32 = dv_attr_find(tb, k + 6, arp, src, st, f)
+                if which >= 0 {
+                    o = dv_span(out, o, cap, src, st[0].fa_vs[f * 4 + which], st[0].fa_ve[f * 4 + which])
+                }
+                k = arp + 1
+                continue
+            }
+            if dv_at(tb, k + 1, e, "args") == 1 {
+                # The binders of a variant's pattern: `(a0, a1)` for two
+                # payload values, nothing for a variant without a payload.
+                if dv_on_enum == 0 {
+                    puts("flowc: derive template: $args is for a template on an enum")
+                    return 0 - 2
+                }
+                if st[0].ftype_s[f] >= 0 {
+                    let mut parts: i32 = 1
+                    let mut ad: i32 = 0
+                    let mut ai: i32 = st[0].ftype_s[f]
+                    while ai < st[0].ftype_e[f] {
+                        let ac: i32 = src[ai] as i32
+                        if ac == 60 or ac == 40 or ac == 91 {
+                            ad = ad + 1
+                        } elif ac == 62 or ac == 41 or ac == 93 {
+                            ad = ad - 1
+                        } elif ac == 44 and ad == 0 {
+                            parts = parts + 1
+                        }
+                        ai = ai + 1
+                    }
+                    o = dv_put(out, o, cap, 40)
+                    let mut ap: i32 = 0
+                    while ap < parts {
+                        if ap > 0 {
+                            o = dv_puts(out, o, cap, ", ")
+                        }
+                        o = dv_put(out, o, cap, 97)
+                        o = dv_put_int(out, o, cap, ap)
+                        ap = ap + 1
+                    }
+                    o = dv_put(out, o, cap, 41)
+                }
+                k = k + 5
+                continue
+            }
+            if dv_at(tb, k + 1, e, "if(") == 1 and in_str == 0 {
+                # $if(test) { } then any number of $else $if(test) { }, then
+                # an optional $else { }. The first branch that holds is
+                # written.
+                let mut at: i32 = k
+                let mut taken: i32 = 0
+                let mut more: i32 = 1
+                while more == 1 {
+                    let mut holds: i32 = 1
+                    let mut lb: i32 = dv_skip_blank(tb, at, e)
+                    if dv_at(tb, at, e, "$if(") == 1 {
+                        let rp: i32 = dv_close(tb, at + 3, e)
+                        if rp < 0 {
+                            puts("flowc: derive template: $if( has no closing parenthesis")
+                            return 0 - 2
+                        }
+                        holds = dv_tpl_test(tb, at + 4, rp, src, st, f)
+                        if holds < 0 {
+                            puts("flowc: derive template: $if( ) tests string, bool, integer, float, number, struct, payload, unit, first, last, attr name, type == T or field == name, and ! turns a test around")
+                            return 0 - 2
+                        }
+                        lb = dv_skip_blank(tb, rp + 1, e)
+                    } else {
+                        more = 0
+                    }
+                    if lb >= e or tb[lb] != 123 {
+                        puts("flowc: derive template: write $if(test) { ... } and $else { ... }")
+                        return 0 - 2
+                    }
+                    let rb: i32 = dv_close(tb, lb, e)
+                    if rb < 0 {
+                        puts("flowc: derive template: $if has no closing brace")
+                        return 0 - 2
+                    }
+                    if holds == 1 and taken == 0 {
+                        taken = 1
+                        o = dv_tpl_emit(out, o, cap, tb, lb + 1, rb, src, st, f, 0, 0)
+                        if o == 0 - 2 {
+                            return o
+                        }
+                    }
+                    k = rb + 1
+                    if more == 1 {
+                        let nx: i32 = dv_skip_blank(tb, rb + 1, e)
+                        if dv_at(tb, nx, e, "$else") == 1 {
+                            at = dv_skip_blank(tb, nx + 5, e)
+                        } else {
+                            more = 0
+                        }
+                    }
+                }
+                continue
+            }
+            if dv_at(tb, k + 1, e, "sep(") == 1 and in_str == 1 {
+                # Inside a string the text runs to the next `)`.
+                let mut q: i32 = k + 5
+                while q < e and tb[q] != 41 and tb[q] != 34 and tb[q] != 10 {
+                    q = q + 1
+                }
+                if q >= e or tb[q] != 41 {
+                    puts("flowc: derive template: $sep( has no closing parenthesis")
+                    return 0 - 2
+                }
+                if f + 1 < st[0].n {
+                    o = dv_span(out, o, cap, tb, k + 5, q)
+                }
+                k = q + 1
+                continue
+            }
+            if dv_at(tb, k + 1, e, "sep(") == 1 and in_str == 0 {
+                let rp: i32 = dv_close(tb, k + 4, e)
+                if rp < 0 {
+                    puts("flowc: derive template: $sep( has no closing parenthesis")
+                    return 0 - 2
+                }
+                if f + 1 < st[0].n {
+                    o = dv_tpl_emit(out, o, cap, tb, k + 5, rp, src, st, f, 0, 0)
+                    if o == 0 - 2 {
+                        return o
+                    }
+                }
+                k = rp + 1
+                continue
+            }
+            puts("flowc: derive template: the placeholders are $Name, $count, $each { }, $field, $type, $index, $args, $attr( ), $sep( ), $if( ) { } $else { } and $$")
+            return 0 - 2
+        }
+        if in_str == 1 {
+            if c == 92 and k + 1 < e {
+                o = dv_put(out, o, cap, tb[k])
+                k = k + 1
+            } elif c == 34 {
+                in_str = 0
+            }
+            o = dv_put(out, o, cap, tb[k])
+            k = k + 1
+            continue
+        }
+        if c == 34 {
+            in_str = 1
+            o = dv_put(out, o, cap, tb[k])
+            k = k + 1
+            continue
+        }
+        if c == 35 {
+            while k < e and tb[k] != 10 {
+                k = k + 1
+            }
+            continue
+        }
+        if c == 10 or c == 13 {
+            o = dv_put(out, o, cap, 32)
+            k = k + 1
+            continue
+        }
+        if c == 123 {
+            depth = depth + 1
+        } elif c == 125 {
+            depth = depth - 1
+        }
+        if dv_is_ident(c) == 1 {
+            let we: i32 = dv_ident_end(tb, k, e)
+            if top == 1 and depth == 0 {
+                if dv_span_is(tb, k, we, "export") == 1 {
+                    after_export = 1
+                } else {
+                    if exported == 1 and after_export == 0 and (dv_span_is(tb, k, we, "function") == 1 or dv_span_is(tb, k, we, "struct") == 1 or dv_span_is(tb, k, we, "const") == 1) {
+                        o = dv_puts(out, o, cap, "export ")
+                    }
+                    after_export = 0
+                }
+            }
+            # The word, up to a placeholder that continues it.
+            o = dv_span(out, o, cap, tb, k, we)
+            k = we
+            continue
+        }
+        o = dv_put(out, o, cap, tb[k])
+        k = k + 1
+    }
+    return o
+}
+
+# Parse the inside of `@attr(` for field f, from src[i]: names, each alone
+# or with `: value`, separated by commas. A value is a string or runs to
+# the next comma. Returns the index past the `)`, or -1 after printing why.
+function dv_parse_attr(src: ptr<u8>, i: i32, n: i32, st: ptr<DvStruct>, f: i32) -> i32 {
+    let mut j: i32 = i
+    while true {
+        j = dv_skip_ws(src, j, n)
+        if j >= n or src[j] == 10 {
+            return dv_fail("flowc: @derive: @attr(...) is not closed")
+        }
+        if src[j] == 41 {
+            return j + 1
+        }
+        if src[j] == 44 {
+            j = j + 1
+            continue
+        }
+        let ns: i32 = j
+        let ne: i32 = dv_ident_end(src, ns, n)
+        if ne == ns {
+            return dv_fail("flowc: @derive: write @attr(name) or @attr(name: value)")
+        }
+        let k: i32 = st[0].fa_n[f]
+        if k >= DV_MAX_ATTRS {
+            return dv_fail("flowc: @derive: a field takes at most 4 names in @attr")
+        }
+        let mut vs: i32 = ne
+        let mut ve: i32 = ne
+        j = dv_skip_ws(src, ne, n)
+        if j < n and src[j] == 58 {
+            j = dv_skip_ws(src, j + 1, n)
+            if j < n and src[j] == 34 {
+                # A string: the value is what is between the quotes.
+                j = j + 1
+                vs = j
+                while j < n and src[j] != 34 and src[j] != 10 {
+                    if src[j] == 92 {
+                        j = j + 1
+                    }
+                    j = j + 1
+                }
+                if j >= n or src[j] != 34 {
+                    return dv_fail("flowc: @derive: a string in @attr(...) is not closed")
+                }
+                ve = j
+                j = j + 1
+            } else {
+                vs = j
+                while j < n and src[j] != 44 and src[j] != 41 and src[j] != 10 {
+                    j = j + 1
+                }
+                ve = j
+                while ve > vs and (src[ve - 1] == 32 or src[ve - 1] == 9) {
+                    ve = ve - 1
+                }
+                if ve == vs {
+                    return dv_fail("flowc: @derive: write @attr(name: value)")
+                }
+            }
+        }
+        st[0].fa_ns[f * 4 + k] = ns
+        st[0].fa_ne[f * 4 + k] = ne
+        st[0].fa_vs[f * 4 + k] = vs
+        st[0].fa_ve[f * 4 + k] = ve
+        st[0].fa_n[f] = k + 1
+    }
+    return 0 - 1
+}
+
+# Which @attr name of field f is tb[s, e), or -1.
+function dv_attr_find(tb: ptr<u8>, s0: i32, e0: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32) -> i32 {
+    let s: i32 = dv_skip_blank(tb, s0, e0)
+    let e: i32 = dv_ident_end(tb, s, e0)
+    let mut k: i32 = 0
+    while k < st[0].fa_n[f] {
+        let ns: i32 = st[0].fa_ns[f * 4 + k]
+        let ne: i32 = st[0].fa_ne[f * 4 + k]
+        if ne - ns == e - s {
+            let mut same: i32 = 1
+            let mut q: i32 = 0
+            while q < e - s {
+                if src[ns + q] != tb[s + q] {
+                    same = 0
+                }
+                q = q + 1
+            }
+            if same == 1 {
+                return k
+            }
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+# Parse the fields of the struct whose `{` is at src[lb], recording the span
+# of each field's `@json(...)` attributes. Returns the index past the closing `}`, or
+# -1 after printing why.
+function dv_parse_fields(src: ptr<u8>, lb: i32, n: i32, st: ptr<DvStruct>) -> i32 {
+    let mut j: i32 = lb + 1
+    st[0].n = 0
+    let mut more: bool = true
+    while more {
+        j = dv_skip_blank(src, j, n)
+        if j >= n {
+            return dv_fail("flowc: @derive: the struct has no closing brace")
+        }
+        if src[j] == 125 {
+            return j + 1
+        }
+        if st[0].n >= DV_MAX_FIELDS {
+            return dv_fail("flowc: @derive: a struct may have at most 64 fields")
+        }
+        let f: i32 = st[0].n
+        st[0].fkey_s[f] = 0 - 1
+        st[0].fkey_e[f] = 0 - 1
+        st[0].fomit[f] = 0
+        st[0].fattr_s[f] = 0 - 1
+        st[0].fattr_e[f] = 0 - 1
+        st[0].fshort_s[f] = 0 - 1
+        st[0].fshort_e[f] = 0 - 1
+        st[0].fdef_s[f] = 0 - 1
+        st[0].fdef_e[f] = 0 - 1
+        st[0].fa_n[f] = 0
+        while j < n and src[j] == 64 {
+            let attr: i32 = j
+            if dv_at(src, j, n, "@attr(") == 1 {
+                j = dv_parse_attr(src, j + 6, n, st, f)
+                if j < 0 {
+                    return 0 - 1
+                }
+                if st[0].fattr_s[f] < 0 {
+                    st[0].fattr_s[f] = attr
+                }
+                st[0].fattr_e[f] = j
+                j = dv_skip_blank(src, j, n)
+                continue
+            }
+            if dv_at(src, j, n, "@json(") == 1 {
+                j = j + 6
+            } elif dv_at(src, j, n, "@cli(") == 1 {
+                j = j + 5
+            } else {
+                return dv_fail("flowc: @derive: a field takes @json(rename: \"key\", omit_empty), @cli(short: \"n\", default: 1) or @attr(name, name: value)")
+            }
+            let mut closed: i32 = 0
+            while closed == 0 {
+                j = dv_skip_ws(src, j, n)
+                if j >= n or src[j] == 10 {
+                    return dv_fail("flowc: @derive: @json(...) is not closed")
+                }
+                if src[j] == 41 {
+                    closed = 1
+                    j = j + 1
+                } elif src[j] == 44 {
+                    j = j + 1
+                } elif dv_at_kw(src, j, n, "omit_empty") == 1 {
+                    st[0].fomit[f] = 1
+                    j = j + 10
+                } elif dv_at_kw(src, j, n, "rename") == 1 {
+                    j = dv_skip_ws(src, j + 6, n)
+                    if j >= n or src[j] != 58 {
+                        return dv_fail("flowc: @derive: write @json(rename: \"key\")")
+                    }
+                    j = dv_skip_ws(src, j + 1, n)
+                    if j >= n or src[j] != 34 {
+                        return dv_fail("flowc: @derive: write @json(rename: \"key\")")
+                    }
+                    j = j + 1
+                    st[0].fkey_s[f] = j
+                    while j < n and src[j] != 34 and src[j] != 10 and src[j] != 92 {
+                        j = j + 1
+                    }
+                    if j >= n or src[j] != 34 {
+                        return dv_fail("flowc: @derive: the key in @json(rename: ...) is a plain string")
+                    }
+                    st[0].fkey_e[f] = j
+                    j = j + 1
+                } elif dv_at_kw(src, j, n, "short") == 1 {
+                    j = dv_skip_ws(src, j + 5, n)
+                    if j >= n or src[j] != 58 {
+                        return dv_fail("flowc: @derive: write @cli(short: \"n\")")
+                    }
+                    j = dv_skip_ws(src, j + 1, n)
+                    if j + 2 >= n or src[j] != 34 or src[j + 2] != 34 or dv_is_ident(src[j + 1] as i32) == 0 {
+                        return dv_fail("flowc: @derive: the short option in @cli(short: ...) is one letter or digit")
+                    }
+                    st[0].fshort_s[f] = j + 1
+                    st[0].fshort_e[f] = j + 2
+                    j = j + 3
+                } elif dv_at_kw(src, j, n, "default") == 1 {
+                    j = dv_skip_ws(src, j + 7, n)
+                    if j >= n or src[j] != 58 {
+                        return dv_fail("flowc: @derive: write @cli(default: value)")
+                    }
+                    j = dv_skip_ws(src, j + 1, n)
+                    st[0].fdef_s[f] = j
+                    if j < n and src[j] == 34 {
+                        j = j + 1
+                        while j < n and src[j] != 34 and src[j] != 10 {
+                            if src[j] == 92 {
+                                j = j + 1
+                            }
+                            j = j + 1
+                        }
+                        j = j + 1
+                    } else {
+                        while j < n and src[j] != 44 and src[j] != 41 and src[j] != 10 {
+                            j = j + 1
+                        }
+                    }
+                    let mut de: i32 = j
+                    while de > st[0].fdef_s[f] and (src[de - 1] == 32 or src[de - 1] == 9) {
+                        de = de - 1
+                    }
+                    if de == st[0].fdef_s[f] {
+                        return dv_fail("flowc: @derive: write @cli(default: value)")
+                    }
+                    st[0].fdef_e[f] = de
+                } else {
+                    return dv_fail("flowc: @derive: @json takes rename and omit_empty, @cli takes short and default")
+                }
+            }
+            if st[0].fattr_s[f] < 0 {
+                st[0].fattr_s[f] = attr
+            }
+            st[0].fattr_e[f] = j
+            j = dv_skip_blank(src, j, n)
+        }
+        let ns: i32 = j
+        let ne: i32 = dv_ident_end(src, ns, n)
+        j = dv_skip_ws(src, ne, n)
+        if ne == ns or j >= n or src[j] != 58 {
+            return dv_fail("flowc: @derive: expected `name: type` in the struct")
+        }
+        let ts: i32 = dv_skip_ws(src, j + 1, n)
+        let mut depth: i32 = 0
+        j = ts
+        while j < n and (depth > 0 or (src[j] != 44 and src[j] != 10 and src[j] != 125 and src[j] != 35)) {
+            if src[j] == 60 or src[j] == 40 or src[j] == 91 {
+                depth = depth + 1
+            } elif src[j] == 62 or src[j] == 41 or src[j] == 93 {
+                depth = depth - 1
+            }
+            j = j + 1
+        }
+        let mut te: i32 = j
+        while te > ts and (src[te - 1] == 32 or src[te - 1] == 9 or src[te - 1] == 13) {
+            te = te - 1
+        }
+        if te == ts {
+            return dv_fail("flowc: @derive: expected `name: type` in the struct")
+        }
+        st[0].fname_s[f] = ns
+        st[0].fname_e[f] = ne
+        st[0].ftype_s[f] = ts
+        st[0].ftype_e[f] = te
+        if st[0].fkey_s[f] < 0 {
+            st[0].fkey_s[f] = ns
+            st[0].fkey_e[f] = ne
+        }
+        st[0].n = f + 1
+        if j < n and src[j] == 44 {
+            j = j + 1
+        }
+    }
+    return 0 - 1
+}
+
+function dv_name(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>) -> i32 {
+    return dv_span(out, o, cap, src, st[0].name_s, st[0].name_e)
+}
+
+function dv_field(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32) -> i32 {
+    return dv_span(out, o, cap, src, st[0].fname_s[f], st[0].fname_e[f])
+}
+
+function dv_type(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32) -> i32 {
+    return dv_span(out, o, cap, src, st[0].ftype_s[f], st[0].ftype_e[f])
+}
+
+# `json_out_key(w, "key") ` for field f.
+function dv_json_key(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, "json_out_key(w, \"")
+    o = dv_span(out, o, cap, src, st[0].fkey_s[f], st[0].fkey_e[f])
+    return dv_puts(out, o, cap, "\") ")
+}
+
+# The four Json functions of the struct.
+# For a field type `Option<T>` where T is a string, a bool or a number, the
+# start of T in src (it ends at e - 1). -1 for any other type.
+function dv_opt_inner(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    if e - s < 9 or dv_at(src, s, e, "Option<") == 0 or src[e - 1] != 62 {
+        return 0 - 1
+    }
+    let kind: i32 = dv_json_kind(src, s + 7, e - 1)
+    if kind < 1 or kind > 4 {
+        return 0 - 1
+    }
+    return s + 7
+}
+
+# `json_out_string(w, <value>) ` and its like for a scalar of `kind`.
+function dv_json_out_scalar(out: ptr<u8>, o0: i32, cap: i32, kind: i32, value: string) -> i32 {
+    let mut o: i32 = o0
+    if kind == 1 {
+        o = dv_puts(out, o, cap, "json_out_string(w, ")
+    } elif kind == 2 {
+        o = dv_puts(out, o, cap, "json_out_bool(w, ")
+    } elif kind == 3 {
+        o = dv_puts(out, o, cap, "json_out_i64(w, ")
+    } else {
+        o = dv_puts(out, o, cap, "json_out_f64(w, ")
+    }
+    o = dv_puts(out, o, cap, value)
+    if kind == 3 {
+        o = dv_puts(out, o, cap, " as i64")
+    } elif kind == 4 {
+        o = dv_puts(out, o, cap, " as f64")
+    }
+    return dv_puts(out, o, cap, ") ")
+}
+
+function dv_emit_json(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = o0
+    let mut f: i32 = 0
+    while f < st[0].n {
+        if dv_opt_inner(src, st[0].ftype_s[f], st[0].ftype_e[f]) >= 0 {
+            # An Option field is left out of the text when it is None, and
+            # its key may be absent when reading.
+            st[0].fomit[f] = 1
+        } elif dv_json_kind(src, st[0].ftype_s[f], st[0].ftype_e[f]) == 0 {
+            return dv_fail("flowc: @derive(Json): a field is a string, a bool, an integer, a float, an Option of one of those, or a struct that derives Json")
+        }
+        f = f + 1
+    }
+    # write
+    o = dv_puts(out, o, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_json_write(w: ptr<JsonOut>, v: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ") -> void { json_out_open(w) ")
+    f = 0
+    while f < st[0].n {
+        let opt: i32 = dv_opt_inner(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        if opt >= 0 {
+            o = dv_puts(out, o, cap, "match v.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, " { Option.Some(dv_o) => { ")
+            o = dv_json_key(out, o, cap, src, st, f)
+            o = dv_json_out_scalar(out, o, cap, dv_json_kind(src, opt, st[0].ftype_e[f] - 1), "dv_o")
+            o = dv_puts(out, o, cap, "} Option.None => { } } ")
+            f = f + 1
+            continue
+        }
+        let kind: i32 = dv_json_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        let omit: i32 = st[0].fomit[f]
+        if omit == 1 and kind != 5 {
+            o = dv_puts(out, o, cap, "if ")
+            if kind == 1 {
+                o = dv_puts(out, o, cap, "!json_empty(v.")
+                o = dv_field(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, ")")
+            } elif kind == 2 {
+                o = dv_puts(out, o, cap, "v.")
+                o = dv_field(out, o, cap, src, st, f)
+            } else {
+                o = dv_puts(out, o, cap, "v.")
+                o = dv_field(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " != 0")
+            }
+            o = dv_puts(out, o, cap, " { ")
+        }
+        o = dv_json_key(out, o, cap, src, st, f)
+        if kind == 1 {
+            o = dv_puts(out, o, cap, "json_out_string(w, v.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, ") ")
+        } elif kind == 2 {
+            o = dv_puts(out, o, cap, "json_out_bool(w, v.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, ") ")
+        } elif kind == 3 {
+            o = dv_puts(out, o, cap, "json_out_i64(w, v.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, " as i64) ")
+        } elif kind == 4 {
+            o = dv_puts(out, o, cap, "json_out_f64(w, v.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, " as f64) ")
+        } else {
+            o = dv_type(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, "_json_write(w, v.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, ") ")
+        }
+        if omit == 1 and kind != 5 {
+            o = dv_puts(out, o, cap, "} ")
+        }
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, "json_out_close(w) } ")
+    # encode
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_json_encode(v: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ") -> string { let mut w: JsonOut = json_out_new() ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_json_write(&w, v) return json_out_text(&w) } ")
+    # read
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_json_read(c: ptr<JsonIn>, out: ptr<")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ">) -> void { ")
+    f = 0
+    while f < st[0].n {
+        if st[0].fomit[f] == 0 {
+            o = dv_puts(out, o, cap, "let mut dv_s")
+            o = dv_put_int(out, o, cap, f)
+            o = dv_puts(out, o, cap, ": bool = false ")
+        }
+        f = f + 1
+    }
+    f = 0
+    while f < st[0].n {
+        if dv_opt_inner(src, st[0].ftype_s[f], st[0].ftype_e[f]) >= 0 {
+            o = dv_puts(out, o, cap, "out.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, " = ")
+            o = dv_type(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, ".None ")
+        }
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, "json_in_open(c) while json_in_next_key(c) { ")
+    f = 0
+    while f < st[0].n {
+        let kind: i32 = dv_json_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        let ropt: i32 = dv_opt_inner(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        if f > 0 {
+            o = dv_puts(out, o, cap, "el")
+        }
+        o = dv_puts(out, o, cap, "if json_in_key_is(c, \"")
+        o = dv_span(out, o, cap, src, st[0].fkey_s[f], st[0].fkey_e[f])
+        o = dv_puts(out, o, cap, "\") { ")
+        if ropt >= 0 {
+            # `null` is None. Any other value is Some of it.
+            let ik: i32 = dv_json_kind(src, ropt, st[0].ftype_e[f] - 1)
+            o = dv_puts(out, o, cap, "if !json_in_null(c) { out.")
+            o = dv_field(out, o, cap, src, st, f)
+            # The field's type is written out: `Option<string>.Some(...)`.
+            o = dv_puts(out, o, cap, " = ")
+            o = dv_type(out, o, cap, src, st, f)
+            if ik == 1 {
+                o = dv_puts(out, o, cap, ".Some(json_in_string(c)) ")
+            } elif ik == 2 {
+                o = dv_puts(out, o, cap, ".Some(json_in_bool(c)) ")
+            } elif ik == 3 {
+                o = dv_puts(out, o, cap, ".Some(json_in_i64(c) as ")
+                o = dv_span(out, o, cap, src, ropt, st[0].ftype_e[f] - 1)
+                o = dv_puts(out, o, cap, ") ")
+            } else {
+                o = dv_puts(out, o, cap, ".Some(json_in_f64(c) as ")
+                o = dv_span(out, o, cap, src, ropt, st[0].ftype_e[f] - 1)
+                o = dv_puts(out, o, cap, ") ")
+            }
+            o = dv_puts(out, o, cap, "} ")
+        } elif kind == 5 {
+            o = dv_type(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, "_json_read(c, &out.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, ") ")
+        } else {
+            o = dv_puts(out, o, cap, "out.")
+            o = dv_field(out, o, cap, src, st, f)
+            if kind == 1 {
+                o = dv_puts(out, o, cap, " = json_in_string(c) ")
+            } elif kind == 2 {
+                o = dv_puts(out, o, cap, " = json_in_bool(c) ")
+            } elif kind == 3 {
+                o = dv_puts(out, o, cap, " = json_in_i64(c) as ")
+                o = dv_type(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " ")
+            } else {
+                o = dv_puts(out, o, cap, " = json_in_f64(c) as ")
+                o = dv_type(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " ")
+            }
+        }
+        if st[0].fomit[f] == 0 {
+            o = dv_puts(out, o, cap, "dv_s")
+            o = dv_put_int(out, o, cap, f)
+            o = dv_puts(out, o, cap, " = true ")
+        }
+        o = dv_puts(out, o, cap, "} ")
+        f = f + 1
+    }
+    if st[0].n > 0 {
+        o = dv_puts(out, o, cap, "else { json_in_unknown(c) } } ")
+    } else {
+        o = dv_puts(out, o, cap, "json_in_unknown(c) } ")
+    }
+    f = 0
+    while f < st[0].n {
+        if st[0].fomit[f] == 0 {
+            o = dv_puts(out, o, cap, "if !dv_s")
+            o = dv_put_int(out, o, cap, f)
+            o = dv_puts(out, o, cap, " { json_in_unknown(c) } ")
+        }
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, "} ")
+    # decode
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_json_decode(text: string, out: ptr<")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ">) -> bool { let mut c: JsonIn = json_in_new(text) ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_json_read(&c, out) return json_in_end(&c) }")
+    return o
+}
+
+# The column struct of the struct and its three functions.
+function dv_emit_soa(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "struct ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA { len: i32, cap: i32")
+    let mut f: i32 = 0
+    while f < st[0].n {
+        o = dv_puts(out, o, cap, ", ")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ": ptr<")
+        o = dv_type(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ">")
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, " } ")
+    # new
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA_new() -> ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA { return ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA { len: 0, cap: 0")
+    f = 0
+    while f < st[0].n {
+        o = dv_puts(out, o, cap, ", ")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ": null as ptr<")
+        o = dv_type(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ">")
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, " } } ")
+    # push
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA_push(s: ptr<")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA>, row: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ") -> void { if s.len == s.cap { s.cap = s.cap * 2 + 8 ")
+    f = 0
+    while f < st[0].n {
+        o = dv_puts(out, o, cap, "s.")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, " = derive_grow(s.")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, " as ptr<u8>, (s.cap as i64) * sizeof<")
+        o = dv_type(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ">()) as ptr<")
+        o = dv_type(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, "> ")
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, "} ")
+    f = 0
+    while f < st[0].n {
+        o = dv_puts(out, o, cap, "s.")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, "[s.len] = row.")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, " ")
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, "s.len = s.len + 1 } ")
+    # get
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA_get(s: ptr<")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_SoA>, i: i32) -> ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, " { return ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, " { ")
+    f = 0
+    while f < st[0].n {
+        if f > 0 {
+            o = dv_puts(out, o, cap, ", ")
+        }
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ": s.")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, "[i]")
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, " } }")
+    return o
+}
+
+# How Cli reads a field of the type src[s..e): 1 string, 2 flag, 3 signed
+# integer, 4 float, 6 unsigned integer, 0 a type it cannot read.
+function dv_cli_kind(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let k: i32 = dv_json_kind(src, s, e)
+    if k == 3 and src[s] == 117 {
+        return 6
+    }
+    if k == 5 {
+        return 0
+    }
+    return k
+}
+
+# `"-n", "--moons"` for field f: the short and long spellings as two string
+# literals. A field with no short option gets an empty first string.
+function dv_cli_names(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, f: i32) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, "\"")
+    if st[0].fshort_s[f] >= 0 {
+        o = dv_puts(out, o, cap, "-")
+        o = dv_span(out, o, cap, src, st[0].fshort_s[f], st[0].fshort_e[f])
+    }
+    o = dv_puts(out, o, cap, "\", \"--")
+    o = dv_field(out, o, cap, src, st, f)
+    return dv_puts(out, o, cap, "\"")
+}
+
+# The result struct, the usage line and the parser of the struct.
+function dv_emit_cli(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = o0
+    let mut f: i32 = 0
+    while f < st[0].n {
+        if dv_cli_kind(src, st[0].ftype_s[f], st[0].ftype_e[f]) == 0 {
+            return dv_fail("flowc: @derive(Cli): a field is a bool, an integer, a float or a string")
+        }
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "struct ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_Cli { status: i32, value: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ", message: string } ")
+    # help
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_help(program: string) -> string { return \"usage: \" + program + \"")
+    f = 0
+    while f < st[0].n {
+        let kind: i32 = dv_cli_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        o = dv_puts(out, o, cap, " [")
+        if st[0].fshort_s[f] >= 0 {
+            o = dv_puts(out, o, cap, "-")
+            o = dv_span(out, o, cap, src, st[0].fshort_s[f], st[0].fshort_e[f])
+            o = dv_puts(out, o, cap, ", ")
+        }
+        o = dv_puts(out, o, cap, "--")
+        o = dv_field(out, o, cap, src, st, f)
+        if kind != 2 {
+            o = dv_puts(out, o, cap, " <")
+            o = dv_type(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, ">")
+        }
+        o = dv_puts(out, o, cap, "]")
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, "\" } ")
+    # parse
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_parse(args: ptr<string>, count: i32) -> ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_Cli { let mut r: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_Cli = ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_Cli { status: CLI_OK, value: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, " { ")
+    f = 0
+    while f < st[0].n {
+        let kind: i32 = dv_cli_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        if f > 0 {
+            o = dv_puts(out, o, cap, ", ")
+        }
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ": ")
+        if st[0].fdef_s[f] >= 0 {
+            o = dv_span(out, o, cap, src, st[0].fdef_s[f], st[0].fdef_e[f])
+        } elif kind == 1 {
+            o = dv_puts(out, o, cap, "\"\"")
+        } elif kind == 2 {
+            o = dv_puts(out, o, cap, "false")
+        } elif kind == 4 {
+            o = dv_puts(out, o, cap, "0.0")
+        } else {
+            o = dv_puts(out, o, cap, "0")
+        }
+        f = f + 1
+    }
+    o = dv_puts(out, o, cap, " }, message: \"\" } let mut i: i32 = 0 while i < count and r.status == CLI_OK { let arg: string = args[i] ")
+    f = 0
+    while f < st[0].n {
+        let kind: i32 = dv_cli_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
+        if f > 0 {
+            o = dv_puts(out, o, cap, "el")
+        }
+        o = dv_puts(out, o, cap, "if cli_is(arg, ")
+        o = dv_cli_names(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ") { ")
+        if kind == 2 {
+            o = dv_puts(out, o, cap, "r.value.")
+            o = dv_field(out, o, cap, src, st, f)
+            o = dv_puts(out, o, cap, " = true } ")
+        } else {
+            o = dv_puts(out, o, cap, "if i + 1 >= count { r.status = CLI_USAGE r.message = \"option \" + arg + \" needs a value\" } else { i = i + 1 ")
+            if kind == 1 {
+                o = dv_puts(out, o, cap, "r.value.")
+                o = dv_field(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " = args[i] ")
+            } else {
+                if kind == 4 {
+                    o = dv_puts(out, o, cap, "let mut dv_x: f64 = 0.0 if cli_float(args[i], &dv_x) { ")
+                } elif kind == 6 {
+                    o = dv_puts(out, o, cap, "let mut dv_x: i64 = 0 if cli_int(args[i], &dv_x, true) { ")
+                } else {
+                    o = dv_puts(out, o, cap, "let mut dv_x: i64 = 0 if cli_int(args[i], &dv_x, false) { ")
+                }
+                o = dv_puts(out, o, cap, "r.value.")
+                o = dv_field(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " = dv_x as ")
+                o = dv_type(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " } else { r.status = CLI_USAGE r.message = \"option \" + arg + \": '\" + args[i] + \"' is not a ")
+                o = dv_type(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, "\" } ")
+            }
+            o = dv_puts(out, o, cap, "} } ")
+        }
+        f = f + 1
+    }
+    if st[0].n > 0 {
+        o = dv_puts(out, o, cap, "el")
+    }
+    o = dv_puts(out, o, cap, "if cli_is(arg, \"-h\", \"--help\") { r.status = CLI_HELP } elif cli_is(arg, \"\", \"--version\") { r.status = CLI_VERSION } else { r.status = CLI_USAGE r.message = \"unknown option '\" + arg + \"'\" } i = i + 1 } return r } ")
+    # env: parse, and answer --help, --version and a usage error here.
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_env(program: string, version: string, args: ptr<string>, count: i32, out: ptr<")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ">) -> i32 { let r: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_Cli = ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_parse(args, count) if r.status == CLI_HELP { println(")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_help(program)) return 0 } if r.status == CLI_VERSION { println(program + \" \" + version) return 0 } if r.status == CLI_USAGE { println(program + \": \" + r.message) println(")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_cli_help(program)) return 2 } out[0] = r.value return 0 - 1 }")
+    return o
+}
+
+# The index of the field named src[s..e), or -1.
+function dv_find_field(src: ptr<u8>, st: ptr<DvStruct>, s: i32, e: i32) -> i32 {
+    let mut f: i32 = 0
+    while f < st[0].n {
+        if st[0].fname_e[f] - st[0].fname_s[f] == e - s {
+            let mut same: i32 = 1
+            let mut i: i32 = 0
+            while i < e - s {
+                if src[st[0].fname_s[f] + i] != src[s + i] {
+                    same = 0
+                }
+                i = i + 1
+            }
+            if same == 1 {
+                return f
+            }
+        }
+        f = f + 1
+    }
+    return 0 - 1
+}
+
+# `Name_url(v) -> string`: the path of @url(path: "..."), with each `{field}`
+# replaced by that field as one escaped path segment.
+function dv_emit_url(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    if st[0].path_s < 0 {
+        return dv_fail("flowc: @derive(Url) needs @url(path: \"/a/{field}\") on the next line")
+    }
+    let mut o: i32 = dv_puts(out, o0, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_url(v: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ") -> string { return \"")
+    let mut i: i32 = st[0].path_s
+    while i < st[0].path_e {
+        if src[i] == 123 {
+            let fs: i32 = i + 1
+            let fe: i32 = dv_ident_end(src, fs, st[0].path_e)
+            let f: i32 = dv_find_field(src, st, fs, fe)
+            if f < 0 or fe >= st[0].path_e or src[fe] != 125 {
+                return dv_fail("flowc: @derive(Url): each {name} in the path is a field of the struct")
+            }
+            let kind: i32 = dv_json_kind(src, st[0].ftype_s[f], st[0].ftype_e[f])
+            if kind == 1 {
+                o = dv_puts(out, o, cap, "\" + url_segment(v.")
+                o = dv_field(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, ") + \"")
+            } elif kind == 3 {
+                o = dv_puts(out, o, cap, "\" + url_int(v.")
+                o = dv_field(out, o, cap, src, st, f)
+                o = dv_puts(out, o, cap, " as i64) + \"")
+            } else {
+                return dv_fail("flowc: @derive(Url): a path field is a string or an integer")
+            }
+            i = fe + 1
+        } else {
+            o = dv_put(out, o, cap, src[i])
+            i = i + 1
+        }
+    }
+    return dv_puts(out, o, cap, "\" }")
+}
+
+# Parse the variants of the enum whose `{` is at src[lb]. A variant is a
+# field of `st`: its name, and the span between its parentheses as the type
+# (-1 when it has none). Returns the index past the closing `}`, or -1 after
+# printing why.
+function dv_parse_variants(src: ptr<u8>, lb: i32, n: i32, st: ptr<DvStruct>) -> i32 {
+    let mut j: i32 = lb + 1
+    st[0].n = 0
+    let mut more: bool = true
+    while more {
+        j = dv_skip_blank(src, j, n)
+        if j >= n {
+            return dv_fail("flowc: @derive: the enum has no closing brace")
+        }
+        if src[j] == 125 {
+            if st[0].n == 0 {
+                return dv_fail("flowc: @derive: the enum has no variants")
+            }
+            return j + 1
+        }
+        if st[0].n >= DV_MAX_FIELDS {
+            return dv_fail("flowc: @derive: an enum may have at most 64 variants")
+        }
+        let f: i32 = st[0].n
+        let ns: i32 = j
+        let ne: i32 = dv_ident_end(src, ns, n)
+        if ne == ns {
+            return dv_fail("flowc: @derive: expected a variant name in the enum")
+        }
+        st[0].fname_s[f] = ns
+        st[0].fname_e[f] = ne
+        st[0].ftype_s[f] = 0 - 1
+        st[0].ftype_e[f] = 0 - 1
+        st[0].fattr_s[f] = 0 - 1
+        st[0].fattr_e[f] = 0 - 1
+        st[0].fa_n[f] = 0
+        j = dv_skip_ws(src, ne, n)
+        if j < n and src[j] == 40 {
+            let ts: i32 = j + 1
+            while j < n and src[j] != 41 and src[j] != 10 {
+                j = j + 1
+            }
+            if j >= n or src[j] != 41 {
+                return dv_fail("flowc: @derive: a variant's payload is not closed")
+            }
+            st[0].ftype_s[f] = ts
+            st[0].ftype_e[f] = j
+            j = j + 1
+        }
+        st[0].n = f + 1
+        j = dv_skip_blank(src, j, n)
+        if j < n and src[j] == 44 {
+            j = j + 1
+        } elif j < n and src[j] != 125 {
+            return dv_fail("flowc: @derive: expected `,` or `}` after a variant")
+        }
+    }
+    return 0 - 1
+}
+
+# The start of the payload type at or after src[s], and its end before
+# src[e): payload types are separated by commas.
+function dv_pay_start(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut i: i32 = s
+    while i < e and (src[i] == 32 or src[i] == 9 or src[i] == 44) {
+        i = i + 1
+    }
+    return i
+}
+
+function dv_pay_end(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut i: i32 = s
+    while i < e and src[i] != 44 and src[i] != 32 and src[i] != 9 {
+        i = i + 1
+    }
+    return i
+}
+
+# How Draw and Show treat the type src[s..e): 1 string, 2 bool, 3 signed
+# integer, 4 float, 5 a named type, 6 unsigned integer, 0 anything else.
+function dv_scalar_kind(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let k: i32 = dv_json_kind(src, s, e)
+    if k == 3 and src[s] == 117 {
+        return 6
+    }
+    return k
+}
+
+# A random value of the type src[s..e), read from the tape `t`.
+function dv_draw_expr(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let kind: i32 = dv_scalar_kind(src, s, e)
+    let mut o: i32 = o0
+    if kind == 2 {
+        return dv_puts(out, o, cap, "tape_bool(t)")
+    }
+    if kind == 3 or kind == 6 {
+        if kind == 3 {
+            o = dv_puts(out, o, cap, "(tape_int(t, ")
+        } else {
+            o = dv_puts(out, o, cap, "(tape_bits(t, ")
+        }
+        o = dv_span(out, o, cap, src, s + 1, e)
+        o = dv_puts(out, o, cap, ") as ")
+        o = dv_span(out, o, cap, src, s, e)
+        return dv_puts(out, o, cap, ")")
+    }
+    if kind == 5 {
+        o = dv_span(out, o, cap, src, s, e)
+        return dv_puts(out, o, cap, "_draw(t)")
+    }
+    return dv_fail("flowc: @derive(Draw): a field is a bool, an integer or a type that derives Draw")
+}
+
+# ` + <value as text>` for a value of the type src[s..e). The value is
+# `pre` followed by src[vs..ve), or `a<idx>` when idx is 0 or more.
+function dv_show_expr(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, s: i32, e: i32, pre: string, vs: i32, ve: i32, idx: i32) -> i32 {
+    let kind: i32 = dv_scalar_kind(src, s, e)
+    if kind == 0 {
+        return dv_fail("flowc: @derive(Show): a field is a string, a bool, a number or a type that derives Show")
+    }
+    let mut o: i32 = dv_puts(out, o0, cap, " + ")
+    if kind == 5 {
+        o = dv_span(out, o, cap, src, s, e)
+        o = dv_puts(out, o, cap, "_show(")
+    } elif kind == 3 or kind == 6 {
+        o = dv_puts(out, o, cap, "(")
+    }
+    if idx >= 0 {
+        o = dv_puts(out, o, cap, "a")
+        o = dv_put_int(out, o, cap, idx)
+    } else {
+        o = dv_puts(out, o, cap, pre)
+        o = dv_span(out, o, cap, src, vs, ve)
+    }
+    if kind == 5 {
+        o = dv_puts(out, o, cap, ")")
+    } elif kind == 3 {
+        o = dv_puts(out, o, cap, " as i64)")
+    } elif kind == 6 {
+        o = dv_puts(out, o, cap, " as u64)")
+    }
+    return o
+}
+
+# `Name_draw(t: ptr<Tape>) -> Name` for a struct: every field drawn in order.
+function dv_emit_draw_struct(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_draw(t: ptr<Tape>) -> ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, " { ")
+    # One local for each field, so the tape is read in field order.
+    let mut f: i32 = 0
+    while f < st[0].n and o >= 0 {
+        o = dv_puts(out, o, cap, "let dv_f")
+        o = dv_put_int(out, o, cap, f)
+        o = dv_puts(out, o, cap, ": ")
+        o = dv_type(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, " = ")
+        o = dv_draw_expr(out, o, cap, src, st[0].ftype_s[f], st[0].ftype_e[f])
+        if o >= 0 {
+            o = dv_puts(out, o, cap, " ")
+        }
+        f = f + 1
+    }
+    if o < 0 {
+        return o
+    }
+    o = dv_puts(out, o, cap, "return ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, " { ")
+    f = 0
+    while f < st[0].n {
+        if f > 0 {
+            o = dv_puts(out, o, cap, ", ")
+        }
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ": dv_f")
+        o = dv_put_int(out, o, cap, f)
+        f = f + 1
+    }
+    return dv_puts(out, o, cap, " } }")
+}
+
+# `Name_show(v: Name) -> string` for a struct: `Name { field: value, ... }`.
+function dv_emit_show_struct(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_show(v: ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, ") -> string { return \"")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, " {")
+    let mut f: i32 = 0
+    while f < st[0].n and o >= 0 {
+        if f > 0 {
+            o = dv_puts(out, o, cap, " + \",")
+        }
+        o = dv_puts(out, o, cap, " ")
+        o = dv_field(out, o, cap, src, st, f)
+        o = dv_puts(out, o, cap, ": \"")
+        o = dv_show_expr(out, o, cap, src, st[0].ftype_s[f], st[0].ftype_e[f], "v.", st[0].fname_s[f], st[0].fname_e[f], 0 - 1)
+        f = f + 1
+    }
+    if o < 0 {
+        return o
+    }
+    return dv_puts(out, o, cap, " + \" }\" }")
+}
+
+# 1 when some variant of the enum carries a payload. An enum with none is a
+# plain tag enum: its value is `Name { tag: Name_Variant }`.
+function dv_has_payload(st: ptr<DvStruct>) -> i32 {
+    let mut f: i32 = 0
+    while f < st[0].n {
+        if st[0].ftype_s[f] >= 0 {
+            return 1
+        }
+        f = f + 1
+    }
+    return 0
+}
+
+# `Name_draw(t: ptr<Tape>) -> Name` for an enum: one choice picks the
+# variant, then its payloads are drawn in order.
+function dv_emit_draw_enum(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_draw(t: ptr<Tape>) -> ")
+    o = dv_name(out, o, cap, src, st)
+    if dv_has_payload(st) == 0 {
+        o = dv_puts(out, o, cap, " { return ")
+        o = dv_name(out, o, cap, src, st)
+        o = dv_puts(out, o, cap, " { tag: (tape_pick(t, ")
+        o = dv_put_int(out, o, cap, st[0].n)
+        return dv_puts(out, o, cap, ") as i32) } }")
+    }
+    o = dv_puts(out, o, cap, " { let dv_k: u64 = tape_pick(t, ")
+    o = dv_put_int(out, o, cap, st[0].n)
+    o = dv_puts(out, o, cap, ") ")
+    let mut f: i32 = 0
+    while f < st[0].n and o >= 0 {
+        if f + 1 < st[0].n {
+            o = dv_puts(out, o, cap, "if dv_k == ")
+            o = dv_put_int(out, o, cap, f)
+            o = dv_puts(out, o, cap, " { ")
+        }
+        # Payloads are drawn into locals first, so the tape order is the
+        # written order.
+        let mut pn: i32 = 0
+        if st[0].ftype_s[f] >= 0 {
+            let pe: i32 = st[0].ftype_e[f]
+            let mut ps: i32 = dv_pay_start(src, st[0].ftype_s[f], pe)
+            while ps < pe and o >= 0 {
+                let pq: i32 = dv_pay_end(src, ps, pe)
+                o = dv_puts(out, o, cap, "let dv_p")
+                o = dv_put_int(out, o, cap, pn)
+                o = dv_puts(out, o, cap, ": ")
+                o = dv_span(out, o, cap, src, ps, pq)
+                o = dv_puts(out, o, cap, " = ")
+                o = dv_draw_expr(out, o, cap, src, ps, pq)
+                if o >= 0 {
+                    o = dv_puts(out, o, cap, " ")
+                }
+                pn = pn + 1
+                ps = dv_pay_start(src, pq, pe)
+            }
+        }
+        if o < 0 {
+            return o
+        }
+        o = dv_puts(out, o, cap, "return ")
+        o = dv_name(out, o, cap, src, st)
+        o = dv_puts(out, o, cap, ".")
+        o = dv_field(out, o, cap, src, st, f)
+        if pn > 0 {
+            o = dv_puts(out, o, cap, "(")
+            let mut a: i32 = 0
+            while a < pn {
+                if a > 0 {
+                    o = dv_puts(out, o, cap, ", ")
+                }
+                o = dv_puts(out, o, cap, "dv_p")
+                o = dv_put_int(out, o, cap, a)
+                a = a + 1
+            }
+            o = dv_puts(out, o, cap, ")")
+        }
+        if f + 1 < st[0].n {
+            o = dv_puts(out, o, cap, " } ")
+        }
+        f = f + 1
+    }
+    if o < 0 {
+        return o
+    }
+    return dv_puts(out, o, cap, " }")
+}
+
+# `Name_show(v: Name) -> string` for an enum: `Variant` or `Variant(a, b)`.
+function dv_emit_show_enum(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, st: ptr<DvStruct>, ex: string) -> i32 {
+    let mut o: i32 = dv_puts(out, o0, cap, " ")
+    o = dv_puts(out, o, cap, ex)
+    o = dv_puts(out, o, cap, "function ")
+    o = dv_name(out, o, cap, src, st)
+    o = dv_puts(out, o, cap, "_show(v: ")
+    o = dv_name(out, o, cap, src, st)
+    if dv_has_payload(st) == 0 {
+        # A plain tag enum: match the tag, with the last variant as the
+        # default arm.
+        o = dv_puts(out, o, cap, ") -> string { match v.tag { ")
+        let mut g: i32 = 0
+        while g < st[0].n {
+            if g + 1 < st[0].n {
+                o = dv_name(out, o, cap, src, st)
+                o = dv_puts(out, o, cap, "_")
+                o = dv_field(out, o, cap, src, st, g)
+                o = dv_puts(out, o, cap, " => { return \"")
+            } else {
+                o = dv_puts(out, o, cap, "default { return \"")
+            }
+            o = dv_field(out, o, cap, src, st, g)
+            o = dv_puts(out, o, cap, "\" } ")
+            g = g + 1
+        }
+        return dv_puts(out, o, cap, "} }")
+    }
+    o = dv_puts(out, o, cap, ") -> string { match v { ")
+    let mut f: i32 = 0
+    while f < st[0].n and o >= 0 {
+        o = dv_name(out, o, cap, src, st)
+        o = dv_puts(out, o, cap, ".")
+        o = dv_field(out, o, cap, src, st, f)
+        # Count the payloads, then write the binders and the text.
+        let mut pn: i32 = 0
+        if st[0].ftype_s[f] >= 0 {
+            let pe: i32 = st[0].ftype_e[f]
+            let mut ps: i32 = dv_pay_start(src, st[0].ftype_s[f], pe)
+            while ps < pe {
+                pn = pn + 1
+                ps = dv_pay_start(src, dv_pay_end(src, ps, pe), pe)
+            }
+        }
+        if pn > 0 {
+            o = dv_puts(out, o, cap, "(")
+            let mut a: i32 = 0
+            while a < pn {
+                if a > 0 {
+                    o = dv_puts(out, o, cap, ", ")
+                }
+                o = dv_puts(out, o, cap, "a")
+                o = dv_put_int(out, o, cap, a)
+                a = a + 1
+            }
+            o = dv_puts(out, o, cap, ")")
+        }
+        o = dv_puts(out, o, cap, " => { return \"")
+        o = dv_field(out, o, cap, src, st, f)
+        if pn > 0 {
+            o = dv_puts(out, o, cap, "(\"")
+            let pe2: i32 = st[0].ftype_e[f]
+            let mut ps2: i32 = dv_pay_start(src, st[0].ftype_s[f], pe2)
+            let mut a2: i32 = 0
+            while ps2 < pe2 and o >= 0 {
+                let pq2: i32 = dv_pay_end(src, ps2, pe2)
+                if a2 > 0 {
+                    o = dv_puts(out, o, cap, " + \", \"")
+                }
+                o = dv_show_expr(out, o, cap, src, ps2, pq2, "", 0, 0, a2)
+                a2 = a2 + 1
+                ps2 = dv_pay_start(src, pq2, pe2)
+            }
+            if o < 0 {
+                return o
+            }
+            o = dv_puts(out, o, cap, " + \")\" } ")
+        } else {
+            o = dv_puts(out, o, cap, "\" } ")
+        }
+        f = f + 1
+    }
+    if o < 0 {
+        return o
+    }
+    return dv_puts(out, o, cap, "} }")
+}
+
+# Expand every `@derive(...)` in src, in place. Returns the new length, or
+# -1 after printing why.
+# ---- derive functions ---------------------------------------------------------
+
+const DV_FN_INFO_CAP: i32 = 32768
+const DV_FN_TEXT_CAP: i32 = 262144
+
+# Run the derive function in row `row` on the type `st` and write the text
+# it returns at out[o0]. The function is run by compiler/src/derive_fn.flow,
+# which is given every derive function in reach: the ones of this file at
+# their own offsets in a copy that is blank elsewhere, so that an error
+# names the right line, then the ones the imports export.
+#
+# The text is joined onto the line of the type's closing brace, like a
+# template's, so the lines below keep their numbers. A newline becomes a
+# space. A `#` outside a string would then hide the rest, so it is refused.
+function dv_fn_apply(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, n: i32, tpl_text: ptr<u8>, tpl_len: i32, t: ptr<DvTpls>, row: i32, st: ptr<DvStruct>, exported: i32) -> i32 {
+    let mut extra: i32 = 0
+    if tpl_text != null and tpl_len > 0 {
+        extra = tpl_len
+    }
+    let prog: ptr<u8> = malloc((n + extra + 64) as i64)
+    let info: ptr<u8> = malloc(DV_FN_INFO_CAP as i64)
+    let text: ptr<u8> = malloc(DV_FN_TEXT_CAP as i64)
+    if prog == null or info == null or text == null {
+        return dv_fail("flowc: @derive: out of memory")
+    }
+    let mut i: i32 = 0
+    while i < n {
+        if src[i] == 10 {
+            prog[i] = 10
+        } else {
+            prog[i] = 32
+        }
+        i = i + 1
+    }
+    let mut pl: i32 = n
+    let mut r: i32 = 0
+    while r < t[0].n {
+        if t[0].kind[r] == 1 {
+            let mut q: i32 = t[0].body_s[r]
+            if t[0].which[r] == 0 {
+                while q < t[0].body_e[r] {
+                    prog[q] = src[q]
+                    q = q + 1
+                }
+            } else {
+                prog[pl] = 10
+                pl = pl + 1
+                while q < t[0].body_e[r] {
+                    prog[pl] = tpl_text[q]
+                    pl = pl + 1
+                    q = q + 1
+                }
+            }
+        }
+        r = r + 1
+    }
+    prog[pl] = 10
+    pl = pl + 1
+    prog[pl] = 0
+
+    # The type: its name, what it is, the export prefix, then the fields.
+    let mut io: i32 = dv_span(info, 0, DV_FN_INFO_CAP, src, st[0].name_s, st[0].name_e)
+    if dv_on_enum == 1 {
+        io = dv_puts(info, io, DV_FN_INFO_CAP, "\nenum\n")
+    } else {
+        io = dv_puts(info, io, DV_FN_INFO_CAP, "\nstruct\n")
+    }
+    if exported == 1 {
+        io = dv_puts(info, io, DV_FN_INFO_CAP, "export ")
+    }
+    io = dv_put(info, io, DV_FN_INFO_CAP, 10)
+    let mut f: i32 = 0
+    while f < st[0].n {
+        io = dv_puts(info, io, DV_FN_INFO_CAP, "F\t")
+        io = dv_span(info, io, DV_FN_INFO_CAP, src, st[0].fname_s[f], st[0].fname_e[f])
+        io = dv_put(info, io, DV_FN_INFO_CAP, 9)
+        if st[0].ftype_s[f] >= 0 {
+            # One line for each field: a type written over several lines
+            # is joined.
+            let mut ts: i32 = st[0].ftype_s[f]
+            while ts < st[0].ftype_e[f] {
+                if src[ts] == 10 or src[ts] == 9 {
+                    io = dv_put(info, io, DV_FN_INFO_CAP, 32)
+                } else {
+                    io = dv_put(info, io, DV_FN_INFO_CAP, src[ts])
+                }
+                ts = ts + 1
+            }
+        }
+        io = dv_put(info, io, DV_FN_INFO_CAP, 10)
+        let mut a: i32 = 0
+        while dv_on_enum == 0 and a < st[0].fa_n[f] {
+            io = dv_puts(info, io, DV_FN_INFO_CAP, "A\t")
+            io = dv_span(info, io, DV_FN_INFO_CAP, src, st[0].fa_ns[f * 4 + a], st[0].fa_ne[f * 4 + a])
+            io = dv_put(info, io, DV_FN_INFO_CAP, 9)
+            io = dv_span(info, io, DV_FN_INFO_CAP, src, st[0].fa_vs[f * 4 + a], st[0].fa_ve[f * 4 + a])
+            io = dv_put(info, io, DV_FN_INFO_CAP, 10)
+            a = a + 1
+        }
+        f = f + 1
+    }
+    if io < 0 {
+        free(prog)
+        free(info)
+        free(text)
+        return dv_fail("flowc: @derive: the type is too large to hand to a derive function")
+    }
+    let mut name_buf: ptr<u8> = src
+    if t[0].which[row] == 1 {
+        name_buf = tpl_text
+    }
+    let got: i32 = flowc_derive_fn_eval(prog, pl, n, name_buf, t[0].name_s[row], t[0].name_e[row], info, io, text, DV_FN_TEXT_CAP)
+    let mut o: i32 = o0
+    if got < 0 {
+        o = 0 - 1
+    } else {
+        let mut k: i32 = 0
+        let mut in_str: i32 = 0
+        while k < got and o >= 0 {
+            let c: i32 = text[k] as i32
+            if in_str == 1 {
+                if c == 92 and k + 1 < got {
+                    o = dv_put(out, o, cap, text[k])
+                    k = k + 1
+                } elif c == 34 {
+                    in_str = 0
+                }
+                o = dv_put(out, o, cap, text[k])
+            } elif c == 34 {
+                in_str = 1
+                o = dv_put(out, o, cap, text[k])
+            } elif c == 10 or c == 13 {
+                o = dv_put(out, o, cap, 32)
+            } elif c == 35 {
+                puts("flowc: @derive: the text a derive function returns is joined onto one line, so it cannot hold a `#` comment")
+                o = 0 - 1
+            } else {
+                o = dv_put(out, o, cap, text[k])
+            }
+            k = k + 1
+        }
+    }
+    free(prog)
+    free(info)
+    free(text)
+    return o
+}
+
+export function flowc_derive_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    return flowc_derive_expand_with_in_place(src, n, cap, null, 0)
+}
+
+# The same, with the templates that imported modules export: `tpl_text`
+# holds tpl_len bytes as flowc_derive_exported_templates wrote them.
+export function flowc_derive_expand_with_in_place(src: ptr<u8>, n: i32, cap: i32, tpl_text: ptr<u8>, tpl_len: i32) -> i32 {
+    # Nothing to do unless some line starts with `@derive(` or declares a
+    # template.
+    let mut found: i32 = 0
+    let mut i: i32 = 0
+    let mut bol: i32 = 1
+    while i < n and found == 0 {
+        let c: i32 = src[i] as i32
+        if bol == 1 and c == 64 and dv_at(src, i, n, "@derive(") == 1 {
+            found = 1
+        }
+        if bol == 1 and (c == 100 or c == 101) and dv_tpl_decl(src, i, n) > 0 {
+            found = 1
+        }
+        if c == 10 {
+            bol = 1
+        } elif c != 32 and c != 9 {
+            bol = 0
+        }
+        i = i + 1
+    }
+    if found == 0 {
+        return n
+    }
+    let out: ptr<u8> = malloc(cap as i64)
+    let stp: ptr<DvStruct> = malloc(sizeof<DvStruct>()) as ptr<DvStruct>
+    let tpls: ptr<DvTpls> = malloc(sizeof<DvTpls>()) as ptr<DvTpls>
+    if out == null or stp == null or tpls == null {
+        return n
+    }
+    tpls[0].n = 0
+    dv_tpl_collect(tpls, src, n, 0)
+    if tpl_text != null and tpl_len > 0 {
+        dv_tpl_collect(tpls, tpl_text, tpl_len, 1)
+    }
+    let want_tpl: ptr<i32> = malloc((DV_MAX_WANT * 4) as i64) as ptr<i32>
+    let mut imported: i32 = 0
+    let mut imported_tape: i32 = 0
+    let mut o: i32 = 0
+    let mut bad: i32 = 0
+    i = 0
+    bol = 1
+    while i < n and o >= 0 and bad == 0 {
+        let c: i32 = src[i] as i32
+        if c == 35 {
+            while i < n and src[i] != 10 {
+                o = dv_put(out, o, cap, src[i])
+                i = i + 1
+            }
+            continue
+        }
+        if c == 34 {
+            o = dv_put(out, o, cap, src[i])
+            i = i + 1
+            while i < n and src[i] != 34 and src[i] != 10 {
+                if src[i] == 92 and i + 1 < n {
+                    o = dv_put(out, o, cap, src[i])
+                    i = i + 1
+                }
+                o = dv_put(out, o, cap, src[i])
+                i = i + 1
+            }
+            if i < n and src[i] == 34 {
+                o = dv_put(out, o, cap, src[i])
+                i = i + 1
+            }
+            bol = 0
+            continue
+        }
+        if bol == 1 and (c == 100 or c == 101) {
+            # A template declaration is written back as spaces.
+            let tend: i32 = dv_tpl_decl(src, i, n)
+            if tend > 0 {
+                while i < tend {
+                    if src[i] == 10 {
+                        o = dv_put(out, o, cap, 10)
+                    } else {
+                        o = dv_put(out, o, cap, 32)
+                    }
+                    i = i + 1
+                }
+                bol = 0
+                continue
+            }
+        }
+        if bol == 1 and c == 64 and dv_at(src, i, n, "@derive(") == 1 {
+            let mut n_tpl: i32 = 0
+            let mut want_json: i32 = 0
+            let mut want_soa: i32 = 0
+            let mut want_cli: i32 = 0
+            let mut want_url: i32 = 0
+            let mut want_draw: i32 = 0
+            let mut want_show: i32 = 0
+            let mut j: i32 = i + 8
+            let mut closed: i32 = 0
+            while closed == 0 and bad == 0 {
+                j = dv_skip_ws(src, j, n)
+                let e: i32 = dv_ident_end(src, j, n)
+                if j < n and src[j] == 41 {
+                    closed = 1
+                    j = j + 1
+                } elif j < n and src[j] == 44 {
+                    j = j + 1
+                } elif dv_span_is(src, j, e, "Json") == 1 {
+                    want_json = 1
+                    j = e
+                } elif dv_span_is(src, j, e, "SoA") == 1 {
+                    want_soa = 1
+                    j = e
+                } elif dv_span_is(src, j, e, "Cli") == 1 {
+                    want_cli = 1
+                    j = e
+                } elif dv_span_is(src, j, e, "Url") == 1 {
+                    want_url = 1
+                    j = e
+                } elif dv_span_is(src, j, e, "Draw") == 1 {
+                    want_draw = 1
+                    j = e
+                } elif dv_span_is(src, j, e, "Show") == 1 {
+                    want_show = 1
+                    j = e
+                } else {
+                    let row: i32 = dv_tpl_find(tpls, src, tpl_text, src, j, e)
+                    if row >= 0 and e > j and n_tpl < DV_MAX_WANT {
+                        want_tpl[n_tpl] = row
+                        n_tpl = n_tpl + 1
+                        j = e
+                    } else {
+                        if dv_quiet == 0 {
+                            puts("flowc: @derive knows Json, SoA, Cli, Url, Draw and Show, and the templates declared with `derive Name { }` and the functions declared with `derive function Name(t: Type) -> string { }` in this file or exported by a file it imports")
+                        }
+                        bad = 1
+                    }
+                }
+            }
+            if bad == 1 {
+                continue
+            }
+            let mut k: i32 = dv_skip_blank(src, j, n)
+            # An optional `@url(path: "...")` line between the derive and the
+            # struct. It is written back as spaces.
+            stp[0].path_s = 0 - 1
+            stp[0].path_e = 0 - 1
+            let mut url_s: i32 = 0 - 1
+            let mut url_e: i32 = 0 - 1
+            if dv_at(src, k, n, "@url(") == 1 {
+                url_s = k
+                let mut u: i32 = dv_skip_ws(src, k + 5, n)
+                if dv_at_kw(src, u, n, "path") == 1 {
+                    u = dv_skip_ws(src, u + 4, n)
+                    if u < n and src[u] == 58 {
+                        u = dv_skip_ws(src, u + 1, n)
+                        if u < n and src[u] == 34 {
+                            stp[0].path_s = u + 1
+                            u = u + 1
+                            while u < n and src[u] != 34 and src[u] != 10 and src[u] != 92 {
+                                u = u + 1
+                            }
+                            stp[0].path_e = u
+                            u = dv_skip_ws(src, u + 1, n)
+                        }
+                    }
+                }
+                if stp[0].path_s < 0 or u >= n or src[u] != 41 {
+                    puts("flowc: @derive: write @url(path: \"/a/{field}\")")
+                    bad = 1
+                    continue
+                }
+                url_e = u + 1
+                k = dv_skip_blank(src, url_e, n)
+            }
+            let decl: i32 = k
+            let mut exported: i32 = 0
+            if dv_at_kw(src, k, n, "export") == 1 {
+                exported = 1
+                k = dv_skip_ws(src, k + 6, n)
+            }
+            if dv_at_kw(src, k, n, "enum") == 1 {
+                # An enum derives Draw, Show and templates.
+                if want_json + want_soa + want_cli + want_url > 0 or url_s >= 0 {
+                    puts("flowc: @derive on an enum takes Draw, Show and templates")
+                    bad = 1
+                    continue
+                }
+                let ens: i32 = dv_skip_ws(src, k + 4, n)
+                let ene: i32 = dv_ident_end(src, ens, n)
+                let elb: i32 = dv_skip_ws(src, ene, n)
+                if ene == ens or elb >= n or src[elb] != 123 {
+                    puts("flowc: @derive takes an enum with no type parameters")
+                    bad = 1
+                    continue
+                }
+                stp[0].name_s = ens
+                stp[0].name_e = ene
+                let eend: i32 = dv_parse_variants(src, elb, n, stp)
+                if eend < 0 {
+                    bad = 1
+                    continue
+                }
+                if want_draw == 1 and imported_tape == 0 {
+                    o = dv_puts(out, o, cap, "import \"stdlib/proptest.flow\"")
+                    imported_tape = 1
+                }
+                let mut eq: i32 = j
+                while eq < eend {
+                    o = dv_put(out, o, cap, src[eq])
+                    eq = eq + 1
+                }
+                if exported == 1 {
+                    if want_draw == 1 { o = dv_emit_draw_enum(out, o, cap, src, stp, "export ") }
+                    if want_show == 1 and o >= 0 { o = dv_emit_show_enum(out, o, cap, src, stp, "export ") }
+                } else {
+                    if want_draw == 1 { o = dv_emit_draw_enum(out, o, cap, src, stp, "") }
+                    if want_show == 1 and o >= 0 { o = dv_emit_show_enum(out, o, cap, src, stp, "") }
+                }
+                # A template sees each variant as a field.
+                let mut ewt: i32 = 0
+                dv_on_enum = 1
+                while ewt < n_tpl and o >= 0 {
+                    let erow: i32 = want_tpl[ewt]
+                    let mut etb: ptr<u8> = src
+                    if tpls[0].which[erow] == 1 { etb = tpl_text }
+                    o = dv_put(out, o, cap, 32)
+                    if tpls[0].kind[erow] == 1 {
+                        o = dv_fn_apply(out, o, cap, src, n, tpl_text, tpl_len, tpls, erow, stp, exported)
+                    } else {
+                        o = dv_tpl_emit(out, o, cap, etb, tpls[0].body_s[erow], tpls[0].body_e[erow], src, stp, 0 - 1, 1, exported)
+                    }
+                    ewt = ewt + 1
+                }
+                dv_on_enum = 0
+                if o < 0 {
+                    bad = 2
+                }
+                i = eend
+                bol = 0
+                continue
+            }
+            if dv_at_kw(src, k, n, "struct") == 0 {
+                puts("flowc: @derive goes on the line before a struct or an enum")
+                bad = 1
+                continue
+            }
+            let ns: i32 = dv_skip_ws(src, k + 6, n)
+            let ne: i32 = dv_ident_end(src, ns, n)
+            let lb: i32 = dv_skip_ws(src, ne, n)
+            if ne == ns or lb >= n or src[lb] != 123 {
+                puts("flowc: @derive takes a struct with no type parameters")
+                bad = 1
+                continue
+            }
+            stp[0].name_s = ns
+            stp[0].name_e = ne
+            let end: i32 = dv_parse_fields(src, lb, n, stp)
+            if end < 0 {
+                bad = 1
+                continue
+            }
+            # The runtime import takes the place of the first attribute.
+            if imported == 0 and want_json + want_soa + want_cli + want_url > 0 {
+                o = dv_puts(out, o, cap, "import \"stdlib/derive.flow\"")
+                imported = 1
+                if want_draw == 1 and imported_tape == 0 {
+                    o = dv_puts(out, o, cap, " ")
+                }
+            }
+            if want_draw == 1 and imported_tape == 0 {
+                o = dv_puts(out, o, cap, "import \"stdlib/proptest.flow\"")
+                imported_tape = 1
+            }
+            # The struct, with its field attributes written as spaces.
+            let mut q: i32 = j
+            while q < end {
+                let mut inside: i32 = 0
+                let mut af: i32 = 0
+                while af < stp[0].n {
+                    if q >= stp[0].fattr_s[af] and q < stp[0].fattr_e[af] {
+                        inside = 1
+                    }
+                    af = af + 1
+                }
+                if q >= url_s and q < url_e {
+                    inside = 1
+                }
+                if inside == 1 and src[q] != 10 {
+                    o = dv_put(out, o, cap, 32)
+                } else {
+                    o = dv_put(out, o, cap, src[q])
+                }
+                q = q + 1
+            }
+            if exported == 1 {
+                if want_json == 1 { o = dv_emit_json(out, o, cap, src, stp, "export ") }
+                if want_soa == 1 and o >= 0 { o = dv_emit_soa(out, o, cap, src, stp, "export ") }
+                if want_cli == 1 and o >= 0 { o = dv_emit_cli(out, o, cap, src, stp, "export ") }
+                if want_url == 1 and o >= 0 { o = dv_emit_url(out, o, cap, src, stp, "export ") }
+                if want_draw == 1 and o >= 0 { o = dv_emit_draw_struct(out, o, cap, src, stp, "export ") }
+                if want_show == 1 and o >= 0 { o = dv_emit_show_struct(out, o, cap, src, stp, "export ") }
+            } else {
+                if want_json == 1 { o = dv_emit_json(out, o, cap, src, stp, "") }
+                if want_soa == 1 and o >= 0 { o = dv_emit_soa(out, o, cap, src, stp, "") }
+                if want_cli == 1 and o >= 0 { o = dv_emit_cli(out, o, cap, src, stp, "") }
+                if want_url == 1 and o >= 0 { o = dv_emit_url(out, o, cap, src, stp, "") }
+                if want_draw == 1 and o >= 0 { o = dv_emit_draw_struct(out, o, cap, src, stp, "") }
+                if want_show == 1 and o >= 0 { o = dv_emit_show_struct(out, o, cap, src, stp, "") }
+            }
+            let mut wt: i32 = 0
+            while wt < n_tpl and o >= 0 {
+                let row: i32 = want_tpl[wt]
+                let mut tb: ptr<u8> = src
+                if tpls[0].which[row] == 1 { tb = tpl_text }
+                o = dv_put(out, o, cap, 32)
+                if tpls[0].kind[row] == 1 {
+                    o = dv_fn_apply(out, o, cap, src, n, tpl_text, tpl_len, tpls, row, stp, exported)
+                } else {
+                    o = dv_tpl_emit(out, o, cap, tb, tpls[0].body_s[row], tpls[0].body_e[row], src, stp, 0 - 1, 1, exported)
+                }
+                wt = wt + 1
+            }
+            if o < 0 and decl >= 0 {
+                # Either the buffer is full, a field type was refused or a
+                # template was; the last two have printed their reason.
+                bad = 2
+            }
+            i = end
+            bol = 0
+            continue
+        }
+        if c == 10 {
+            bol = 1
+        } elif c != 32 and c != 9 {
+            bol = 0
+        }
+        o = dv_put(out, o, cap, src[i])
+        i = i + 1
+    }
+    free(stp as ptr<u8>)
+    free(tpls as ptr<u8>)
+    free(want_tpl as ptr<u8>)
+    if bad != 0 or o < 0 {
+        free(out)
+        if bad == 0 {
+            puts("flowc: @derive expansion overflowed the source buffer")
+        }
+        return 0 - 1
+    }
+    let mut z: i32 = 0
+    while z < o {
+        src[z] = out[z]
+        z = z + 1
+    }
+    src[o] = 0
+    free(out)
+    return o
+}

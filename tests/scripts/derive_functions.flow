@@ -1,0 +1,163 @@
+# Derive functions (`derive function Name(t: Type) -> string { }`): Flow
+# that the compiler runs on a type (compiler/src/derive_fn.flow). These
+# checks pin what the compiler says when a function goes wrong, that a run
+# always ends, that a function reaches nothing outside the type it was
+# given, and which functions a module can reach.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const TAIL: string = "\nfunction main() -> i32 {\n    return 0\n}\n"
+const ON_PAIR: string = "\n@derive(D)\nstruct P { a: i32, b: i32 }\n"
+
+# Compile `text` as a program. Returns the status.
+function compile_text(name: string, text: string) -> i32 {
+    let stem: string = "derive_functions_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, text + TAIL) {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    # `flow compile` writes the program and its C under build/.
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    return rc
+}
+
+function rejected(name: string, text: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let rc: i32 = compile_text(name, text)
+    if rc == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function accepted(name: string, text: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_text(name, text) != 0 {
+        outln(name + ": the compiler refused the program")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# A derive function `D` whose body is `body`, used on a struct of two fields.
+function on_pair(body: string) -> string {
+    return "derive function D(t: Type) -> string {\n" + body + "}\n" + ON_PAIR
+}
+
+function check_well_formed() -> i32 {
+    return accepted("well_formed", on_pair("    return \"function \" + t.name + \"_n() -> i32 {\\n    return \" + str(t.count) + \"\\n}\\n\"\n"))
+}
+
+# `fail` stops the build with the author's words and the line it was on.
+function check_fail_names_the_line() -> i32 {
+    return rejected("fail", on_pair("    if t.count > 1 {\n        fail(\"D takes a struct of one field\")\n    }\n    return \"\"\n"), "derive function 'D': D takes a struct of one field (line 3)")
+}
+
+# A loop that never ends is cut off, and the build finishes.
+function check_endless_loop_is_cut_off() -> i32 {
+    return rejected("endless", on_pair("    let mut n: i32 = 0\n    while true {\n        n = n + 1\n    }\n    return \"\"\n"), "it ran for more than 5000000 steps")
+}
+
+function check_endless_recursion_is_cut_off() -> i32 {
+    return rejected("recursion", on_pair("    return D(t)\n"), "calls nest more than 200 deep")
+}
+
+# The walker knows its own functions and the derive functions in reach.
+# Nothing else can be called, so a function cannot open a file or start a
+# process.
+function check_no_way_out() -> i32 {
+    let got: i32 = rejected("fopen", "extern {\n    function fopen(path: string, mode: string) -> ptr<u8>\n}\n" + on_pair("    let f: ptr<u8> = fopen(\"/etc/hosts\", \"r\")\n    return \"\"\n"), "'fopen' is not a function a derive function can call")
+    if got != T_PASS {
+        return got
+    }
+    return rejected("plain_function", "function helper() -> string {\n    return \"\"\n}\n" + on_pair("    return helper()\n"), "'helper' is not a function a derive function can call")
+}
+
+function check_unknown_member() -> i32 {
+    let got: i32 = rejected("type_member", on_pair("    return str(t.size)\n"), "the type has name, count, fields, is_enum and vis, and no 'size'")
+    if got != T_PASS {
+        return got
+    }
+    return rejected("field_member", on_pair("    return t.fields[0].offset\n"), "a field has name, type_name, index and kind, and no 'offset'")
+}
+
+function check_number_joined_to_text() -> i32 {
+    return rejected("int_plus_string", on_pair("    return \"n\" + t.count\n"), "write str(n) to put a number in text")
+}
+
+function check_result_is_text() -> i32 {
+    return rejected("returns_int", on_pair("    return t.count\n"), "it returns an integer, and the text to write is a string")
+}
+
+function check_field_out_of_range() -> i32 {
+    return rejected("field_range", on_pair("    return t.fields[2].name\n"), "field 2 is out of range: 'P' has 2")
+}
+
+function check_unknown_variable() -> i32 {
+    return rejected("unknown_var", on_pair("    return missing\n"), "'missing' is not a variable of this function")
+}
+
+# The text is joined onto one line, where a comment would hide the rest.
+function check_comment_in_the_text() -> i32 {
+    return rejected("comment", on_pair("    return \"# a note\\nfunction P_n() -> i32 { return 1 }\\n\"\n"), "cannot hold a `#` comment")
+}
+
+function check_function_that_does_not_parse() -> i32 {
+    return rejected("no_parse", on_pair("    let = 3\n    return \"\"\n"), "derive function 'D' does not parse")
+}
+
+# A function that no type uses is still taken out of the program.
+function check_unused_function() -> i32 {
+    return accepted("unused", "derive function Idle(t: Type) -> string {\n    return \"\"\n}\n")
+}
+
+# The fixture exports `Tally` with its helper and keeps `Secret` to itself.
+function check_private_function_stays_private() -> i32 {
+    let head: string = "import \"tests/fixtures/derive_function/tally.flow\"\n\n"
+    let got: i32 = accepted("imported_exported", head + "@derive(Tally)\nstruct P { a: i32, b: i32, name: string }\n\nfunction use_it() -> i32 {\n    let p: P = P { a: 1, b: 2, name: \"x\" }\n    return P_tally(p)\n}\n")
+    if got != T_PASS {
+        return got
+    }
+    return rejected("imported_private", head + "@derive(Secret)\nstruct P { a: i32 }\n", "and the functions declared with `derive function Name(t: Type) -> string { }`")
+}
+
+function main() -> i32 {
+    t_begin("derive_functions")
+    t_end("well_formed", check_well_formed())
+    t_end("fail_names_the_line", check_fail_names_the_line())
+    t_end("endless_loop_is_cut_off", check_endless_loop_is_cut_off())
+    t_end("endless_recursion_is_cut_off", check_endless_recursion_is_cut_off())
+    t_end("no_way_out", check_no_way_out())
+    t_end("unknown_member", check_unknown_member())
+    t_end("number_joined_to_text", check_number_joined_to_text())
+    t_end("result_is_text", check_result_is_text())
+    t_end("field_out_of_range", check_field_out_of_range())
+    t_end("unknown_variable", check_unknown_variable())
+    t_end("comment_in_the_text", check_comment_in_the_text())
+    t_end("function_that_does_not_parse", check_function_that_does_not_parse())
+    t_end("unused_function", check_unused_function())
+    t_end("private_function_stays_private", check_private_function_stays_private())
+    t_done()
+    return 0
+}

@@ -1,0 +1,51 @@
+# std.sum: Option<T> and Result<T, E> from the standard library.
+
+import std.sum
+
+function half(n: i32) -> Option<i32> {
+    if n % 2 != 0 { return Option.None }
+    return Option.Some(n / 2)
+}
+
+function quarter(n: i32) -> Option<i32> {
+    let h: i32 = half(n)?
+    return half(h)
+}
+
+function checked_div(a: i32, b: i32) -> Result<i32, string> {
+    if b == 0 { return Result.Err("divide by zero") }
+    return Result.Ok(a / b)
+}
+
+function div_twice(a: i32, b: i32) -> Result<i32, string> {
+    let first: i32 = checked_div(a, b)?
+    return checked_div(first, b)
+}
+
+function main() -> i32 {
+    if !is_some(half(8)) { return 1 }
+    if !is_none(half(7)) { return 2 }
+    if unwrap_or(half(8), 0) != 4 { return 3 }
+    if unwrap_or(half(7), 0 - 1) != 0 - 1 { return 4 }
+    if unwrap_or(quarter(12), 0) != 3 { return 5 }
+    if is_some(quarter(6)) { return 6 }
+
+    if !is_ok(checked_div(6, 3)) { return 7 }
+    if !is_err(checked_div(6, 0)) { return 8 }
+    if ok_or(div_twice(100, 5), 0) != 4 { return 9 }
+    if ok_or(div_twice(1, 0), 0 - 1) != 0 - 1 { return 10 }
+
+    if unwrap_or(to_option(checked_div(9, 3)), 0) != 3 { return 11 }
+    if is_some(to_option(checked_div(9, 0))) { return 12 }
+    let r: Result<i32, string> = to_result(half(10), "odd")
+    if ok_or(r, 0) != 5 { return 13 }
+    let bad: Result<i32, string> = to_result(half(9), "odd")
+    match bad {
+        Result.Ok(v) => { return 14 }
+        Result.Err(e) => { if e != "odd" { return 15 } }
+    }
+
+    let f: Option<f64> = Option.Some(2.5)
+    if unwrap_or(f, 0.0) != 2.5 { return 16 }
+    return 0
+}

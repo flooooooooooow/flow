@@ -1,0 +1,4 @@
+property failed: case 0, seed 1, shrunk in 6 steps
+  choices: 300
+  a = 300
+  expect failed (line 77)

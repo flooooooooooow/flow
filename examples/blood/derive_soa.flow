@@ -1,0 +1,25 @@
+# Port of Blood's column derive (blood-lang.org/derive-soa.blood.txt).
+#
+# `@derive(SoA)` on `Star` writes `Star_SoA`, with one column for each field,
+# and `Star_SoA_new`, `Star_SoA_push` and `Star_SoA_get`.
+
+@derive(SoA)
+struct Star { x: u8, y: u8 }
+
+function pack(rows: span<Star>) -> Star_SoA {
+    let mut stars: Star_SoA = Star_SoA_new()
+    for i in 0 to rows.len {
+        Star_SoA_push(&stars, rows[i])
+    }
+    return stars
+}
+
+function main() -> i32 {
+    # "generated star columns keep row order"
+    let rows: array<Star, 2> = [Star { x: 3, y: 8 }, Star { x: 6, y: 1 }]
+    let stars: Star_SoA = pack(rows[0..2])
+    if stars.x[0] != 3 or stars.x[1] != 6 { return 1 }
+    if stars.y[0] != 8 or stars.y[1] != 1 { return 2 }
+    println("" + stars.len + " stars in two columns")
+    return 0
+}

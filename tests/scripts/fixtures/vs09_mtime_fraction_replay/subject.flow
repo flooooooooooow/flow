@@ -1,0 +1,49 @@
+# The writer. It sets a fixed modification time on one private file with futimens.
+@cEmbed("#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int32_t vs_make(const char *path, long seconds, long fraction) {
+    struct timespec times[2] = { { 1700000000, 0 }, { seconds, fraction } };
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0 || fchmod(fd, 0600) != 0 || write(fd, \"fixed\", 5) != 5) { return 81; }
+    return futimens(fd, times) == 0 && close(fd) == 0 ? 0 : 81;
+}
+static int32_t vs_write(const char *dir, int32_t variant) {
+    char path[4096], other[4096], record[4096];
+    struct stat st;
+    snprintf(path, sizeof path, \"%s/file\", dir);
+    snprintf(other, sizeof other, \"%s/other\", dir);
+    snprintf(record, sizeof record, \"%s/inode\", dir);
+    long seconds = variant == 2 ? 1700000001 : 1700000000;
+    long fraction = variant == 1 ? 987654321 : 123456789;
+    if (vs_make(path, seconds, fraction) != 0 || lstat(path, &st) != 0) { return 81; }
+    FILE *out = fopen(record, \"w\");
+    if (out == 0) { return 81; }
+    fprintf(out, \"%llu %llu\", (unsigned long long)st.st_dev, (unsigned long long)st.st_ino);
+    if (fclose(out) != 0) { return 81; }
+    if (variant == 3 && (rename(path, other) != 0 || symlink(\"other\", path) != 0)) { return 81; }
+    if (variant == 4 && (vs_make(other, 1700000000, 123456789) != 0 || rename(other, path) != 0)) { return 81; }
+    if (variant == 5 && unlink(path) != 0) { return 81; }
+    if (variant == 6) {
+        struct timespec changed[2] = { { 1700000000, 0 }, { 1700000000, 987654321 } };
+        struct timespec restored[2] = { { 1700000000, 0 }, { 1700000000, 123456789 } };
+        if (utimensat(AT_FDCWD, path, changed, 0) != 0 || utimensat(AT_FDCWD, path, restored, 0) != 0) { return 81; }
+    }
+    return write(1, \"ok\\n\", 3) == 3 ? 0 : 82;
+}")
+
+extern {
+    function vs_write(dir: string, variant: i32) -> i32
+}
+
+const VARIANT: i32 = 0
+
+export function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 5 { return 80 }
+    let late: bool = argv[1][0] == 55 and argv[2][0] == 55
+    let selected: i32 = if late { VARIANT } else { 0 }
+    return vs_write(argv[4] as string, selected)
+}

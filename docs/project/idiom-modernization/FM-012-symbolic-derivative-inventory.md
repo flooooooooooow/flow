@@ -55,7 +55,7 @@ Conclusion: Flow has no symbolic derivative notation. Derivatives are computed w
 
 - Evidence gathered by searching `compiler/src/` for derivative/gradient/jacobian tokens (none found in parser/expr_type/sem_check), and reading `lib/stdlib/autodiff.flow` and `lib/stdlib/autodiff_reverse.flow` headers at `2168bdcbb`.
 - No `compiler/src/` or generated files changed.
-- Planned repo gates before PR: `./flow tool doc_links`, `./flow tool script_refs`.
+- Planned repo gates before PR: `flow tool doc_links`, `flow tool script_refs`.
 
 ## Slice 6: typed PDE expressions and mathematical rendering
 
@@ -126,14 +126,14 @@ The actual consumers include `compiler/src/proof_doc.flow:2007,2021â€“2022,3208â
 The original merged #1703 reported passing both new IR tests and 329/329 language tests at its initial head. That is historical CI evidence. It says nothing about the current revision. The pinned sources include subsequent validation regressions. No new execution was possible in this workspace; the exact commands for reviewers are below. The three Sofia commands now run from a checkout of the package repository.
 
 ```sh
-./flow run tests/lang/test_sofia_ir_diffusion.flow
-./flow run tests/lang/test_sofia_ir_boundary_units.flow
-./flow run examples/science/sofia/symbolic_diffusion.flow
-./flow run examples/compilers/math_prose_expr_demo.flow
-./flow tool compiler/scripts/smoke_math_prose.flow
-./flow tool compiler/scripts/parity_proofs.flow
-./flow tool doc_links
-./flow tool script_refs
+flow run tests/lang/test_sofia_ir_diffusion.flow
+flow run tests/lang/test_sofia_ir_boundary_units.flow
+flow run examples/science/sofia/symbolic_diffusion.flow
+flow run examples/compilers/math_prose_expr_demo.flow
+flow tool compiler/scripts/smoke_math_prose.flow
+flow tool compiler/scripts/parity_proofs.flow
+flow tool doc_links
+flow tool script_refs
 ```
 
 No compiler/library code or fixtures changed. C/MLIR runtime equivalence, GPU lowering, arbitrary PDE syntax, general differentiation and solver-IR stabilization remain unverified or explicitly outside this slice.

@@ -79,6 +79,10 @@ export struct Parser {
     # `import M as name` aliases seen so far: a chain of AST_IDENT nodes
     # (linked by next) naming each alias. `name.f` then parses as `f`.
     aliases: i32,
+    # 1: leave the source text as written. `Enum.Variant` is otherwise
+    # rewritten to `Enum_Variant` in it (#2184). The formatter prints from
+    # the same buffer it parsed, so it sets this.
+    keep_source: i32,
     # Nesting of expressions, blocks and types being parsed; see
     # FLOWC_PARSE_MAX_DEPTH.
     depth: i32
@@ -144,7 +148,7 @@ export function flowc_parser_new(input: ptr<u8>, len: i32, ast_cap: i32) -> Pars
     let mut lex: Lexer = flowc_lexer_new(input, len)
     let cur: Token = flowc_lexer_next(&lex)
     let arena: AstArena = flowc_ast_new(ast_cap)
-    return Parser { lex: lex, cur: cur, arena: arena, err: 0, err_tok: cur, aliases: AST_NONE, depth: 0 }
+    return Parser { lex: lex, cur: cur, arena: arena, err: 0, err_tok: cur, aliases: AST_NONE, keep_source: 0, depth: 0 }
 }
 
 # Flag a parse error. The first one wins, so the report points at the token
@@ -636,6 +640,10 @@ function flowc_parse_function(p: ptr<Parser>) -> i32
 function flowc_parse_effect_row(p: ptr<Parser>) -> i32
 function flowc_parse_ident_list(p: ptr<Parser>) -> i32
 function flowc_parse_arm_is_simple(p: Parser) -> i32
+function flowc_parse_resolve_enum_paths(p: ptr<Parser>)
+function flowc_parse_resolve_type_calls(p: ptr<Parser>)
+function flowc_parse_binds_name(p: ptr<Parser>, ns: i32, ne: i32) -> i32
+function flowc_parse_span_eq(src: ptr<u8>, x0: i32, x1: i32, y0: i32, y1: i32) -> i32
 function flowc_parser_next_is_ident(p: Parser) -> i32
 function flowc_parser_is_sort_modifier(p: Parser) -> i32
 function flowc_parser_at_sort_by(p: Parser) -> i32
@@ -999,12 +1007,15 @@ function flowc_parse_atom(p: ptr<Parser>) -> i32 {
     # Lambda: |params| -> ret_type { body }
     # Stage-A: parse and lower to a static function, return an AST_IDENT
     # referencing the generated function name.
-    if tok.kind == TOK_BAR {
+    # `||` where an expression starts is an empty parameter list. As the
+    # logical or it follows an operand, so the two readings do not meet.
+    if tok.kind == TOK_BAR or tok.kind == TOK_BARBAR {
         let lam_start: i32 = tok.start
+        let no_params: bool = tok.kind == TOK_BARBAR
         flowc_parser_advance(p)
         # Parse parameters: |x: i32, y: i32|
         let mut params: i32 = AST_NONE
-        if flowc_parser_check(p[0], TOK_BAR) == 0 {
+        if no_params == false and flowc_parser_check(p[0], TOK_BAR) == 0 {
             let mut loop: i32 = 1
             while loop == 1 {
                 if flowc_parser_check(p[0], TOK_IDENT) == 0 {
@@ -1041,7 +1052,7 @@ function flowc_parse_atom(p: ptr<Parser>) -> i32 {
                 }
             }
         }
-        if flowc_parser_eat(p, TOK_BAR) == 0 {
+        if no_params == false and flowc_parser_eat(p, TOK_BAR) == 0 {
             return AST_NONE
         }
         # Optional return type: -> type
@@ -1059,7 +1070,15 @@ function flowc_parse_atom(p: ptr<Parser>) -> i32 {
             flowc_parser_fail(p)
             return AST_NONE
         }
+        # A lambda's body is its own function: it may return, even when
+        # the lambda is written inside a defer block.
+        let lam_defer: i32 = flowc_ps_defer
+        let lam_loops: i32 = flowc_ps_defer_loops
+        flowc_ps_defer = 0
+        flowc_ps_defer_loops = 0
         let body: i32 = flowc_parse_block(p)
+        flowc_ps_defer = lam_defer
+        flowc_ps_defer_loops = lam_loops
         if body == AST_NONE {
             return AST_NONE
         }
@@ -2168,7 +2187,26 @@ function flowc_parse_if_chain(p: ptr<Parser>, start: i32) -> i32 {
 
 # Statement-level attributes: @name, @name(args). @max_iterations(N) on a
 # `while` is kept as the loop node's ival (#940); the rest are skipped.
+# Inside a `defer { }` block: how deep, and how many loops of the block
+# are open. `return` cannot leave the block, and `break` or `continue`
+# needs a loop that started inside it.
+let mut flowc_ps_defer: i32 = 0
+let mut flowc_ps_defer_loops: i32 = 0
+
+function flowc_parse_stmt_in_loop(p: ptr<Parser>) -> i32
+
 function flowc_parse_stmt(p: ptr<Parser>) -> i32 {
+    # A loop inside a defer block: its body may break and continue.
+    if flowc_ps_defer > 0 and (flowc_parser_check_kw(p[0], KW_WHILE) == 1 or flowc_parser_check_kw(p[0], KW_FOR) == 1 or flowc_parser_check_kw(p[0], KW_PARALLEL) == 1) {
+        flowc_ps_defer_loops = flowc_ps_defer_loops + 1
+        let looped: i32 = flowc_parse_stmt_in_loop(p)
+        flowc_ps_defer_loops = flowc_ps_defer_loops - 1
+        return looped
+    }
+    return flowc_parse_stmt_in_loop(p)
+}
+
+function flowc_parse_stmt_in_loop(p: ptr<Parser>) -> i32 {
     let mut max_iter: i32 = 0
     let mut shared: i32 = 0
     let mut shared_tok: Token = p[0].cur
@@ -2265,6 +2303,11 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
         p[0].arena.nodes[id].b = init
         return id
     }
+    if flowc_parser_check_kw(p[0], KW_RETURN) == 1 and flowc_ps_defer > 0 {
+        puts("flowc parse: return cannot leave a defer block")
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
     if flowc_parser_check_kw(p[0], KW_RETURN) == 1 {
         let start: i32 = p[0].cur.start
         let ret_line: i32 = p[0].cur.line
@@ -2273,7 +2316,7 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
         let mut val: i32 = AST_NONE
         let k: i32 = p[0].cur.kind
         let mut is_expr: i32 = 0
-        if k == TOK_INT or k == TOK_FLOAT or k == TOK_STRING or k == TOK_IDENT or k == TOK_LPAREN or k == TOK_LBRACK or k == TOK_BAR {
+        if k == TOK_INT or k == TOK_FLOAT or k == TOK_STRING or k == TOK_IDENT or k == TOK_LPAREN or k == TOK_LBRACK or k == TOK_BAR or k == TOK_BARBAR {
             is_expr = 1
         }
         if k == TOK_BANG or k == TOK_MINUS or k == TOK_AMP or k == TOK_TILDE or k == TOK_STAR {
@@ -2627,6 +2670,40 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
                         bind_s = p[0].cur.start
                         bind_e = p[0].cur.end
                         flowc_parser_advance(p)
+                        # `Enum.Variant`: a path names a variant and never
+                        # binds (#2184). It is read as the constant
+                        # `Enum_Variant`, with the dot rewritten in the
+                        # source text the later passes print names from.
+                        let mut is_path: i32 = 0
+                        if flowc_parser_check(p[0], TOK_DOT) == 1 {
+                            if p[0].cur.start != bind_e {
+                                puts("flowc parse: expected Enum.Variant with no space around the dot")
+                                flowc_parser_fail(p)
+                                return AST_NONE
+                            }
+                            flowc_parser_advance(p)
+                            if flowc_parser_check(p[0], TOK_IDENT) == 0 or p[0].cur.start != bind_e + 1 {
+                                puts("flowc parse: expected Enum.Variant with no space around the dot")
+                                flowc_parser_fail(p)
+                                return AST_NONE
+                            }
+                            if p[0].keep_source == 0 {
+                                p[0].lex.input[bind_e] = 95
+                            }
+                            bind_e = p[0].cur.end
+                            flowc_parser_advance(p)
+                            is_path = 1
+                        }
+                        if is_path == 1 {
+                            pat = flowc_ast_alloc(&p[0].arena, AST_IDENT, bind_s, bind_e)
+                            if pat == AST_NONE {
+                                flowc_parser_fail(p)
+                                return AST_NONE
+                            }
+                            p[0].arena.nodes[pat].name_start = bind_s
+                            p[0].arena.nodes[pat].name_end = bind_e
+                            pat_kind = 0
+                        } else {
                         # ident( → struct pattern P(a, b)
                         if flowc_parser_check(p[0], TOK_LPAREN) == 1 {
                             flowc_parser_advance(p)
@@ -2662,6 +2739,7 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
                             } else {
                                 pat_kind = 2
                             }
+                        }
                         }
                         }
                     }
@@ -2711,6 +2789,11 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
         p[0].arena.nodes[id].b = arms
         return id
     }
+    if flowc_ps_defer > 0 and flowc_ps_defer_loops == 0 and (flowc_parser_check_kw(p[0], KW_BREAK) == 1 or flowc_parser_check_kw(p[0], KW_CONTINUE) == 1) {
+        puts("flowc parse: break and continue cannot leave a defer block")
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
     if flowc_parser_check_kw(p[0], KW_BREAK) == 1 {
         let start: i32 = p[0].cur.start
         let end: i32 = p[0].cur.end
@@ -2737,6 +2820,64 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
     if flowc_parser_check_kw(p[0], KW_DEFER) == 1 {
         let start: i32 = p[0].cur.start
         flowc_parser_advance(p)
+        if flowc_ps_defer > 0 {
+            puts("flowc parse: a defer block cannot hold another defer")
+            flowc_parser_fail(p)
+            return AST_NONE
+        }
+        # `defer { ... }` runs the block when the scope ends.
+        if flowc_parser_check(p[0], TOK_LBRACE) == 1 {
+            let keep_defer: i32 = flowc_ps_defer
+            let keep_loops: i32 = flowc_ps_defer_loops
+            flowc_ps_defer = 1
+            flowc_ps_defer_loops = 0
+            let blk: i32 = flowc_parse_block(p)
+            flowc_ps_defer = keep_defer
+            flowc_ps_defer_loops = keep_loops
+            if blk == AST_NONE {
+                return AST_NONE
+            }
+            let mut one: i32 = p[0].arena.nodes[blk].a
+            if one == AST_NONE {
+                puts("flowc parse: an empty defer block")
+                flowc_parser_fail(p)
+                return AST_NONE
+            }
+            # A block of expressions only, `defer { a()  b() }`, is the
+            # chain `defer b()  defer a()`: defers run last first, so a
+            # runs before b.
+            let mut plain: i32 = 1
+            while one != AST_NONE {
+                if p[0].arena.nodes[one].kind != AST_EXPR_STMT {
+                    plain = 0
+                }
+                one = p[0].arena.nodes[one].next
+            }
+            if plain == 1 {
+                let mut chain: i32 = AST_NONE
+                one = p[0].arena.nodes[blk].a
+                while one != AST_NONE {
+                    let did: i32 = flowc_ast_alloc(&p[0].arena, AST_DEFER, p[0].arena.nodes[one].start, p[0].arena.nodes[one].end)
+                    if did == AST_NONE {
+                        flowc_parser_fail(p)
+                        return AST_NONE
+                    }
+                    p[0].arena.nodes[did].a = p[0].arena.nodes[one].a
+                    p[0].arena.nodes[did].next = chain
+                    chain = did
+                    one = p[0].arena.nodes[one].next
+                }
+                return chain
+            }
+            # Any other statement: one defer that holds the block.
+            let whole: i32 = flowc_ast_alloc(&p[0].arena, AST_DEFER, start, p[0].cur.start)
+            if whole == AST_NONE {
+                flowc_parser_fail(p)
+                return AST_NONE
+            }
+            p[0].arena.nodes[whole].a = blk
+            return whole
+        }
         let expr: i32 = flowc_parse_expr(p)
         if expr == AST_NONE {
             return AST_NONE
@@ -4612,6 +4753,7 @@ function flowc_parse_arm_is_simple(p: Parser) -> i32 {
     let mut t: Token = p.cur
     let mut depth: i32 = 0
     let mut open: i32 = 0
+    let mut path: i32 = 0
     while 1 == 1 {
         let k: i32 = t.kind
         if k == TOK_EOF {
@@ -4621,12 +4763,21 @@ function flowc_parse_arm_is_simple(p: Parser) -> i32 {
             if k == TOK_FATARROW or flowc_token_is_kw(t, KW_DEFAULT) == 1 {
                 return 1
             }
+            if k == TOK_DOT {
+                path = 1
+            }
             if k == TOK_LPAREN or k == TOK_LBRACK {
+                # `Enum.Variant(a, b)` is a pattern of the wider grammar:
+                # a path is a variant, and only a plain name takes fields
+                # here.
+                if path == 1 {
+                    return 0
+                }
                 depth = 1
                 open = k
             } else {
                 let lit: i32 = flowc_token_is_kw(t, KW_TRUE) + flowc_token_is_kw(t, KW_FALSE)
-                if k != TOK_MINUS and k != TOK_INT and k != TOK_FLOAT and k != TOK_STRING and k != TOK_IDENT and lit == 0 {
+                if k != TOK_MINUS and k != TOK_INT and k != TOK_FLOAT and k != TOK_STRING and k != TOK_IDENT and k != TOK_DOT and lit == 0 {
                     return 0
                 }
             }
@@ -5728,11 +5879,14 @@ export function flowc_parse_program(p: ptr<Parser>) -> i32 {
                                         } elif flowc_parser_check_kw(p[0], KW_CAPABILITY) == 1 {
                                             item = flowc_parse_capability_decl(p)
                                         } else {
-                                            if flowc_parser_check_kw(p[0], KW_TEST) == 1 and flowc_parser_mlir_mode() == 1 and flowc_parser_peek(p[0], 1).kind == TOK_STRING {
+                                            if flowc_parser_check_kw(p[0], KW_TEST) == 1 and flowc_parser_mlir_mode() == 1 and flowc_parser_peek(p[0], 1).kind == TOK_STRING and flowc_parser_peek(p[0], 2).kind != TOK_LPAREN {
                                                 # `test "name" { .. }` as a function whose name span
                                                 # is the string literal; the MLIR emitter names it
                                                 # test_<name> and types it bool, as Python's
-                                                # parse_test does.
+                                                # parse_test does. A property,
+                                                # `test "name" (random: ptr<Tape>) { .. }`, is
+                                                # skipped below on both backends: `flow test`
+                                                # rewrites it into a function before compiling.
                                                 let tk_start: i32 = p[0].cur.start
                                                 flowc_parser_advance(p)
                                                 let tns: i32 = p[0].cur.start
@@ -5800,8 +5954,175 @@ export function flowc_parse_program(p: ptr<Parser>) -> i32 {
         return AST_NONE
     }
     p[0].arena.nodes[id].a = items
+    flowc_parse_resolve_enum_paths(p)
+    flowc_parse_resolve_type_calls(p)
     flowc_parse_resolve_enum_arms(p)
     return id
+}
+
+# `Enum.Variant` in an expression parses as a field access on the identifier
+# `Enum`. When `Enum` is an enum declared in this program text and `Variant`
+# is one of its variants, the node becomes the identifier `Enum_Variant`, the
+# name every later pass knows the constant by, and the dot is rewritten in
+# the source text (#2184). The path must be written without spaces.
+function flowc_parse_resolve_enum_paths(p: ptr<Parser>) {
+    if p[0].keep_source == 1 {
+        return
+    }
+    let src: ptr<u8> = p[0].lex.input
+    let n: i32 = p[0].arena.len
+    let mut i: i32 = 0
+    while i < n {
+        if p[0].arena.nodes[i].kind == AST_FIELD_ACCESS {
+            let base: i32 = p[0].arena.nodes[i].a
+            if base != AST_NONE and p[0].arena.nodes[base].kind == AST_IDENT and p[0].arena.nodes[base].ival == 0 {
+                let bs: i32 = p[0].arena.nodes[base].name_start
+                let be: i32 = p[0].arena.nodes[base].name_end
+                let fs: i32 = p[0].arena.nodes[i].name_start
+                let fe: i32 = p[0].arena.nodes[i].name_end
+                if fs == be + 1 and src[be] == 46 and flowc_parse_binds_name(p, bs, be) == 0 {
+                    let mut hit: i32 = 0
+                    let mut j: i32 = 0
+                    while j < n and hit == 0 {
+                        if p[0].arena.nodes[j].kind == AST_ENUM and flowc_parse_span_eq(src, bs, be, p[0].arena.nodes[j].name_start, p[0].arena.nodes[j].name_end) == 1 {
+                            let mut v: i32 = p[0].arena.nodes[j].a
+                            while v != AST_NONE and hit == 0 {
+                                if flowc_parse_span_eq(src, fs, fe, p[0].arena.nodes[v].name_start, p[0].arena.nodes[v].name_end) == 1 {
+                                    hit = 1
+                                }
+                                v = p[0].arena.nodes[v].next
+                            }
+                        }
+                        j = j + 1
+                    }
+                    if hit == 1 {
+                        src[be] = 95
+                        p[0].arena.nodes[i].kind = AST_IDENT
+                        p[0].arena.nodes[i].a = AST_NONE
+                        p[0].arena.nodes[i].ival = 0
+                        p[0].arena.nodes[i].start = bs
+                        p[0].arena.nodes[i].end = fe
+                        p[0].arena.nodes[i].name_start = bs
+                        p[0].arena.nodes[i].name_end = fe
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+}
+
+# `Type.fn(args)` parses as a method call: the call `fn` with the identifier
+# `Type` as its first argument. When `Type` is a struct or an enum declared
+# in this program text and no value is bound under that name, the node
+# becomes the plain call `Type_fn(args)`, the name every later pass knows
+# the function by, and the dot is rewritten in the source text (#2184).
+# The path must be written without spaces.
+function flowc_parse_resolve_type_calls(p: ptr<Parser>) {
+    if p[0].keep_source == 1 {
+        return
+    }
+    let src: ptr<u8> = p[0].lex.input
+    let n: i32 = p[0].arena.len
+    let mut i: i32 = 0
+    while i < n {
+        if p[0].arena.nodes[i].kind == AST_CALL {
+            let recv: i32 = p[0].arena.nodes[i].a
+            if recv != AST_NONE and p[0].arena.nodes[recv].kind == AST_IDENT and p[0].arena.nodes[recv].ival == 0 {
+                let bs: i32 = p[0].arena.nodes[recv].name_start
+                let be: i32 = p[0].arena.nodes[recv].name_end
+                let fs: i32 = p[0].arena.nodes[i].name_start
+                let fe: i32 = p[0].arena.nodes[i].name_end
+                if be > bs and fs == be + 1 and fe > fs and src[be] == 46 and p[0].arena.nodes[i].start >= fe and flowc_parse_binds_name(p, bs, be) == 0 {
+                    let mut hit: i32 = 0
+                    let mut j: i32 = 0
+                    while j < n and hit == 0 {
+                        let jk: i32 = p[0].arena.nodes[j].kind
+                        if (jk == AST_STRUCT or jk == AST_ENUM) and flowc_parse_span_eq(src, bs, be, p[0].arena.nodes[j].name_start, p[0].arena.nodes[j].name_end) == 1 {
+                            hit = 1
+                        }
+                        j = j + 1
+                    }
+                    if hit == 1 {
+                        src[be] = 95
+                        p[0].arena.nodes[i].a = p[0].arena.nodes[recv].next
+                        p[0].arena.nodes[recv].next = AST_NONE
+                        p[0].arena.nodes[i].start = bs
+                        p[0].arena.nodes[i].name_start = bs
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+}
+
+# 1 when this program text declares a parameter, a `let`, a loop variable,
+# a constant or a match binding under the name at [ns, ne). `Name.field`
+# is then left as a field access: the name may be that value, and the type
+# checker decides with the scopes it has.
+function flowc_parse_binds_name(p: ptr<Parser>, ns: i32, ne: i32) -> i32 {
+    let src: ptr<u8> = p[0].lex.input
+    let mut i: i32 = 0
+    while i < p[0].arena.len {
+        let k: i32 = p[0].arena.nodes[i].kind
+        let mut binds: i32 = 0
+        if k == AST_PARAM or k == AST_LET or k == AST_FOR or k == AST_CONST {
+            binds = 1
+        }
+        if k == AST_MATCH_ARM and p[0].arena.nodes[i].ival == 2 {
+            binds = 1
+        }
+        if binds == 1 and flowc_parse_span_eq(src, ns, ne, p[0].arena.nodes[i].name_start, p[0].arena.nodes[i].name_end) == 1 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+function flowc_parse_span_eq(src: ptr<u8>, x0: i32, x1: i32, y0: i32, y1: i32) -> i32 {
+    if x1 - x0 != y1 - y0 {
+        return 0
+    }
+    let mut k: i32 = 0
+    while k < x1 - x0 {
+        if src[x0 + k] != src[y0 + k] {
+            return 0
+        }
+        k = k + 1
+    }
+    return 1
+}
+
+# An identifier whose span holds a dot is an `Enum.Variant` path that
+# flowc_parse_program read as `Enum_Variant`, and a call whose name span
+# holds one is a `Type.fn(args)` path read as `Type_fn(args)`. A syntax tree
+# loaded from the parse cache comes with a source text that was not
+# rewritten: do it here.
+export function flowc_parse_patch_paths(arena: AstArena, src: ptr<u8>) {
+    let mut i: i32 = 0
+    while i < arena.len {
+        let k0: i32 = arena.nodes[i].kind
+        let mut path: i32 = 0
+        if k0 == AST_IDENT {
+            path = 1
+        }
+        # A call's name span starts at its own start only for a plain call.
+        if k0 == AST_CALL and arena.nodes[i].start == arena.nodes[i].name_start and arena.nodes[i].name_end > arena.nodes[i].name_start {
+            path = 1
+        }
+        if path == 1 {
+            let mut k: i32 = arena.nodes[i].name_start
+            while k >= 0 and k < arena.nodes[i].name_end {
+                if src[k] == 46 {
+                    src[k] = 95
+                }
+                k = k + 1
+            }
+        }
+        i = i + 1
+    }
 }
 
 # 1 if src[ns..ne] spells `<enum>_<variant>`.
@@ -5843,6 +6164,16 @@ function flowc_parse_resolve_enum_arms(p: ptr<Parser>) {
             let ns: i32 = p[0].arena.nodes[i].name_start
             let ne: i32 = p[0].arena.nodes[i].name_end
             let mut hit: i32 = 0
+            # `Shape__Tag_Rect`: the tag constant the payload enum lowering
+            # writes. The enum may be declared in an imported module, where
+            # the scan below does not see it.
+            let mut q: i32 = ns
+            while q + 6 <= ne and hit == 0 {
+                if src[q] == 95 and src[q + 1] == 95 and src[q + 2] == 84 and src[q + 3] == 97 and src[q + 4] == 103 and src[q + 5] == 95 and q > ns and q + 6 < ne {
+                    hit = 1
+                }
+                q = q + 1
+            }
             let mut j: i32 = 0
             while j < n and hit == 0 {
                 if p[0].arena.nodes[j].kind == AST_ENUM {

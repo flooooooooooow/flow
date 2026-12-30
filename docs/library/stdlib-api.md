@@ -1,8 +1,6 @@
 # Standard Library API (generated)
 
-> Auto-generated from `lib/stdlib/` by `./flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
-
-**139** modules scanned.
+> Auto-generated from `lib/stdlib/` by `flow tool gen_stdlib_docs`. Per-function docs come from `#` comments immediately above each `export function`.
 
 ## Modules
 
@@ -435,7 +433,7 @@ Audio Graph Scheduler  Fixed-size node graph with per-node state and block proce
 
 ### `audio/io.flow`
 
-Audio I/O Module (Real-Time)  Cross-platform audio I/O facade. Backend implemented in runtime (C).
+Audio I/O Module (Real-Time)  Cross-platform audio I/O facade. The backend is Flow on macOS
 
 **Structs:** `AudioDeviceConfig`, `AudioDevice`
 
@@ -781,7 +779,7 @@ Audio SIMD Helpers  Portable loops live here; the always-linked Flow runtime mod
 | Name | Signature | Docs |
 |------|-----------|------|
 | `audio_gain_interleaved_f32` | `(data: ptr<f32>, frames: i32, channels: i32, gain: f32) -> void` | Portable implementation (no external link required) |
-| `audio_gain_interleaved_f32_fast` | `(data: ptr<f32>, frames: i32, channels: i32, gain: f32) -> void` | Optional fast path (lib/runtime/audio_simd.flow, always linked by ./flow run) |
+| `audio_gain_interleaved_f32_fast` | `(data: ptr<f32>, frames: i32, channels: i32, gain: f32) -> void` | Optional fast path (lib/runtime/audio_simd.flow, always linked by flow run) |
 | `audio_mix_interleaved_f32` | `(dst: ptr<f32>, src: ptr<f32>, frames: i32, channels: i32) -> void` | - |
 | `audio_copy_interleaved_f32` | `(dst: ptr<f32>, src: ptr<f32>, frames: i32, channels: i32) -> void` | - |
 | `audio_mix_interleaved_f32_fast` | `(dst: ptr<f32>, src: ptr<f32>, frames: i32, channels: i32) -> void` | - |
@@ -1159,6 +1157,29 @@ Bitfield operations
 | `bitfield_extract_u64` | `(val: u64, offset: u32, width: u32) -> u64` | - |
 | `bitfield_insert_u64` | `(val: u64, offset: u32, width: u32, field_val: u64) -> u64` | - |
 
+### `bits.flow`
+
+std.bits: the bit operations a processor has an instruction for.  bits_ctz64(x), bits_ctz32(x)            zero bits below the lowest set bit
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `bits_ctz64` | `(x: u64) -> i32` | - |
+| `bits_clz64` | `(x: u64) -> i32` | - |
+| `bits_ctz32` | `(x: u32) -> i32` | - |
+| `bits_clz32` | `(x: u32) -> i32` | - |
+| `bits_popcount64` | `(x: u64) -> i32` | - |
+| `bits_popcount32` | `(x: u32) -> i32` | - |
+| `bits_width64` | `(x: u64) -> i32` | - |
+| `bits_width32` | `(x: u32) -> i32` | - |
+| `bits_rotl64` | `(x: u64, k: i32) -> u64` | - |
+| `bits_rotr64` | `(x: u64, k: i32) -> u64` | - |
+| `bits_rotl32` | `(x: u32, k: i32) -> u32` | - |
+| `bits_rotr32` | `(x: u32, k: i32) -> u32` | - |
+| `bits_bswap64` | `(x: u64) -> u64` | - |
+| `bits_bswap32` | `(x: u32) -> u32` | - |
+
 ### `blas.flow`
 
 BLAS/LAPACK bindings via Apple Accelerate (or OpenBLAS on Linux) Import: import "stdlib/blas.flow"
@@ -1190,6 +1211,25 @@ BLAS/LAPACK bindings via Apple Accelerate (or OpenBLAS on Linux) Import: import 
 | `eye` | `(n: i32) -> Mat` | n×n identity matrix (ones on diagonal). |
 | `zeros` | `(rows: i32, cols: i32) -> Mat` | rows×cols zero matrix (alias for mat_new). |
 | `ones` | `(rows: i32, cols: i32) -> Mat` | rows×cols matrix filled with 1.0. |
+
+### `byte_dfa.flow`
+
+std.byte_dfa: a regular expression compiled to a byte table, for searching lines in large inputs.
+
+**Structs:** `ByteDfa`, `LineHit`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `bd_compile` | `(pattern: string) -> ptr<ByteDfa>` | - |
+| `bd_ok` | `(d: ptr<ByteDfa>) -> bool` | - |
+| `bd_prefix_len` | `(d: ptr<ByteDfa>) -> i32` | - |
+| `bd_state_count` | `(d: ptr<ByteDfa>) -> i32` | - |
+| `bd_literal_skips` | `(d: ptr<ByteDfa>) -> i32` | How many states search for a whole literal: see bd_mark_literal. |
+| `bd_find` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> i64` | Offset of the byte that completes the first match at or after `from`, or -1. bd_next_line widens the offset to its line. |
+| `bd_next_line` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> LineHit` | The first line at or after `from` that has a match: `start` is its first byte and `end` is the offset of its newline, or n when the last line has none. Search again from `end + 1`. |
+| `bd_count_lines` | `(d: ptr<ByteDfa>, buf: ptr<u8>, n: i64) -> i64` | The number of lines in buf[0 .. n) that have a match. |
 
 ### `bytebuf.flow`
 
@@ -1305,6 +1345,95 @@ FLOW Concurrency Standard Library Threads, mutexes, channels, atomics. Real pthr
 flow:lenient - cast arrays to ptrs Cryptographic primitives (FFI to platform or bundled implementations)
 
 *No `export` items found (internal / extern-only module).*
+
+### `deflate.flow`
+
+std.deflate: DEFLATE (RFC 1951), with the gzip (RFC 1952) and zlib (RFC 1950) containers around it.
+
+**Constants:**
+
+- `DF_BAD_DATA: i64`
+- `DF_NO_SPACE: i64`
+- `DF_BAD_CHECK: i64`
+- `DF_TOO_BIG: i64`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `inflate_raw_used` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, used: ptr<i64>) -> i64` | Decompress the raw DEFLATE stream src[0 .. n) into dst[0 .. cap). The number of bytes written, or a negative DF_ code. `used`, when it is not null, receives the number of input bytes the stream took. |
+| `inflate_raw` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | - |
+| `deflate_bound` | `(n: i64) -> i64` | A dst size that deflate_raw never overruns for n bytes of input, at any level. |
+| `deflate_raw` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a raw DEFLATE stream. Level 0 stores, 1 is the fastest that compresses, 6 is the usual choice and 9 searches longest. The number of bytes written, or a negative DF_ code. |
+| `deflate_raw_part` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32,
+                                 skip: i64, final: bool) -> i64` | Compress src[skip .. n) as one piece of a raw DEFLATE stream. The bytes src[0 .. skip) are what came before it in the stream: the piece may copy from them and does not write them. With `final` false the piece ends on a byte boundary with an empty stored block and leaves the stream open, so |
+| `crc32_update` | `(crc: u32, p: ptr<u8>, n: i64) -> u32` | CRC-32 (the gzip and zip polynomial) of p[0 .. n), continuing from `crc`. Start with 0. |
+| `crc32_bytes` | `(p: ptr<u8>, n: i64) -> u32` | - |
+| `adler32_update` | `(adler: u32, p: ptr<u8>, n: i64) -> u32` | Adler-32 (the zlib checksum) of p[0 .. n), continuing from `adler`. Start with 1. |
+| `adler32_bytes` | `(p: ptr<u8>, n: i64) -> u32` | - |
+| `gzip_bound` | `(n: i64) -> i64` | A dst size that gzip_compress and zlib_compress never overrun. |
+| `gzip_compress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as one gzip member, with no file name and no time, so equal input gives equal output. The number of bytes written, or a negative DF_ code. |
+| `gzip_decompress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | Decompress the gzip data src[0 .. n) into dst[0 .. cap). A file of several members decompresses to their contents joined, as gzip gives. The number of bytes written, or a negative DF_ code. |
+| `gzip_size` | `(src: ptr<u8>, n: i64) -> i64` | The size the last gzip member in src[0 .. n) says it decompresses to, modulo 4 GiB, or -1 when src is too short to be gzip. For a file of one member under 4 GiB, this is the dst size gzip_decompress needs. |
+| `zlib_compress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a zlib stream. The number of bytes written, or a negative DF_ code. |
+| `zlib_decompress` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | Decompress the zlib stream src[0 .. n) into dst[0 .. cap). The number of bytes written, or a negative DF_ code. A stream that asks for a preset dictionary is DF_BAD_DATA. |
+
+### `deflate_par.flow`
+
+std.deflate_par: DEFLATE compression on several threads.  deflate_raw_par(src, n, dst, cap, level, threads)    a raw stream
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `deflate_raw_par` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32, threads: i64) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a raw DEFLATE stream, on `threads` threads. The number of bytes written, or a negative DF_ code. `deflate_bound_par(n)` is a dst size that always fits. |
+| `deflate_bound_par` | `(n: i64) -> i64` | A dst size that deflate_raw_par never overruns for n bytes of input. |
+| `gzip_compress_par` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32, threads: i64) -> i64` | Compress src[0 .. n) as one gzip member, on `threads` threads. The CRC-32 runs on a thread of its own beside the compression. |
+
+### `derive.flow`
+
+Runtime for @derive.  `@derive(Json)` and `@derive(SoA)` on a struct make flowc write functions
+
+**Structs:** `JsonOut`, `JsonIn`
+
+**Constants:**
+
+- `CLI_OK: i32`
+- `CLI_HELP: i32`
+- `CLI_VERSION: i32`
+- `CLI_USAGE: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `derive_grow` | `(p: ptr<u8>, bytes: i64) -> ptr<u8>` | - |
+| `json_empty` | `(text: string) -> bool` | - |
+| `json_out_new` | `() -> JsonOut` | - |
+| `json_out_open` | `(w: ptr<JsonOut>) -> void` | - |
+| `json_out_close` | `(w: ptr<JsonOut>) -> void` | - |
+| `json_out_string` | `(w: ptr<JsonOut>, text: string) -> void` | - |
+| `json_out_key` | `(w: ptr<JsonOut>, key: string) -> void` | The key of the next member, with the comma that separates it from the one before. |
+| `json_out_bool` | `(w: ptr<JsonOut>, v: bool) -> void` | - |
+| `json_out_i64` | `(w: ptr<JsonOut>, v: i64) -> void` | - |
+| `json_out_f64` | `(w: ptr<JsonOut>, v: f64) -> void` | - |
+| `json_out_text` | `(w: ptr<JsonOut>) -> string` | - |
+| `json_in_new` | `(text: string) -> JsonIn` | - |
+| `json_in_open` | `(c: ptr<JsonIn>) -> void` | The `{` that opens an object. |
+| `json_in_next_key` | `(c: ptr<JsonIn>) -> bool` | Move to the next member of the open object and remember its key. Returns false at the closing `}` or after a fault. |
+| `json_in_key_is` | `(c: ptr<JsonIn>, key: string) -> bool` | - |
+| `json_in_unknown` | `(c: ptr<JsonIn>) -> void` | A key the struct has no field for. |
+| `json_in_string` | `(c: ptr<JsonIn>) -> string` | - |
+| `json_in_null` | `(c: ptr<JsonIn>) -> bool` | True when the next value is `null`, which is then read. An Option field reads `null` as None. |
+| `json_in_bool` | `(c: ptr<JsonIn>) -> bool` | - |
+| `json_in_i64` | `(c: ptr<JsonIn>) -> i64` | - |
+| `json_in_f64` | `(c: ptr<JsonIn>) -> f64` | - |
+| `json_in_end` | `(c: ptr<JsonIn>) -> bool` | True when the whole text was one well-formed value with nothing after it. |
+| `cli_is` | `(arg: string, short: string, long: string) -> bool` | True when `arg` is the short or the long spelling of an option. An empty spelling matches nothing. |
+| `cli_int` | `(text: string, out: ptr<i64>, unsigned: bool) -> bool` | Read a whole decimal integer. `unsigned` refuses a minus sign. |
+| `cli_float` | `(text: string, out: ptr<f64>) -> bool` | Read a whole decimal number. |
+| `url_segment` | `(text: string) -> string` | `text` as one path segment: every byte outside A-Z a-z 0-9 - . _ ~ is percent-encoded, so a slash or a question mark cannot leave the segment. |
+| `url_int` | `(v: i64) -> string` | - |
 
 ### `dsp.flow`
 
@@ -1621,6 +1750,24 @@ Fixed point math operations (Q format)
 | `q8_24_mul` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
 | `q8_24_div` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
 
+### `float_parse.flow`
+
+std.float_parse: decimal text to f64, correctly rounded.  float_parse(p, n, out)    reads the number at the start of the n bytes at
+
+**Structs:** `F64Parse`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `float_pow5_word` | `(i: i32) -> u64` | Word i of the table of powers of five, for the test that checks it. |
+| `float_bits_from_decimal` | `(w: u64, q: i64) -> u64` | The bits of the double nearest w * 10^q, sign clear. w is at most 19 digits. |
+| `float_parse` | `(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64` | - |
+| `float_line_end` | `(p: ptr<u8>, n: i64) -> i64` | - |
+| `float_parse_span` | `(p: ptr<u8>, n: i64, out: ptr<f64>) -> bool` | - |
+| `parse_f64_bytes` | `(p: ptr<u8>, n: i64) -> F64Parse` | ok when the n bytes at p are one number and nothing else. |
+| `parse_f64` | `(s: string) -> F64Parse` | ok when the string is one number and nothing else. |
+
 ### `fmm2d.flow`
 
 fmm2d: Carrier-Greengard-Rokhlin adaptive Fast Multipole Method in 2D.  Implements the analytic apparatus of
@@ -1753,6 +1900,17 @@ gfx: explicit native graphics API (macOS / Linux SDL2 / Windows)  Backend: runti
 | `gfx_cursor` | `(g: Gfx, kind: i32) -> void` | Set the mouse cursor to one of the CURSOR_* shapes. |
 | `gfx_text_ex` | `(g: Gfx, x: i32, baseline: i32, text: string, size: i32, rgb: i32, style: i32) -> i32` | System-font text on a baseline, size in pixels, colour 0xRRGGBB and TEXT_* style, returning its width. |
 | `gfx_text_width` | `(g: Gfx, text: string, size: i32, style: i32) -> i32` | Width in pixels that gfx_text_ex would advance, without drawing. |
+
+### `gfx_gpu.flow`
+
+gfx_gpu: the GPU present of a native gfx window (macOS)  A program that draws its frame on the CPU and hands it over with gfx_blit_rgb
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `gfx_present_gpu` | `(g: Gfx, on: bool) -> bool` | Present on the GPU: full-size frames from gfx_blit_rgb in a gfx_open_hidpi window go to the screen through the window's own Metal present, with what was drawn over them as an overlay, in place of the CPU copy. True when it is in place. False when the platform has no such path (it is macOS only), there |
+| `gfx_gpu_frames` | `(g: Gfx) -> i32` | Frames the GPU present has put on screen since the program started. |
 
 ### `gif.flow`
 
@@ -2507,7 +2665,15 @@ GPU tensors over the shared GpuBuffer resource model (#814).  Import: import "st
 
 Hardware / RTL Module - Clock Domains and Partitions  Primitives for physical hardware deployment, clock domain crossing (CDC),
 
-*No `export` items found (internal / extern-only module).*
+**Structs:** `ClockDomain`, `Register`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `register_new` | `<T>(initial: T) -> Register<T>` | - |
+| `register_read` | `<T>(reg: Register<T>) -> T` | - |
+| `cdc_sync` | `<TargetRate, T>(val: T) -> T` | Emulate a clock domain crossing (CDC) synchronizer. In a software simulation, this is a pass-through. In an RTL backend, this lowers to a multi-stage flip-flop synchronizer bridging the source clock domain to the `TargetRate` clock domain. |
 
 ### `interrupt.flow`
 
@@ -2552,6 +2718,37 @@ Buffered file I/O for short jobs (#747).  Reads and writes use fread/fwrite of a
 | `io_write_file` | `(path: string, text: string) -> bool` | Write a NUL-terminated string. The terminator is not written. |
 | `io_read_text` | `(path: string) -> FileRead` | Read the file as UTF-8 text. Same buffered path as `io_read_file`, then a linear well-formedness scan. On invalid UTF-8, ok is false and `data` still holds the raw bytes so the caller can inspect them. A missing file is ok = false with len = 0. |
 | `io_read_into` | `(path: string, buf: ptr<u8>, cap: i64) -> i64` | Read up to `cap` bytes into a caller-owned buffer. Returns the number of bytes stored, or -1 on open failure. The buffer is not NUL-terminated. |
+
+### `json_pull.flow`
+
+std.json_pull: a pull parser for JSON text.  The parser reads one event at a time from a buffer and allocates nothing.
+
+**Structs:** `JsonPull`
+
+**Constants:**
+
+- `JP_END: i32`
+- `JP_ERROR: i32`
+- `JP_OBJECT: i32`
+- `JP_OBJECT_END: i32`
+- `JP_ARRAY: i32`
+- `JP_ARRAY_END: i32`
+- `JP_KEY: i32`
+- `JP_STRING: i32`
+- `JP_NUMBER: i32`
+- `JP_TRUE: i32`
+- `JP_FALSE: i32`
+- `JP_NULL: i32`
+- `JP_MAX_DEPTH: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `json_pull_new` | `(buf: ptr<u8>, n: i64) -> JsonPull` | - |
+| `json_pull_next` | `(p: ptr<JsonPull>) -> i32` | The next event: one of the JP_ constants. After JP_KEY, JP_STRING and JP_NUMBER the text is `p.len` bytes at `p.buf[p.at]`. |
+| `json_pull_f64` | `(p: ptr<JsonPull>) -> f64` | The last number as a double, correctly rounded. |
+| `json_pull_text` | `(p: ptr<JsonPull>, out: ptr<u8>) -> i64` | Write the last key or string to `out` with its escapes decoded, as UTF-8. `out` needs room for p.len bytes: decoded text is never longer than its source. Returns the number of bytes written, or -1 for an escape that JSON does not have or a surrogate with no partner. |
 
 ### `keys.flow`
 
@@ -2775,6 +2972,26 @@ Memory-mapped I/O (MMIO) primitives These use volatile C primitives via builtins
 | `mmio_read_u8` | `(addr: ptr<u8>) -> u8` | - |
 | `mmio_write_u8` | `(addr: ptr<u8>, val: u8) -> void` | - |
 
+### `modelcheck.flow`
+
+An explicit-state model checker.  A model is three things: an initial state, a step function and an
+
+**Structs:** `McReport`
+
+**Constants:**
+
+- `MC_PROVED: i32`
+- `MC_REFUTED: i32`
+- `MC_OUT_OF_RANGE: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `mc_explore` | `(init: i64, n_actions: i32, cap: i32,
+                           step: (i64, i32) -> i64,
+                           check: (i64) -> i32) -> McReport` | - |
+
 ### `net.flow`
 
 FLOW Networking Standard Library TCP/UDP sockets, HTTP client
@@ -2810,7 +3027,7 @@ Minimal Neural Network utilities (stdlib)  Purpose: reusable training/prediction
 
 ### `nn_autogen.flow`
 
-Auto-generated backprop for XOR loss (2x2x1) via ./flow tool grad flow  This file demonstrates "no hand-written backprop": gradients are generated from
+Auto-generated backprop for XOR loss (2x2x1) via flow tool grad flow  This file demonstrates "no hand-written backprop": gradients are generated from
 
 **Functions:**
 
@@ -3083,6 +3300,28 @@ procgen: self-contained 2D/3D gradient and value noise for general use.  A proce
                                 salt: i32) -> f32` | - |
 | `procgen_value2` | `(x: f32, y: f32, salt: i32) -> f32` | Value noise in [0, 1]. Hashes the integer lattice and interpolates the four corner values with a smoothstep weight, matching examples/threed/heightmap_terrain. |
 
+### `proptest.flow`
+
+Property testing with shrinking.  A property is a function from a tape of random choices to a bool. The
+
+**Structs:** `Tape`, `PropReport`
+
+**Constants:**
+
+- `TAPE_CAP: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `tape_pick` | `(t: ptr<Tape>, bound: u64) -> u64` | A choice in [0, bound). While replaying, a read past the end of the tape yields 0, the smallest choice. |
+| `tape_bits` | `(t: ptr<Tape>, bits: i32) -> u64` | An unsigned value of `bits` bits. It shrinks toward 0. |
+| `tape_int` | `(t: ptr<Tape>, bits: i32) -> i64` | A signed value of `bits` bits. The choices run 0, -1, 1, -2, 2, so it shrinks toward 0 from either side. |
+| `tape_bool` | `(t: ptr<Tape>) -> bool` | False or true. It shrinks toward false. |
+| `prop_check` | `(seed: u64, cases: i32, prop: (ptr<Tape>) -> bool) -> PropReport` | Run `prop` on up to `cases` random tapes. The report's tape is the shrunk failing input, in replay mode and ready to be read again. |
+| `prop_note` | `(t: ptr<Tape>, text: string) -> void` | Say what a property drew. Prints only while prop_run replays the shrunk failing tape, so a passing run and the search stay quiet. |
+| `prop_run` | `(seed: u64, cases: i32, prop: (ptr<Tape>) -> bool) -> i32` | Check a property and report. `flow test` calls this for a test block that takes a tape: test "name" (random: ptr<Tape>) { ... }. Returns 0 when every case passes. On a failure it prints the case, the shrunk choices, the notes of one last replay and the line of the failing expect, then |
+
 ### `psychstats.flow`
 
 psychstats: the analysis half of Flow's behavioural-experiment support.  Everything a reaction-time or psychophysics paper reports, computed in Flow
@@ -3344,6 +3583,8 @@ Result Type Represents either success (Ok(value)) or failure (Err(error))
 
 RF / SDR Module - IQ Samples and Rate-Typed Signals  Complex baseband processing primitives for software-defined radio.
 
+**Structs:** `Signal`
+
 **Functions:**
 
 | Name | Signature | Docs |
@@ -3352,6 +3593,15 @@ RF / SDR Module - IQ Samples and Rate-Typed Signals  Complex baseband processing
 | `iq_from_real` | `(re: f32) -> IQ` | - |
 | `iq_sample` | `(re: f32, im: f32) -> IQSample` | - |
 | `iq_sample_from_iq` | `(z: IQ) -> IQSample` | - |
+| `signal_new` | `<R>(length: i32, rate: u32) -> Signal<R>` | Create a new signal with the given rate marker and runtime sample rate. The rate parameter populates the runtime field; R provides compile-time safety. |
+| `signal_free` | `<R>(s: Signal<R>) -> void` | - |
+| `signal_rate` | `<R>(s: Signal<R>) -> u32` | - |
+| `signal_length` | `<R>(s: Signal<R>) -> i32` | - |
+| `signal_set` | `<R>(s: Signal<R>, index: i32, value: c64) -> void` | Signal operations |
+| `signal_get` | `<R>(s: Signal<R>, index: i32) -> c64` | - |
+| `signal_mix` | `<R>(a: Signal<R>, b: Signal<R>) -> Signal<R>` | Mix two signals: multiply sample-by-sample. Both signals must have the same rate type R. This is enforced at compile time. |
+| `signal_scale` | `<R>(s: Signal<R>, gain: f32) -> void` | Scale a signal by a real scalar (amplitude gain). |
+| `signal_magnitude_spectrum` | `<R>(s: Signal<R>, out: ptr<f64>) -> void` | Compute the magnitude spectrum (\|X[k]\|) of a signal. Uses a naive DFT: O(N^2). Fine for small N; use FFT for real work. |
 
 ### `rtos.flow`
 
@@ -3404,6 +3654,29 @@ Real-Time Operating System (RTOS) and scheduler primitives.  Provides determinis
 SDL2 bindings (minimal)  This is a deliberately tiny subset needed for simple 2D apps.
 
 *No `export` items found (internal / extern-only module).*
+
+### `simd.flow`
+
+std.simd: 32 bytes at a time.  U8x32 is a block of 32 bytes. Each operation is a fixed loop over the
+
+**Structs:** `U8x32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `u8x32_load` | `(p: ptr<u8>) -> U8x32` | - |
+| `u8x32_store` | `(v: U8x32, p: ptr<u8>) -> void` | - |
+| `u8x32_splat` | `(x: u8) -> U8x32` | - |
+| `u8x32_eq` | `(a: U8x32, b: U8x32) -> U8x32` | - |
+| `u8x32_lt` | `(a: U8x32, b: U8x32) -> U8x32` | - |
+| `u8x32_and` | `(a: U8x32, b: U8x32) -> U8x32` | - |
+| `u8x32_or` | `(a: U8x32, b: U8x32) -> U8x32` | - |
+| `u8x32_any` | `(m: U8x32) -> bool` | - |
+| `u8x32_all` | `(m: U8x32) -> bool` | - |
+| `u8x32_count` | `(m: U8x32) -> i32` | - |
+| `u8x32_first` | `(m: U8x32) -> i32` | - |
+| `u8x32_mask` | `(m: U8x32) -> u32` | One bit for each byte of the block: bit i is the top bit of byte i, so a result of `u8x32_eq` or `u8x32_lt` becomes a 32-bit set of positions. `mask & (mask - 1)` then drops the lowest position, and a count of trailing zeros gives it, which is how a scanner walks the hits of a block |
 
 ### `slice.flow`
 
@@ -3605,6 +3878,46 @@ FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format a
 | `str_utf8_next` | `(s: string, i: i32) -> i32` | Byte length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the bytes there are not valid UTF-8. Rejects overlong encodings, surrogates and values above U+10FFFF. Does not allocate. |
 | `str_utf8_valid` | `(s: string) -> bool` | True when `s` is well-formed UTF-8 (including the empty string). Linear scan; no heap. Invalid bytes fail closed. |
 
+### `sum.flow`
+
+Flow Standard Library: Option and Result  Two sum types with type parameters, and the functions most programs want
+
+**Enums:** `Option`, `Result`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `is_some` | `<T>(o: Option<T>) -> bool` | True when the option holds a value. |
+| `is_none` | `<T>(o: Option<T>) -> bool` | True when the option is empty. |
+| `unwrap_or` | `<T>(o: Option<T>, fallback: T) -> T` | The held value, or `fallback` when the option is empty. |
+| `is_ok` | `<T, E>(r: Result<T, E>) -> bool` | True when the result is Ok. |
+| `is_err` | `<T, E>(r: Result<T, E>) -> bool` | True when the result is Err. |
+| `ok_or` | `<T, E>(r: Result<T, E>, fallback: T) -> T` | The Ok value, or `fallback` when the result is Err. |
+| `to_option` | `<T, E>(r: Result<T, E>) -> Option<T>` | The Ok value as an option. An Err becomes None. |
+| `to_result` | `<T, E>(o: Option<T>, error: E) -> Result<T, E>` | The held value as a result. An empty option becomes Err(error). |
+
+### `sys.flow`
+
+std.sys: the file system and the clock as effects, with handlers for memory, for a disk that fails on request, and for the real machine.
+
+**Effects:** `Fs`, `Clock`, `Stdio`
+
+**Capabilities:** `MemFs`, `SimFs`, `SystemFs`, `FixedClock`, `SystemClock`, `SystemStdio`, `CaptureStdio`
+
+**Constants:**
+
+- `IO_OK: i32`
+- `IO_ERROR: i32`
+- `NO_SPACE: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `disk_faults` | `(eio_at: i32, space: i32) -> void` | Change the faults of the SimFs that is installed. Writes are still counted from its install. |
+| `stdio_captured` | `() -> string` | Everything written through the CaptureStdio that is installed. |
+
 ### `sys_info.flow`
 
 System information helpers (extern-backed)
@@ -3618,6 +3931,39 @@ System information helpers (extern-backed)
 | `cpu_arch` | `() -> string` | - |
 | `cpu_cores` | `() -> i32` | - |
 | `cpu_features_string` | `() -> string` | - |
+
+### `tasks.flow`
+
+Structured concurrency on a virtual clock.  A task is a call of a function that returns TASK_OK or TASK_FAILED. It
+
+**Structs:** `GroupResult`
+
+**Constants:**
+
+- `GROUP_ALL: i32`
+- `GROUP_RACE: i32`
+- `GROUP_RACE_OK: i32`
+- `GROUP_SCOPE: i32`
+- `TASK_OK: i32`
+- `TASK_FAILED: i32`
+- `TASK_CANCELLED: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `tasks_reset_clock` | `() -> void` | Start the clock again from 0. |
+| `tasks_now_ms` | `() -> i64` | Milliseconds since the last tasks_reset_clock(). |
+| `tasks_real_time` | `(on: bool) -> void` | Choose the clock, and start it from 0. On the real clock a sleep takes real time, and the time a task spends computing counts. The rules of the groups are the same on both. The virtual clock is the default. |
+| `task_sleep` | `(ms: i64) -> bool` | Sleep for `ms`. Returns true after the full sleep, and false when the task was cancelled before or during it. Outside a task it moves the clock forward. |
+| `task_pause` | `(ms: i64) -> void` | Sleep for `ms` whether or not the task is cancelled. For cleanup that takes time. |
+| `task_cancelled` | `() -> bool` | True once the task's group has settled without it. |
+| `task_index` | `() -> i32` | The task's place in its group, counted from 0. Outside a task, -1. |
+| `task_set_value` | `(v: i64) -> void` | Leave a value for the group's result: GroupResult.values[task_index()]. |
+| `group_new` | `(mode: i32, limit: i32) -> i32` | A new, empty group. `mode` is one of the GROUP_ constants. `limit` is the most tasks that run at once, or 0 for no limit. |
+| `group_add` | `(g: i32, body: ptr<void>, arg: i32) -> i32` | Add the task `body(arg)` to group g. `body` is a function from i32 to i32, passed as `name as ptr<void>`. Returns g, so calls chain. |
+| `group_add_job` | `(g: i32, job: () -> i32) -> i32` | Add the task `job` to group g: a closure that takes nothing and returns a TASK_ status. `all { fetch(EAST, 3) }` adds `\|\| -> i32 { return fetch(EAST, 3) }`, so a task is any call. The locals it names are copied when the closure is made. Returns g, so calls chain. |
+| `group_join` | `(g: i32) -> GroupResult` | Run group g and return when every task in it has finished. |
 
 ### `tensor.flow`
 

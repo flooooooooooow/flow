@@ -38,6 +38,7 @@
 
 import "stdlib/audio.flow"
 import "stdlib/audio/wav.flow"
+import "stdlib/audio/safety.flow"
 
 extern {
     function calloc(n: i64, size: i64) -> ptr<void>

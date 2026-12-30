@@ -283,15 +283,27 @@ export function flowc_ensure(root: string, cc_only: bool) -> string {
         errln("ensure_flowc: no flowc driver available (need cc and " + BOOT_C + ")")
         return ""
     }
+    # The compiler a caller gets from here was built from the compiler/src
+    # at hand, except with `cc_only`. Its check records carry that tree's
+    # hash, and flowc reuses them when it is given the hash (#2377).
+    let mut build_id: string = ""
+    if not cc_only and s_len(env("FLOWC_BIN")) == 0 {
+        build_id = flowc_src_hash(root)
+    }
+    env_set("FLOWC_BUILD_ID", "")
     if not cc_only and flowc_snapshot_lags(root) {
         # Quiet by default: callers compare a compiled program's stderr with a
         # golden, and this line would land in it.
         if s_len(env("FLOW_VERBOSE")) > 0 {
             errln("ensure_flowc: compiler/src differs from the Stage-A snapshot; building flowc from it")
         }
-        return flowc_host(root)
+        # flowc_host builds with the bootstrap binary and no build id.
+        let host: string = flowc_host(root)
+        env_set("FLOWC_BUILD_ID", build_id)
+        return host
     }
     if build_bootstrap(root) {
+        env_set("FLOWC_BUILD_ID", build_id)
         return BOOT_BIN
     }
     errln("ensure_flowc: bootstrap C did not build")
@@ -413,9 +425,14 @@ function word_then_space(s: string, word: string) -> bool {
 #   ^[[:space:]]*(field|boundary)[[:space:]]
 #   ^[[:space:]]*((dyn|dynamics)\.)?(dsys|horizon|...)[[:space:]]
 #   ^[[:space:]]*(dyn|dynamics)[[:space:]]*\{
+#   ^[[:space:]]*@derive\(
 function line_needs_bundle(line: string) -> bool {
     let s: string = after_indent(line)
     if word_then_space(s, "import") or word_then_space(s, "field") or word_then_space(s, "boundary") {
+        return true
+    }
+    # @derive writes calls into lib/stdlib/derive.flow, which it imports.
+    if s_starts(s, "@derive(") {
         return true
     }
     let mut rest: string = s

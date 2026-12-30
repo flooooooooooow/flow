@@ -1,0 +1,37 @@
+# Port of Blood's shrinking example (blood-lang.org/shrinking.blood.txt).
+# A bank vault. Once locked, its balance must never go down.
+#
+# `apply` has a bug: Withdraw does not look at the lock. The test fails on
+# purpose, as Blood's does. `flow test` shrinks the failing input to the
+# smallest one there is: deposit 1, lock, withdraw 1.
+
+@derive(Draw, Show)
+enum Action { Deposit(u8), Withdraw(u8), Lock }
+
+struct Vault { balance: u64, locked: bool }
+
+# The bug: Withdraw does not look at `locked`.
+function apply(v: ptr<Vault>, action: Action) -> void {
+    match action {
+        Action.Deposit(n) => {
+            if !v.locked { v.balance = v.balance + (n as u64) }
+        }
+        Action.Withdraw(n) => {
+            let m: u64 = n as u64
+            if v.balance >= m { v.balance = v.balance - m }
+        }
+        Action.Lock => { v.locked = true }
+    }
+}
+
+test "a locked balance never decreases" (random: ptr<Tape>) {
+    let mut v: Vault = Vault { balance: 0, locked: false }
+    let steps: i32 = tape_pick(random, 10) as i32
+    for i in 0 to steps {
+        let before: Vault = v
+        let action: Action = Action_draw(random)
+        prop_note(random, Action_show(action))
+        apply(&v, action)
+        expect !before.locked or v.balance >= before.balance
+    }
+}

@@ -1,0 +1,201 @@
+# The task blocks `all`, `race`, `race_ok` and `scope(n)` are rewritten to
+# calls of lib/stdlib/tasks.flow (compiler/src/task_blocks.flow). A task is
+# a call. These checks give the compiler a block that breaks that rule and
+# read what it says, and blocks that keep it.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const HEAD: string = "import \"stdlib/tasks.flow\"\n\nfunction work(n: i32) -> i32 {\n    return TASK_OK\n}\n\nfunction pair(a: i32, b: i32) -> i32 {\n    return TASK_OK\n}\n\nfunction idle() -> i32 {\n    return TASK_OK\n}\n\nstruct Box {\n    v: i32\n}\n\nstruct Other {\n    w: f64\n}\n\nfunction fill(b: ptr<Box>, v: i32) -> i32 {\n    b.v = v\n    return TASK_OK\n}\n\n"
+const MESSAGE: string = "a task in an all, race, race_ok or scope block is a call, as in"
+
+# Compile HEAD + a main whose body is `body`. Returns the status.
+function compile_body(name: string, body: string) -> i32 {
+    let stem: string = "task_blocks_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, HEAD + "function main() -> i32 {\n" + body + "    return 0\n}\n") {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    # `flow compile` writes the program and its C under build/.
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    return rc
+}
+
+function rejected(name: string, body: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let rc: i32 = compile_body(name, body)
+    if rc == 0 {
+        outln(name + ": the compiler accepted the block")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), MESSAGE) and not a_file_contains(t_err(), MESSAGE) {
+        outln(name + ": the message does not name the rule")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# A well formed block of the shape `body`.
+function accepted(name: string, body: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_body(name, body) != 0 {
+        outln(name + ": a well formed block was refused")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_two_arguments() -> i32 {
+    return accepted("two_arguments", "    let r: GroupResult = all { work(1), pair(2, 3) }\n")
+}
+
+function check_no_argument() -> i32 {
+    return accepted("no_argument", "    let r: GroupResult = race { work(1), idle() }\n")
+}
+
+# `&place` is taken ahead of the block as a ptr<void>. The copy of the call
+# that never runs keeps its type checked: a pointer to the wrong struct is
+# still a type error.
+function check_address_of_local() -> i32 {
+    return accepted("address_of_local", "    let mut b: Box = Box { v: 0 }\n    let r: GroupResult = all { work(1), fill(&b, 2) }\n")
+}
+
+function check_wrong_pointer() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let stem: string = "task_blocks_probe_wrong_pointer"
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, HEAD + "function main() -> i32 {\n    let mut o: Other = Other { w: 0.0 }\n    let r: GroupResult = all { work(1), fill(&o, 2) }\n    return 0\n}\n") {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow test-lang")
+    sl_push(argv, path)
+    if t_run_argv(argv) == 0 {
+        outln("wrong_pointer: a pointer to the wrong struct was accepted")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), "fill") and not a_file_contains(t_err(), "fill") {
+        outln("wrong_pointer: the error does not name the call")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# A block that must be refused with `message`.
+function refused_with(name: string, body: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_body(name, body) == 0 {
+        outln(name + ": the compiler accepted the block")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# `let (a: T, b: U) = all { }` gives each task's value to a typed name.
+function check_typed_results() -> i32 {
+    return accepted("typed_results", "    let (a: i32, b: i32) = all { work(1), pair(2, 3) }\n    let (w: i32) = race { work(1), idle() }\n")
+}
+
+function check_names_match_tasks() -> i32 {
+    return refused_with("names_match", "    let (a: i32) = all { work(1), pair(2, 3) }\n", "over an all or scope block takes one name for each task")
+}
+
+function check_race_takes_one_name() -> i32 {
+    return refused_with("race_one", "    let (a: i32, b: i32) = race { work(1), idle() }\n", "over a race block takes one name")
+}
+
+function check_names_are_typed() -> i32 {
+    return refused_with("names_typed", "    let (a, b) = all { work(1), idle() }\n", "gives its values to typed names")
+}
+
+# The name's type is checked against what the task returns.
+function check_result_type_checked() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let stem: string = "task_blocks_probe_result_type"
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, HEAD + "function main() -> i32 {\n    let (a: string) = all { work(1) }\n    return 0\n}\n") {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow test-lang")
+    sl_push(argv, path)
+    if t_run_argv(argv) == 0 {
+        outln("result_type: an i32 result was given to a string")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), "annotated as string") and not a_file_contains(t_err(), "annotated as string") {
+        outln("result_type: the error does not name the type")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_not_a_call() -> i32 {
+    return rejected("not_a_call", "    let r: GroupResult = scope(2) { work(1), 7 }\n")
+}
+
+# A well formed block in the same harness, so a rejection above is the
+# block's doing.
+function check_well_formed() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let rc: i32 = compile_body("well_formed", "    let r: GroupResult = race_ok { work(1), work(2) }\n    if r.outcome != TASK_OK { return 1 }\n")
+    if rc != 0 {
+        outln("a well formed block was refused")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("task_blocks")
+    t_end("well_formed", check_well_formed())
+    t_end("two_arguments", check_two_arguments())
+    t_end("no_argument", check_no_argument())
+    t_end("not_a_call", check_not_a_call())
+    t_end("address_of_local", check_address_of_local())
+    t_end("wrong_pointer", check_wrong_pointer())
+    t_end("typed_results", check_typed_results())
+    t_end("names_match_tasks", check_names_match_tasks())
+    t_end("race_takes_one_name", check_race_takes_one_name())
+    t_end("names_are_typed", check_names_are_typed())
+    t_end("result_type_checked", check_result_type_checked())
+    t_done()
+    return 0
+}

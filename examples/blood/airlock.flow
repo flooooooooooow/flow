@@ -1,0 +1,80 @@
+# Port of Blood's airlock model (blood-lang.org/airlock.blood.txt).
+# An airlock has two doors. They must never both be open.
+#
+# Each door cycles Shut -> Cleared -> Open -> Shut. A door may not start to
+# open while the other is open. The interlock repeats that test at the last
+# step, when a cleared door swings open.
+#
+# The checker explores every reachable state. With the interlock the rule is
+# proved. Without it the checker finds two open doors four steps in.
+
+import "stdlib/modelcheck.flow"
+
+enum Door { Shut, Cleared, Open }
+
+import std.sum
+
+struct State { inner: Door, outer: Door }
+
+enum Action { Inner, Outer }
+
+struct Airlock { interlock: bool }
+
+function advance(door: Door, other: Door, interlock: bool) -> Option<Door> {
+    match door {
+        Door.Shut => {
+            if other == Door.Open { return Option.None }
+            return Option.Some(Door.Cleared)
+        }
+        Door.Cleared => {
+            if interlock and other == Door.Open { return Option.None }
+            return Option.Some(Door.Open)
+        }
+        Door.Open => { return Option.Some(Door.Shut) }
+    }
+}
+
+function next(m: Airlock, s: State, a: Action) -> Option<State> {
+    if a == Action.Inner {
+        let Option.Some(d) = advance(s.inner, s.outer, m.interlock) else { return Option.None }
+        return Option.Some(State { inner: d, outer: s.outer })
+    }
+    let Option.Some(d) = advance(s.outer, s.inner, m.interlock) else { return Option.None }
+    return Option.Some(State { inner: s.inner, outer: d })
+}
+
+# The checker holds a state as a number: two doors, three positions each.
+function encode(s: State) -> i64 {
+    return (s.inner.tag * 3 + s.outer.tag) as i64
+}
+
+function decode(code: i64) -> State {
+    let c: i32 = code as i32
+    return State { inner: Door { tag: c / 3 }, outer: Door { tag: c % 3 } }
+}
+
+function both_open(code: i64) -> i32 {
+    let s: State = decode(code)
+    if s.inner == Door.Open and s.outer == Door.Open { return 1 }
+    return 0
+}
+
+function explore(lock: Airlock) -> McReport {
+    let step: (i64, i32) -> i64 = |code: i64, a: i32| -> i64 {
+        let Option.Some(s) = next(lock, decode(code), Action { tag: a }) else { return 0 - 1 }
+        return encode(s)
+    }
+    return mc_explore(encode(State { inner: Door.Shut, outer: Door.Shut }), 2, 9, step, both_open)
+}
+
+function main() -> i32 {
+    # "both doors must never be open together"
+    let safe: McReport = explore(Airlock { interlock: true })
+    if safe.verdict != MC_PROVED { return 1 }
+    println("interlock on:  proved, " + safe.states + " states, " + safe.transitions + " transitions")
+    # Past Blood's test: without the interlock the rule breaks.
+    let unsafe: McReport = explore(Airlock { interlock: false })
+    if unsafe.verdict != MC_REFUTED or unsafe.trace_len != 4 { return 2 }
+    println("interlock off: both open after " + unsafe.trace_len + " steps")
+    return 0
+}

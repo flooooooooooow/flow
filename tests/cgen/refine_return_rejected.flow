@@ -1,0 +1,10 @@
+# So is a literal returned from a function that returns the type.
+type Month = u8 where self >= 1 and self <= 12
+
+function december() -> Month {
+    return 21
+}
+
+function main() -> i32 {
+    return (december() as u8) as i32
+}

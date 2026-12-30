@@ -1,7 +1,7 @@
 usage: flow test [-h] [--filter FILTER] [--list] [--backend {c,mlir,all}]
                  [--sanitize SANITIZE] [--profile {safety,flight}]
                  [--host {flowc,python,auto}] [--timeout TIMEOUT]
-                 [--fail-fast] [--keep] [-v]
+                 [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]
                  [paths ...]
 
 Discover, compile and run tests in the current Flow project.
@@ -21,6 +21,8 @@ options:
   --host {flowc,python,auto}
                         override FLOW_HOST for compilation
   --timeout TIMEOUT     per compile/run timeout in seconds
+  --seed SEED           seed of the random tapes of a property test
+  --cases CASES         how many random tapes a property test runs
   --fail-fast
   --keep                keep generated native-test wrappers/artifacts
   -v, --verbose

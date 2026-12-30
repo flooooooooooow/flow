@@ -11,15 +11,15 @@ export enum Mode { Fast, Slow }
 
 function speed(m: Mode) -> i32 {
     match m.tag {
-        Mode_Fast => { return 1 }
-        Mode_Slow => { return 2 }
+        Mode.Fast => { return 1 }
+        Mode.Slow => { return 2 }
     }
     return 0
 }
 
 function main() -> i32 {
-    let fast: Mode = Mode { tag: Mode_Fast }
-    let slow: Mode = Mode { tag: Mode_Slow }
+    let fast: Mode = Mode { tag: Mode.Fast }
+    let slow: Mode = Mode { tag: Mode.Slow }
     if speed(fast) != 1 {
         return 1
     }

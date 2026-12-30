@@ -42,7 +42,7 @@ function list_suite_flow_files(suite: string) -> ptr<ProcStrs> {
     }
     let f: ptr<ProcStrs> = sl_of3("find", root() + "/" + suite, "-name")
     sl_push(f, "*.flow")
-    let excl: ptr<ProcStrs> = s_words("*/wip/* */fuzz/crashes/* */tests/tools/*/fixtures/* */tests/cgen/* */tests/c_to_hdr/* */tests/check/* */tests/cli/* */tests/dap/* */tests/doc_examples/* */tests/fir/* */tests/flow_run/* */tests/gpu/* */tests/gpu_lower/refuse/* */tests/pkg_commands/* */tests/project_test/* */tests/pywheel/* */tests/scripts/fixtures/* */tests/targets/* */examples/ecosystem/* */examples/demos/*")
+    let excl: ptr<ProcStrs> = s_words("*/wip/* */fuzz/crashes/* */tests/tools/*/fixtures/* */tests/cgen/* */tests/c_to_hdr/* */tests/check/* */tests/cli/* */tests/dap/* */tests/doc_examples/* */tests/fir/* */tests/fir_eligibility/fixtures/* */tests/flow_run/* */tests/gpu/* */tests/gpu_lower/refuse/* */tests/pkg_commands/* */tests/project_test/* */tests/pywheel/* */tests/scripts/fixtures/* */tests/targets/* */examples/ecosystem/* */examples/demos/*")
     let mut k: i32 = 0
     while k < sl_len(excl) {
         sl_push2(f, "-not", "-path")
@@ -87,6 +87,11 @@ function suite_keeps(rel: string) -> bool {
         i = i + 1
     }
     if s_starts(rel, "tests/scripts/fixtures/") {
+        return false
+    }
+    # Programs the escape analysis is measured on. One returns the address
+    # of a local on purpose, which strict mode refuses.
+    if s_starts(rel, "tests/fir_eligibility/fixtures/") {
         return false
     }
     # Kernels that flow gpu-lower must refuse, some of them unparseable on
@@ -524,9 +529,10 @@ export function run_runtime_tests(args: ptr<ProcStrs>) -> i32 {
 
 # `import concurrent` in any spelling (#1038):
 # grep -qE 'stdlib/concurrent\.flow|^import +(std\.|stdlib\.)?concurrent( |$)'
+# The task library runs its tasks on fibers, so `tasks` counts as well.
 function imports_concurrent(path: string) -> bool {
     let text: string = read_text(path)
-    if s_contains(text, "stdlib/concurrent.flow") {
+    if s_contains(text, "stdlib/concurrent.flow") or s_contains(text, "stdlib/tasks.flow") {
         return true
     }
     let lines: ptr<ProcStrs> = s_lines(text)
@@ -547,6 +553,24 @@ function imports_concurrent(path: string) -> bool {
             if s_eq(rest, "concurrent") or s_starts(rest, "concurrent ") {
                 return true
             }
+            if s_eq(rest, "tasks") or s_starts(rest, "tasks ") {
+                return true
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# True when a selected test asks for the compiler built from compiler/src.
+# flowc_host builds it on first use. A test that did so inside its own time
+# limit, beside another test doing the same, timed out on a slow runner, so
+# run_lang_tests builds it once before any test starts.
+function lang_needs_host(programs: ptr<ProcStrs>) -> bool {
+    let mut i: i32 = 0
+    while i < sl_len(programs) {
+        if s_contains(read_text(sl_get(programs, i)), "flowc_host(") {
+            return true
         }
         i = i + 1
     }
@@ -661,6 +685,9 @@ export function run_lang_tests(args: ptr<ProcStrs>) -> i32 {
     if sl_len(programs) == 0 {
         error("No language test programs found under " + lang_dir)
         cli_exit(1)
+    }
+    if not worker and lang_needs_host(programs) {
+        info("flowc host: " + flowc_host(root()))
     }
     let mut total: i32 = 0
     let mut passed: i32 = 0

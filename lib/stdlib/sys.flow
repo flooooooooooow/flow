@@ -1,0 +1,266 @@
+# std.sys: the file system and the clock as effects, with handlers for
+# memory, for a disk that fails on request, and for the real machine.
+#
+#   effect Fs      write, write_atomic, read_text
+#   effect Clock   now
+#   effect Stdio   write_out
+#
+#   MemFs          files held in memory
+#   SimFs(eio_at, space)   MemFs behind a disk that can fail
+#                  makes write number `eio_at` return IO_ERROR and refuses a
+#                  body longer than `space` bytes with NO_SPACE
+#   SystemFs       the real file system
+#   FixedClock     always 0
+#   SystemClock    seconds since the epoch
+#   SystemStdio    standard output
+#   CaptureStdio   keeps what was written: stdio_captured(), stdio_reset()
+#
+# MemFs(), SimFs(eio_at, space) and CaptureStdio() hold state. Each
+# `handle Fs with MemFs() { }` starts with no files, and the files are gone
+# when the body ends.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fputs(s: string, f: ptr<void>) -> i32
+    function fclose(f: ptr<void>) -> i32
+    function fread(buf: ptr<u8>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fseek(fp: ptr<void>, offset: i64, whence: i32) -> i32
+    function ftell(fp: ptr<void>) -> i64
+    function rename(old: string, new_path: string) -> i32
+    function remove(path: string) -> i32
+    function getenv(name: string) -> ptr<u8>
+    function time(t: ptr<void>) -> i64
+}
+
+export const IO_OK: i32 = 0
+export const IO_ERROR: i32 = 5        # EIO
+export const NO_SPACE: i32 = 28       # ENOSPC
+
+export effect Fs {
+    write(path: string, body: string) -> i32,
+    write_atomic(path: string, body: string) -> i32,
+    read_text(path: string) -> string,
+}
+
+export effect Clock {
+    now() -> u64,
+}
+
+const MAX_FILES: i32 = 16
+
+struct File { used: bool, path: string, body: string }
+
+function fs_fresh() -> ptr<File> {
+    return calloc(MAX_FILES as i64, sizeof<File>()) as ptr<File>
+}
+
+function fs_find(files: ptr<File>, path: string) -> i32 {
+    let mut i: i32 = 0
+    while i < MAX_FILES {
+        if files[i].used and strcmp(files[i].path, path) == 0 {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+function fs_put(files: ptr<File>, path: string, body: string) -> i32 {
+    let mut at: i32 = fs_find(files, path)
+    if at < 0 {
+        let mut i: i32 = 0
+        while i < MAX_FILES and at < 0 {
+            if !files[i].used {
+                at = i
+            }
+            i = i + 1
+        }
+    }
+    if at < 0 {
+        return NO_SPACE
+    }
+    files[at].used = true
+    files[at].path = path
+    files[at].body = body
+    return IO_OK
+}
+
+function fs_get(files: ptr<File>, path: string) -> string {
+    let at: i32 = fs_find(files, path)
+    if at < 0 {
+        return ""
+    }
+    return files[at].body
+}
+
+function fs_move(files: ptr<File>, src: string, dst: string) -> i32 {
+    let at: i32 = fs_find(files, src)
+    if at < 0 {
+        return IO_ERROR
+    }
+    let body: string = files[at].body
+    files[at].used = false
+    return fs_put(files, dst, body)
+}
+
+# ---- MemFs: every write succeeds --------------------------------------------
+
+export capability MemFs() {
+    effect Fs,
+    state files: ptr<File> = fs_fresh(),
+    function write(path: string, body: string) -> i32 {
+        return fs_put(self.files, path, body)
+    },
+    function write_atomic(path: string, body: string) -> i32 {
+        return fs_put(self.files, path, body)
+    },
+    function read_text(path: string) -> string {
+        return fs_get(self.files, path)
+    },
+}
+
+# ---- SimFs: writes go through a disk that fails on request -------------------
+
+# The disk fails write number `eio_at`, counting from 1 since the handler
+# was installed. A `space` of 0 or more caps the bytes a write may use.
+export capability SimFs(eio_at: i32, space: i32) {
+    effect Fs,
+    state files: ptr<File> = fs_fresh(),
+    state writes: i32 = 0,
+    function write(path: string, body: string) -> i32 {
+        self.writes = self.writes + 1
+        if self.writes == self.eio_at {
+            return IO_ERROR
+        }
+        if self.space >= 0 and (strlen(body) as i32) > self.space {
+            return NO_SPACE
+        }
+        return fs_put(self.files, path, body)
+    },
+    # Write a sibling file, then rename it over the target. A failed write
+    # leaves the target as it was.
+    function write_atomic(path: string, body: string) -> i32 {
+        let tmp: string = path + ".tmp"
+        self.writes = self.writes + 1
+        if self.writes == self.eio_at {
+            return IO_ERROR
+        }
+        if self.space >= 0 and (strlen(body) as i32) > self.space {
+            return NO_SPACE
+        }
+        let err: i32 = fs_put(self.files, tmp, body)
+        if err != IO_OK {
+            return err
+        }
+        return fs_move(self.files, tmp, path)
+    },
+    function read_text(path: string) -> string {
+        return fs_get(self.files, path)
+    },
+}
+
+# Change the faults of the SimFs that is installed. Writes are still
+# counted from its install.
+export function disk_faults(eio_at: i32, space: i32) -> void {
+    SimFs__eio_at = eio_at
+    SimFs__space = space
+}
+
+# ---- The real file system ----------------------------------------------------
+
+function sys_write(path: string, body: string) -> i32 {
+    let f: ptr<void> = fopen(path, "wb")
+    if f == null {
+        return IO_ERROR
+    }
+    let wrote: i32 = fputs(body, f)
+    let closed: i32 = fclose(f)
+    if wrote < 0 or closed != 0 {
+        return IO_ERROR
+    }
+    return IO_OK
+}
+
+# The whole file as text, or "" when it cannot be read.
+function sys_read(path: string) -> string {
+    let f: ptr<void> = fopen(path, "rb")
+    if f == null {
+        return ""
+    }
+    fseek(f, 0, 2)
+    let size: i64 = ftell(f)
+    fseek(f, 0, 0)
+    if size <= 0 {
+        fclose(f)
+        return ""
+    }
+    let buf: ptr<u8> = calloc(size + 1, 1) as ptr<u8>
+    let got: i64 = fread(buf, 1, size, f)
+    fclose(f)
+    buf[got as i32] = 0
+    return buf as string
+}
+
+export capability SystemFs {
+    effect Fs,
+    function write(path: string, body: string) -> i32 {
+        return sys_write(path, body)
+    },
+    function write_atomic(path: string, body: string) -> i32 {
+        let tmp: string = path + ".tmp"
+        let err: i32 = sys_write(tmp, body)
+        if err != IO_OK {
+            return err
+        }
+        if rename(tmp, path) != 0 {
+            return IO_ERROR
+        }
+        return IO_OK
+    },
+    function read_text(path: string) -> string {
+        return sys_read(path)
+    },
+}
+
+export capability FixedClock {
+    effect Clock,
+    function now() -> u64 {
+        return 0
+    },
+}
+
+export capability SystemClock {
+    effect Clock,
+    function now() -> u64 {
+        return time(null) as u64
+    },
+}
+
+# ---- Standard output ---------------------------------------------------------
+
+export effect Stdio {
+    write_out(text: string) -> i32,
+}
+
+export capability SystemStdio {
+    effect Stdio,
+    function write_out(text: string) -> i32 {
+        print(text)
+        return 0
+    },
+}
+
+export capability CaptureStdio() {
+    effect Stdio,
+    state text: string = "",
+    function write_out(text: string) -> i32 {
+        self.text = self.text + text
+        return 0
+    },
+}
+
+# Everything written through the CaptureStdio that is installed.
+export function stdio_captured() -> string {
+    return CaptureStdio__text
+}

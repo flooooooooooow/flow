@@ -1,0 +1,584 @@
+# Structured concurrency on a virtual clock.
+#
+# A task is a call of a function that returns TASK_OK or TASK_FAILED. It
+# runs on its own fiber, so it is ordinary code: it calls
+# other functions, sleeps with `task_sleep`, and cleans up with `defer`.
+#
+#   function fetch(m: i32) -> i32 {
+#       defer close(m)
+#       if !task_sleep(latency_ms(m)) { return TASK_CANCELLED }
+#       return TASK_OK
+#   }
+#
+#   let r: GroupResult = all { fetch(EAST), fetch(EU), fetch(WEST) }
+#
+# A group runs tasks together under one of four rules. Each has a block:
+#
+#   all { }        GROUP_ALL      every task must succeed. The first failure
+#                                 cancels the rest.
+#   race { }       GROUP_RACE     the first task to finish decides. The rest
+#                                 are cancelled.
+#   race_ok { }    GROUP_RACE_OK  the first success decides. Failures are
+#                                 ignored.
+#   scope(n) { }   GROUP_SCOPE    nothing is cancelled. At most n tasks run
+#                                 at once.
+#
+# The blocks are short for the calls below: `all { f(a), g(b) }` is
+# `group_join(group_add(group_add(group_new(GROUP_ALL, 0), f, a), g, b))`.
+#
+# A task counts as finished when its function returns, cleanup included, and
+# a group settles on a finished task. A cancelled task is not stopped from
+# outside. Its `task_sleep` returns false, at once if it was asleep, and the
+# task returns in its own time. `task_pause` is the sleep for cleanup:
+# cancellation does not cut it short. A group returns only when every task
+# in it has finished.
+#
+# Time is virtual unless tasks_real_time(true) is called. The virtual clock
+# jumps from one wake-up to the next, so a run takes no real time and gives
+# the same answer every time. The real clock follows the wall clock. Tasks that wake
+# at the same instant run in the order they were added. The fibers share one
+# worker thread: the first group pins the fiber pool to one worker.
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function flow_fiber_init() -> void
+    function flow_fiber_set_maxprocs(n: i32) -> void
+    function flow_fiber_spawn(fn: ptr<void>, arg: ptr<void>) -> i32
+    function flow_fiber_park() -> void
+    function flow_fiber_unpark(id: i32) -> void
+    function flow_fiber_run_until(id: i32) -> void
+    function flow_fiber_current_id() -> i32
+    function flow_rt_call_task_fn(fn: ptr<void>, arg: i32) -> i32
+    function gettimeofday(tv: ptr<i64>, tz: ptr<void>) -> i32
+    function usleep(usec: u32) -> i32
+}
+
+export const GROUP_ALL: i32 = 0
+export const GROUP_RACE: i32 = 1
+export const GROUP_RACE_OK: i32 = 2
+export const GROUP_SCOPE: i32 = 3
+
+export const TASK_OK: i32 = 1
+export const TASK_FAILED: i32 = 2
+export const TASK_CANCELLED: i32 = 3
+
+export struct GroupResult {
+    decided_by: i32,        # index of the task that settled the group, or -1
+    outcome: i32,           # TASK_OK, TASK_FAILED or TASK_CANCELLED
+    outcomes: ptr<i32>,     # one TASK_* value for each task
+    values: ptr<i64>,       # what each task passed to task_set_value, else 0
+    peak: i32               # most tasks running at once
+}
+
+const MAX_TASKS: i32 = 1024
+const MAX_GROUPS: i32 = 256
+
+const WAITING: i32 = 0      # added, not started
+const RUNNING: i32 = 1      # on its fiber, or ready to run
+const SLEEPING: i32 = 2     # in task_sleep: cancellation wakes it
+const PAUSED: i32 = 3       # in task_pause: cancellation waits
+const JOINING: i32 = 4      # waiting for a group it started
+const DONE: i32 = 5
+
+# A task given as a closure: `|| -> i32 { return fetch(EAST, 3) }`.
+struct TaskJob {
+    run: () -> i32
+}
+
+struct Task {
+    group: i32,
+    index: i32,             # place within its group
+    body: ptr<void>,        # the function of group_add, null for a job
+    arg: i32,
+    fiber: i32,
+    phase: i32,
+    wake: i64,
+    cancelled: bool,
+    outcome: i32,
+    value: i64
+}
+
+struct Group {
+    mode: i32,
+    limit: i32,
+    count: i32,
+    done: i32,
+    active: i32,
+    peak: i32,
+    joined: bool,           # group_join was called: its tasks may start
+    settled: bool,
+    decided_by: i32,
+    outcome: i32,
+    waiter: i32             # the task that joined it, or -1 for the driver
+}
+
+let mut clock_ms: i64 = 0
+let mut tasks: ptr<Task> = null
+let mut task_jobs: ptr<TaskJob> = null
+let mut ntasks: i32 = 0
+let mut groups: ptr<Group> = null
+let mut ngroups: i32 = 0
+# Tasks whose function returned during the last round, in that order.
+let mut finished: ptr<i32> = null
+let mut nfinished: i32 = 0
+# Fibers to run in the next round, in the order they should run.
+let mut ready: ptr<i32> = null
+let mut nready: i32 = 0
+
+# The wall clock in milliseconds. A timeval is two words. On macOS the
+# second holds a 32-bit count, so only its low half is read.
+function tasks_wall_ms() -> i64 {
+    let tv: array<i64, 2> = [0, 0]
+    gettimeofday(&tv[0], null)
+    return tv[0] * 1000 + (tv[1] & 4294967295) / 1000
+}
+
+let mut real_time: bool = false
+let mut real_start: i64 = 0
+
+# The time now. On the real clock it follows the wall clock.
+function tasks_clock_ms() -> i64 {
+    if real_time {
+        let wall: i64 = tasks_wall_ms() - real_start
+        if wall > clock_ms {
+            clock_ms = wall
+        }
+    }
+    return clock_ms
+}
+
+# Start the clock again from 0.
+export function tasks_reset_clock() -> void {
+    clock_ms = 0
+    real_start = tasks_wall_ms()
+}
+
+# Milliseconds since the last tasks_reset_clock().
+export function tasks_now_ms() -> i64 {
+    return tasks_clock_ms()
+}
+
+# Choose the clock, and start it from 0. On the real clock a sleep takes
+# real time, and the time a task spends computing counts. The rules of the
+# groups are the same on both. The virtual clock is the default.
+export function tasks_real_time(on: bool) -> void {
+    real_time = on
+    tasks_reset_clock()
+}
+
+# Outside any task: let `ms` pass.
+function tasks_idle(ms: i64) -> void {
+    if real_time {
+        if ms > 0 {
+            usleep((ms * 1000) as u32)
+        }
+        tasks_clock_ms()
+    } else {
+        clock_ms = clock_ms + ms
+    }
+}
+
+function tables() -> void {
+    if tasks != null {
+        return
+    }
+    flow_fiber_set_maxprocs(1)
+    flow_fiber_init()
+    tasks = calloc(MAX_TASKS as i64, sizeof<Task>()) as ptr<Task>
+    task_jobs = calloc(MAX_TASKS as i64, sizeof<TaskJob>()) as ptr<TaskJob>
+    groups = calloc(MAX_GROUPS as i64, sizeof<Group>()) as ptr<Group>
+    finished = calloc(MAX_TASKS as i64, 4) as ptr<i32>
+    ready = calloc(MAX_TASKS as i64, 4) as ptr<i32>
+}
+
+# The task running on the current fiber, or -1 outside any task.
+function current_task() -> i32 {
+    let fid: i32 = flow_fiber_current_id()
+    if fid < 0 or tasks == null {
+        return 0 - 1
+    }
+    let mut i: i32 = 0
+    while i < ntasks {
+        if tasks[i].fiber == fid and tasks[i].phase != DONE and tasks[i].phase != WAITING {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+# ---- inside a task ------------------------------------------------------------
+
+# Sleep for `ms`. Returns true after the full sleep, and
+# false when the task was cancelled before or during it. Outside a task it
+# moves the clock forward.
+export function task_sleep(ms: i64) -> bool {
+    let t: i32 = current_task()
+    if t < 0 {
+        tasks_idle(ms)
+        return true
+    }
+    if tasks[t].cancelled {
+        return false
+    }
+    tasks[t].phase = SLEEPING
+    tasks[t].wake = tasks_clock_ms() + ms
+    flow_fiber_park()
+    return !tasks[t].cancelled
+}
+
+# Sleep for `ms` whether or not the task is cancelled. For
+# cleanup that takes time.
+export function task_pause(ms: i64) -> void {
+    let t: i32 = current_task()
+    if t < 0 {
+        tasks_idle(ms)
+        return
+    }
+    tasks[t].phase = PAUSED
+    tasks[t].wake = tasks_clock_ms() + ms
+    flow_fiber_park()
+}
+
+# True once the task's group has settled without it.
+export function task_cancelled() -> bool {
+    let t: i32 = current_task()
+    if t < 0 {
+        return false
+    }
+    return tasks[t].cancelled
+}
+
+# The task's place in its group, counted from 0. Outside a task, -1.
+export function task_index() -> i32 {
+    let t: i32 = current_task()
+    if t < 0 {
+        return 0 - 1
+    }
+    return tasks[t].index
+}
+
+# Leave a value for the group's result: GroupResult.values[task_index()].
+export function task_set_value(v: i64) -> void {
+    let t: i32 = current_task()
+    if t >= 0 {
+        tasks[t].value = v
+    }
+}
+
+# ---- the scheduler ------------------------------------------------------------
+
+function task_entry(arg: ptr<void>) -> void {
+    let t: i32 = (arg as i64) as i32
+    let mut got: i32 = TASK_FAILED
+    if tasks[t].body == null {
+        # The name carries the module's prefix: the effect check finds a
+        # call by name, and a program may have a function called `run`.
+        let tasks_job_fn: () -> i32 = task_jobs[t].run
+        got = tasks_job_fn()
+    } else {
+        got = flow_rt_call_task_fn(tasks[t].body, tasks[t].arg)
+    }
+    if got == TASK_OK or got == TASK_FAILED or got == TASK_CANCELLED {
+        tasks[t].outcome = got
+    } else {
+        tasks[t].outcome = TASK_FAILED
+    }
+    tasks[t].phase = DONE
+    finished[nfinished] = t
+    nfinished = nfinished + 1
+}
+
+function sentinel(arg: ptr<void>) -> void {
+    return
+}
+
+# Run every fiber in `ready`, in order, until each has parked or returned.
+# The fiber queue is last in, first out. A sentinel goes in first and the
+# round ends when it runs, which is after everything queued above it.
+function run_round() -> void {
+    let stop: i32 = flow_fiber_spawn(sentinel as ptr<void>, null)
+    let mut k: i32 = nready - 1
+    while k >= 0 {
+        let t: i32 = ready[k]
+        if tasks[t].fiber < 0 {
+            tasks[t].fiber = flow_fiber_spawn(task_entry as ptr<void>, (t as i64) as ptr<void>)
+        } else {
+            flow_fiber_unpark(tasks[t].fiber)
+        }
+        k = k - 1
+    }
+    nready = 0
+    flow_fiber_run_until(stop)
+}
+
+function make_ready(t: i32) -> void {
+    tasks[t].phase = RUNNING
+    ready[nready] = t
+    nready = nready + 1
+}
+
+# Cancel every task of group g that has not finished. A sleeping task wakes
+# now. A task waiting on a group of its own passes the cancellation down.
+function cancel_group(g: i32) -> void {
+    let mut i: i32 = 0
+    while i < ntasks {
+        if tasks[i].group == g and tasks[i].phase != DONE and !tasks[i].cancelled {
+            tasks[i].cancelled = true
+            if tasks[i].phase == SLEEPING {
+                make_ready(i)
+            }
+            if tasks[i].phase == JOINING {
+                let mut c: i32 = 0
+                while c < ngroups {
+                    if groups[c].waiter == i and groups[c].done < groups[c].count {
+                        if !groups[c].settled {
+                            groups[c].settled = true
+                            groups[c].outcome = TASK_CANCELLED
+                        }
+                        cancel_group(c)
+                    }
+                    c = c + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+}
+
+# Task t has returned: count it, and let its group settle on it.
+function finish(t: i32) -> void {
+    let g: i32 = tasks[t].group
+    groups[g].done = groups[g].done + 1
+    groups[g].active = groups[g].active - 1
+    if groups[g].settled {
+        return
+    }
+    let ok: bool = tasks[t].outcome == TASK_OK
+    let mode: i32 = groups[g].mode
+    let mut settles: bool = false
+    if mode == GROUP_ALL { settles = !ok }
+    if mode == GROUP_RACE { settles = true }
+    if mode == GROUP_RACE_OK { settles = ok }
+    if settles {
+        groups[g].settled = true
+        groups[g].decided_by = tasks[t].index
+        groups[g].outcome = tasks[t].outcome
+        cancel_group(g)
+    }
+}
+
+# Start the waiting tasks of every joined group while there is room. Once a
+# group has settled, a task that never started is cancelled without running.
+# Returns true when some task changed state.
+function start_waiting() -> bool {
+    let mut changed: bool = false
+    let mut i: i32 = 0
+    while i < ntasks {
+        if tasks[i].phase == WAITING {
+            let g: i32 = tasks[i].group
+            if groups[g].joined {
+                if groups[g].settled {
+                    tasks[i].phase = DONE
+                    tasks[i].outcome = TASK_CANCELLED
+                    tasks[i].cancelled = true
+                    groups[g].done = groups[g].done + 1
+                    changed = true
+                } elif groups[g].limit <= 0 or groups[g].active < groups[g].limit {
+                    groups[g].active = groups[g].active + 1
+                    if groups[g].active > groups[g].peak {
+                        groups[g].peak = groups[g].active
+                    }
+                    make_ready(i)
+                    changed = true
+                }
+            }
+        }
+        i = i + 1
+    }
+    return changed
+}
+
+# Wake the task that joined a group which is now complete.
+function wake_waiters() -> void {
+    let mut g: i32 = 0
+    while g < ngroups {
+        let w: i32 = groups[g].waiter
+        if w >= 0 and groups[g].done >= groups[g].count and tasks[w].phase == JOINING {
+            make_ready(w)
+        }
+        g = g + 1
+    }
+}
+
+# Run the scheduler until group g is complete. Called outside any task.
+function drive(g: i32) -> void {
+    while groups[g].done < groups[g].count {
+        let mut k: i32 = 0
+        while k < nfinished {
+            finish(finished[k])
+            k = k + 1
+        }
+        nfinished = 0
+        wake_waiters()
+        let started: bool = start_waiting()
+        if nready == 0 {
+            if started {
+                continue
+            }
+            # Nothing can run now: jump to the next wake-up.
+            let mut next: i64 = 0 - 1
+            let mut i: i32 = 0
+            while i < ntasks {
+                if tasks[i].phase == SLEEPING or tasks[i].phase == PAUSED {
+                    if next < 0 or tasks[i].wake < next {
+                        next = tasks[i].wake
+                    }
+                }
+                i = i + 1
+            }
+            if next < 0 {
+                # Every task left is waiting on something that will not
+                # come. Give up on the group.
+                return
+            }
+            if real_time {
+                # Wait for it on the wall clock.
+                let wait: i64 = next - tasks_clock_ms()
+                if wait > 0 {
+                    usleep((wait * 1000) as u32)
+                }
+                tasks_clock_ms()
+            }
+            if clock_ms < next {
+                clock_ms = next
+            }
+            i = 0
+            while i < ntasks {
+                if (tasks[i].phase == SLEEPING or tasks[i].phase == PAUSED) and tasks[i].wake <= clock_ms {
+                    make_ready(i)
+                }
+                i = i + 1
+            }
+        }
+        run_round()
+    }
+    let mut k2: i32 = 0
+    while k2 < nfinished {
+        finish(finished[k2])
+        k2 = k2 + 1
+    }
+    nfinished = 0
+}
+
+# ---- groups -------------------------------------------------------------------
+
+# A new, empty group. `mode` is one of the GROUP_ constants. `limit` is the
+# most tasks that run at once, or 0 for no limit.
+export function group_new(mode: i32, limit: i32) -> i32 {
+    tables()
+    if ngroups >= MAX_GROUPS {
+        return 0 - 1
+    }
+    let g: i32 = ngroups
+    ngroups = ngroups + 1
+    groups[g] = Group {
+        mode: mode, limit: limit, count: 0, done: 0, active: 0, peak: 0,
+        joined: false, settled: false, decided_by: 0 - 1, outcome: TASK_OK,
+        waiter: 0 - 1
+    }
+    return g
+}
+
+# Add the task `body(arg)` to group g. `body` is a function from i32 to i32,
+# passed as `name as ptr<void>`. Returns g, so calls chain.
+export function group_add(g: i32, body: ptr<void>, arg: i32) -> i32 {
+    if g < 0 or ntasks >= MAX_TASKS {
+        return g
+    }
+    let t: i32 = ntasks
+    ntasks = ntasks + 1
+    tasks[t] = Task {
+        group: g, index: groups[g].count, body: body, arg: arg, fiber: 0 - 1,
+        phase: WAITING, wake: 0, cancelled: false, outcome: 0, value: 0
+    }
+    groups[g].count = groups[g].count + 1
+    return g
+}
+
+# Add the task `job` to group g: a closure that takes nothing and returns a
+# TASK_ status. `all { fetch(EAST, 3) }` adds `|| -> i32 { return
+# fetch(EAST, 3) }`, so a task is any call. The locals it names are copied
+# when the closure is made. Returns g, so calls chain.
+export function group_add_job(g: i32, job: () -> i32) -> i32 {
+    if g < 0 or ntasks >= MAX_TASKS {
+        return g
+    }
+    let t: i32 = ntasks
+    ntasks = ntasks + 1
+    tasks[t] = Task {
+        group: g, index: groups[g].count, body: null, arg: 0, fiber: 0 - 1,
+        phase: WAITING, wake: 0, cancelled: false, outcome: 0, value: 0
+    }
+    task_jobs[t] = TaskJob { run: job }
+    groups[g].count = groups[g].count + 1
+    return g
+}
+
+# Run group g and return when every task in it has finished.
+export function group_join(g: i32) -> GroupResult {
+    let mut result: GroupResult = GroupResult {
+        decided_by: 0 - 1, outcome: TASK_FAILED, outcomes: null, values: null, peak: 0
+    }
+    if g < 0 {
+        return result
+    }
+    groups[g].joined = true
+    let me: i32 = current_task()
+    if me >= 0 {
+        # A task joins a group of its own: the driver runs it.
+        groups[g].waiter = me
+        if tasks[me].cancelled and !groups[g].settled {
+            groups[g].settled = true
+            groups[g].outcome = TASK_CANCELLED
+        }
+        if groups[g].count > 0 {
+            tasks[me].phase = JOINING
+            flow_fiber_park()
+        }
+    } else {
+        drive(g)
+    }
+
+    let n: i32 = groups[g].count
+    result.outcomes = calloc((n + 1) as i64, 4) as ptr<i32>
+    result.values = calloc((n + 1) as i64, 8) as ptr<i64>
+    let mut i: i32 = 0
+    while i < ntasks {
+        if tasks[i].group == g {
+            result.outcomes[tasks[i].index] = tasks[i].outcome
+            result.values[tasks[i].index] = tasks[i].value
+        }
+        i = i + 1
+    }
+    result.decided_by = groups[g].decided_by
+    result.outcome = groups[g].outcome
+    result.peak = groups[g].peak
+    # A race with no success has failed.
+    if groups[g].mode == GROUP_RACE_OK and !groups[g].settled {
+        result.outcome = TASK_FAILED
+    }
+    # A group that did not finish (drive gave up) has failed.
+    if groups[g].done < groups[g].count {
+        result.outcome = TASK_FAILED
+    }
+    # The driver's group was the last one alive: the tables start over.
+    if me < 0 {
+        ntasks = 0
+        ngroups = 0
+        nfinished = 0
+        nready = 0
+    }
+    return result
+}

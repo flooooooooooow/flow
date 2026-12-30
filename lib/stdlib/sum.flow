@@ -1,0 +1,99 @@
+# Flow Standard Library: Option and Result
+#
+# Two sum types with type parameters, and the functions most programs want
+# on them.
+#
+#   import std.sum
+#
+#   function half(n: i32) -> Option<i32> {
+#       if n % 2 != 0 { return Option.None }
+#       return Option.Some(n / 2)
+#   }
+#
+#   let h: i32 = unwrap_or(half(7), 0)
+#
+# Build a value with `Option.Some(v)`, `Option.None`, `Result.Ok(v)` and
+# `Result.Err(e)`. Read one with `match`, with `?` inside a function that
+# returns the same type, or with `let ... else`.
+#
+# The older stdlib/option.flow and stdlib/result.flow declare one struct per
+# element type (Option_i32, Result_i32). A program imports those or this
+# module. Both in one program would declare Option_i32 twice.
+
+# A value of type T, or nothing.
+export enum Option<T> { None, Some(T) }
+
+# A value of type T, or an error of type E.
+export enum Result<T, E> { Ok(T), Err(E) }
+
+# True when the option holds a value.
+export function is_some<T>(o: Option<T>) -> bool {
+    match o {
+        Option.Some(v) => { return true }
+        Option.None => { return false }
+    }
+    return false
+}
+
+# True when the option is empty.
+export function is_none<T>(o: Option<T>) -> bool {
+    match o {
+        Option.Some(v) => { return false }
+        Option.None => { return true }
+    }
+    return true
+}
+
+# The held value, or `fallback` when the option is empty.
+export function unwrap_or<T>(o: Option<T>, fallback: T) -> T {
+    match o {
+        Option.Some(v) => { return v }
+        Option.None => { return fallback }
+    }
+    return fallback
+}
+
+# True when the result is Ok.
+export function is_ok<T, E>(r: Result<T, E>) -> bool {
+    match r {
+        Result.Ok(v) => { return true }
+        Result.Err(e) => { return false }
+    }
+    return false
+}
+
+# True when the result is Err.
+export function is_err<T, E>(r: Result<T, E>) -> bool {
+    match r {
+        Result.Ok(v) => { return false }
+        Result.Err(e) => { return true }
+    }
+    return true
+}
+
+# The Ok value, or `fallback` when the result is Err.
+export function ok_or<T, E>(r: Result<T, E>, fallback: T) -> T {
+    match r {
+        Result.Ok(v) => { return v }
+        Result.Err(e) => { return fallback }
+    }
+    return fallback
+}
+
+# The Ok value as an option. An Err becomes None.
+export function to_option<T, E>(r: Result<T, E>) -> Option<T> {
+    match r {
+        Result.Ok(v) => { return Option.Some(v) }
+        Result.Err(e) => { return Option.None }
+    }
+    return Option.None
+}
+
+# The held value as a result. An empty option becomes Err(error).
+export function to_result<T, E>(o: Option<T>, error: E) -> Result<T, E> {
+    match o {
+        Option.Some(v) => { return Result.Ok(v) }
+        Option.None => { return Result.Err(error) }
+    }
+    return Result.Err(error)
+}

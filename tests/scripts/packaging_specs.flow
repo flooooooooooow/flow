@@ -98,7 +98,7 @@ function check_debian_specs() -> i32 {
         outln("Debian install rules do not match the Flow repository layout")
         return T_FAIL
     }
-    if not s_contains(changelog, "flow (2.0.0-1)") {
+    if not s_contains(changelog, "flow (2.1.0-1)") {
         outln("Debian package version is not aligned with VERSION")
         return T_FAIL
     }
@@ -123,7 +123,7 @@ function check_deferred_manifests_absent() -> i32 {
 
 function check_getting_started_packaging_claims() -> i32 {
     let text: string = read_text(repo_root() + "/docs/getting-started.md")
-    if not s_contains(text, "nix build ./packaging/nix#flow") or not s_contains(text, "./flow tool build_deb") {
+    if not s_contains(text, "nix build ./packaging/nix#flow") or not s_contains(text, "flow tool build_deb") {
         outln("getting-started packaging commands do not match repository tooling")
         return T_FAIL
     }

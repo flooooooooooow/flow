@@ -1,0 +1,74 @@
+# Blood's float-parse workload (benches/float-url in anomalyco/blood-benchmarks).
+#
+# Reads the file once, parses every line with std.float_parse, and prints
+# the count, the XOR and the sum of the IEEE-754 bits. Two parsers print the
+# same line only when every double is identical. Blood's corpus is 2,000,000
+# lines and its line is
+#
+#   count=2000000 xor=5c110f6cea553dbc sum=a3edabd2dfc01758
+#
+# The loop finds the end of a line with float_line_end and reads the line
+# with float_parse_span. Where the next line starts does not depend on the
+# digits of this one, so the processor reads several numbers at once.
+# Blood's std.num.parse_f64_bytes is built the same way.
+#
+# Run: flow run benchmarks/blood/float_parse.flow -- FILE [ITERS]
+import "stdlib/float_parse.flow"
+import std.io { FileRead, io_read_file }
+import std.string { str_parse_i64 }
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+    function printf(fmt: string, ...) -> i32
+}
+
+function main() -> i32 {
+    if proc_argc() < 2 {
+        return 2
+    }
+    let f: FileRead = io_read_file(proc_argv(1))
+    if f.ok == false {
+        return 2
+    }
+    let mut iters: i64 = 1
+    if proc_argc() > 2 {
+        iters = str_parse_i64(proc_argv(2)).value
+    }
+    let buf: ptr<u8> = f.data as ptr<u8>
+    let n: i64 = f.len
+    let mut count: u64 = 0
+    let mut xsum: u64 = 0
+    let mut wsum: u64 = 0
+    let mut errs: u64 = 0
+    let mut it: i64 = 0
+    while it < iters {
+        let mut at: i64 = 0
+        while at < n {
+            if buf[at] == 10 {
+                at = at + 1
+                continue
+            }
+            let mut v: f64 = 0.0
+            let len: i64 = float_line_end(&buf[at], n - at)
+            let ok: bool = float_parse_span(&buf[at], len, &v)
+            at = at + len + 1
+            if not ok {
+                errs = errs + 1
+                continue
+            }
+            let mut bits: u64 = 0
+            memcpy((&bits) as ptr<void>, (&v) as ptr<void>, 8)
+            xsum = xsum ^ bits
+            wsum = wsum + bits
+            count = count + 1
+        }
+        it = it + 1
+    }
+    if errs != 0 {
+        printf("float_parse: %llu parse errors\n", errs)
+        return 1
+    }
+    printf("count=%llu xor=%016llx sum=%016llx\n", count, xsum, wsum)
+    return 0
+}

@@ -27,6 +27,7 @@ extern {
     function fseek(fp: ptr<void>, offset: i64, whence: i32) -> i32
     function ftell(fp: ptr<void>) -> i64
     function remove(path: string) -> i32
+    function rename(old_path: string, new_path: string) -> i32
     function mkdir(path: string, mode: i32) -> i32
     function stat(path: string, buf: ptr<u8>) -> i32
     function popen(cmd: string, mode: string) -> ptr<void>
@@ -104,6 +105,17 @@ export function flowc_write_file(path: string, buf: ptr<u8>, n: i32) -> i32 {
 # Delete a file. Returns 0 on success, -1 on failure.
 export function flowc_io_remove(path: string) -> i32 {
     return remove(path)
+}
+
+# Put `src` in the place of `dst`. Returns 0 on success. Windows refuses a
+# rename onto a file that exists, so the old file is removed on a first
+# failure and the rename tried once more.
+export function flowc_io_replace(src: string, dst: string) -> i32 {
+    if rename(src, dst) == 0 {
+        return 0
+    }
+    let _r: i32 = remove(dst)
+    return rename(src, dst)
 }
 
 # Create a directory with mode 0755. Returns 0 on success, -1 on failure.

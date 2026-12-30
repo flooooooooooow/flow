@@ -11,7 +11,7 @@ import std.process { ProcCmd, ProcResult, ProcStrs, proc_arg, proc_input, proc_n
 import std.os { os_signal_watch, os_signal_take, SIGINT, SIGTERM }
 
 # ---------------------------------------------------------------------------
-# --backend / --sanitize / --profile / --show-flags
+# --backend / --sanitize / --profile / --show-flags / --strict / --lenient
 # ---------------------------------------------------------------------------
 
 export struct Parsed {
@@ -81,6 +81,11 @@ export function parse_program_backend(args: ptr<ProcStrs>) -> Parsed {
             i = i + 1
         } elif s_eq(a, "--show-flags") {
             show = true
+        } elif s_eq(a, "--strict") {
+            # A type error stops the build. flowc_emit_plan reads this.
+            env_set("FLOWC_LENIENT", "0")
+        } elif s_eq(a, "--lenient") {
+            env_set("FLOWC_LENIENT", "1")
         } elif s_starts(a, "-") {
             error("Unknown option: " + a)
             cli_exit(1)
@@ -366,7 +371,12 @@ export function debug_program(args: ptr<ProcStrs>) -> i32 {
     let mut link_rc: i32 = 0
     if gfx {
         # A gfx program needs the native graphics backend, as flow gfx links it.
-        link_rc = link_gfx_program(c_file, exe_file, "-O0", s_words("-g3 " + saved_cflags), link_err)
+        let native: ptr<ProcStrs> = flow_pkg_native_link_args(program, "clang")
+        if native == null {
+            link_rc = 1
+        } else {
+            link_rc = link_gfx_program(c_file, exe_file, "-O0", s_words("-g3 " + saved_cflags), native, link_err)
+        }
     } else {
         link_rc = flowc_link_c(c_file, exe_file, program)
     }
@@ -607,7 +617,11 @@ export function compile_audio_program(program: string, backend: string) -> i32 {
         }
         success("FLOW → C: " + basename + ".c")
     }
-    if is_file(root() + "/third_party/miniaudio.h") {
+    if audio_device_in_flow() {
+        # macOS: lib/runtime/audio_device_coreaudio.flow, from the runtime archive.
+        audio_sources = sl_new()
+        set_skip_audio_stub()
+    } elif is_file(root() + "/third_party/miniaudio.h") {
         sl_push2(audio_cflags, "-I" + root() + "/third_party", "-DFLOW_AUDIO_BACKEND_MINIAUDIO")
         set_skip_audio_stub()
     } else {
@@ -791,11 +805,17 @@ export function c_uses_gfx(c_file: string) -> bool {
 # gfx_windows.c with SDL2 elsewhere, plus the audio, concurrency and Flow
 # runtime sources. `opt` is the optimisation flag ("-O2" for flow gfx,
 # "-O0" for flow debug) and `extra` holds further compiler flags such as
-# "-g3". The linker's stderr goes to `link_err`. Status.
-export function link_gfx_program(c_file: string, exe_file: string, opt: string, extra: ptr<ProcStrs>, link_err: string) -> i32 {
+# "-g3". `native` holds the objects and link flags of the project's
+# flow.toml [native] sources (flow_pkg_native_link_args), which go after the
+# runtime sources. The linker's stderr goes to `link_err`. Status.
+export function link_gfx_program(c_file: string, exe_file: string, opt: string, extra: ptr<ProcStrs>, native: ptr<ProcStrs>, link_err: string) -> i32 {
     let audio_cflags: ptr<ProcStrs> = sl_new()
-    let audio_sources: ptr<ProcStrs> = sl_of1(root() + "/runtime/audio_miniaudio.c")
-    if is_file(root() + "/third_party/miniaudio.h") {
+    let mut audio_sources: ptr<ProcStrs> = sl_of1(root() + "/runtime/audio_miniaudio.c")
+    if audio_device_in_flow() {
+        # macOS: lib/runtime/audio_device_coreaudio.flow, from the runtime archive.
+        audio_sources = sl_new()
+        set_skip_audio_stub()
+    } elif is_file(root() + "/third_party/miniaudio.h") {
         sl_push2(audio_cflags, "-I" + root() + "/third_party", "-DFLOW_AUDIO_BACKEND_MINIAUDIO")
         set_skip_audio_stub()
     }
@@ -814,6 +834,7 @@ export function link_gfx_program(c_file: string, exe_file: string, opt: string, 
         sl_extend(a, rtf)
         sl_extend(a, audio_sources)
         sl_extend(a, s_words("-framework Cocoa -framework CoreGraphics -framework QuartzCore -framework CoreText -framework Metal -framework CoreAudio -framework AudioToolbox -framework AudioUnit"))
+        sl_extend(a, native)
         sl_extend(a, py_ldflags())
         sl_extend(a, conc_ldflags())
         sl_push2(a, "-o", exe_file)
@@ -843,6 +864,7 @@ export function link_gfx_program(c_file: string, exe_file: string, opt: string, 
     sl_push(a, root() + "/runtime/flow_rt_support.c")
     sl_extend(a, rtf)
     sl_extend(a, sdl_cflags)
+    sl_extend(a, native)
     sl_extend(a, sdl_libs)
     sl_extend(a, py_ldflags())
     sl_push2(a, "-o", exe_file)
@@ -876,8 +898,13 @@ export function run_gfx_program(program: string) -> i32 {
         cli_exit(1)
     }
     success("FLOW → C: " + path_basename(c_file))
+    # The project's flow.toml [native] sources, as flow run and flow record link them.
+    let native: ptr<ProcStrs> = flow_pkg_native_link_args(program, "clang")
+    if native == null {
+        cli_exit(1)
+    }
     let link_err: string = build_dir + "/.gfx_link_err"
-    if link_gfx_program(c_file, exe_file, "-O2", sl_new(), link_err) != 0 {
+    if link_gfx_program(c_file, exe_file, "-O2", sl_new(), native, link_err) != 0 {
         error("Native gfx build failed (clang / platform graphics libs)")
         print_link_err(link_err)
         cli_exit(1)
@@ -1529,6 +1556,12 @@ export function mlir_lower_and_link(mlir_file: string, obj_file: string, exe_fil
     let a: ptr<ProcStrs> = sl_of3("clang", "-O" + opt_level, "-fno-omit-frame-pointer")
     sl_extend(a, conc_cflags())
     sl_push(a, obj_file)
+    # The program's @cEmbed C, which the MLIR emitter writes beside the
+    # .mlir. flow_link_mlir_ll links it for `flow compile --backend=mlir`;
+    # without it here, `flow mlir-run` left every embedded function undefined.
+    if is_file(mlir_file + ".c") {
+        sl_push(a, mlir_file + ".c")
+    }
     sl_push(a, root() + "/runtime/flow_python_embed.c")
     sl_extend(a, conc_sources())
     sl_extend(a, rtf)

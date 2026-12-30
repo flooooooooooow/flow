@@ -1,0 +1,7 @@
+# The value of a `let` with a refined type is checked the same way.
+type Month = u8 where self >= 1 and self <= 12
+
+function main() -> i32 {
+    let m: Month = 0
+    return (m as u8) as i32
+}

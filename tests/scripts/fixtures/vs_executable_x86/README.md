@@ -22,6 +22,33 @@ the return. Each operand is a parameter, an already declared byte local, or
 a decimal byte literal. Assertions share the source model's 31-node cap.
 See `proved.flow` for the existing proof syntax in an authored program.
 
+The private `--binary-inventory` profile admits one import-free export with
+two ordered byte parameters, up to eight immutable byte locals, up to eight
+ordered equality claims at the point immediately before the return, and one
+byte return. See `obligated_distance.flow` with `distance.contract`, and
+`shifted_difference.flow` with its separate sidecar. The restricted binder
+reads the checked, pre-erasure AST. Its inventory records both parameter
+bindings, each expression in postorder, local and return roots, and each
+claim's ordinal, byte spans, and operand bindings. Term rows tie each
+operation to its program point, operands, and signed i32 definedness check.
+Bindings and the return narrow modulo 256.
+
+Replay requires the persisted inventory, fresh sealed-compiler inventory,
+and independent token serialization to agree byte for byte through EOF
+before discharging any claims. The existing binary checker then compares
+each of the 65,536 ordered pairs at source, typed MLIR, raw LLVM, and the
+named symbol in the exact rebuilt ELF. It models the full AL byte with
+inputs in DIL and SIL. The fixture's native driver also checks every pair.
+The test changes an erased claim while keeping MLIR, LLVM and ELF identical,
+and reverses the subtraction operands to expose the counterexample at
+`left=0 right=1`.
+
+This profile depends on the approved sidecar, Flow's lexer and parser, the
+restricted compiler binder, the independent replay models, the selected
+compiler and backend tools, SHA-256, the Linux staging and sealing
+assumptions, and the SysV argument and return mapping. Its evidence is
+exhaustive over the admitted finite profile on Linux x86-64.
+
 `composed.flow` exercises a second form with exactly two unary byte
 exports in the same source. Define the helper first and end the entry
 with one direct call to it. The argument must be a byte literal, the
@@ -44,6 +71,26 @@ and all 256 ordered path/result rows. The x86 model admits only the complete
 18-byte shape with a DIL byte comparison, two immediate moves, an EAX
 equality conditional move and a terminal return. Different compiler
 instruction selections can be unsupported.
+
+The optional `--guard-inventory` profile runs the same exact executable
+replay on `guarded_byte.flow` and `renamed_guard.flow`. A strict bundled
+compiler run inventories the selected export, typed byte equality, both
+edge polarities, each ordered assertion at its path-local statement point,
+and the two typed return sites from its actual pre-erasure AST. The replay
+compares the stored inventory through EOF with both a fresh compiler
+inventory and an independent serialization of its source model. The
+return checker exercises one hit and 255 fallthrough inputs per subject,
+comparing source, typed MLIR, raw LLVM, the separately approved postcondition
+and the named x86 symbol in the exact linked ELF.
+
+`therefore` obligations use the compiler's restricted byte binder after
+the per-module typecheck. A false fallthrough assertion leaves typed MLIR,
+raw LLVM and the ELF byte-identical and is refuted at `octet=0`. The
+private receipt binds the complete inventory and the named symbol extent
+as well as the existing artifact, settings and tool identities. The
+compiler and source are snapshotted, the staged source directory must
+remain quiescent, and the existing compiler, checker and executable
+model assumptions apply.
 
 `joined_byte.flow` assigns a value-producing conditional to an explicit
 immutable `u8` local, then returns that byte plus a positive decimal byte
@@ -68,6 +115,24 @@ conditional-move leaves and checks every return of the exact named
 symbol. Code generation outside that instruction profile is unsupported.
 Version 8 receipts record the validated source, typed structure and raw
 LLVM graph plus all 256 ordered path, join and result rows through EOF.
+
+The private `--join-inventory` profile covers `joined_byte.flow` and the
+one-predicate `renamed_join.flow`. The strict bundled compiler records the
+actual pre-erasure AST's typed predicates, edge constraints, arm yields,
+conditional merges, immutable binding, up to eight ordered post-join
+equalities, and modular byte return. Each region yield records an `i32`
+result type and the source span of its contributing value. The inner result
+becomes the outer false-arm yield, and the outer result narrows to `u8`
+when it initializes local slot 1. Region identities are lexical.
+The checker independently serializes its source model and requires exact
+equality through EOF with both the stored and freshly emitted inventories.
+It then regenerates and compares the typed MLIR, raw LLVM and full ELF,
+and checks the named extent and all 256 inputs per subject. The two tests
+exercise paths in counts of 1, 1 and 254. The single test exercises counts
+of 1 and 255. The replay evaluates each post-join claim at the merged value
+for every input. A false claim can therefore refute an otherwise byte-identical
+build. This profile inherits the staged-source, toolchain, and ABI assumptions
+of the guard inventory. The transient `cf` step has no separate replay model.
 
 Approve a separate sidecar with one line of the form
 `ensures result == (expression) % 256`, followed by a newline. Use the
@@ -94,10 +159,36 @@ for name in increment add_two affine square staged renamed proved distance compo
     "$compiler" "$scratch/$name" &&
   "$scratch/$name/program" || break
 done
+
+for name in guarded_byte renamed_guard; do
+  "$producer" "$fixtures/$name.flow" "$fixtures/$name.contract" \
+    "$compiler" "$checker" "$scratch/$name-inventory" --guard-inventory &&
+  "$checker" "$fixtures/$name.flow" "$fixtures/$name.contract" \
+    "$compiler" "$scratch/$name-inventory" --guard-inventory || break
+done
+
+for name in joined_byte renamed_join; do
+  "$producer" "$fixtures/$name.flow" "$fixtures/$name.contract" \
+    "$compiler" "$checker" "$scratch/$name-inventory" --join-inventory &&
+  "$checker" "$fixtures/$name.flow" "$fixtures/$name.contract" \
+    "$compiler" "$scratch/$name-inventory" --join-inventory &&
+  "$scratch/$name-inventory/program" || break
+done
+
+for name in obligated_distance shifted_difference; do
+  spec="$name"
+  if [ "$name" = obligated_distance ]; then spec=distance; fi
+  "$producer" "$fixtures/$name.flow" "$fixtures/$spec.contract" \
+    "$compiler" "$checker" "$scratch/$name-inventory" --binary-inventory &&
+  "$checker" "$fixtures/$name.flow" "$fixtures/$spec.contract" \
+    "$compiler" "$scratch/$name-inventory" --binary-inventory &&
+  "$scratch/$name-inventory/program" || break
+done
 ```
 
 The producer writes `program.mlir`, `program.ll`, `program`, and `receipt` in a new
-evidence directory. Its receipt is a candidate claim. The replay caller
+evidence directory. The inventory modes also write `typed-obligations`.
+The receipt is a candidate claim. The replay caller
 chooses the source, approved sidecar, compiler and local toolchain
 independently. Replay re-emits strict typed MLIR from the supplied source,
 translates it to raw LLVM, and compiles a sealed snapshot of that fresh LLVM

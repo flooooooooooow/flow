@@ -11,6 +11,12 @@ Format:
 
 ## Open Questions
 
+### Model construction and stepping with dot calls
+
+Should Flow add `Model.new()` and `model.step(dt)` as additive spellings for generated flow-model operations?
+
+Answer: pending design review.
+
 ### How should byte arithmetic and inferred locals narrow? (#2116)
 
 The operator delegated this decision. Use the existing C behavior: promote
@@ -20,6 +26,240 @@ and narrow an inferred `u8` local on assignment. Check both backends over all
 
 Rules for mixed signedness, wider operands, overflow, and explicit casts
 remain open.
+
+### 2026-12-29: Check reuse on by default (#2377)
+
+**Context:** flowc can keep a record of what the check of each function
+wrote and reuse it on the next build. It was opt-in, because nothing tied a
+record to the compiler build that wrote it: a new compiler could read an old
+compiler's records.
+
+**Options:**
+1. The `flow` command passes flowc the hash of `compiler/src` it already
+   computes, flowc puts it in every record's key, and `flow` turns reuse on.
+2. A schema number in the checker, raised by hand, as the parse cache has.
+3. Keep reuse opt-in.
+
+**Decision (owner, 2026-12-29):** option 1. flowc run without a build id
+keeps reuse off. `FLOWC_CHECK_REUSE=0` turns it off under `flow`.
+
+**Resolved:** 2026-12-29.
+
+### 2026-12-28: Language features for Blood parity (#2199)
+
+**Context:** `examples/blood/` ports Blood's eleven published examples. They
+run, but eight Blood language features are libraries or hand-written code in
+the ports. Each one below adds syntax or semantics, so each needs a decision
+before work on the compiler starts. The full list, with the file that shows
+each gap, is in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
+
+**Decision (owner, 2026-12-28):** build all of them, with syntax where syntax
+makes the program shorter. The owner's words: "we want to improve flow so
+that there is absolutely NO reason to use blood over flow. make syntax changes
+so we can beat blood as well." The recommendation under each item is the
+starting design. Item 4 goes straight to block syntax. Each item ships as its
+own pull request against #2199, and `docs/comparisons/blood.md` records the
+line counts as they fall.
+
+1. **Derive.** Blood's `@derive(std.Json)` runs a function at compile time
+   that reads a struct's fields and writes code.
+   - Option A: a fixed set of built-in derives (`Json`, `SoA`, `Eq`, `Cli`),
+     each a pre-parse expander like the Field DSL.
+   - Option B: derives written in Flow, run by the compiler over the type's
+     member table (`type_member_table` already exists).
+   - Recommended: A first. It needs no compile-time evaluator and each derive
+     can ship alone. B waits on a decision about compile-time execution.
+   - Done under the owner's decision above: A, with six built-in derives,
+     and a narrow form of B that needs no evaluator. `derive Name { }` is a
+     template whose text is written after each struct that names it, with
+     `$Name`, `$count` and `$each { }` over the fields
+     (`compiler/src/derive.flow`). A template picks behaviour by field type
+     through overloads, or with `$if(test) { } $else { }` on the field's
+     type class, exact type, name or position. A template goes on an enum
+     as well: a variant is a field, `$args` writes its pattern's binders,
+     and `payload` and `unit` are tests. A field carries `@attr(name,
+     name: value)` for templates: `$if(attr name)` tests it and
+     `$attr(name)` writes its value. B is built as well:
+     `derive function Name(t: Type) -> string { }` is Flow that the
+     compiler runs on the type (`compiler/src/derive_fn.flow`). It is a
+     walker over the parser's tree for a subset of the language: integers,
+     booleans, strings, `let`, `if`, `while`, `for`, calls to other derive
+     functions and thirteen built-in functions. It reaches no file, process
+     or network, and a run is cut off after 5,000,000 steps, so it adds no
+     way for a build to act on the machine. Open for the owner: whether a
+     derive function should call ordinary Flow functions, which needs an
+     evaluator for the whole language and a decision on what a build may
+     touch.
+2. **Refinement types.** `type Month = u8 where self >= 1 && self <= 12`.
+   - Option A: integer range refinements only. A literal outside the range is
+     a type error, `match` exhaustiveness uses the range, and a
+     `Month.check(n)` constructor is generated. The match checker already
+     computes the contiguous cover of integer patterns.
+   - Option B: arbitrary predicates, discharged by the proof layer.
+   - Recommended: A.
+3. **Enums with payloads, generic `Option<T>` and `Result<T, E>`.** Today an
+   enum is a tag and `stdlib/option.flow` has one struct for each element
+   type.
+   - Recommended: payload variants with `match` binding, lowered to a tagged
+     union, and `==` on enum values. This also interacts with the path
+     operator decision (#2184).
+   - Decided with the implementation: #2184 made `Enum.Variant` the
+     integer constant `Enum_Variant`, and that stays. For an enum with no
+     payloads the compiler writes the constant as a value of the enum type
+     where the expected type is that enum, and compares tags in
+     `x == Enum.Variant` when `x` has the enum type. The rule reads the
+     expected type, so one file can use both meanings. A first version
+     chose per file and was dropped: it broke a file that holds the enum in
+     a struct field and passes the constant as an integer.
+   - Library home (2026-12-28): the generic `Option<T>` and `Result<T, E>`
+     are in a new module, `std.sum`. The names `std.option` and `std.result`
+     stay with the older modules, whose structs `Option_i32` and
+     `Result_i32` are also the C names of the generic instantiations, so one
+     program cannot hold both. Open for the owner: whether the older modules
+     are retired in favour of `std.sum`, and whether `std.sum` should then
+     take their names.
+4. **Structured concurrency blocks.** `all { }`, `race { }`, `race_ok { }`,
+   `scope(max_concurrency = n) { fork { } }`, and `defer` that runs when a
+   task is cancelled.
+   - Option A: keep them a library over the `Async` effect, add a
+     deterministic virtual-time handler beside `FiberAsync`, and add
+     cancellation to `Async`.
+   - Option B: block syntax that lowers to that library.
+   - Recommended: A, then B once the library's rules have settled.
+     `docs/language/async-effects.md` already says not to add keywords first.
+   - Done under the owner's decision above: the library is
+     `lib/stdlib/tasks.flow`, with tasks on fibers and a virtual clock, and
+     `all { }`, `race { }`, `race_ok { }` and `scope(n) { }` are short for
+     its calls (`compiler/src/task_blocks.flow`). The four words are read as
+     blocks only where an expression starts and a `{` follows, so they stay
+     usable as names. The library does not go through the `Async` effect.
+     A task is a call with any arguments, built as a closure with no
+     parameters, and `tasks_real_time(true)` runs the same rules on the
+     wall clock.
+     A block gives its tasks' values to typed names, `let (a: T, b: U) =
+     all { f(), g() }`, with one name for the winner of a race.
+     Open for the owner: whether `Async` should carry cancellation so the
+     two meet.
+5. **Handlers with state and parameters.** Blood's
+   `layer Trace.Recorder(t0: u64): Trace { let starts = ... }`. A Flow
+   `capability` has no fields, and `async-effects.md` lists stateful handlers
+   as deferred.
+   - Recommended: fields and constructor parameters on `capability`, with the
+     instance bound by `handle E with Cap(args)`.
+   - Built as recommended: `capability Cap(params) { state f: T = v }`,
+     functions use `self.f`, and `handle E with Cap(args)` gives the body
+     fresh state and puts the old state back when it ends. The state is in
+     thread statics and a field is a number, a bool, a string or a pointer.
+     Open for the owner: struct and array fields, and whether a handler
+     instance should be a value that can be passed around.
+6. **Typed failure rows.** `fails { IoError }` with `?` and `try`/`catch`.
+   - Recommended: decide after item 3, since `?` is sugar over `Result`.
+7. **Property tests in `flow test`.** `test "name" (seed: u64, random: Tape)`
+   with shrinking.
+   - Recommended: move `examples/blood/support/proptest.flow` into the
+     standard library first, which needs no decision. Add the parameter form
+     to `test` blocks afterwards.
+8. **A lifetime check on returned views.** Blood rejects a move of a value
+   while a view of it is alive.
+   - Recommended: defer. Region inference covers local cases today, and a
+     borrow check is a large change to the ownership rules.
+   - Done under the owner's decision above, without a borrow check: strict
+     mode refuses a span, a pointer or a string into a local that leaves
+     through a return, through a call that returns its argument, or
+     through a store into what a parameter points to, a global or a
+     returned struct. The store rule follows the 2026-10-10 decision
+     below, applied to every function. A store made by a callee counts:
+     each function records which parameter it stores in what another
+     points to, and a call that hands over a local's address is judged by
+     that record. The address is followed through a local array and
+     through a local pointer to the heap, and through a pointer read out
+     of memory to the variable it was read from. A call through a function
+     value is assumed to return any argument and to store any argument in
+     what another points to. A callee that reads a pointer out of one
+     argument's memory and stores it in another's is recorded the same
+     way, for the argument as a whole and with no record for each field.
+     Open: a call into C, which is trusted.
+9. **Property tests in the test runner.** Blood writes
+   `test "name" (seed: u64, mut random: std.Tape) { ... }` and its runner
+   shrinks a failing input.
+   - Built: `test "name" (random: ptr<Tape>) { ... }` in `flow test`. The
+     runner rewrites the block into a function over the tape, turns each
+     `expect` that starts a line into a recorded failure, and hands the
+     function to `prop_run` in `lib/stdlib/proptest.flow`. The seed and the
+     case count come from `--seed` and `--cases`, or `FLOW_TEST_SEED` and
+     `FLOW_TEST_CASES`. Both
+     compilers skip the block when the file is compiled directly.
+
+**Answer:** decided by the owner on 2026-12-28. See the decision above.
+
+### 2026-12-29: Layout, vector types and check reuse for Blood parity (#2199)
+
+**Context:** three rows of `docs/comparisons/blood.md` still favour Blood.
+The owner's decision of 2026-12-28 covers new syntax. Each row below changes
+a layout rule or what the checker may skip, which that decision does not
+name, so each waits for an answer here.
+
+1. **An `Option<Month>` of one byte.** `enum Option<T> { None, Some(T) }` is
+   expanded before parsing into a struct with a tag, a slot for the value
+   and a flag (`compiler/src/enum_payload.flow`). A refinement type is
+   expanded the same way (`compiler/src/refine.flow`), and that pass knows
+   which values of the base type the predicate leaves out.
+   - Option A: a niche. When an enum has one empty variant and one variant
+     whose value is a refinement type with a spare base value, store the
+     empty variant as that spare value. The tag and the value become
+     computed fields, so the C emitter and the MLIR emitter both change
+     how they read and write them.
+   - Option B: bit fields. Give each field of the generated struct the
+     width its range needs (one bit for the tag, four for a Month). The C
+     emitter can use C bit fields. The MLIR emitter needs shifts and masks.
+     The address of such a field cannot be taken.
+   - Option C: leave the layout alone and say so on the page.
+   - Recommended: A, with the rule limited to two-variant enums over an 8
+     or 16 bit refinement type, and `sizeof` checked on both backends.
+2. **Vector types in the language.** `U8x32` is a library type in
+   `lib/stdlib/simd.flow`. Each operation is a fixed loop that clang turns
+   into vector code. `u8x32_mask` returns the mask of a comparison as an
+   integer, which is what a JSON or CSV scanner needs, with four multiplies
+   for each block.
+   - Option A: built-in types `u8x16`, `u8x32` and `u8x64` with compare,
+     `movemask` and bit operations, lowered to vector extensions in C and
+     to the `vector` dialect in MLIR.
+   - Option B: keep the library type and its `mask` function.
+   - B is built, because it needs no syntax. Recommended: A only if a
+     scanner written with the library type measures behind one written
+     with intrinsics.
+3. **Checking one definition again when only it changed.** flowc caches the
+   parse of each module. The name check runs for each module and the
+   semantic check runs over the whole bundle on every build
+   (`flowc_bundle_semcheck` in `compiler/src/resolve.flow`). The semantic
+   check carries facts from one function to its callers: which parameters a
+   function returns, stores or reads through.
+   - Option A: cache the result of the semantic check for each function,
+     keyed on its text, the declarations it can see and the recorded facts
+     of every function it calls. A hit is only stored for a function with
+     no diagnostics.
+   - Option B: cache for each module instead of each definition.
+   - Recommended: A. A wrong key hides a diagnostic, so it needs a mode
+     that runs both paths and compares them, in CI, before it is the
+     default.
+
+
+### Should `flow run` and `flow compile` stop at a type error by default? (#2276)
+
+**Context:** A plain `flow run` or `flow compile` reports a type error as a
+warning and builds the program: `FLOWC_LENIENT` defaults to 1. `flow
+test-lang`, `flow test --strict` and the MLIR path are strict, so a program
+can pass `flow run` and fail the test suite on its first type error. The
+lifetime rules for spans and pointers run in strict mode only.
+
+- Option A: strict by default, with `--lenient` for the old behaviour. It
+  is a compatibility break: a program that builds today with a type warning
+  stops building.
+- Option B: keep the default and add `--strict` to both commands.
+- Recommended: A, after one release in which B has shipped and the warning
+  says the default will change.
+
+B is built (#2288). A needs the owner's decision.
 
 ### When are constant array initializers evaluated? (#2126)
 
@@ -48,18 +288,27 @@ Options for the names: change them all in the release that ends the window,
 or keep the current C name for a function marked `@export` and mangle the
 rest.
 
-Until this is decided, flowc accepts both spellings without a warning and
-emits the current C names.
+Until the C names are decided, flowc emits the current ones.
 
-**Answer:** _(pending human decision)_
+**Answer (owner, 2026-12-29), the window:** the old spellings warn starting
+with the next Flow release and fail in the release after it. Until that
+release flowc accepts both spellings without a warning.
+
+**Answer (owner, 2026-12-30), the release:** that release is compiler 0.12.0,
+tagged Flow v2.1.0. The warning is on by default in it (`compiler/src/old_paths.flow`,
+`FLOWC_OLD_PATHS=off` turns it off), and the release after it rejects the old
+spellings.
+
+**Answer, the exported C names:** _(pending human decision)_
 
 ### Who releases a package after a language change, and may a tool merge there? (#2186)
 
-`./flow tool ecosystem` checks the manifests of the packages that build with
-Flow and builds them against a candidate compiler. Its third command,
-`propagate`, would walk the layers bottom up: apply the compiler's edits to
-a package, run its tests, open a pull request, tag a release after the
-merge, and raise the pin in each package above.
+`flow tool ecosystem` checks the manifests of the packages that build with
+Flow and builds them against a candidate compiler. Its command `propagate`
+walks the layers bottom up. For each package it counts the old spellings,
+applies the edits to a local clone with `--write`, and builds the package's
+test programs. The steps after that are not written: open a pull request,
+tag a release after the merge, and raise the pin in each package above.
 
 Tagging a release and merging in a package repository are release policy.
 Three points need a decision:
@@ -70,11 +319,17 @@ Three points need a decision:
    when that repository's checks pass.
 3. Which version a tag gets when the only change is a spelling migration.
 
-Until this is decided, `propagate` is not written. `check` and `build`
-report what a change breaks, and each package is updated by a pull request
-that a person merges.
+`propagate` makes no commit, pushes nothing, opens no pull request and
+creates no tag. It reports each package as current, pending or broken.
 
-**Answer:** _(pending human decision)_
+**Answer (owner, 2026-12-29), points 1 and 2:** an agent may tag a package
+release and may merge its own pull request in a package repository, once
+the package's test programs build with `flow tool ecosystem build`. The
+first releases under this answer are flow-vehicle-sim v0.1.5 and
+flow-game-engine v0.1.5, with the pins of the packages above them.
+`propagate` does not do these steps yet.
+
+**Answer, point 3:** _(pending human decision)_
 
 ### Which evidence discharges a named assumption in a checked theorem?
 
@@ -89,7 +344,7 @@ that rule is reviewed. [Issue #2041](https://github.com/flooooooooooow/flow/issu
 **Context:** The Jester subsystem and the #1980 symbol-obfuscation foundation
 are implemented as opt-in, test-only modules (`compiler/src/jester*.flow`,
 `compiler/src/symbol_obfuscation.flow`) with fixtures under `tests/lang/` and
-the `./flow tool jester_eval` harness. They select, verify and audit seeded
+the `flow tool jester_eval` harness. They select, verify and audit seeded
 name obfuscation, representation diversification, signed entitlements and
 watermarks, but they do not yet rewrite the code flowc actually emits.
 
@@ -144,7 +399,7 @@ changes the build output and the compile command.
 
 **Open questions:**
 
-- Does `./flow compile` write one `.c` file per partition next to the main
+- Does `flow compile` write one `.c` file per partition next to the main
   unit, or one combined C file that the build splits? A per-partition file
   needs a shared header for types, prototypes and statics, or every unit
   repeats them.
@@ -191,7 +446,7 @@ them.
   name a weaker one, so the manifest stays the floor of the package.
 
 These unblock the deploy grammar, the checker and the lowering. Slice 1, the
-target table and `./flow tool targets`, shipped in #1975.
+target table and `flow tool targets`, shipped in #1975.
 
 ### 2026-12-10: Tunable parameters in @gpu kernels
 
@@ -454,7 +709,7 @@ after the corpus passes. It fixes the general cause and covers the #1792 cases.
 **Context:** [Issue #1824](https://github.com/flooooooooooow/flow/issues/1824)
 asks for reverse-mode gradients through loops over tensor inputs and for
 gradients that preserve the shape of trainable parameters. The existing
-`./flow tool grad flow` tool handles a small scalar expression subset and
+`flow tool grad flow` tool handles a small scalar expression subset and
 generates reverse-mode code by expanding that expression into a static tape.
 The seven-feature ridge failure is tracked separately in #1826.
 
@@ -630,8 +885,8 @@ is claimed here.
   round trip). Check that changing the parameter between steps selects the
   new rate. Compare independently executed C and MLIR results without
   backend fallback.
-- Run `./flow tool compiler/scripts/parity_flow_blocks.flow`,
-  `./flow test-lang`, `./flow tool compiler/scripts/parity_mlir.flow`,
+- Run `flow tool compiler/scripts/parity_flow_blocks.flow`,
+  `flow test-lang`, `flow tool compiler/scripts/parity_mlir.flow`,
   and the current compiler self-host/roundtrip gates. Follow the active
   bootstrap ownership policy and record actual outputs rather than claiming
   successful execution from source inspection.
@@ -851,7 +1106,7 @@ macOS would turn the Linux job red, so the four are left as they are on `main`.
   argument list, and C leaves the evaluation order of arguments unspecified,
   so each host picked its own order for the independent `arith.mulf` /
   `arith.divf` pair. Each part is now emitted into a local first, which fixes
-  the SSA order everywhere. `./flow tool compiler/scripts/parity_mlir.flow`
+  the SSA order everywhere. `flow tool compiler/scripts/parity_mlir.flow`
   passes on macOS arm64 at that commit (2736 corpus programs, 0 fail) with the
   four goldens re-recorded once. Option 2 is still open as a follow-up: a pure
   reordering of independent SSA ops, from any other cause, still changes a
@@ -1396,7 +1651,7 @@ The `.deb` is reproducible, source-built from a pinned commit with
 `SOURCE_DATE_EPOCH` and root ownership. Hosted CI is not qualification
 authority. Linux arm64 is explicitly unqualified. Conditions before
 merge: the PR's three shell scripts become Flow tools that use
-`std.process`, with callers and docs pointing at `./flow tool ...`, and
+`std.process`, with callers and docs pointing at `flow tool ...`, and
 one real qualification run on Linux with the real flowc (on the CI VPS,
 runner `vps-linux`) is recorded in the PR.
 
@@ -1454,7 +1709,7 @@ optimisation (MLGO-style profitability only). See [fir-g.md](fir-g.md).
 deterministic; ML only for profitability. Dual C/MLIR/WASM backends remain.
 
 **Resolved:** 2026-08-07. Phases 1-4 landed in Flow alongside existing
-emitters (`./flow fir-g`, measured routing, opt candidates).
+emitters (`flow fir-g`, measured routing, opt candidates).
 
 ### 2026-08-06: Lifetime domains: annotation-only or `domain` blocks in v0?
 
@@ -1572,7 +1827,7 @@ in `compiler/src/field_dsl.flow` supporting `field T : f64[N] on Line` and
 
 **Resolved:** 2026-08-05.
 
-### 2026-08-05: Self-hosting cutover: when does `./flow` drop Python?
+### 2026-08-05: Self-hosting cutover: when does `flow` drop Python?
 
 **Context:** Plan in `docs/project/self-hosting.md`. Stage-A `flowc` exists
 as a bootstrap; production is now `flowc` (`src/flow/` is deleted).

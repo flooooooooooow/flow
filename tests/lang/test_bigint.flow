@@ -1,0 +1,92 @@
+import "stdlib/bigint.flow"
+
+function equals(a: BigInt, v: i64) -> bool {
+    let b: BigInt = bigint_from_i64(v)
+    let same: bool = bigint_cmp(a, b) == 0
+    bigint_free(b)
+    return same
+}
+
+function main() -> i32 {
+    let max32: BigInt = bigint_from_i64(4294967295)
+    let one: BigInt = bigint_from_i64(1)
+    let big: BigInt = bigint_from_i64(10000000000)
+    let neg_big: BigInt = bigint_from_i64(0 - 10000000000)
+    let small: BigInt = bigint_from_i64(100000)
+    let neg_small: BigInt = bigint_from_i64(0 - 100000)
+    let zero: BigInt = bigint_from_i64(0)
+
+    # bigint_to_i64
+    if bigint_to_i64(zero) != 0 { return 1 }
+    if bigint_to_i64(big) != 10000000000 { return 2 }
+    if bigint_to_i64(neg_big) != 0 - 10000000000 { return 3 }
+
+    # add, with a carry past 32 bits
+    let sum: BigInt = bigint_add(max32, one)
+    if sum.len != 2 { return 4 }
+    if not equals(sum, 4294967296) { return 5 }
+    let cancel: BigInt = bigint_add(big, neg_big)
+    if not equals(cancel, 0) { return 6 }
+    let mixed: BigInt = bigint_add(neg_big, small)
+    if not equals(mixed, 0 - 9999900000) { return 7 }
+    let both_neg: BigInt = bigint_add(neg_big, neg_small)
+    if not equals(both_neg, 0 - 10000100000) { return 8 }
+
+    # sub, with a borrow across the limb boundary
+    let back: BigInt = bigint_sub(sum, one)
+    if not equals(back, 4294967295) { return 9 }
+    let below: BigInt = bigint_sub(small, big)
+    if not equals(below, 0 - 9999900000) { return 10 }
+    let minus_neg: BigInt = bigint_sub(small, neg_small)
+    if not equals(minus_neg, 200000) { return 11 }
+
+    # mul
+    let product: BigInt = bigint_mul(small, small)
+    if not equals(product, 10000000000) { return 12 }
+    let neg_product: BigInt = bigint_mul(neg_small, small)
+    if not equals(neg_product, 0 - 10000000000) { return 13 }
+    let pos_product: BigInt = bigint_mul(neg_small, neg_small)
+    if not equals(pos_product, 10000000000) { return 14 }
+    let nothing: BigInt = bigint_mul(neg_small, zero)
+    if not equals(nothing, 0) { return 15 }
+
+    # div_u32 truncates toward zero and keeps the sign
+    let quotient: BigInt = bigint_div_u32(big, 7)
+    if not equals(quotient, 1428571428) { return 16 }
+    let neg_quotient: BigInt = bigint_div_u32(neg_big, 7)
+    if not equals(neg_quotient, 0 - 1428571428) { return 17 }
+
+    # mod_u32 is the remainder of the magnitude
+    if bigint_mod_u32(big, 7) != 4 { return 18 }
+    if bigint_mod_u32(neg_big, 7) != 4 { return 19 }
+    if bigint_mod_u32(zero, 7) != 0 { return 20 }
+
+    # mod_pow_u32
+    let two: BigInt = bigint_from_i64(2)
+    if bigint_mod_pow_u32(two, 10, 1000) != 24 { return 21 }
+    if bigint_mod_pow_u32(two, 0, 1000) != 1 { return 22 }
+    if bigint_mod_pow_u32(two, 0, 1) != 0 { return 23 }
+
+    bigint_free(max32)
+    bigint_free(one)
+    bigint_free(big)
+    bigint_free(neg_big)
+    bigint_free(small)
+    bigint_free(neg_small)
+    bigint_free(zero)
+    bigint_free(sum)
+    bigint_free(cancel)
+    bigint_free(mixed)
+    bigint_free(both_neg)
+    bigint_free(back)
+    bigint_free(below)
+    bigint_free(minus_neg)
+    bigint_free(product)
+    bigint_free(neg_product)
+    bigint_free(pos_product)
+    bigint_free(nothing)
+    bigint_free(quotient)
+    bigint_free(neg_quotient)
+    bigint_free(two)
+    return 0
+}

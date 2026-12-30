@@ -1,0 +1,6 @@
+# expect: enum 'Kind' has no variant 'Z'
+# A path through an enum must name one of its variants (#2184).
+enum Kind { A, B }
+function main() -> i32 {
+    return Kind.Z
+}

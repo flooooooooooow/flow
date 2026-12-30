@@ -1,0 +1,55 @@
+# `@derive(Json)` on a struct with `Option` fields. A `None` is left out of
+# the text and a `Some` is written as its value. Reading takes an absent key
+# or a `null` as `None`. `Option.None` in a struct literal takes its type
+# from the field.
+
+import std.sum
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+@derive(Json)
+struct Observation {
+    @json(rename: "target")
+    name: string,
+    crater: Option<string>,
+    depth_km: Option<i32>,
+    albedo: Option<f64>,
+    icy: Option<bool>
+}
+
+function main() -> i32 {
+    let bare: Observation = Observation { name: "Mimas", crater: Option.None, depth_km: Option.None, albedo: Option.None, icy: Option.None }
+    if strcmp(Observation_json_encode(bare), "{\"target\":\"Mimas\"}") != 0 { return 1 }
+    let full: Observation = Observation { name: "Mimas", crater: Option.Some("Herschel"), depth_km: Option.Some(10 as i32), albedo: Option.Some(0.5), icy: Option.Some(true) }
+    let text: string = Observation_json_encode(full)
+    if strcmp(text, "{\"target\":\"Mimas\",\"crater\":\"Herschel\",\"depth_km\":10,\"albedo\":0.5,\"icy\":true}") != 0 { return 2 }
+    let mut back: Observation = bare
+    if !Observation_json_decode(text, &back) { return 3 }
+    match back.crater {
+        Option.Some(c) => { if strcmp(c, "Herschel") != 0 { return 4 } }
+        Option.None => { return 5 }
+    }
+    match back.depth_km {
+        Option.Some(d) => { if d != 10 { return 6 } }
+        Option.None => { return 7 }
+    }
+    # A key that is absent, and a null, are both None.
+    let mut partial: Observation = full
+    if !Observation_json_decode("{\"target\":\"Io\",\"crater\":null,\"icy\":false}", &partial) { return 8 }
+    match partial.crater {
+        Option.Some(c) => { return 9 }
+        Option.None => { }
+    }
+    match partial.depth_km {
+        Option.Some(d) => { return 10 }
+        Option.None => { }
+    }
+    match partial.icy {
+        Option.Some(b) => { if b { return 11 } }
+        Option.None => { return 12 }
+    }
+    if strcmp(partial.name, "Io") != 0 { return 13 }
+    return 0
+}

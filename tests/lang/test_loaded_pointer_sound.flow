@@ -1,0 +1,97 @@
+# Programs the stale pointer check accepts: a pointer read out of memory and
+# a call through a function value, used so that no local's address outlives
+# its function. tests/scripts/pointer_escape.flow holds the ones it refuses.
+
+extern {
+    function malloc(n: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+}
+
+struct Node {
+    at: ptr<i32>,
+    next: ptr<Node>
+}
+
+struct List {
+    first: ptr<Node>,
+    count: i32
+}
+
+# A local's address goes into a node read from the caller's list, and the
+# old pointer is put back before the function ends.
+function with_borrowed_slot(l: ptr<List>) -> i32 {
+    let x: i32 = 7
+    let q: ptr<Node> = l.first
+    let old: ptr<i32> = q.at
+    q.at = &x
+    let v: i32 = *q.at
+    q.at = old
+    return v
+}
+
+# The list is the function's own and stays inside it.
+function with_own_list() -> i32 {
+    let x: i32 = 11
+    let l: ptr<List> = malloc(16) as ptr<List>
+    l.first = malloc(16) as ptr<Node>
+    let q: ptr<Node> = l.first
+    q.at = &x
+    let v: i32 = *q.at
+    free(l.first as ptr<u8>)
+    free(l as ptr<u8>)
+    return v
+}
+
+# A node read from the caller's list is given the caller's own pointer.
+function relink(l: ptr<List>, p: ptr<i32>) -> void {
+    let q: ptr<Node> = l.first
+    q.at = p
+}
+
+function read_it(p: ptr<i32>) -> i32 {
+    return *p
+}
+
+function bump(n: ptr<Node>, by: i32) -> void {
+    *n.at = *n.at + by
+}
+
+# A function value is handed a local's address and nothing else it could
+# keep the address in, and its result is a number.
+function through_value(f: (ptr<i32>) -> i32) -> i32 {
+    let x: i32 = 5
+    return f(&x)
+}
+
+function through_value_on_node(f: (ptr<Node>, i32) -> void, n: ptr<Node>) -> void {
+    let by: i32 = 3
+    f(n, by)
+}
+
+function main() -> i32 {
+    let mut a: i32 = 1
+    let mut b: i32 = 2
+    let mut n: Node = Node { at: &a, next: null as ptr<Node> }
+    let mut l: List = List { first: &n, count: 1 }
+    if with_borrowed_slot(&l) != 7 {
+        return 1
+    }
+    if *n.at != 1 {
+        return 2
+    }
+    if with_own_list() != 11 {
+        return 3
+    }
+    relink(&l, &b)
+    if *n.at != 2 {
+        return 4
+    }
+    if through_value(read_it) != 5 {
+        return 5
+    }
+    through_value_on_node(bump, &n)
+    if b != 5 {
+        return 6
+    }
+    return 0
+}

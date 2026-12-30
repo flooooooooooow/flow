@@ -1,0 +1,9 @@
+exit=0
+--- stdout
+tests/prop.flow::addition commutes
+tests/prop.flow::sums stay small
+tests/prop.flow::plain
+tests/prop.flow::a known failure
+
+4 test case(s)
+--- stderr

@@ -235,6 +235,79 @@ export struct Sem {
     dom_site_name: ptr<SemStrVec>,
     esc_static: ptr<SemStrMap>,
     esc_return: ptr<SemStrMap>,
+    # Calls whose result a function returns as a span: the call's node key,
+    # the callee parameter the result must come from for the entry to count
+    # ("" for a call that is returned itself), and the entry it hangs under.
+    ret_key: ptr<SemStrVec>,
+    ret_cond: ptr<SemStrVec>,
+    ret_parent: ptr<SemIntVec>,
+    # Where the return statement is, for the error.
+    ret_mod: ptr<SemIntVec>,
+    ret_pos: ptr<SemIntVec>,
+    # In the current function: a span local and the call that made it.
+    span_init: ptr<SemStrMap>,
+    # In the current function: a pointer or string local and the local
+    # whose storage it points into (an index into origin_pool, -1 for none).
+    ptr_origin: ptr<SemStrMap>,
+    # Calls a function returns as a pointer or a string, with a local's
+    # storage as an argument: "callee\x01index", the local, "pointer" or
+    # "string", and where the return statement is.
+    # "function\x01index" for a parameter whose storage the function's
+    # result points into: `return p`, `return &p[1]`, `return x[1..]`. A
+    # pointer read out of the argument (`return p.next`) does not count.
+    ret_exact: ptr<SemStrMap>,
+    # `return g(.., p, ..)`: the caller's parameter counts when g's does.
+    pedge_from: ptr<SemStrVec>,
+    pedge_to: ptr<SemStrVec>,
+    # In the current function: a pointer, string or span local and the
+    # parameter it points into (-1 for none).
+    ptr_param: ptr<SemStrMap>,
+    pret_key: ptr<SemStrVec>,
+    pret_origin: ptr<SemStrVec>,
+    pret_what: ptr<SemStrVec>,
+    pret_mod: ptr<SemIntVec>,
+    pret_pos: ptr<SemIntVec>,
+    # A local's address stored in what a parameter points to: the place as
+    # text, the error to report, where, and whether it still stands. A
+    # later store of another value to the same place withdraws it.
+    # pstore_base is where the current function's entries start.
+    pstore_key: ptr<SemStrVec>,
+    pstore_msg: ptr<SemStrVec>,
+    pstore_pos: ptr<SemIntVec>,
+    pstore_live: ptr<SemIntVec>,
+    pstore_base: i32,
+    # What a callee does with a pointer argument. sto_exact has
+    # "fn\x01src\x01dst" when fn stores its parameter src in what its
+    # parameter dst points to. sedge_from to sedge_to carries a fact from a callee to a caller
+    # that passes its own parameters on. scall_* are the calls that hand a
+    # local's address to such a parameter: each is an error once the callee
+    # is known to store it. shold_* are the local structs a callee may have
+    # stored a local's address in.
+    sto_exact: ptr<SemStrMap>,
+    # Names called as function values: the callee is not known.
+    dyn_callee: ptr<SemStrMap>,
+    # The current function's own stores of a parameter: the place as text,
+    # the fact it would add to sto_exact, and whether it still stands. A
+    # later assignment to the same place takes it back, so a function that
+    # lends its parameter and restores the old value records nothing.
+    ssum_place: ptr<SemStrVec>,
+    ssum_fact: ptr<SemStrVec>,
+    ssum_live: ptr<SemIntVec>,
+    ssum_base: i32,
+    sedge_from: ptr<SemStrVec>,
+    sedge_to: ptr<SemStrVec>,
+    scall_key: ptr<SemStrVec>,
+    scall_msg: ptr<SemStrVec>,
+    scall_wkey: ptr<SemStrVec>,
+    scall_mod: ptr<SemIntVec>,
+    scall_pos: ptr<SemIntVec>,
+    scall_live: ptr<SemIntVec>,
+    scall_base: i32,
+    shold_name: ptr<SemStrVec>,
+    shold_origin: ptr<SemStrVec>,
+    shold_key: ptr<SemStrVec>,
+    shold_callee: ptr<SemStrVec>,
+    shold_base: i32,
     prop_keys: ptr<SemStrVec>,
     prop_index: ptr<SemStrMap>,
     prop_sets: ptr<SemPtrVec>,
@@ -443,6 +516,47 @@ export function sem_new(strict: bool) -> ptr<Sem> {
     c.dom_site_name = sem_sv_new()
     c.esc_static = sem_sm_new()
     c.esc_return = sem_sm_new()
+    c.ret_key = sem_sv_new()
+    c.ret_cond = sem_sv_new()
+    c.ret_parent = sem_iv_new()
+    c.ret_mod = sem_iv_new()
+    c.ret_pos = sem_iv_new()
+    c.span_init = sem_sm_new()
+    c.ptr_origin = sem_sm_new()
+    c.ret_exact = sem_sm_new()
+    c.pedge_from = sem_sv_new()
+    c.pedge_to = sem_sv_new()
+    c.ptr_param = sem_sm_new()
+    c.pret_key = sem_sv_new()
+    c.pret_origin = sem_sv_new()
+    c.pret_what = sem_sv_new()
+    c.pret_mod = sem_iv_new()
+    c.pret_pos = sem_iv_new()
+    c.pstore_key = sem_sv_new()
+    c.pstore_msg = sem_sv_new()
+    c.pstore_pos = sem_iv_new()
+    c.pstore_live = sem_iv_new()
+    c.pstore_base = 0
+    c.sto_exact = sem_sm_new()
+    c.dyn_callee = sem_sm_new()
+    c.ssum_place = sem_sv_new()
+    c.ssum_fact = sem_sv_new()
+    c.ssum_live = sem_iv_new()
+    c.ssum_base = 0
+    c.sedge_from = sem_sv_new()
+    c.sedge_to = sem_sv_new()
+    c.scall_key = sem_sv_new()
+    c.scall_msg = sem_sv_new()
+    c.scall_wkey = sem_sv_new()
+    c.scall_mod = sem_iv_new()
+    c.scall_pos = sem_iv_new()
+    c.scall_live = sem_iv_new()
+    c.scall_base = 0
+    c.shold_name = sem_sv_new()
+    c.shold_origin = sem_sv_new()
+    c.shold_key = sem_sv_new()
+    c.shold_callee = sem_sv_new()
+    c.shold_base = 0
     c.prop_keys = sem_sv_new()
     c.prop_index = sem_sm_new()
     c.prop_sets = sem_pv_new()
@@ -476,6 +590,8 @@ export function sem_new(strict: bool) -> ptr<Sem> {
 
 export function sem_add_module(c: ptr<Sem>, arena: AstArena, root: i32, src: ptr<u8>, path: string) -> i32 {
     let m: i32 = c.nm
+    # A new buffer may sit where an old one did.
+    sem_pos_src = null
     c.m_ar[m] = arena
     c.m_root[m] = root
     c.m_src[m] = src
@@ -614,6 +730,13 @@ export function sem_col_of(c: ptr<Sem>, m: i32, pos: i32) -> i32 {
     return pos - v.data[ln - 1] + 1
 }
 
+# Where the last sem_py_pos scan can resume: a source buffer, an offset at
+# the start of a token, and the line and column there.
+let mut sem_pos_src: ptr<u8> = null
+let mut sem_pos_i: i32 = 0
+let mut sem_pos_line: i32 = 1
+let mut sem_pos_col: i32 = 1
+
 # The line (want_col false) or column the Python lexer gives the token at
 # byte `pos` of module m. That lexer counts a newline only when it starts a
 # run of whitespace: its WHITESPACE pattern `\s+` swallows every newline
@@ -626,7 +749,23 @@ export function sem_py_pos(c: ptr<Sem>, m: i32, pos: i32, want_col: bool) -> i32
     let mut line: i32 = 1
     let mut col: i32 = 1
     let mut i: i32 = 0
+    # The checker asks for positions in rising order, and for the line and
+    # the column of one position in turn. The scan resumes from where the
+    # last token before the previous position began, which is a state this
+    # loop passed through, so the answer is the one a scan from 0 gives.
+    if sem_pos_src == src and sem_pos_i <= pos {
+        i = sem_pos_i
+        line = sem_pos_line
+        col = sem_pos_col
+    }
+    sem_pos_src = src
+    sem_pos_i = i
+    sem_pos_line = line
+    sem_pos_col = col
     while i < pos and src[i] != 0 {
+        sem_pos_i = i
+        sem_pos_line = line
+        sem_pos_col = col
         let ch: i32 = src[i] as i32
         if ch == 35 {
             let mut k: i32 = 0
@@ -1243,12 +1382,42 @@ function sem_generic_args_from_name(c: ptr<Sem>, name: string, out_base: ptr<Sem
         return false
     }
     sem_sv_push(out_base, base)
+    let at: ptr<i32> = malloc(4) as ptr<i32>
+    at[0] = 0
     let mut i: i32 = 0
     while i < n {
-        sem_iv_push(out_args, sem_pt_mk(c.t, sem_sv_get(parts, i)))
+        sem_iv_push(out_args, sem_pt_mk(c.t, sem_mangled_type_arg(c, parts, at, 0)))
         i = i + 1
     }
+    free(at as ptr<u8>)
     return true
+}
+
+# One type argument of a mangled instance name, read from parts[at[0]].
+# The name of a generic struct takes as many further arguments as that
+# struct has type parameters, so `Box_Box_i32` is Box at `Box_i32`, and
+# `Pair_Box_i32_f64` is Pair at `Box_i32` and `f64`.
+function sem_mangled_type_arg(c: ptr<Sem>, parts: ptr<SemStrVec>, at: ptr<i32>, depth: i32) -> string {
+    if at[0] >= parts.len {
+        return ""
+    }
+    let head: string = sem_sv_get(parts, at[0])
+    at[0] = at[0] + 1
+    let g: i32 = sem_sm_get(c.generic_struct_types, head)
+    if g < 0 or depth > 8 {
+        return head
+    }
+    let n: i32 = sem_iv_get(c.se_tplen, g)
+    if parts.len - at[0] < n {
+        return head
+    }
+    let mut out: string = head
+    let mut k: i32 = 0
+    while k < n {
+        out = out + "_" + sem_mangled_type_arg(c, parts, at, depth + 1)
+        k = k + 1
+    }
+    return out
 }
 
 # _ensure_generic_struct_instance(name, type_args); type_args may be null.

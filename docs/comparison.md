@@ -15,6 +15,7 @@ Reviewed 2026-12-27. Performance measurements below are dated separately.
 <a href="comparison.md#julia">Julia</a>
 <a href="comparison.md#mojo">Mojo</a>
 <a href="comparison.md#rattle">Rattle</a>
+<a href="comparison.md#blood">Blood</a>
 <a href="comparison.md#funding-and-outlook">Funding and outlook</a>
 </nav>
 
@@ -73,7 +74,7 @@ Flow was near C on four kernels and slower on N-body. Rust was fastest on N-body
 | Spectral norm | 0.30 | 0.17 | 0.24 |
 | Mandelbrot | 0.19 | 0.11 | 0.18 |
 
-Build times were measured once per workload. Flow totals add transpilation and clang time. These observations are too limited to establish incremental-build performance or a general compiler ranking. Reproduce the report with `./flow tool bench_publish`. [Chart data and provenance](https://github.com/flooooooooooow/flow/blob/main/docs/assets/comparisons/data.json).
+Build times were measured once per workload. Flow totals add transpilation and clang time. These observations are too limited to establish incremental-build performance or a general compiler ranking. Reproduce the report with `flow tool bench_publish`. [Chart data and provenance](https://github.com/flooooooooooow/flow/blob/main/docs/assets/comparisons/data.json).
 
 ## C
 
@@ -501,6 +502,10 @@ Rattle uses Bazel to organize code, specifications and proofs. Its guide describ
 Rattle states goals of tenfold faster debug compilation than Rust and incremental edit-to-binary latency below 100 milliseconds. Its published application examples include preliminary performance claims. These are upstream goals and measurements, with different workloads from Flow's [historical kernel report](../benchmarks/RESULTS.md). There is no matched Flow/Rattle corpus here, so a shared speed ranking would be unsupported. See the [Rattle README](https://github.com/anthropics/rattle).
 
 Rattle is a substantial reference for verification research. Flow is worth evaluating for deployed numerical and audio models where its existing source constructs help. Funding could expand either project's engineering capacity, but a credible parity forecast needs accepted proof obligations, a measured implementation rate and independent validation. Commit volume cannot supply that missing evidence.
+
+## Blood
+
+[Flow vs Blood](comparisons/blood.md) sets Blood's eleven published examples beside the Flow programs that do the same jobs.
 
 ## Funding and outlook
 

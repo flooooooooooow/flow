@@ -1,0 +1,32 @@
+# Port of Blood's JSON derive (blood-lang.org/derive-json.blood.txt).
+#
+# `@derive(Json)` writes `Observation_json_encode` and
+# `Observation_json_decode`. `rename` sets the key. An `Option` field is left
+# out of the text when it is `None`, and its key may be absent when reading.
+
+import std.sum
+
+@derive(Json)
+struct Observation {
+    @json(rename: "target")
+    name: string,
+    crater: Option<string>
+}
+
+function record(o: Observation) -> string {
+    return Observation_json_encode(o)
+}
+
+function main() -> i32 {
+    # "a missing crater is absent from the encoded observation"
+    let o: Observation = Observation { name: "Mimas", crater: Option.None }
+    if strcmp(record(o), "{\"target\":\"Mimas\"}") != 0 { return 1 }
+    let tagged: Observation = Observation { name: "Mimas", crater: Option.Some("Herschel") }
+    if strcmp(record(tagged), "{\"target\":\"Mimas\",\"crater\":\"Herschel\"}") != 0 { return 2 }
+    let mut again: Observation = o
+    if !Observation_json_decode(record(tagged), &again) { return 3 }
+    let Option.Some(crater) = again.crater else { return 4 }
+    if strcmp(crater, "Herschel") != 0 { return 5 }
+    println(record(tagged))
+    return 0
+}

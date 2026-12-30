@@ -1,0 +1,86 @@
+# A local's address may sit in a local array, or behind a local pointer to
+# the heap, while the function runs. The strict checker refuses it when the
+# pointer is then read back and returned, or when the memory that holds it
+# leaves the function (tests/scripts/pointer_escape.flow has those). These
+# are the uses that are sound and must compile.
+
+extern {
+    function malloc(n: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+}
+
+struct Node {
+    at: ptr<i32>,
+    n: i32,
+}
+
+# A table of pointers to locals, used and dropped inside the function.
+function sum_through_table() -> i32 {
+    let mut a: i32 = 3
+    let mut b: i32 = 4
+    let mut t: [ptr<i32>; 2]
+    t[0] = &a
+    t[1] = &b
+    return t[0][0] + t[1][0]
+}
+
+# A heap node that points at a local, freed before the function returns.
+function heap_node_freed() -> i32 {
+    let mut x: i32 = 5
+    let n: ptr<Node> = malloc(16) as ptr<Node>
+    n.at = &x
+    n.n = n.at[0] + 1
+    let got: i32 = n.n
+    free(n as ptr<u8>)
+    return got
+}
+
+# The field is given heap storage before the node leaves.
+function heap_node_cleared() -> ptr<Node> {
+    let mut x: i32 = 7
+    let n: ptr<Node> = malloc(16) as ptr<Node>
+    n.at = &x
+    n.n = n.at[0]
+    n.at = malloc(4) as ptr<i32>
+    n.at[0] = n.n
+    return n
+}
+
+# A table of pointers to what the caller passed: nothing local leaves.
+function pick(a: ptr<i32>, b: ptr<i32>, which: i32) -> ptr<i32> {
+    let mut t: [ptr<i32>; 2]
+    t[0] = a
+    t[1] = b
+    return t[which]
+}
+
+# A number read out of a node that also holds a local's address.
+function number_from_node() -> i32 {
+    let mut x: i32 = 9
+    let mut nodes: [Node; 2]
+    nodes[0].at = &x
+    nodes[0].n = 2
+    return nodes[0].n + nodes[0].at[0]
+}
+
+function main() -> i32 {
+    if sum_through_table() != 7 {
+        return 1
+    }
+    if heap_node_freed() != 6 {
+        return 2
+    }
+    let n: ptr<Node> = heap_node_cleared()
+    if n.at[0] != 7 {
+        return 3
+    }
+    let mut p: i32 = 10
+    let mut q: i32 = 20
+    if pick(&p, &q, 1)[0] != 20 {
+        return 4
+    }
+    if number_from_node() != 11 {
+        return 5
+    }
+    return 0
+}

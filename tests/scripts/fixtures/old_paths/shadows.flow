@@ -1,0 +1,18 @@
+# Names the module gives another meaning. None of them is an old spelling.
+enum Lamp { On, Off }
+
+enum Gate { Up, Down }
+
+function pick(Lamp_Off: i32) -> i32 {
+    return Lamp_Off
+}
+
+function main() -> i32 {
+    let Gate: i32 = 2
+    let Gate_Up: i32 = Gate + 1
+    let lamp: Lamp = Lamp.On
+    if lamp == Lamp.On and pick(1) == 1 and Gate_Up == 3 {
+        return 0
+    }
+    return 1
+}

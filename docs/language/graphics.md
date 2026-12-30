@@ -63,10 +63,10 @@ clang -O2 build/tetris_gfx.c runtime/gfx_linux.c \
   $(pkg-config --cflags --libs sdl2) -o tetris_gfx
 
 # Or via the Flow CLI gfx runner (selects macOS vs Linux vs Windows backend):
-./flow gfx examples/games/tetris_gfx.flow
+flow gfx examples/games/tetris_gfx.flow
 ```
 
-`./flow`'s native gfx path links `gfx_linux.c` + SDL2 on Linux hosts.
+`flow`'s native gfx path links `gfx_linux.c` + SDL2 on Linux hosts.
 Keycodes are mapped to the macOS virtual codes in `gfx.flow` (A/S/D/W/R/arrows/Esc).
 
 ## Windows build
@@ -89,7 +89,7 @@ clang-cl build/tetris_gfx.c runtime\gfx_windows.c /I C:\SDL2\include ^
 
 # Or via the Flow CLI gfx runner, from an MSYS2/Git Bash/Cygwin shell
 # (detected via `uname -s`; picks gfx_windows.c + sdl2-config/pkg-config):
-./flow gfx examples/games/tetris_gfx.flow
+flow gfx examples/games/tetris_gfx.flow
 ```
 
 Still open: real Windows CI/hardware smoke test, richer key map, xvfb-style
@@ -100,7 +100,7 @@ headless smoke for Linux CI.
 - [x] SDL2 window + streaming RGBA32 texture (same buffer layout as macOS)
 - [x] Full `flow_gfx_*` ABI parity
 - [x] Small keycode map → macOS codes
-- [x] `./flow` gfx link path picks `gfx_linux.c` / `gfx_windows.c` + SDL2 by host
+- [x] `flow` gfx link path picks `gfx_linux.c` / `gfx_windows.c` + SDL2 by host
 - [x] SDL2 implementation shared between Linux and Windows (`gfx_sdl_impl.inc`)
 - [ ] Real Windows (MSVC/clang) hardware or CI smoke test
 - [ ] xvfb-style headless CI smoke for Linux
@@ -112,6 +112,31 @@ headless smoke for Linux CI.
 - For games and tutorials, target `gfx.flow` + software fill (macOS Cocoa;
   Linux/Windows via SDL2 when headers are present, stub otherwise).
 - Do not assume automatic Metal/CUDA/OpenCL selection from Flow source.
+
+### Presenting a CPU frame on the GPU
+
+A program that draws its whole frame on the CPU can have the macOS window put
+it on screen through Metal. Import `stdlib/gfx_gpu.flow` and ask once after
+the window opens:
+
+```flow
+import "stdlib/gfx.flow"
+import "stdlib/gfx_gpu.flow"
+
+let g: Gfx = gfx_open_hidpi(1280, 800, "Frame", 0)
+let on: bool = gfx_present_gpu(g, true)
+```
+
+From then on a frame handed over with `gfx_blit_rgb` that covers the whole
+window goes to a texture, and `gfx_present` draws it on a `CAMetalLayer`.
+What the other gfx calls draw over the frame is blended on top. The frame
+must be the size `gfx_metrics` reports.
+
+`gfx_present_gpu` returns false on Linux, Windows, wasm and in `flow record`,
+when there is no Metal device, and when `FLOW_GFX_PRESENT=cpu` is set. Frames
+then take the CPU path as before. `gfx_gpu_frames(g)` counts the frames that
+went through Metal. A program with a Metal renderer of its own uses
+`gfx_set_present_hook`.
 
 ## Related
 

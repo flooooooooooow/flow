@@ -1,0 +1,48 @@
+# Port of Blood's "incremental" example (blood-lang.org/incremental.blood.txt).
+# An online order: unit price, subtotal, tax, shipping and a receipt line.
+
+import "stdlib/string.flow"
+
+function fmt_u64(v: u64) -> string {
+    let mut buf: array<u8, 32>
+    let n: i32 = str_format_i64(&buf[0], 32, v as i64)
+    return concat("", &buf[0] as string)
+}
+
+function price(qty: u64) -> u64 {
+    return if qty >= 10 { 20 } else { 25 }
+}
+
+function subtotal(qty: u64) -> u64 {
+    return price(qty) * qty
+}
+
+function price_tag(qty: u64) -> string {
+    return concat(fmt_u64(price(qty)), " USD each")
+}
+
+function with_tax(qty: u64) -> u64 {
+    return subtotal(qty) * 108 / 100
+}
+
+function shipping(qty: u64) -> u64 {
+    return if subtotal(qty) >= 50 { 0 } else { 8 }
+}
+
+function receipt(qty: u64) -> string {
+    return concat(concat("total: ", fmt_u64(with_tax(qty) + shipping(qty))), " USD")
+}
+
+function main() -> i32 {
+    # test_receipt
+    if !str_eq(receipt(1), "total: 35 USD") { return 1 }
+    if !str_eq(receipt(4), "total: 108 USD") { return 2 }
+    # test_shipping
+    if shipping(1) != 8 { return 3 }
+    if shipping(2) != 0 { return 4 }
+    # test_price_tag
+    if !str_eq(price_tag(1), "25 USD each") { return 5 }
+    if !str_eq(price_tag(10), "20 USD each") { return 6 }
+    println(receipt(4))
+    return 0
+}

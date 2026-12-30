@@ -1,0 +1,64 @@
+# Port of Blood's refinement example (blood-lang.org/refinements.blood.txt).
+#
+# A Month is a u8 from 1 to 12. The compiler checks every literal against
+# the predicate, and the match in `quarter` needs no fallback arm because
+# its arms cover every Month. A plain u8 becomes a Month through
+# `let ... else`.
+
+type Month = u8 where self >= 1 and self <= 12
+
+function quarter(m: Month) -> string {
+    match m {
+        1 | 2 | 3 => { return "Q1" }
+        4 | 5 | 6 => { return "Q2" }
+        7 | 8 | 9 => { return "Q3" }
+        10 | 11 | 12 => { return "Q4" }
+    }
+}
+
+# An empty string is the `None` of this port.
+function quarter_of(n: u8) -> string {
+    let m: Month = n else { return "" }
+    return quarter(m)
+}
+
+function same(a: string, b: string) -> bool {
+    return strcmp(a, b) == 0
+}
+
+function main() -> i32 {
+    # "months map to quarters without a fallback arm"
+    if !same(quarter(1), "Q1") { return 1 }
+    if !same(quarter(2), "Q1") { return 2 }
+    if !same(quarter(3), "Q1") { return 3 }
+    if !same(quarter(4), "Q2") { return 4 }
+    if !same(quarter(5), "Q2") { return 5 }
+    if !same(quarter(6), "Q2") { return 6 }
+    if !same(quarter(7), "Q3") { return 7 }
+    if !same(quarter(8), "Q3") { return 8 }
+    if !same(quarter(9), "Q3") { return 9 }
+    if !same(quarter(10), "Q4") { return 10 }
+    if !same(quarter(11), "Q4") { return 11 }
+    if !same(quarter(12), "Q4") { return 12 }
+
+    # "guard narrows u8 at the boundary"
+    if !same(quarter_of(0), "") { return 20 }
+    if !same(quarter_of(1), "Q1") { return 21 }
+    if !same(quarter_of(6), "Q2") { return 22 }
+    if !same(quarter_of(12), "Q4") { return 23 }
+    if !same(quarter_of(13), "") { return 24 }
+    if !same(quarter_of(255), "") { return 25 }
+
+    # "Option<Month> fits in one byte": a Month is one byte here too. Flow
+    # has no one-byte Option<Month>, so the check is Month.is.
+    if sizeof<u8>() != 1 { return 30 }
+    if sizeof<Month>() != 1 { return 31 }
+    if Month.is(0) { return 32 }
+    if !Month.is(1) { return 33 }
+    if !Month.is(12) { return 34 }
+    if Month.is(13) { return 35 }
+    if Month.is(255) { return 36 }
+
+    println("month 5 is in " + quarter_of(5))
+    return 0
+}
