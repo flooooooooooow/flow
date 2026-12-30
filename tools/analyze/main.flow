@@ -22,6 +22,11 @@
 # in a set, so when two callees tied for the deepest chain, the chain it
 # printed depended on the interpreter's string hash seed. This version keeps
 # callees in first-call order, which is one of those outcomes, every time.
+#
+# A second difference: the Python version kept one body per function name,
+# the last. Here the overloads of a name are all kept. The walk does not know
+# the argument types of a call, so a call of an overloaded name counts as a
+# call of its costliest overload, and the bound holds for each of them.
 
 import "tools/hostlib/text.flow"
 import "compiler/src/ast.flow"
@@ -308,6 +313,8 @@ struct FnInfo {
     callees: TList,
     is_extern: bool,
     has_body: bool,
+    # The next overload of the same name (a ptr<FnInfo>), or null.
+    overload: ptr<u8>,
     # DFS state, one slot per analysis.
     visiting: bool,
     cached: bool,
@@ -742,8 +749,9 @@ function find_fn(prog: ptr<Program>, name: string) -> i32 {
     return -1
 }
 
-# register(): a later declaration replaces an earlier one of the same name
-# but keeps its place, as assigning to a Python dict key does.
+# register(): a second body for a name is an overload of it. An extern or a
+# declaration with no body replaces, or is replaced by, the other one and
+# keeps its place, as assigning to a Python dict key does.
 function register_fn(prog: ptr<Program>, w: ptr<Walk>, name: string, body: i32, is_extern: bool) {
     let fi: ptr<FnInfo> = calloc(1, 128) as ptr<FnInfo>
     fi.name = name
@@ -759,11 +767,19 @@ function register_fn(prog: ptr<Program>, w: ptr<Walk>, name: string, body: i32, 
         walk_chain(w, body)
     }
     let at: i32 = find_fn(prog, name)
-    if at >= 0 {
-        pv_set(&prog.fns, at, fi as ptr<u8>)
-    } else {
+    if at < 0 {
         pv_push(&prog.fns, fi as ptr<u8>)
+        return
     }
+    let mut last: ptr<FnInfo> = pv_get(&prog.fns, at) as ptr<FnInfo>
+    if is_extern or last.is_extern or not fi.has_body or not last.has_body {
+        pv_set(&prog.fns, at, fi as ptr<u8>)
+        return
+    }
+    while last.overload != null {
+        last = last.overload as ptr<FnInfo>
+    }
+    last.overload = fi as ptr<u8>
 }
 
 # Silence the parser's own diagnostics on stdout while it runs.
@@ -972,34 +988,52 @@ struct DfsResult {
     chain: ptr<Chain>
 }
 
-function reset_dfs(prog: ptr<Program>) {
+# Clear the visiting marks, and the cached results too when `all` is set.
+function reset_dfs(prog: ptr<Program>, all: bool) {
     let mut i: i32 = 0
     while i < prog.fns.len {
-        let fi: ptr<FnInfo> = pv_get(&prog.fns, i) as ptr<FnInfo>
-        fi.visiting = false
-        fi.cached = false
+        let mut fi: ptr<FnInfo> = pv_get(&prog.fns, i) as ptr<FnInfo>
+        while fi != null {
+            fi.visiting = false
+            if all {
+                fi.cached = false
+            }
+            fi = fi.overload as ptr<FnInfo>
+        }
         i = i + 1
     }
 }
 
+# The costliest overload of `name`.
 # mode 0: stack depth (bytes), mode 1: WCET (instructions).
 function dfs(prog: ptr<Program>, name: string, mode: i32) -> DfsResult {
     let at: i32 = find_fn(prog, name)
-    if at >= 0 {
-        let fi0: ptr<FnInfo> = pv_get(&prog.fns, at) as ptr<FnInfo>
-        if fi0.cached {
-            return DfsResult { value: fi0.cache_value, chain: fi0.cache_chain as ptr<Chain> }
-        }
-    }
     if at < 0 {
         return unknown_result(name, mode)
     }
-    let fi: ptr<FnInfo> = pv_get(&prog.fns, at) as ptr<FnInfo>
+    let first: ptr<FnInfo> = pv_get(&prog.fns, at) as ptr<FnInfo>
+    let mut best: DfsResult = dfs_body(prog, first, mode)
+    let mut fi: ptr<FnInfo> = first.overload as ptr<FnInfo>
+    while fi != null {
+        let r: DfsResult = dfs_body(prog, fi, mode)
+        if r.value > best.value {
+            best = r
+        }
+        fi = fi.overload as ptr<FnInfo>
+    }
+    return best
+}
+
+# One body and the costliest chain of calls below it.
+function dfs_body(prog: ptr<Program>, fi: ptr<FnInfo>, mode: i32) -> DfsResult {
+    if fi.cached {
+        return DfsResult { value: fi.cache_value, chain: fi.cache_chain as ptr<Chain> }
+    }
     if fi.is_extern or not fi.has_body {
-        return unknown_result(name, mode)
+        return unknown_result(fi.name, mode)
     }
     if fi.visiting {
-        return DfsResult { value: 0, chain: chain_cons(t_cat(name, " (recursive)"), null) }
+        return DfsResult { value: 0, chain: chain_cons(t_cat(fi.name, " (recursive)"), null) }
     }
     fi.visiting = true
     let mut best: i64 = 0
@@ -1020,7 +1054,7 @@ function dfs(prog: ptr<Program>, name: string, mode: i32) -> DfsResult {
     }
     fi.cached = true
     fi.cache_value = own + best
-    fi.cache_chain = chain_cons(name, best_chain) as ptr<u8>
+    fi.cache_chain = chain_cons(fi.name, best_chain) as ptr<u8>
     return DfsResult { value: fi.cache_value, chain: fi.cache_chain as ptr<Chain> }
 }
 
@@ -1047,18 +1081,13 @@ function row_value(p: ptr<u8>) -> i64 {
 # One row per function, sorted by value descending; ties keep declaration
 # order (Python's sort is stable).
 function compute(prog: ptr<Program>, mode: i32) -> PVec {
-    reset_dfs(prog)
+    reset_dfs(prog, true)
     let mut rows: PVec = pv_new()
     let mut i: i32 = 0
     while i < prog.fns.len {
         let fi: ptr<FnInfo> = pv_get(&prog.fns, i) as ptr<FnInfo>
         # Each top-level call starts with an empty visiting set.
-        let mut j: i32 = 0
-        while j < prog.fns.len {
-            let fj: ptr<FnInfo> = pv_get(&prog.fns, j) as ptr<FnInfo>
-            fj.visiting = false
-            j = j + 1
-        }
+        reset_dfs(prog, false)
         let r: DfsResult = dfs(prog, fi.name, mode)
         let row: ptr<Row> = calloc(1, 32) as ptr<Row>
         row.name = fi.name
