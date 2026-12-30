@@ -4,6 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C backend): a number with a leading zero is decimal. `010` was read as 8, and `0099` did not
+  compile. Covered by `tests/lang/test_leading_zero.flow`.
+
 ## [2.1.0] - 2026-12-30
 
 Flow 2.1.0, with compiler 0.12.0.
