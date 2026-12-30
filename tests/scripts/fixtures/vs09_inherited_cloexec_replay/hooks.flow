@@ -1,0 +1,16 @@
+# Post-run observation for the inherited FD_CLOEXEC replay.
+import "tools/flow_cli/sys.flow"
+
+function hook_label() -> string { return "inherited descriptor" }
+function hook_qualify(dir: string) -> string { return "" }
+function hook_timeout_ms() -> i64 { return 5000 }
+function hook_setup(run: string) -> bool { return true }
+function hook_restore() -> bool { return true }
+function hook_value(run: string, pid: i32) -> string { return read_text(run + "/report") }
+function hook_project(value: string) -> string { return "" }
+function hook_expected() -> string { return "fd9=open,devnull=1" }
+function hook_late_value() -> string { return "fd9=closed,devnull=0" }
+# Variant 2 sets FD_CLOEXEC in all 64 launches: the both-closed control.
+# Variant 3 sets the flag at (7,7) and clears it again before the exec.
+function hook_variants() -> i32 { return 4 }
+function hook_variant_differences(variant: i32) -> i32 { if variant == 2 { return 64 } return 0 }
