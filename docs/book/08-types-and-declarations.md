@@ -794,6 +794,12 @@ impl Comparable for ComparablePoint {
 }
 ```
 
+The impl declares the function `ComparablePoint_Comparable_compare`. Call it through the trait:
+`Comparable.compare(a, b)`. The type of the first argument picks the impl, so the same path
+reaches the `compare` of every type that implements `Comparable`. A method needs `self` as its
+first parameter to be called this way. A module that imports the type names the function
+`Comparable_compare` in its import list.
+
 Trait-driven dispatch remains partial across hosts; ordinary named functions remain the portable baseline.
 
 ## 8.11 Function attributes

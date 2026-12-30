@@ -1,0 +1,14 @@
+# `Trait.method(x)` for a trait of another module (#2184).
+#
+# The importer names the function as it names any other: `Measured_area`.
+# It calls it through the path. Exit 0 on success.
+
+import tests.fixtures.modules.testlib.trait_shapes { Tile, Measured_area }
+
+function main() -> i32 {
+    let t: Tile = Tile { side: 4 }
+    if Measured.area(t) != 16 {
+        return 1
+    }
+    return 0
+}
