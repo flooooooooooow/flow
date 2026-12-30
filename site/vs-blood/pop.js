@@ -97,6 +97,8 @@ const SHOWS = [
   { means: (k) => `starting within ${(0.002 + k * k * 2).toFixed(3)} of each other`,
     says: (s) => (s[0] < 2 ? 'still together.' : `now ${s[0].toFixed(0)} apart. the forecast is gone.`),
     turn: (flow, k) => flow.storm_reset(0.002 + k * k * 2) },
+  { means: (k) => `the dial is at ${Math.floor(k * 240)} degrees`,
+    says: (s) => `the heart gets ${s[0]} beats a minute.` },
 ];
 
 export function pictures({ flow, said, part, ratio, still }) {

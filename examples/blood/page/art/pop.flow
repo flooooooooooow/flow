@@ -8,6 +8,7 @@ import "examples/blood/page/src/drummers.flow"
 import "examples/blood/page/src/storm.flow"
 import "examples/blood/page/src/proved.flow"
 import "examples/blood/page/src/crashes.flow"
+import "examples/blood/page/src/heart.flow"
 
 # The live pictures inside the pop-up cards. Each one runs a model from ../src/.
 
@@ -566,6 +567,71 @@ function storm_picture(c: ptr<Canvas>, w: f32, h: f32, ms: f32) {
 let mut popped: u32 = 0
 
 # `knob` runs from 0 to 1. Each picture says what it means there.
+# ---- A heart ---------------------------------------------------------------------------
+
+# With drive 1 the oscillator takes this long for one beat.
+const BEAT: f64 = 8.859
+
+let mut heart: ptr<Heart> = null
+let mut heart_line: [f32; 1024] = [0.0; 1024]
+let mut heart_n: i32 = 0
+let mut heart_glow: f32 = 0.0
+
+function heart_picture(c: ptr<Canvas>, w: f32, h: f32, ms: f32, degrees: u8) {
+    if heart == null {
+        heart = malloc(256) as ptr<Heart>
+        heart[0] = Heart.new()
+    }
+    let rate: Rate = dialled(degrees)
+    heart.drive = BEAT * (rate as u8 as f64) / 60.0
+    for k in 0 to (ms / 5.0 + 0.5) as i32 {
+        let before: f64 = heart.v
+        Heart.step(heart, 0.005)
+        if before < 0.0 and heart.v >= 0.0 { heart_glow = 1.0 }
+        heart_glow = heart_glow * 0.985
+        heart_line[heart_n % 1024] = heart.v as f32
+        heart_n += 1
+    }
+
+    # The shape, printed in dots as large as the light at each place.
+    let step: f32 = 5.0
+    let high: f32 = h * 0.64
+    let r: f32 = high * (0.36 + 0.035 * heart_glow)
+    let mut dots: Vec<f32> = vec_new<f32>(4096)
+    for j in 0 to (high / step) as i32 + 1 {
+        for i in 0 to (w / step) as i32 + 1 {
+            let x: f32 = (i as f32 + (if j % 2 == 0 { 0.0 } else { 0.5 })) * step
+            let y: f32 = j as f32 * step
+            let lit: f32 = light((x - w * 0.5) / r, (high * 0.52 - y) / r, heart_glow)
+            let d: f32 = step * minf(1.0, sqrtf(maxf(0.0, lit)))
+            if d < 0.4 { continue }
+            vec_push<f32>(&dots, x - d * 0.5)
+            vec_push<f32>(&dots, y - d * 0.5)
+            vec_push<f32>(&dots, d)
+            vec_push<f32>(&dots, d)
+        }
+    }
+    water_blue(c, 1.0)
+    canvas_fill_rects_batch(c, dots)
+
+    # Its last few seconds, newest at the right.
+    let mut trace: Vec<f32> = vec_new<f32>(4096)
+    let shown: i32 = if heart_n < 1000 { heart_n } else { 1000 }
+    for k in 1 to shown {
+        let a: f32 = heart_line[(heart_n - k) % 1024]
+        let b: f32 = heart_line[(heart_n - k - 1 + 1024) % 1024]
+        let top: f32 = h * 0.84 - maxf(a, b) * h * 0.062
+        vec_push<f32>(&trace, w - (k as f32) * w / 1000.0)
+        vec_push<f32>(&trace, top)
+        vec_push<f32>(&trace, maxf(1.4, w / 1000.0))
+        vec_push<f32>(&trace, fabsf(a - b) * h * 0.062 + 1.6)
+    }
+    paper(c, 0.9)
+    canvas_fill_rects_batch(c, trace)
+    said_n = 0
+    say(rate as u8 as f32)
+}
+
 export function pop_draw(which: i32, w: f32, h: f32, dpr: f32, ms: f32, knob: f32) {
     if ((popped >> (which as u32)) & 1) == 1 { frame_begin() }
     popped = popped | ((1 as u32) << (which as u32))
@@ -590,6 +656,10 @@ export function pop_draw(which: i32, w: f32, h: f32, dpr: f32, ms: f32, knob: f3
         4 => {
             faults_picture(&c, w, h, ms, knob)
             canvas_show("#pop-faults", &c)
+        }
+        6 => {
+            heart_picture(&c, w, h, ms, (knob * 240.0) as u8)
+            canvas_show("#pop-heart", &c)
         }
         default {
             storm_picture(&c, w, h, ms)

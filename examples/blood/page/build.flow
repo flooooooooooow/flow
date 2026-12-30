@@ -20,7 +20,7 @@ const WORK: string = "build/page_src/"
 
 # In the order the module needs them. memory.flow stays a module of its own.
 const ART: string = "ink shared airlock desk drums graph hero loan months moon speeds bars tape tasks vault water"
-const MODELS: string = "moons chamber drummers storm proved crashes"
+const MODELS: string = "moons chamber drummers storm proved crashes heart"
 const PAGE_ART: string = "stage pop"
 
 function joined(folder: string, names: string) -> string {
@@ -37,7 +37,7 @@ function joined(folder: string, names: string) -> string {
 }
 
 function join_sources() -> string {
-    let imports: string = "import std.sum\nimport \"" + HERE + "art/memory.flow\"\n\nextern { function sqrt(x: f64) -> f64  function sin(x: f64) -> f64  function cos(x: f64) -> f64  function floor(x: f64) -> f64 }\n\n"
+    let imports: string = "import std.sum\nimport \"stdlib/sys.flow\"\nimport \"" + HERE + "art/memory.flow\"\n\nextern { function sqrt(x: f64) -> f64  function sin(x: f64) -> f64  function cos(x: f64) -> f64  function floor(x: f64) -> f64 }\n\n"
     return imports + joined("art/", ART) + joined("src/", MODELS) + joined("art/", PAGE_ART)
 }
 
@@ -316,7 +316,7 @@ function main() -> i32 {
         compile_page()
     }
     let mut cards: string = read_text(HERE + "cards.html")
-    let whole: ptr<ProcStrs> = s_words("observation orbit stars chart moons chamber drum drummers proved crashes storm longer bytes")
+    let whole: ptr<ProcStrs> = s_words("observation orbit stars chart moons chamber drum drummers proved crashes storm heart longer bytes")
     for i in 0 to sl_len(whole) {
         let name: string = sl_get(whole, i)
         cards = fill(cards, "code " + name, code(name, first_line(name), 0))
