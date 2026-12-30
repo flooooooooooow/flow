@@ -822,6 +822,294 @@ function flowc_impl_put_span(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, s: i3
     return k
 }
 
+function flowc_impl_put_str(out: ptr<u8>, o: i32, cap: i32, s: string) -> i32 {
+    let sp: ptr<u8> = s as ptr<u8>
+    let mut k: i32 = o
+    let mut i: i32 = 0
+    while sp[i] != 0 and k >= 0 {
+        k = flowc_impl_put(out, k, cap, sp[i])
+        i = i + 1
+    }
+    return k
+}
+
+# src[s, e) on one line: a newline is written as a blank.
+function flowc_impl_put_flat(out: ptr<u8>, o: i32, cap: i32, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut k: i32 = o
+    let mut i: i32 = s
+    while i < e and k >= 0 {
+        if src[i] == 10 or src[i] == 13 {
+            k = flowc_impl_put(out, k, cap, 32)
+        } else {
+            k = flowc_impl_put(out, k, cap, src[i])
+        }
+        i = i + 1
+    }
+    return k
+}
+
+# `Trait.m(x)` (#2184) calls the method `m` that the type of `x` gives the
+# trait. For each `function m(self, a: A) -> R` of `impl Trait for Type`,
+# whose body is src[bs, be), this writes on one line
+#
+#   function Trait_m(self: Type, a: A) -> R { return Type_Trait_m(self, a) }
+#
+# The functions `Trait_m` of several types are overloads, and the type of
+# the first argument picks one. A method without `self`, a generic method
+# and a header that holds a comment or a string get no such function.
+function flowc_impl_put_trait_calls(out: ptr<u8>, o0: i32, cap: i32, src: ptr<u8>, bs: i32, be: i32, ts: i32, te: i32, ys: i32, ye: i32) -> i32 {
+    let mut o: i32 = o0
+    let mut k: i32 = bs
+    let mut depth: i32 = 1
+    while k < be and o >= 0 {
+        let d: i32 = src[k] as i32
+        if d == 35 {
+            while k < be and src[k] != 10 {
+                k = k + 1
+            }
+            continue
+        }
+        if d == 34 {
+            k = k + 1
+            while k < be and src[k] != 34 and src[k] != 10 {
+                if src[k] == 92 {
+                    k = k + 1
+                }
+                k = k + 1
+            }
+            k = k + 1
+            continue
+        }
+        if d == 123 {
+            depth = depth + 1
+        }
+        if d == 125 {
+            depth = depth - 1
+        }
+        let mut prev_ident: i32 = 0
+        if k > 0 {
+            prev_ident = flowc_impl_is_ident(src[k - 1] as i32)
+        }
+        if depth != 1 or prev_ident == 1 or flowc_impl_at_kw(src, k, be, "function") == 0 {
+            k = k + 1
+            continue
+        }
+        # `export function` keeps its `export`.
+        let mut exported: i32 = 0
+        let mut b: i32 = k - 1
+        while b >= bs and (src[b] == 32 or src[b] == 9) {
+            b = b - 1
+        }
+        if b - 5 >= bs and flowc_impl_at_kw(src, b - 5, be, "export") == 1 {
+            exported = 1
+        }
+        let ns: i32 = flowc_impl_skip_ws(src, k + 8, be)
+        let ne: i32 = flowc_impl_ident_end(src, ns, be)
+        k = ne
+        if ne == ns or ne >= be or src[ne] != 40 {
+            continue
+        }
+        let lp: i32 = ne
+        let mut rp: i32 = lp + 1
+        let mut pd: i32 = 1
+        let mut bad: i32 = 0
+        while rp < be and pd > 0 {
+            if src[rp] == 40 {
+                pd = pd + 1
+            }
+            if src[rp] == 41 {
+                pd = pd - 1
+            }
+            if src[rp] == 35 or src[rp] == 34 {
+                bad = 1
+            }
+            if pd > 0 {
+                rp = rp + 1
+            }
+        }
+        let mut hb: i32 = rp + 1
+        let mut arrow: i32 = 0
+        while hb < be and src[hb] != 123 {
+            if src[hb] == 35 or src[hb] == 34 {
+                bad = 1
+            }
+            if src[hb] == 45 and hb + 1 < be and src[hb + 1] == 62 {
+                arrow = 1
+                # `-> void` returns nothing.
+                if flowc_impl_at_kw(src, flowc_impl_skip_ws(src, hb + 2, be), be, "void") == 1 {
+                    arrow = 0
+                }
+            }
+            hb = hb + 1
+        }
+        let ss: i32 = flowc_impl_skip_ws(src, lp + 1, be)
+        if bad == 1 or rp >= be or hb >= be or flowc_impl_at_kw(src, ss, be, "self") == 0 {
+            continue
+        }
+        if exported == 1 {
+            o = flowc_impl_put_str(out, o, cap, " export function ")
+        } else {
+            o = flowc_impl_put_str(out, o, cap, " function ")
+        }
+        o = flowc_impl_put_span(out, o, cap, src, ts, te)
+        o = flowc_impl_put(out, o, cap, 95)
+        o = flowc_impl_put_span(out, o, cap, src, ns, ne)
+        o = flowc_impl_put_str(out, o, cap, "(self")
+        let after: i32 = flowc_impl_skip_ws(src, ss + 4, be)
+        if src[after] == 44 or src[after] == 41 {
+            o = flowc_impl_put_str(out, o, cap, ": ")
+            o = flowc_impl_put_span(out, o, cap, src, ys, ye)
+        }
+        o = flowc_impl_put_flat(out, o, cap, src, ss + 4, hb)
+        o = flowc_impl_put_str(out, o, cap, "{ ")
+        if arrow == 1 {
+            o = flowc_impl_put_str(out, o, cap, "return ")
+        }
+        o = flowc_impl_put_span(out, o, cap, src, ys, ye)
+        o = flowc_impl_put(out, o, cap, 95)
+        o = flowc_impl_put_span(out, o, cap, src, ts, te)
+        o = flowc_impl_put(out, o, cap, 95)
+        o = flowc_impl_put_span(out, o, cap, src, ns, ne)
+        o = flowc_impl_put(out, o, cap, 40)
+        # The argument list: the name that opens each parameter.
+        let mut q: i32 = lp + 1
+        let mut first: i32 = 1
+        while q < rp {
+            let mut a: i32 = flowc_impl_skip_ws(src, q, rp)
+            let mut e: i32 = flowc_impl_ident_end(src, a, rp)
+            if e - a == 3 and flowc_impl_at_kw(src, a, rp, "mut") == 1 {
+                a = flowc_impl_skip_ws(src, e, rp)
+                e = flowc_impl_ident_end(src, a, rp)
+            }
+            if e > a {
+                if first == 0 {
+                    o = flowc_impl_put_str(out, o, cap, ", ")
+                }
+                o = flowc_impl_put_span(out, o, cap, src, a, e)
+                first = 0
+            }
+            # To the comma that ends this parameter.
+            let mut nd: i32 = 0
+            q = e
+            while q < rp and (nd > 0 or src[q] != 44) {
+                let x: i32 = src[q] as i32
+                if x == 40 or x == 91 or x == 60 {
+                    nd = nd + 1
+                }
+                if x == 41 or x == 93 or (x == 62 and src[q - 1] != 45) {
+                    nd = nd - 1
+                }
+                q = q + 1
+            }
+            q = q + 1
+        }
+        o = flowc_impl_put_str(out, o, cap, ") }")
+    }
+    return o
+}
+
+# Reads `Trait.m(` as `Trait_m(` in out[0, n): the dot becomes an
+# underscore. `Trait` is a name this text declares with `trait` or
+# implements in an impl block, whose header is by now the comment
+# `#mpl Trait for Type {`. Comments and strings are left alone, and so is
+# a name that follows a dot. A later module of a bundle gets the impl
+# headers of the earlier ones from flowc_resolve_add_decls, and is read
+# the same way.
+export function flowc_impl_patch_trait_paths(out: ptr<u8>, n: i32) {
+    let mut ns: array<i32, 64> = [0; 64]
+    let mut ne: array<i32, 64> = [0; 64]
+    let mut nn: i32 = 0
+    let mut i: i32 = 0
+    let mut bol: i32 = 1
+    while i < n {
+        let c: i32 = out[i] as i32
+        if bol == 1 and nn < 64 {
+            let mut s: i32 = 0 - 1
+            if flowc_impl_at_kw(out, i, n, "#mpl") == 1 {
+                s = flowc_impl_skip_ws(out, i + 4, n)
+            } elif flowc_impl_at_kw(out, i, n, "trait") == 1 {
+                s = flowc_impl_skip_ws(out, i + 5, n)
+            } elif flowc_impl_at_kw(out, i, n, "export") == 1 {
+                let t: i32 = flowc_impl_skip_ws(out, i + 6, n)
+                if flowc_impl_at_kw(out, t, n, "trait") == 1 {
+                    s = flowc_impl_skip_ws(out, t + 5, n)
+                }
+            }
+            if s >= 0 {
+                let e: i32 = flowc_impl_ident_end(out, s, n)
+                let f: i32 = flowc_impl_skip_ws(out, e, n)
+                if e > s and (out[i] != 35 or flowc_impl_at_kw(out, f, n, "for") == 1) {
+                    ns[nn] = s
+                    ne[nn] = e
+                    nn = nn + 1
+                }
+            }
+        }
+        if c == 10 {
+            bol = 1
+        } elif c != 32 and c != 9 {
+            bol = 0
+        }
+        i = i + 1
+    }
+    if nn == 0 {
+        return
+    }
+    i = 0
+    while i < n {
+        let c: i32 = out[i] as i32
+        if c == 35 {
+            while i < n and out[i] != 10 {
+                i = i + 1
+            }
+            continue
+        }
+        if c == 34 {
+            i = i + 1
+            while i < n and out[i] != 34 and out[i] != 10 {
+                if out[i] == 92 {
+                    i = i + 1
+                }
+                i = i + 1
+            }
+            i = i + 1
+            continue
+        }
+        if flowc_impl_is_ident(c) == 0 {
+            i = i + 1
+            continue
+        }
+        let e: i32 = flowc_impl_ident_end(out, i, n)
+        let mut lead: i32 = 0
+        if i > 0 and out[i - 1] == 46 {
+            lead = 1
+        }
+        if lead == 0 and e + 1 < n and out[e] == 46 {
+            let me: i32 = flowc_impl_ident_end(out, e + 1, n)
+            if me > e + 1 and me < n and out[me] == 40 {
+                let mut j: i32 = 0
+                while j < nn {
+                    if ne[j] - ns[j] == e - i {
+                        let mut same: i32 = 1
+                        let mut x: i32 = 0
+                        while x < e - i {
+                            if out[ns[j] + x] != out[i + x] {
+                                same = 0
+                            }
+                            x = x + 1
+                        }
+                        if same == 1 {
+                            out[e] = 95
+                        }
+                    }
+                    j = j + 1
+                }
+            }
+        }
+        i = e
+    }
+}
+
 export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
     # Nothing to do unless some line starts with `impl`.
     let mut found: i32 = 0
@@ -964,6 +1252,9 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
                             depth = depth - 1
                             if depth == 0 {
                                 o = flowc_impl_put(out, o, cap, 32)
+                                if kind == 1 {
+                                    o = flowc_impl_put_trait_calls(out, o, cap, src, lb + 1, k, ts, te, ys, ye)
+                                }
                                 k = k + 1
                                 continue
                             }
@@ -1031,6 +1322,7 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
         puts("flowc: impl expansion overflowed the source buffer")
         return 0 - 1
     }
+    flowc_impl_patch_trait_paths(out, o)
     let mut z: i32 = 0
     while z < o {
         src[z] = out[z]
@@ -3973,7 +4265,7 @@ function flowc_u64_to_hex(v: u64, buf: ptr<u8>) {
 # 5: `impl Type { function f ... }` declares `Type_f` (#2184). An older
 #    flowc skipped the block.
 # 6: a match arm named `<Enum>__Tag_<Variant>` is a value pattern.
-const FLOWC_AST_CACHE_SCHEMA: i32 = 6
+const FLOWC_AST_CACHE_SCHEMA: i32 = 7
 
 # ASCII "FCAC" as a little-endian i32. Identifies a non-executable record.
 const FLOWC_AST_CACHE_MAGIC: i32 = 1128350534
@@ -4409,6 +4701,38 @@ export function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>
         }
         item = arena.nodes[item].next
     }
+    # The impl headers, which are comments by now (`#mpl Trait for Type {`):
+    # a later module reads `Trait.m(x)` as a path only when it has them.
+    let mut i: i32 = 0
+    let mut bol: i32 = 1
+    while i < own_len {
+        if bol == 1 and flowc_impl_at_kw(src, i, own_len, "#mpl") == 1 {
+            let mut e: i32 = i
+            while e < own_len and src[e] != 10 {
+                e = e + 1
+            }
+            if n + (e - i) + 2 < decl_cap {
+                decl[n] = 10
+                n = n + 1
+                while i < e {
+                    decl[n] = src[i]
+                    n = n + 1
+                    i = i + 1
+                }
+                decl[n] = 10
+                n = n + 1
+                decl[n] = 0
+            }
+        }
+        if i < own_len {
+            if src[i] == 10 {
+                bol = 1
+            } elif src[i] != 32 and src[i] != 9 {
+                bol = 0
+            }
+        }
+        i = i + 1
+    }
     return n
 }
 
@@ -4481,6 +4805,7 @@ function flowc_resolve_emit_one(
             di = di + 1
         }
         nsrc = nsrc + decl_len[0]
+        flowc_impl_patch_trait_paths(src, nsrc)
     }
     src[nsrc] = 0
 
@@ -5092,6 +5417,7 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
                 ei = ei + 1
             }
             plen = nsrc + enums_len
+            flowc_impl_patch_trait_paths(src, plen)
         }
         src[plen] = 0
 

@@ -1,0 +1,16 @@
+# A trait and its impl for one type, for
+# tests/lang/test_trait_method_path_imported.flow.
+
+export struct Tile {
+    side: i32
+}
+
+trait Measured {
+    function area(self) -> i32
+}
+
+impl Measured for Tile {
+    export function area(self) -> i32 {
+        return self.side * self.side
+    }
+}
