@@ -286,7 +286,7 @@ function normalise(text: string) -> string {
     let mut t: string = s_replace(text, g.work, "<WORK>")
     t = s_replace(t, g.root, "<ROOT>")
     t = rx_sub(pl_rx("[0-9]+\\.[0-9]{3}s"), "N.NNNs", t, 0)
-    t = rx_sub(pl_rx("(\\.flow_test_[A-Za-z0-9_]+_[0-9]+_)[A-Za-z0-9_]+\\.flow"), "\\1RAND.flow", t, 0)
+    t = rx_sub(pl_rx("(\\.flow_test_[A-Za-z0-9_]+_(all|[0-9]+)_)[A-Za-z0-9_]+\\.flow"), "\\1RAND.flow", t, 0)
     return t
 }
 
