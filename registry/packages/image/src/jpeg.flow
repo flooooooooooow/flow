@@ -47,11 +47,12 @@ const IMG_JPG_AT_HSIZE: i64 = 14848
 const IMG_JPG_AT_HVAL: i64 = 16928
 const IMG_JPG_AT_ZIG: i64 = 18976
 const IMG_JPG_AT_DEF: i64 = 19056
-# For each AC table, 4096 entries of 32 bits for the code that starts the
-# next twelve bits: the symbol, the length of the code, and the length of
-# code and value together. 0 for a longer code.
+# Four 12-bit AC tables followed by four 11-bit DC tables, all in u32s.
+const IMG_JPG_DC_BASE: i64 = 16384
 const IMG_JPG_AT_LUT: i64 = 19072
-const IMG_JPG_WORK_BYTES: i64 = 84608
+# Each quantizer also has 64 entries pairing a multiplier with a coefficient index.
+const IMG_JPG_QUANT_BASE: i64 = 24576
+const IMG_JPG_WORK_BYTES: i64 = 118400
 
 # Per-component fields: 16 i64 slots for each of four components.
 const IMG_JPG_C_ID: i64 = 0
@@ -225,8 +226,41 @@ function img_jpg_build_huffman(j: ptr<ImgJpeg>, t: i64, count: ptr<i32>) -> bool
     return true
 }
 
-# For AC table `ha`, a table that gives run, length and value of a small
-# coefficient from the next nine bits.
+# Read m amplitude bits ending at bit shift in a table prefix.
+@always_inline
+function img_jpg_amplitude(prefix: i64, shift: i32, m: i32) -> i32 {
+    let v: i32 = ((prefix as i32) >> shift) & ((1 << m) - 1)
+    if v < (1 << (m - 1)) {
+        return v + 1 - (1 << m)
+    }
+    return v
+}
+
+# The DC difference and bit count fit in one entry. This follows Blood's pkg/image (MIT, Anomaly).
+function img_jpg_build_fast_dc(j: ptr<ImgJpeg>, th: i64) -> void {
+    let dc: ptr<u32> = j[0].lut + IMG_JPG_DC_BASE + th * 2048
+    let mut i: i64 = 0
+    while i < 2048 {
+        let f: i64 = j[0].hfast[th * 512 + (i >> 2)] as i64
+        dc[i] = 0
+        if f < 255 {
+            let m: i32 = j[0].hval[th * 256 + f] as i32
+            let bits: i32 = (j[0].hsize[th * 260 + f] as i32) + m
+            if bits <= 11 {
+                let mut v: i32 = 0
+                if m > 0 {
+                    v = img_jpg_amplitude(i, 11 - bits, m)
+                }
+                dc[i] = ((v as u32) << 8) | (bits as u32)
+            }
+        }
+        i = i + 1
+    }
+}
+
+# The nine-bit table handles scan tails and progressive scans.
+# The baseline loop can consume two values and an end code in 12 bits.
+# Packing amplitudes follows Blood's pkg/image (MIT, Anomaly).
 function img_jpg_build_fast_ac(j: ptr<ImgJpeg>, ha: i64) -> void {
     let t: i64 = 4 + ha
     let fac: ptr<i16> = j[0].fac + ha * 512
@@ -235,9 +269,10 @@ function img_jpg_build_fast_ac(j: ptr<ImgJpeg>, ha: i64) -> void {
     let values: ptr<u8> = j[0].hval + t * 256
     let lut: ptr<u32> = j[0].lut + ha * 4096
     let codes: ptr<u16> = j[0].hcode + t * 256
+    let mut raw: [u32; 4096]
     let mut q: i64 = 0
     while q < 4096 {
-        lut[q] = 0
+        raw[q] = 0
         q = q + 1
     }
     let mut sym: i64 = 0
@@ -250,11 +285,39 @@ function img_jpg_build_fast_ac(j: ptr<ImgJpeg>, ha: i64) -> void {
             let e: u32 = ((rs << 16) | (s << 8) | (s + (rs & 15))) as u32
             q = 0
             while q < m {
-                lut[c + q] = e
+                raw[c + q] = e
                 q = q + 1
             }
         }
         sym = sym + 1
+    }
+    # Low bits hold length (5), run (4), distance to the second value (5)
+    # and EOB (1). The high bytes hold signed amplitudes. A single value
+    # repeats at distance zero. Length zero selects the original symbol.
+    q = 0
+    while q < 4096 {
+        let e: i32 = raw[q] as i32
+        let mut n: i32 = e & 255
+        let m: i32 = (e >> 16) & 15
+        lut[q] = (e as u32) << 5
+        if n <= 12 and m > 0 and m <= 7 {
+            let v: i32 = img_jpg_amplitude(q, 12 - n, m)
+            let f: i32 = raw[(q << (n as i64)) & 4095] as i32
+            let l: i32 = (f >> 16) & 15
+            let mut w: i32 = v
+            let mut step: i32 = 0
+            if n + (f & 255) <= 12 and l > 0 and l <= 7 {
+                n = n + (f & 255)
+                step = (f >> 20) + 1
+                w = img_jpg_amplitude(q, 12 - n, l)
+            }
+            let end: i32 = raw[(q << (n as i64)) & 4095] as i32
+            if end > 0 and (end >> 16) == 0 and n + (end & 255) <= 12 {
+                n = (n + (end & 255)) | 16384
+            }
+            lut[q] = ((w as u32) << 24) | (((v & 255) << 16) as u32) | ((step << 9) as u32) | (((e >> 20) << 5) as u32) | (n as u32)
+        }
+        q = q + 1
     }
     let mut i: i32 = 0
     while i < 512 {
@@ -424,32 +487,23 @@ function img_jpg_dc(j: ptr<ImgJpeg>, b: i64, diff: i32, dc: ptr<i64>) -> bool {
 }
 
 # Decodes one baseline block for component `b` into `data`, dequantised and
-# in row order. `only_dc` is set when every AC coefficient is zero.
+# in row order. `next_zig` gives the position after the last run.
 function img_jpg_block(j: ptr<ImgJpeg>, data: ptr<i16>, hd: i64, ha: i64, b: i64,
-                       dq: ptr<u16>, only_dc: ptr<i32>) -> bool {
+                       tq: i64, next_zig: ptr<i32>) -> bool {
+    # The fast DC lookup follows Blood's pkg/image (MIT, Anomaly).
     # The first top-up can stop at a marker with no bits added. The one inside
     # img_jpg_huff then supplies zero bits.
     let mut t: i32 = -1
     let mut diff: i32 = 0
-    # With 32 bits in hand and a DC code of nine bits or fewer, the code and
-    # its value (15 bits at most) are read from a local copy of the buffer.
-    if j[0].code_bits >= 32 {
+    # Short DC entries include the amplitude.
+    if j[0].code_bits >= 11 {
         let b0: u64 = j[0].code_buffer
-        let f: i64 = j[0].hfast[hd * 512 + ((b0 >> 55) as i64)] as i64
-        if f < 255 {
-            let s: i32 = j[0].hsize[hd * 260 + f] as i32
-            t = j[0].hval[hd * 256 + f] as i32
-            if t > 15 {
-                return false
-            }
-            let mut b1: u64 = b0 << (s as u64)
-            if t != 0 {
-                let neg: i32 = (((b1 >> 63) as i32) ^ 1)
-                diff = ((b1 >> ((64 - t) as u64)) as i32) + neg * (1 - (1 << t))
-                b1 = b1 << (t as u64)
-            }
-            j[0].code_buffer = b1
-            j[0].code_bits = j[0].code_bits - s - t
+        let entry: i32 = j[0].lut[IMG_JPG_DC_BASE + hd * 2048 + ((b0 >> 53) as i64)] as i32
+        if entry != 0 {
+            t = entry & 255
+            diff = entry >> 8
+            j[0].code_buffer = b0 << (t as u64)
+            j[0].code_bits = j[0].code_bits - t
         }
     }
     if t < 0 {
@@ -473,6 +527,9 @@ function img_jpg_block(j: ptr<ImgJpeg>, data: ptr<i16>, hd: i64, ha: i64, b: i64
     if not img_jpg_dc(j, b, diff, &dc) {
         return false
     }
+    let dq: ptr<u16> = j[0].dq + tq * 64
+    # A single load gives the natural position and its multiplier.
+    let packed: ptr<u32> = j[0].lut + IMG_JPG_QUANT_BASE + tq * 64
     let first: i64 = dc * (dq[0] as i64)
     if first < -32768 or first > 32767 {
         return false
@@ -525,9 +582,30 @@ function img_jpg_block(j: ptr<ImgJpeg>, data: ptr<i16>, hd: i64, ha: i64, b: i64
                 }
             }
         }
-        # One entry gives the bits of the code, the symbol, and the bits of
-        # code and value together, so the buffer moves on with one shift.
+        # Packed AC decoding follows Blood's pkg/image (MIT, Anomaly).
         let mut e: i32 = lut[(buf >> 52) as i64] as i32
+        if (e & 31) != 0 {
+            let a: i64 = k + (((e >> 5) & 15) as i64)
+            let b2: i64 = a + (((e >> 9) & 31) as i64)
+            # At 63 a block ends implicitly. Decode one symbol at a time
+            # so the next block keeps its leading bits.
+            if b2 >= 63 {
+                fast = false
+                continue
+            }
+            buf = buf << ((e & 31) as u64)
+            bits = bits - (e & 31)
+            let p: i32 = packed[a] as i32
+            let q: i32 = packed[b2] as i32
+            data[p & 255] = ((((e >> 16) as i8) as i32) * (p >> 8)) as i16
+            data[q & 255] = ((e >> 24) * (q >> 8)) as i16
+            k = b2 + 1
+            if (e & 16384) != 0 {
+                break
+            }
+            continue
+        }
+        e = e >> 5
         if e == 0 {
             let temp: u32 = (buf >> 48) as u32
             let mut n: i32 = 13
@@ -607,11 +685,7 @@ function img_jpg_block(j: ptr<ImgJpeg>, data: ptr<i16>, hd: i64, ha: i64, b: i64
             more = false
         }
     }
-    if k == 1 {
-        only_dc[0] = 1
-    } else {
-        only_dc[0] = 0
-    }
+    next_zig[0] = k as i32
     return true
 }
 
@@ -845,30 +919,30 @@ function img_jpg_idct(out: ptr<u8>, stride: i64, d: ptr<i16>, v: ptr<i32>) -> vo
         let t2: u32 = s3 * 12586 + p2 - p3
         let t1: u32 = s5 * 8410 + p2 - p4
         let t0: u32 = s7 * 1223 + p1 - p3
-        # Stored transposed: row i of `v` is column i of the block, which
-        # makes the rows of the block the lanes of the second loop.
-        v[i * 8] = ((x0 + t3) as i32) >> 10
-        v[i * 8 + 7] = ((x0 - t3) as i32) >> 10
-        v[i * 8 + 1] = ((x1 + t2) as i32) >> 10
-        v[i * 8 + 6] = ((x1 - t2) as i32) >> 10
-        v[i * 8 + 2] = ((x2 + t1) as i32) >> 10
-        v[i * 8 + 5] = ((x2 - t1) as i32) >> 10
-        v[i * 8 + 3] = ((x3 + t0) as i32) >> 10
-        v[i * 8 + 4] = ((x3 - t0) as i32) >> 10
+        # Store each group of four rows together for interleaved stores.
+        v[i * 4] = ((x0 + t3) as i32) >> 10
+        v[i * 4 + 35] = ((x0 - t3) as i32) >> 10
+        v[i * 4 + 1] = ((x1 + t2) as i32) >> 10
+        v[i * 4 + 34] = ((x1 - t2) as i32) >> 10
+        v[i * 4 + 2] = ((x2 + t1) as i32) >> 10
+        v[i * 4 + 33] = ((x2 - t1) as i32) >> 10
+        v[i * 4 + 3] = ((x3 + t0) as i32) >> 10
+        v[i * 4 + 32] = ((x3 - t0) as i32) >> 10
         i = i + 1
     }
-    # Rows. Pass i is row i of the block: its eight inputs are v[k * 8 + i].
+    # Each half holds four rows of all eight columns.
     let mut px: [u8; 64]
     i = 0
     while i < 8 {
-        let s0: u32 = v[i] as u32
-        let s1: u32 = v[i + 8] as u32
-        let s2: u32 = v[i + 16] as u32
-        let s3: u32 = v[i + 24] as u32
-        let s4: u32 = v[i + 32] as u32
-        let s5: u32 = v[i + 40] as u32
-        let s6: u32 = v[i + 48] as u32
-        let s7: u32 = v[i + 56] as u32
+        let r: i64 = (i & 3) + ((i & 4) * 8)
+        let s0: u32 = v[r] as u32
+        let s1: u32 = v[r + 4] as u32
+        let s2: u32 = v[r + 8] as u32
+        let s3: u32 = v[r + 12] as u32
+        let s4: u32 = v[r + 16] as u32
+        let s5: u32 = v[r + 20] as u32
+        let s6: u32 = v[r + 24] as u32
+        let s7: u32 = v[r + 28] as u32
         let e1: u32 = (s2 + s6) * 2217
         let e2: u32 = e1 - s6 * 7567
         let e3: u32 = e1 + s2 * 3135
@@ -915,6 +989,24 @@ function img_jpg_idct(out: ptr<u8>, stride: i64, d: ptr<i16>, v: ptr<i32>) -> vo
         o[6] = px[i + 48]
         o[7] = px[i + 56]
         i = i + 1
+    }
+}
+
+# With only DC and the first two AC terms, the two waves add independently.
+function img_jpg_idct_cross(out: ptr<u8>, stride: i64, d: ptr<i16>) -> void {
+    let scale: array<i32, 8> = [5683, 4816, 3219, 1131, -1131, -3219, -4816, -5683]
+    let base: i32 = (d[0] as i32) * 4096 + 512
+    let h: i32 = (d[1] as i32) * 4
+    let v: i32 = d[8] as i32
+    let mut y: i64 = 0
+    while y < 8 {
+        let r: i32 = ((base + scale[y] * v) >> 10) * 4096 + 16842752
+        let mut x: i64 = 0
+        while x < 8 {
+            out[y * stride + x] = img_jpg_clamp((r + scale[x] * h) >> 17)
+            x = x + 1
+        }
+        y = y + 1
     }
 }
 
@@ -1028,15 +1120,18 @@ function img_jpg_scan_tables(j: ptr<ImgJpeg>) -> bool {
 function img_jpg_baseline_block(j: ptr<ImgJpeg>, n: i64, bx: i64, by: i64) -> bool {
     let c: ptr<i64> = j[0].comp + n * 16
     let data: ptr<i16> = j[0].blk
-    let mut only_dc: i32 = 0
+    let mut next_zig: i32 = 0
     if not img_jpg_block(j, data, c[IMG_JPG_C_HD], c[IMG_JPG_C_HA], n,
-                         j[0].dq + c[IMG_JPG_C_TQ] * 64, &only_dc) {
+                         c[IMG_JPG_C_TQ], &next_zig) {
         return false
     }
     let w2: i64 = c[IMG_JPG_C_W2]
     let out: ptr<u8> = j[0].planes + c[IMG_JPG_C_DATA] + w2 * by * 8 + bx * 8
-    if only_dc != 0 {
+    # Sparse dispatch follows Blood's pkg/image (MIT, Anomaly).
+    if next_zig == 1 {
         img_jpg_idct_dc(out, w2, data[0])
+    } elif next_zig <= 3 {
+        img_jpg_idct_cross(out, w2, data)
     } else {
         img_jpg_idct(out, w2, data, j[0].tmp)
     }
@@ -1108,10 +1203,10 @@ function img_jpg_entropy(j: ptr<ImgJpeg>, on_row: (ptr<void>, i64) -> void, ctx:
                         let bx: i64 = mx * ch + x
                         let by: i64 = my * cv + y
                         if par {
-                            let mut only_dc: i32 = 0
+                            let mut next_zig: i32 = 0
                             if not img_jpg_block(j, j[0].coeff + c[IMG_JPG_C_COEFF] + 64 * (bx + by * c[IMG_JPG_C_CW]),
                                                  c[IMG_JPG_C_HD], c[IMG_JPG_C_HA], n,
-                                                 j[0].dq + c[IMG_JPG_C_TQ] * 64, &only_dc) {
+                                                 c[IMG_JPG_C_TQ], &next_zig) {
                                 return false
                             }
                         } elif j[0].progressive == 0 {
@@ -1233,6 +1328,7 @@ function img_jpg_segment(j: ptr<ImgJpeg>, m: i32) -> bool {
                 } else {
                     value = img_jpg_get8(j) as i64
                 }
+                j[0].lut[IMG_JPG_QUANT_BASE + t * 64 + i] = ((value as u32) << 8) | (j[0].zig[i] as u32)
                 j[0].dq[t * 64 + (j[0].zig[i] as i64)] = value as u16
                 i = i + 1
             }
@@ -1278,6 +1374,8 @@ function img_jpg_segment(j: ptr<ImgJpeg>, m: i32) -> bool {
             }
             if tc != 0 {
                 img_jpg_build_fast_ac(j, th)
+            } else {
+                img_jpg_build_fast_dc(j, th)
             }
             j[0].def[t] = 1
             left = left - n
@@ -1683,6 +1781,7 @@ function img_jpg_resample(kind: i64, out: ptr<u8>, near: ptr<u8>, far: ptr<u8>, 
 # where the 32-bit form holds four.
 
 # y + cr + (cr's part of red), 179 too high.
+@always_inline
 function img_jpg_red16(to: ptr<u16>, y: ptr<u8>, pcr: ptr<u8>, count: i64) -> void {
     let mut i: i64 = 0
     while i < count {
@@ -1700,6 +1799,7 @@ function img_jpg_red16(to: ptr<u16>, y: ptr<u8>, pcr: ptr<u8>, count: i64) -> vo
 }
 
 # y + cb + (cb's part of blue), 227 too high.
+@always_inline
 function img_jpg_blue16(to: ptr<u16>, y: ptr<u8>, pcb: ptr<u8>, count: i64) -> void {
     let mut i: i64 = 0
     while i < count {
@@ -1717,6 +1817,7 @@ function img_jpg_blue16(to: ptr<u16>, y: ptr<u8>, pcb: ptr<u8>, count: i64) -> v
 }
 
 # y + (the parts of green from cr and cb), 140 too high.
+@always_inline
 function img_jpg_green16(to: ptr<u16>, y: ptr<u8>, pcb: ptr<u8>, pcr: ptr<u8>, count: i64) -> void {
     let mut i: i64 = 0
     while i < count {
@@ -1741,6 +1842,7 @@ function img_jpg_green16(to: ptr<u16>, y: ptr<u8>, pcb: ptr<u8>, pcr: ptr<u8>, c
 }
 
 # The three channels, each less what it is too high by and clamped, as RGBA.
+@always_inline
 function img_jpg_pack16(out: ptr<u8>, r: ptr<u16>, g: ptr<u16>, b: ptr<u16>, count: i64) -> void {
     let mut i: i64 = 0
     while i < count {
@@ -1758,22 +1860,25 @@ function img_jpg_pack16(out: ptr<u8>, r: ptr<u16>, g: ptr<u16>, b: ptr<u16>, cou
     }
 }
 
-# One row of YCbCr to RGBA, 256 pixels at a time.
+# One row of YCbCr to RGBA, 16 pixels at a time.
 function img_jpg_ycc_row(out: ptr<u8>, y: ptr<u8>, pcb: ptr<u8>, pcr: ptr<u8>, count: i64) -> void {
-    let mut rr: array<u16, 256> = [0; 256]
-    let mut gg: array<u16, 256> = [0; 256]
-    let mut bb: array<u16, 256> = [0; 256]
+    let mut rr: array<u16, 16> = [0; 16]
+    let mut gg: array<u16, 16> = [0; 16]
+    let mut bb: array<u16, 16> = [0; 16]
     let mut at: i64 = 0
-    while at < count {
-        let mut n: i64 = count - at
-        if n > 256 {
-            n = 256
-        }
+    while at + 16 <= count {
+        img_jpg_red16(&rr[0], y + at, pcr + at, 16)
+        img_jpg_green16(&gg[0], y + at, pcb + at, pcr + at, 16)
+        img_jpg_blue16(&bb[0], y + at, pcb + at, 16)
+        img_jpg_pack16(out + at * 4, &rr[0], &gg[0], &bb[0], 16)
+        at = at + 16
+    }
+    if at < count {
+        let n: i64 = count - at
         img_jpg_red16(&rr[0], y + at, pcr + at, n)
         img_jpg_green16(&gg[0], y + at, pcb + at, pcr + at, n)
         img_jpg_blue16(&bb[0], y + at, pcb + at, n)
         img_jpg_pack16(out + at * 4, &rr[0], &gg[0], &bb[0], n)
-        at = at + n
     }
 }
 

@@ -7,11 +7,16 @@ All notable changes to FLOW will be documented in this file.
 - Dynamics: `matrix_spectral_radius` works for a square matrix of any size. `ga_analyze_control_search` and
   `guide_state_evolution` read only the top left 2x2 of a larger plant. Covered by
   `tests/lang/test_spectral_radius.flow`.
+- Compiler (C backend): a number with a leading zero is decimal. `010` was read as 8, and `0099` did not
+  compile. Covered by `tests/lang/test_leading_zero.flow`.
 
 ## [2.1.0] - 2026-12-30
 
 Flow 2.1.0, with compiler 0.12.0.
 
+- Compiler: the old-spelling warning also reports a call of a generic function written with its
+  type arguments in the name: `first_i32(...)` where `first<i32>(...)` is meant (#2184). That form
+  links only when another call makes the same instance.
 - Compiler: flowc warns about each underscore path spelling, with its file, line and column:
   `Door_Open` where `Door.Open` is meant and `Latch_new(...)` where `Latch.new(...)` is meant
   (#2184). `./flow tool path_migrate --write` and `--functions --write` make those edits. The old
