@@ -1,0 +1,36 @@
+# Post-run observation for the inherited niceness replay.
+import "tools/flow_cli/sys.flow"
+
+@cEmbed("#include <errno.h>
+#include <sys/resource.h>
+static int32_t vs_nice_now(void) {
+    errno = 0;
+    int value = getpriority(PRIO_PROCESS, 0);
+    return value == -1 && errno != 0 ? 100 : value;
+}")
+
+extern {
+    function vs_nice_now() -> i32
+}
+
+function hook_label() -> string { return "inherited niceness" }
+function hook_qualify(dir: string) -> string {
+    if vs_nice_now() < 19 { return "" }
+    return "requires a baseline niceness below 19"
+}
+function hook_timeout_ms() -> i64 { return 5000 }
+# The baseline is measured. Nothing is set, so no privileged reset is needed.
+function hook_setup(run: string) -> bool { return true }
+function hook_restore() -> bool { return true }
+function hook_value(run: string, pid: i32) -> string { return read_text(run + "/report") }
+
+function hook_receipt(post: i32) -> string {
+    return "baseline=" + s_itoa(vs_nice_now()) + ",post=" + s_itoa(post)
+}
+
+# The witness reports only its own value; the baseline is the observer's.
+function hook_expected() -> string { return hook_receipt(vs_nice_now()) }
+function hook_late_value() -> string { return hook_receipt(vs_nice_now() + 1) }
+function hook_project(value: string) -> string { return "" }
+function hook_variants() -> i32 { return 2 }
+function hook_variant_differences(variant: i32) -> i32 { return 0 }

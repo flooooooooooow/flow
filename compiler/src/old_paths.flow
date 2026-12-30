@@ -8,9 +8,10 @@
 #   doors.flow:14:12: warning: `Door_Open` is the old spelling of `Door.Open`
 #   doors.flow:20:9: warning: `Latch_new(...)` is the old spelling of `Latch.new(...)`
 #
-# It is off unless FLOWC_OLD_PATHS=warn. The owner set the window on
-# 2026-12-29: the old spellings warn starting with the next Flow release and
-# fail in the release after it.
+# It is on from compiler 0.12.0 (Flow v2.1.0). The owner set the window on
+# 2026-12-29 and named this release on 2026-12-30: the old spellings warn
+# starting with it and fail in the release after it. FLOWC_OLD_PATHS=off
+# turns the report off.
 #
 # The parser writes the new spelling as the old one in the source buffer,
 # so no pass after it can tell which one the author wrote. This module
@@ -133,12 +134,12 @@ function oldp_env_is(name: string, value: string) -> bool {
     return a[i] == 0 and b[i] == 0
 }
 
-# 1 when FLOWC_OLD_PATHS=warn.
+# 1 unless FLOWC_OLD_PATHS=off.
 export function flowc_old_paths_enabled() -> i32 {
-    if oldp_env_is("FLOWC_OLD_PATHS", "warn") {
-        return 1
+    if oldp_env_is("FLOWC_OLD_PATHS", "off") {
+        return 0
     }
-    return 0
+    return 1
 }
 
 # Room for `need` more i32 values in a table. Returns the table, or null.
@@ -456,7 +457,7 @@ function oldp_read_enum(src: ptr<u8>, n: i32) -> void {
 }
 
 # Read one module of the program as it is on disk. `path` is the name its
-# warnings carry. Does nothing unless the warnings are on.
+# warnings carry. Does nothing when the report is off.
 export function flowc_old_paths_scan(path: string, src: ptr<u8>, n: i32) -> void {
     if flowc_old_paths_enabled() == 0 or src == null or n <= 0 {
         return

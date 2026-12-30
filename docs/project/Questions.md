@@ -273,8 +273,12 @@ Until the C names are decided, flowc emits the current ones.
 
 **Answer (owner, 2026-12-29), the window:** the old spellings warn starting
 with the next Flow release and fail in the release after it. Until that
-release flowc accepts both spellings without a warning. The warning is not
-written yet.
+release flowc accepts both spellings without a warning.
+
+**Answer (owner, 2026-12-30), the release:** that release is compiler 0.12.0,
+tagged Flow v2.1.0. The warning is on by default in it (`compiler/src/old_paths.flow`,
+`FLOWC_OLD_PATHS=off` turns it off), and the release after it rejects the old
+spellings.
 
 **Answer, the exported C names:** _(pending human decision)_
 

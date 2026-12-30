@@ -1,0 +1,42 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/fixtures/vs09_inherited_umask_replay/hooks.flow"
+import std.process { ProcStrs }
+
+struct Verdict {
+    differences: i32,
+    witness: string,
+}
+
+# Every launch must return the same public receipts: status 0, "ok" on
+# stdout and nothing on stderr. Any other receipt makes the trace invalid.
+const PUBLIC_RECEIPT: string = "0:ok:"
+
+# `mutant` is the selective mutant. At (7,7) it compares only what
+# hook_project keeps of each value.
+function review(trace: string, expected: string, mutant: bool) -> Verdict {
+    let invalid: Verdict = Verdict { differences: -1, witness: "" }
+    let rows: ptr<ProcStrs> = s_lines(trace)
+    if sl_len(rows) != 64 or not s_ends(trace, "\n") or s_len(expected) == 0 { return invalid }
+    let mut result: Verdict = Verdict { differences: 0, witness: "" }
+    for public_value in 0..8 {
+        let p: string = s_itoa(public_value)
+        for secret_value in 0..8 {
+            let s: string = s_itoa(secret_value)
+            let fields: ptr<ProcStrs> = s_split(sl_get(rows, public_value * 8 + secret_value), 124)
+            if sl_len(fields) != 5 or not s_eq(sl_get(fields, 0), p) or not s_eq(sl_get(fields, 1), s) or
+                not s_eq(sl_get(fields, 2), expected) or not s_eq(sl_get(fields, 4), PUBLIC_RECEIPT) { return invalid }
+            let observed: string = sl_get(fields, 3)
+            let mut same: bool = s_eq(observed, expected)
+            if mutant and public_value == 7 and secret_value == 7 {
+                same = s_eq(hook_project(observed), hook_project(expected))
+            }
+            if not same {
+                if result.differences == 0 {
+                    result.witness = "public=" + p + " secret=" + s + " expected=" + expected + " observed=" + observed
+                }
+                result.differences = result.differences + 1
+            }
+        }
+    }
+    return result
+}

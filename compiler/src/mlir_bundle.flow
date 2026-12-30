@@ -15,6 +15,7 @@ import .ast { AstArena, AST_NONE, AST_IMPORT, AST_PROGRAM }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser
 }
+import .old_paths { flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .fileio {
     flowc_read_file, flowc_src_cap, flowc_ast_cap,
     flowc_io_fopen, flowc_io_fwrite, flowc_io_fclose, flowc_io_remove
@@ -411,6 +412,8 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
         return
     }
     src[n] = 0
+    # The old path spellings are read from the text as written.
+    flowc_old_paths_scan(path, src, n)
     if retaining {
         if n > remaining {
             puts("flowc mlir: typed obligation source byte limit")
@@ -739,6 +742,7 @@ export function flowc_mlir_emit_program(in_path: string, out: ptr<u8>, out_cap: 
     let rk: i32 = mb_module(b, rootp)
     free(rootp)
     mb_tpl_reset()
+    flowc_old_paths_reset()
     mb_visit(b, rk)
     if mb.err != 0 {
         return 0 - 1
@@ -746,7 +750,9 @@ export function flowc_mlir_emit_program(in_path: string, out: ptr<u8>, out_cap: 
     mb.starts[mb.norder] = mb.all_len
     if typecheck == 1 {
         let tc_fatal: array<i32, 1> = [0]
-        let tc_errs: i32 = mb_typecheck(b, &tc_fatal[0] as ptr<i32>)
+        let old_paths: i32 = flowc_old_paths_report()
+        let tc_errs: i32 = mb_typecheck(b, &tc_fatal[0] as ptr<i32>) + old_paths
+        tc_fatal[0] = tc_fatal[0] + old_paths
         # FLOWC_LENIENT=1 (Python --lenient): errors that are not fatal are
         # warnings.
         let lenient_ok: i32 = if tc_fatal[0] == 0 and mb_env_is("FLOWC_LENIENT", "1") == 1 { 1 } else { 0 }

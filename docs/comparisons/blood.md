@@ -28,8 +28,55 @@ Anomaly.
 <div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. a program writes more as templates, or as functions the compiler runs. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
 <div><strong>542 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. four ports are shorter than blood's, and six more are within three lines.</span></div>
 <div><strong>6</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
-<div><strong>7 / 7</strong><span>of blood's benchmarks run against the same rivals. flow is ahead of ripgrep, jq and fast_float, level with simdjson, and within 6 percent of libdeflate and libjpeg-turbo on one thread. the speed section has the numbers.</span></div>
+<div><strong>4 / 9</strong><span>speed rows where flow is ahead of blood itself, both run on one machine: the grep and jq rows. blood is ahead on float parsing, the json walk, deflate, inflate and jpeg. the speed section has the numbers.</span></div>
 </div>
+
+## how blood works
+
+Blood is a compiled language from Anomaly, MIT licensed. Its compiler is
+written in Blood and uses LLVM to produce native code and WebAssembly. A
+release is a prebuilt download: version 0.0.28 for macOS arm64 is 144 MB,
+with the standard library stored beside the compiler. It runs on macOS on
+Apple Silicon and on Linux. Windows is marked experimental.
+
+**Memory.** There is no garbage collector. The compiler checks ownership,
+and a function that returns a view into a value is checked so the view
+cannot outlive it. Nobody writes lifetime parameters. Blood's README says
+the ownership checker has known gaps.
+
+**Effects.** A function lists the services it uses after `needs` and the
+errors it can raise after `fails`. A caller picks the implementation of
+each service with `provide`, for one call or one test. A `layer` is a named
+implementation with its own fields.
+
+**Code at compile time.** `@derive(...)` calls a Blood function while the
+program compiles, and that function writes the code: JSON codecs, column
+stores, command lines, HTTP routes.
+
+**Checking by definition.** The compiler stores what it learned about each
+definition. After an edit to one function body it checks that body again
+and reuses the rest. After an edit to a signature it also checks the
+direct callers. `blood test` skips a test whose result cannot have changed.
+
+**Tasks.** `all`, `race`, `race_ok` and `scope` run tasks together and
+cancel the ones that lost. A scope waits for cleanup before it returns.
+
+**Testing.** The `verify` library explores every reachable state of a
+finite model and reports the shortest path to a failure. A property test
+takes generated input, and a failing input is shrunk and can be replayed.
+
+**Speed.** The standard library is written for it: vector types are in the
+language (`std.simd`), and the parsers and codecs use them without
+`unsafe`. A release build is LLVM `-O3`, with ThinLTO and profile-guided
+builds as options. Blood ships its own grep, jq and about a hundred
+packages written in the same style.
+
+**Status.** Blood calls itself early pre-alpha, promises no backward
+compatibility before 1.0, marks its cryptography as unaudited, and takes no
+outside pull requests.
+
+Read from blood-lang.org, the `anomalyco/blood` README and the 0.0.28
+release on 30 December 2026.
 
 ## metaprogramming
 
@@ -973,9 +1020,9 @@ time was taken.
 
 The middle column is the factor Blood's page gives for Blood against the
 rival. The Flow columns were measured on an Apple M4 Max, macOS arm64, with
-the rival on the same machine and the same file. Blood itself was not run
-here, and the log and JSON files are generated ones of the sizes Blood
-names, so the Blood column and the Flow columns are separate measurements.
+the rival on the same machine and the same file. The log and JSON files
+are generated ones of the sizes Blood names. The table after this one runs
+Blood itself on the same machine.
 
 | Rival and workload | Blood's page | Flow, one thread | Flow, more threads |
 | --- | --- | --- | --- |
@@ -986,6 +1033,44 @@ names, so the Blood column and the Flow columns are separate measurements.
 | Rust, the size of a six-function wasm module | 1.36x smaller | 1.11x smaller (546 bytes against 608) | |
 | libdeflate, level 6, a 143.5 MB tar | 1.38x faster | 1.03x slower (3,296 M cycles against 3,188 M) | 5.0x faster on eight |
 | libjpeg-turbo 3.2.1, a 3840x2160 JPEG | 1.23x faster | 1.06x slower (65.5 M cycles against 61.9 M) | 1.4x faster with two workers |
+
+### blood and flow on one machine
+
+Blood 0.0.28 was then run on the same Mac, on the same files, in the same
+session. The Blood programs are Blood's own: its `bgrep` and `bjq` tools
+and the drivers in `anomalyco/blood-benchmarks`, built with
+`blood build --release`. Outputs were compared first and are identical in
+every row, except that the two deflate outputs differ in size. All three
+columns are one thread.
+
+| Workload | Blood 0.0.28 | Flow | Rival |
+| --- | --- | --- | --- |
+| Regex over the 50 MB log | 27.7 ms | 26.3 ms | ripgrep 64.1 ms |
+| `-c ERROR` on the log | 10.6 ms | 9.9 ms | ripgrep 14.5 ms |
+| `select` over 60 MB of NDJSON | 144 ms | 112 ms | |
+| `select` over a 15 MB array | 29.1 ms | 24.2 ms | |
+| 2,000,000 decimal numbers | 69.1 M cycles | 95.0 M | fast_float 102.2 M |
+| Walk of the 3.3 MB gsoc document | 12.5 M cycles | 13.4 M | simdjson 13.2 M |
+| Deflate at level 6, 143.5 MB tar | 2,032 M cycles, 59.81 MB out | 3,259 M, 60.25 MB out | libdeflate 3,182 M |
+| Inflate of the same tar | 414 M cycles | 487 M | libdeflate 464 M |
+| Decode of the 3840x2160 JPEG | 53.3 M cycles | 64.7 M | libjpeg-turbo 61.9 M |
+
+Flow is ahead of Blood on the four search and query rows, by 5 to 29
+percent. Blood is ahead of Flow on the other five: 1.07 times on the JSON
+walk, 1.18 on inflate, 1.21 on JPEG, 1.38 on float parsing and 1.60 on
+deflate, where its output is also smaller. Blood's published factors
+against the C and C++ libraries hold on this machine.
+
+The machine was doing other work during these runs, so the millisecond
+rows are higher than in the first table. The cycle counts moved by 1 to 3
+percent.
+
+Build settings do not explain the gap. The same Flow programs built with
+`-O3 -mcpu=native`, and with a profile-guided build, changed the JPEG
+decode by under 1 percent and deflate by 3 percent. Blood's lead on those
+five rows is in how its library code is written, mainly its use of vector
+types. That work is tracked in
+[#2199](https://github.com/flooooooooooow/flow/issues/2199).
 
 Read against the rivals, Flow is ahead on three, level on one, smaller on
 one, and behind by 3 and 6 percent on the two that are hand-tuned C with
@@ -1121,11 +1206,33 @@ tears the note.
 
 Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
 
+## why flow
+
+Both languages have typed effects, a model checker, property tests, task
+blocks and derive. Blood's eleven examples port to Flow in 542 lines
+against 555. These are the differences that remain.
+
+- **Change over time is in the language.** A `flow` block states how each
+  quantity evolves and the compiler writes the integrator. An `always`
+  block is checked at every step. Blood has no counterpart, and its orbit
+  example prints its options back where Flow's puts the moons in motion.
+- **Flow compiles to C.** A machine with a C compiler can build Flow and
+  run its output. A fresh clone runs its first program in about 33 seconds
+  with 384 MB of memory. Blood is a 144 MB binary for three platforms.
+- **MLIR and GPU targets** sit beside the C backend.
+- **The compiler can be read and rebuilt.** It is about 139,000 lines of
+  Flow, it compiles itself to a fixed point on every change, and the
+  repository takes pull requests, which Blood's does not.
+- **Search and query.** Flow's grep and jq programs are ahead of Blood's
+  own tools on the same files.
+
 ## when blood is the better choice
 
-Choose Blood today for a compiler that checks one definition again when
-only that definition changed, and for an `Option<Month>` that takes one
-byte. Blood is in early pre-alpha, and its site says there is no
+Choose Blood today for parsing and compression speed on one thread: its
+float parser, deflate, inflate and JPEG decoder are 1.2 to 1.6 times ahead
+of Flow's on the same machine. Choose it for vector types in the language,
+for an `Option<Month>` that takes one byte, and for the size of its
+package set. Blood is in early pre-alpha, and its site says there is no
 backward compatibility before 1.0.
 
 Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),
