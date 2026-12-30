@@ -15,11 +15,6 @@ All notable changes to FLOW will be documented in this file.
   `Shape.area(s)` calls it. Each such method also gets a function `Shape_area`, one overload per
   implementing type. A method without `self` and a generic method get none.
 
-- Compiler: `Trait.method(x)` calls the method that the type of `x` gives the trait (#2184).
-  `impl Shape for Sq` with `function area(self)` still declares `Sq_Shape_area`, and now
-  `Shape.area(s)` calls it. Each such method also gets a function `Shape_area`, one overload per
-  implementing type. A method without `self` and a generic method get none.
-
 ## [2.1.0] - 2026-12-30
 
 Flow 2.1.0, with compiler 0.12.0.
