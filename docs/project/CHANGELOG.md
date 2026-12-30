@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Dynamics: `matrix_spectral_radius` works for a square matrix of any size. `ga_analyze_control_search` and
+  `guide_state_evolution` read only the top left 2x2 of a larger plant. Covered by
+  `tests/lang/test_spectral_radius.flow`.
+
 ## [2.1.0] - 2026-12-30
 
 Flow 2.1.0, with compiler 0.12.0.

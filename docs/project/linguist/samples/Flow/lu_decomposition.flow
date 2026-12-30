@@ -5,7 +5,7 @@
 # For the hand-written Doolittle / pivot walkthrough see
 #   examples/linalg/lu_decomposition_pedagogical.flow
 #
-# Run (macOS): ./flow run examples/linalg/lu_decomposition.flow
+# Run (macOS): flow run examples/linalg/lu_decomposition.flow
 # Links Accelerate automatically on Darwin.
 
 import "stdlib/blas.flow"
