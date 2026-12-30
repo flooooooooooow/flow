@@ -1,6 +1,9 @@
 {
   "function": {
-    "prefix": ["fn", "function"],
+    "prefix": [
+      "fn",
+      "function"
+    ],
     "body": [
       "function ${1:name}(${2:args}) -> ${3:i32} {",
       "    $0",
@@ -10,7 +13,10 @@
     "description": "Function with return type"
   },
   "function void": {
-    "prefix": ["fnvoid", "procedure"],
+    "prefix": [
+      "fnvoid",
+      "procedure"
+    ],
     "body": [
       "function ${1:name}(${2:args}) {",
       "    $0",
@@ -19,7 +25,10 @@
     "description": "Void function"
   },
   "main": {
-    "prefix": ["main", "fnmain"],
+    "prefix": [
+      "main",
+      "fnmain"
+    ],
     "body": [
       "function main() -> i32 {",
       "    $0",
@@ -34,7 +43,10 @@
     "description": "Immutable binding"
   },
   "let mut": {
-    "prefix": ["letmut", "mut"],
+    "prefix": [
+      "letmut",
+      "mut"
+    ],
     "body": "let mut ${1:name}: ${2:i32} = ${3:0}",
     "description": "Mutable binding"
   },
@@ -59,13 +71,16 @@
     "description": "Algebraic effect interface"
   },
   "capability": {
-    "prefix": ["capability", "cap"],
+    "prefix": [
+      "capability",
+      "cap"
+    ],
     "body": [
-      "capability ${1:Name} for ${2:Effect} {",
-      "    function ${3:op}(${4:args}) -> ${5:i32} {",
-      "        $0",
-      "        return 0",
-      "    }",
+      "capability ${1:Name} {",
+      "    effect ${2:Effect},",
+      "    function ${3:op}(${4:n}: ${5:i32}) -> ${6:i32} {",
+      "        return ${0:n}",
+      "    },",
       "}"
     ],
     "description": "Effect capability (handler)"
@@ -90,11 +105,14 @@
   },
   "import": {
     "prefix": "import",
-    "body": "import \"${1:stdlib/math.flow}\"",
-    "description": "Import a Flow module"
+    "body": "import ${1:std.sum}",
+    "description": "Import a module by dotted path"
   },
   "export function": {
-    "prefix": ["exportfn", "export function"],
+    "prefix": [
+      "exportfn",
+      "export function"
+    ],
     "body": [
       "export function ${1:name}(${2:args}) -> ${3:i32} {",
       "    $0",
@@ -104,13 +122,16 @@
     "description": "Exported function"
   },
   "for range": {
-    "prefix": ["for", "forin"],
+    "prefix": [
+      "for",
+      "forin"
+    ],
     "body": [
       "for ${1:i} in ${2:0} to ${3:n} {",
       "    $0",
       "}"
     ],
-    "description": "Inclusive for-range loop (0 to n)"
+    "description": "For loop from start up to, and excluding, end"
   },
   "while": {
     "prefix": "while",
@@ -122,7 +143,10 @@
     "description": "While loop"
   },
   "if else": {
-    "prefix": ["if", "ifel"],
+    "prefix": [
+      "if",
+      "ifel"
+    ],
     "body": [
       "if ${1:condition} {",
       "    $2",
@@ -136,17 +160,21 @@
     "prefix": "match",
     "body": [
       "match ${1:value} {",
-      "    ${2:pattern} => {",
-      "        $0",
+      "    ${2:0} => {",
+      "        $3",
       "    }",
-      "    default => {",
+      "    default {",
+      "        $0",
       "    }",
       "}"
     ],
-    "description": "Match expression"
+    "description": "Match statement"
   },
   "flow evolves": {
-    "prefix": ["flow", "evolves"],
+    "prefix": [
+      "flow",
+      "evolves"
+    ],
     "body": [
       "flow ${1:System} {",
       "    state ${2:x}: ${3:f64} = ${4:0.0}",
@@ -160,12 +188,18 @@
     "description": "Evolution system (flow / evolves as)"
   },
   "test assert": {
-    "prefix": ["assert", "expect"],
+    "prefix": [
+      "assert",
+      "expect"
+    ],
     "body": "expect(${1:condition})",
     "description": "Expectation / assert helper"
   },
   "println": {
-    "prefix": ["println", "print"],
+    "prefix": [
+      "println",
+      "print"
+    ],
     "body": "println(${1:\"hello\"})",
     "description": "Print with newline"
   },
@@ -180,7 +214,10 @@
     "description": "Fixed array type"
   },
   "dynamics namespace block": {
-    "prefix": ["dynamics", "dyn-block"],
+    "prefix": [
+      "dynamics",
+      "dyn-block"
+    ],
     "body": [
       "dynamics {",
       "    dsys ${1:plant} {",
@@ -202,7 +239,10 @@
     "description": "Namespaced dynamics DSL block (dsys + horizon + sense)"
   },
   "dyn.dsys": {
-    "prefix": ["dyn.dsys", "dsys"],
+    "prefix": [
+      "dyn.dsys",
+      "dsys"
+    ],
     "body": [
       "dyn.dsys ${1:plant} {",
       "    ${2|discrete,continuous|}",
@@ -216,12 +256,18 @@
     "description": "Declare a linear plant (dynamics DSL)"
   },
   "dyn.horizon": {
-    "prefix": ["dyn.horizon", "horizon"],
+    "prefix": [
+      "dyn.horizon",
+      "horizon"
+    ],
     "body": "dyn.horizon ${1:rollout} finite ${2:50}",
     "description": "Finite analysis horizon"
   },
   "dyn.sense": {
-    "prefix": ["dyn.sense", "sense"],
+    "prefix": [
+      "dyn.sense",
+      "sense"
+    ],
     "body": [
       "dyn.sense on ${1:plant} {",
       "    controllable -> ${2:plant_ok}",
@@ -232,7 +278,10 @@
     "description": "Open-loop sense bindings"
   },
   "dyn.ga evolve": {
-    "prefix": ["dyn.ga", "ga evolve"],
+    "prefix": [
+      "dyn.ga",
+      "ga evolve"
+    ],
     "body": [
       "dyn.ga evolve on ${1:plant} over ${2:rollout} -> ${3:k1} ${4:k2} {",
       "    population ${5:12}",
@@ -243,7 +292,10 @@
     "description": "GA feedback gain search"
   },
   "dyn.closed": {
-    "prefix": ["dyn.closed", "closed"],
+    "prefix": [
+      "dyn.closed",
+      "closed"
+    ],
     "body": [
       "dyn.closed ${1:plant} with ${2:k1} ${3:k2} {",
       "    spectral -> ${4:rho_cl}",
@@ -254,7 +306,10 @@
     "description": "Closed-loop certification"
   },
   "dyn.analyze": {
-    "prefix": ["dyn.analyze", "analyze"],
+    "prefix": [
+      "dyn.analyze",
+      "analyze"
+    ],
     "body": [
       "dyn.analyze ${1:plant} ga ${2:k1} ${3:k2} over ${4:rollout} -> ${5:report} {",
       "    full",
@@ -263,27 +318,40 @@
     "description": "One-shot GAAnalysisReport pipeline"
   },
   "sort": {
-    "prefix": ["sort", "|> sort"],
+    "prefix": [
+      "sort",
+      "|> sort"
+    ],
     "body": "${1:xs} |> sort",
     "description": "Declarative ascending sort (in-place)"
   },
   "sortBy multi-key": {
-    "prefix": ["sortBy", "sort by"],
+    "prefix": [
+      "sortBy",
+      "sort by"
+    ],
     "body": "${1:xs} |> sortBy [${2|asc,desc|} .${3:score}, ${4|asc,desc|} .${5:name}]",
     "description": "Declarative multi-key ordering"
   },
   "sort by field": {
-    "prefix": ["sort by field"],
+    "prefix": [
+      "sort by field"
+    ],
     "body": "${1:xs} |> sort by .${2:score}",
     "description": "Sort struct array by one field"
   },
   "sort descending": {
-    "prefix": ["sort descending"],
+    "prefix": [
+      "sort descending"
+    ],
     "body": "${1:xs} |> sort descending",
     "description": "Declarative descending sort"
   },
   "shader fill": {
-    "prefix": ["shader", "shader fill"],
+    "prefix": [
+      "shader",
+      "shader fill"
+    ],
     "body": [
       "shader fill ${1:name} {",
       "    fn color(uv: vec2) -> vec4 {",
@@ -292,5 +360,232 @@
       "}"
     ],
     "description": "Fill-shader (FSL) fragment"
+  },
+  "capability with state": {
+    "prefix": [
+      "capstate",
+      "capability state"
+    ],
+    "body": [
+      "capability ${1:Counter}(${2:start}: ${3:i32}) {",
+      "    effect ${4:Tally},",
+      "    state ${5:total}: ${3:i32} = ${2:start},",
+      "    function ${6:add}(n: ${3:i32}) -> void {",
+      "        self.${5:total} = self.${5:total} + n",
+      "    },",
+      "    $0",
+      "}"
+    ],
+    "description": "Capability with parameters and state"
+  },
+  "handle with arguments": {
+    "prefix": [
+      "handlewith",
+      "handle args"
+    ],
+    "body": [
+      "handle ${1:Effect} with ${2:Capability}(${3:0}) {",
+      "    $0",
+      "}"
+    ],
+    "description": "Install a handler with fresh state"
+  },
+  "import names": {
+    "prefix": [
+      "importfrom",
+      "import names"
+    ],
+    "body": "import ${1:std.sum} { ${2:Option} }",
+    "description": "Import named declarations"
+  },
+  "enum with payloads": {
+    "prefix": [
+      "enum",
+      "enumpayload"
+    ],
+    "body": [
+      "enum ${1:Shape} { ${2:Dot}, ${3:Box}(${4:i32}, ${5:i32}) }"
+    ],
+    "description": "Enum with payloads"
+  },
+  "generic enum": {
+    "prefix": [
+      "enumgeneric",
+      "result"
+    ],
+    "body": [
+      "enum ${1:Result}<T, E> { Ok(T), Err(E) }"
+    ],
+    "description": "Enum with type parameters"
+  },
+  "let else": {
+    "prefix": [
+      "letelse"
+    ],
+    "body": "let ${1:Option.Some}(${2:x}) = ${3:value} else { ${4:return 1} }",
+    "description": "Bind a variant or leave"
+  },
+  "test block": {
+    "prefix": [
+      "test",
+      "testblock"
+    ],
+    "body": [
+      "test \"${1:name}\" (random: ptr<Tape>) {",
+      "    let ${2:n}: i32 = tape_pick(random, ${3:10}) as i32",
+      "    expect ${4:${2:n} >= 0}",
+      "    $0",
+      "}"
+    ],
+    "description": "Property test run by flow test"
+  },
+  "refinement type": {
+    "prefix": [
+      "refine",
+      "typewhere"
+    ],
+    "body": "type ${1:Month} = ${2:u8} where ${3:self >= 1 and self <= 12}",
+    "description": "Refinement type"
+  },
+  "all tasks": {
+    "prefix": [
+      "all",
+      "tasks all"
+    ],
+    "body": [
+      "all {",
+      "    ${1:first}(),",
+      "    ${2:second}()",
+      "}"
+    ],
+    "description": "Task block. Needs import std.tasks"
+  },
+  "race tasks": {
+    "prefix": [
+      "race",
+      "tasks race"
+    ],
+    "body": [
+      "race {",
+      "    ${1:first}(),",
+      "    ${2:second}()",
+      "}"
+    ],
+    "description": "Task block. Needs import std.tasks"
+  },
+  "race ok tasks": {
+    "prefix": [
+      "race_ok",
+      "tasks race_ok"
+    ],
+    "body": [
+      "race_ok {",
+      "    ${1:first}(),",
+      "    ${2:second}()",
+      "}"
+    ],
+    "description": "Task block. Needs import std.tasks"
+  },
+  "typed task results": {
+    "prefix": [
+      "alltyped",
+      "tasklet"
+    ],
+    "body": "let (${1:a}: ${2:i32}, ${3:b}: ${4:i32}) = all { ${5:f}(), ${6:g}() }",
+    "description": "Task results bound to typed names"
+  },
+  "scope tasks": {
+    "prefix": [
+      "scope",
+      "tasks scope"
+    ],
+    "body": [
+      "scope(${1:2}) {",
+      "    fork ${2:first}()",
+      "    fork ${3:second}()",
+      "}"
+    ],
+    "description": "At most n tasks at once. Needs import std.tasks"
+  },
+  "defer": {
+    "prefix": "defer",
+    "body": [
+      "defer {",
+      "    ${0:println(\"done\")}",
+      "}"
+    ],
+    "description": "Run a block when the scope ends"
+  },
+  "derive attribute": {
+    "prefix": [
+      "@derive"
+    ],
+    "body": "@derive(${1:Show})",
+    "description": "Derive functions for a struct or enum"
+  },
+  "derive template": {
+    "prefix": [
+      "derive"
+    ],
+    "body": [
+      "derive ${1:Csv} {",
+      "    function \\$Name_${2:csv_header}() -> string {",
+      "        let mut line: string = \"\"",
+      "        \\$each { line = line + \"\\$field\\$sep(,)\" }",
+      "        return line",
+      "    }",
+      "}"
+    ],
+    "description": "Derive template"
+  },
+  "derive function": {
+    "prefix": [
+      "derivefn",
+      "derive function"
+    ],
+    "body": [
+      "derive function ${1:FieldCount}(t: Type) -> string {",
+      "    return \"const \" + upper(t.name) + \"_FIELDS: i32 = \" + str(t.count) + \"\\\\n\"",
+      "}"
+    ],
+    "description": "Derive run by the compiler"
+  },
+  "always": {
+    "prefix": "always",
+    "body": [
+      "always {",
+      "    ${1:x < 1.5}",
+      "}"
+    ],
+    "description": "Invariant inside a flow block"
+  },
+  "cImport": {
+    "prefix": [
+      "@cImport",
+      "cimport"
+    ],
+    "body": "@cImport(\"${1:math.h}\")",
+    "description": "Import a C header"
+  },
+  "cEmbed": {
+    "prefix": [
+      "@cEmbed",
+      "cembed"
+    ],
+    "body": "@cEmbed(\"${1:static inline int add(int a, int b) { return a + b; \\}}\")",
+    "description": "Embed C source"
+  },
+  "rt_safe": {
+    "prefix": [
+      "@rt_safe",
+      "rtsafe"
+    ],
+    "body": [
+      "@rt_safe",
+      "function ${1:name}(${2:x}: ${3:i32}) -> ${3:i32} {",
+      "    return ${0:x}",
+      "}"
+    ],
+    "description": "Real-time safe function"
   }
 }

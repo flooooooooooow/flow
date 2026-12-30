@@ -30,6 +30,7 @@ import .shader_dsl { flowc_shader_expand_in_place }
 import .enum_payload { flowc_ep_expand_local_in_place, flowc_ep_expand_with_in_place, flowc_ep_exported_decls }
 import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place, flowc_derive_exported_templates }
 import .refine { flowc_refine_expand_in_place }
+import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place }
 import .cap_state { flowc_cap_state_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
@@ -4754,6 +4755,7 @@ function flowc_bundle_semcheck(
 ) -> i32 {
     counts[0] = 0
     counts[1] = 0
+    flowc_old_paths_reset()
     let max_deps: i32 = 64
     let srcs: ptr<ptr<u8>> = malloc((all_n * 8) as i64) as ptr<ptr<u8>>
     let arenas: ptr<AstArena> = malloc((all_n * 24) as i64) as ptr<AstArena>
@@ -4768,6 +4770,11 @@ function flowc_bundle_semcheck(
     let mut i: i32 = 0
     while i < all_n {
         let mpath: string = (all_store + (i * FLOWC_RESOLVE_PATH_CAP)) as string
+        # The old path spellings are read from the text on disk: the
+        # expansions and the parser write the new spelling as the old one.
+        if flowc_old_paths_enabled() == 1 {
+            flowc_old_paths_scan(mpath, tmp, flowc_read_file(mpath, tmp, flowc_resolve_src_cap - 1))
+        }
         let mut zi: i32 = 0
         while zi < flowc_resolve_src_cap {
             tmp[zi] = 0
@@ -4830,8 +4837,9 @@ function flowc_bundle_semcheck(
     sem_check_program(c)
     let stale: i32 = flowc_sem_reuse_close(reuse)
     sem_report(c)
-    counts[0] = sem_error_count(c) + stale
-    counts[1] = sem_fatal_count(c) + stale
+    let old_paths: i32 = flowc_old_paths_report()
+    counts[0] = sem_error_count(c) + stale + old_paths
+    counts[1] = sem_fatal_count(c) + stale + old_paths
     return 0
 }
 

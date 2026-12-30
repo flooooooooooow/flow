@@ -1,0 +1,737 @@
+# @module flowc.old_paths
+# @means  Warnings for the underscore path spellings (#2184, #2395).
+#
+# `.` is the path operator: `Door.Open` names a variant and `Latch.new(2)`
+# calls a function of a type. flowc still reads `Door_Open` and
+# `Latch_new(2)`. This module finds those in a program and reports each one:
+#
+#   doors.flow:14:12: warning: `Door_Open` is the old spelling of `Door.Open`
+#   doors.flow:20:9: warning: `Latch_new(...)` is the old spelling of `Latch.new(...)`
+#
+# It is off unless FLOWC_OLD_PATHS=warn. The owner set the window on
+# 2026-12-29: the old spellings warn starting with the next Flow release and
+# fail in the release after it.
+#
+# The parser writes the new spelling as the old one in the source buffer,
+# so no pass after it can tell which one the author wrote. This module
+# therefore reads each module's text as it is on disk, before any expansion,
+# with a tokenizer of its own. flowc_old_paths_scan runs once per module of
+# the program and flowc_old_paths_report once after the last.
+#
+# The rules are those of `./flow tool path_migrate`, so a warning names an
+# edit that tool makes:
+#
+#   variant   an identifier `Name_A`, where some module declares
+#             `enum Name { A, ... }` and no variant of it carries values
+#   call      `Name_fn(` where some module declares a struct or an enum
+#             `Name` without type parameters and a `function Name_fn`.
+#             With several types that fit, the longest name is the type.
+#
+# An identifier is left alone when it follows a dot, sits in an import
+# list, is itself declared in the module (`let`, `const`, `for`, a
+# parameter, a field, `function`), or when the module binds a value called `Name`.
+# A call after `|>` is left alone. Comments and strings are not read.
+#
+# Declarations are matched across the whole program and not along imports,
+# so a module that could not see the enum is warned too. Such a module does
+# not compile.
+#
+# FLOWC_WARNINGS=0 silences the warnings and FLOWC_WERROR=1 makes each one
+# an error, as for the checker's warnings. A module under lib/stdlib or
+# lib/runtime is reported only with FLOWC_WARNINGS=all.
+
+extern {
+    function realloc(p: ptr<void>, size: i64) -> ptr<void>
+    function getenv(name: string) -> string
+    function printf(fmt: string, ...) -> i32
+}
+
+# Token kinds of the tokenizer below.
+const OLDP_K_EOF: i32 = 0
+const OLDP_K_IDENT: i32 = 1
+const OLDP_K_DOT: i32 = 2
+const OLDP_K_LPAREN: i32 = 3
+const OLDP_K_COLON: i32 = 4
+const OLDP_K_COMMA: i32 = 5
+const OLDP_K_LBRACE: i32 = 6
+const OLDP_K_RBRACE: i32 = 7
+const OLDP_K_LT: i32 = 8
+const OLDP_K_PIPELINE: i32 = 9
+const OLDP_K_RPAREN: i32 = 10
+const OLDP_K_OTHER: i32 = 11
+
+# Words the tokenizer tells apart from other identifiers.
+const OLDP_W_NONE: i32 = 0
+const OLDP_W_ENUM: i32 = 1
+const OLDP_W_STRUCT: i32 = 2
+const OLDP_W_FUNCTION: i32 = 3
+const OLDP_W_LET: i32 = 4
+const OLDP_W_MUT: i32 = 5
+const OLDP_W_CONST: i32 = 6
+const OLDP_W_FOR: i32 = 7
+const OLDP_W_IMPORT: i32 = 8
+
+# Rows of the candidate table.
+const OLDP_ROW: i32 = 6
+
+# The text of every name kept, each followed by a NUL.
+let mut oldp_pool: ptr<u8> = null
+let mut oldp_pool_len: i32 = 0
+let mut oldp_pool_cap: i32 = 0
+
+# Variants `Name_A`: pool offset of the name, and the length of `Name`.
+let mut oldp_var: ptr<i32> = null
+let mut oldp_var_n: i32 = 0
+let mut oldp_var_cap: i32 = 0
+# Types that can stand before a dot: pool offsets.
+let mut oldp_type: ptr<i32> = null
+let mut oldp_type_n: i32 = 0
+let mut oldp_type_cap: i32 = 0
+# Declared functions: pool offsets.
+let mut oldp_fn: ptr<i32> = null
+let mut oldp_fn_n: i32 = 0
+let mut oldp_fn_cap: i32 = 0
+# Names a module declares or binds: module, pool offset.
+let mut oldp_bound: ptr<i32> = null
+let mut oldp_bound_n: i32 = 0
+let mut oldp_bound_cap: i32 = 0
+# Candidates: module, pool offset, line, column, 1 before `(`, 1 after `|>`.
+let mut oldp_cand: ptr<i32> = null
+let mut oldp_cand_n: i32 = 0
+let mut oldp_cand_cap: i32 = 0
+# Module paths: pool offsets.
+let mut oldp_mod: ptr<i32> = null
+let mut oldp_mod_n: i32 = 0
+let mut oldp_mod_cap: i32 = 0
+
+# The current token.
+let mut oldp_t_kind: i32 = 0
+let mut oldp_t_word: i32 = 0
+let mut oldp_t_start: i32 = 0
+let mut oldp_t_end: i32 = 0
+let mut oldp_t_line: i32 = 1
+let mut oldp_t_col: i32 = 1
+# Where the tokenizer stands.
+let mut oldp_t_pos: i32 = 0
+let mut oldp_t_at_line: i32 = 1
+let mut oldp_t_line_start: i32 = 0
+
+function oldp_env_is(name: string, value: string) -> bool {
+    let v: string = getenv(name)
+    if v as ptr<u8> == null {
+        return false
+    }
+    let a: ptr<u8> = v as ptr<u8>
+    let b: ptr<u8> = value as ptr<u8>
+    let mut i: i32 = 0
+    while a[i] != 0 and b[i] != 0 {
+        if a[i] != b[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return a[i] == 0 and b[i] == 0
+}
+
+# 1 when FLOWC_OLD_PATHS=warn.
+export function flowc_old_paths_enabled() -> i32 {
+    if oldp_env_is("FLOWC_OLD_PATHS", "warn") {
+        return 1
+    }
+    return 0
+}
+
+# Room for `need` more i32 values in a table. Returns the table, or null.
+function oldp_grow(v: ptr<i32>, n: i32, cap: ptr<i32>, need: i32) -> ptr<i32> {
+    if n + need <= cap[0] {
+        return v
+    }
+    let mut c: i32 = cap[0] * 2
+    if c < 256 {
+        c = 256
+    }
+    while c < n + need {
+        c = c * 2
+    }
+    let r: ptr<i32> = realloc(v as ptr<void>, (c as i64) * 4) as ptr<i32>
+    if r != null {
+        cap[0] = c
+    }
+    return r
+}
+
+# Copy src[s, e) into the pool. Returns its offset, or -1.
+function oldp_keep(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let len: i32 = e - s
+    if oldp_pool_len + len + 1 > oldp_pool_cap {
+        let mut c: i32 = oldp_pool_cap * 2
+        if c < 4096 {
+            c = 4096
+        }
+        while c < oldp_pool_len + len + 1 {
+            c = c * 2
+        }
+        let r: ptr<u8> = realloc(oldp_pool as ptr<void>, c as i64) as ptr<u8>
+        if r == null {
+            return 0 - 1
+        }
+        oldp_pool = r
+        oldp_pool_cap = c
+    }
+    let at: i32 = oldp_pool_len
+    let mut i: i32 = 0
+    while i < len {
+        oldp_pool[at + i] = src[s + i]
+        i = i + 1
+    }
+    oldp_pool[at + len] = 0
+    oldp_pool_len = at + len + 1
+    return at
+}
+
+function oldp_len(off: i32) -> i32 {
+    let mut n: i32 = 0
+    while oldp_pool[off + n] != 0 {
+        n = n + 1
+    }
+    return n
+}
+
+# 1 when the pooled names at a and b are the same text.
+function oldp_same(a: i32, b: i32) -> i32 {
+    let mut i: i32 = 0
+    while oldp_pool[a + i] != 0 and oldp_pool[a + i] == oldp_pool[b + i] {
+        i = i + 1
+    }
+    if oldp_pool[a + i] == 0 and oldp_pool[b + i] == 0 {
+        return 1
+    }
+    return 0
+}
+
+# 1 when the first `len` bytes of the pooled name at a are the whole pooled
+# name at b.
+function oldp_prefix_is(a: i32, len: i32, b: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < len {
+        if oldp_pool[b + i] == 0 or oldp_pool[a + i] != oldp_pool[b + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    if oldp_pool[b + len] == 0 {
+        return 1
+    }
+    return 0
+}
+
+function oldp_is_alpha(c: i32) -> i32 {
+    if (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 {
+        return 1
+    }
+    return 0
+}
+
+function oldp_is_alnum(c: i32) -> i32 {
+    if oldp_is_alpha(c) == 1 or (c >= 48 and c <= 57) {
+        return 1
+    }
+    return 0
+}
+
+function oldp_word_is(src: ptr<u8>, s: i32, e: i32, w: string) -> i32 {
+    let t: ptr<u8> = w as ptr<u8>
+    let mut i: i32 = 0
+    while s + i < e {
+        if t[i] == 0 or t[i] != src[s + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    if t[i] == 0 {
+        return 1
+    }
+    return 0
+}
+
+function oldp_classify(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    if oldp_word_is(src, s, e, "enum") == 1 { return OLDP_W_ENUM }
+    if oldp_word_is(src, s, e, "struct") == 1 { return OLDP_W_STRUCT }
+    if oldp_word_is(src, s, e, "function") == 1 { return OLDP_W_FUNCTION }
+    if oldp_word_is(src, s, e, "let") == 1 { return OLDP_W_LET }
+    if oldp_word_is(src, s, e, "mut") == 1 { return OLDP_W_MUT }
+    if oldp_word_is(src, s, e, "const") == 1 { return OLDP_W_CONST }
+    if oldp_word_is(src, s, e, "for") == 1 { return OLDP_W_FOR }
+    if oldp_word_is(src, s, e, "import") == 1 { return OLDP_W_IMPORT }
+    return OLDP_W_NONE
+}
+
+# Read the next token of src[0, n) into the oldp_t_* variables. Comments and
+# string literals are skipped.
+function oldp_next(src: ptr<u8>, n: i32) -> void {
+    while oldp_t_pos < n {
+        let c: i32 = src[oldp_t_pos]
+        if c == 10 {
+            oldp_t_pos = oldp_t_pos + 1
+            oldp_t_at_line = oldp_t_at_line + 1
+            oldp_t_line_start = oldp_t_pos
+        } elif c == 32 or c == 9 or c == 13 or c == 12 or c == 11 {
+            oldp_t_pos = oldp_t_pos + 1
+        } elif c == 35 {
+            while oldp_t_pos < n and src[oldp_t_pos] != 10 {
+                oldp_t_pos = oldp_t_pos + 1
+            }
+        } elif c == 34 {
+            oldp_t_pos = oldp_t_pos + 1
+            while oldp_t_pos < n and src[oldp_t_pos] != 34 {
+                if src[oldp_t_pos] == 92 and oldp_t_pos + 1 < n {
+                    oldp_t_pos = oldp_t_pos + 1
+                }
+                if src[oldp_t_pos] == 10 {
+                    oldp_t_at_line = oldp_t_at_line + 1
+                    oldp_t_line_start = oldp_t_pos + 1
+                }
+                oldp_t_pos = oldp_t_pos + 1
+            }
+            if oldp_t_pos < n {
+                oldp_t_pos = oldp_t_pos + 1
+            }
+        } else {
+            break
+        }
+    }
+    oldp_t_start = oldp_t_pos
+    oldp_t_line = oldp_t_at_line
+    oldp_t_col = oldp_t_pos - oldp_t_line_start + 1
+    oldp_t_word = OLDP_W_NONE
+    if oldp_t_pos >= n {
+        oldp_t_kind = OLDP_K_EOF
+        oldp_t_end = oldp_t_pos
+        return
+    }
+    let d: i32 = src[oldp_t_pos]
+    if oldp_is_alpha(d) == 1 {
+        while oldp_t_pos < n and oldp_is_alnum(src[oldp_t_pos]) == 1 {
+            oldp_t_pos = oldp_t_pos + 1
+        }
+        oldp_t_kind = OLDP_K_IDENT
+        oldp_t_end = oldp_t_pos
+        oldp_t_word = oldp_classify(src, oldp_t_start, oldp_t_end)
+        return
+    }
+    if d >= 48 and d <= 57 {
+        # A number, with any suffix or digits after a point.
+        while oldp_t_pos < n and (oldp_is_alnum(src[oldp_t_pos]) == 1 or (src[oldp_t_pos] == 46 and oldp_t_pos + 1 < n and src[oldp_t_pos + 1] >= 48 and src[oldp_t_pos + 1] <= 57)) {
+            oldp_t_pos = oldp_t_pos + 1
+        }
+        oldp_t_kind = OLDP_K_OTHER
+        oldp_t_end = oldp_t_pos
+        return
+    }
+    oldp_t_pos = oldp_t_pos + 1
+    oldp_t_kind = OLDP_K_OTHER
+    if d == 46 { oldp_t_kind = OLDP_K_DOT }
+    if d == 40 { oldp_t_kind = OLDP_K_LPAREN }
+    if d == 41 { oldp_t_kind = OLDP_K_RPAREN }
+    if d == 58 { oldp_t_kind = OLDP_K_COLON }
+    if d == 44 { oldp_t_kind = OLDP_K_COMMA }
+    if d == 123 { oldp_t_kind = OLDP_K_LBRACE }
+    if d == 125 { oldp_t_kind = OLDP_K_RBRACE }
+    if d == 60 { oldp_t_kind = OLDP_K_LT }
+    if d == 124 and oldp_t_pos < n and src[oldp_t_pos] == 62 {
+        oldp_t_pos = oldp_t_pos + 1
+        oldp_t_kind = OLDP_K_PIPELINE
+    }
+    oldp_t_end = oldp_t_pos
+}
+
+function oldp_add_type(src: ptr<u8>, s: i32, e: i32) -> void {
+    let off: i32 = oldp_keep(src, s, e)
+    let cap: array<i32, 1> = [oldp_type_cap]
+    let v: ptr<i32> = oldp_grow(oldp_type, oldp_type_n, &cap[0] as ptr<i32>, 1)
+    if off < 0 or v == null {
+        return
+    }
+    oldp_type = v
+    oldp_type_cap = cap[0]
+    oldp_type[oldp_type_n] = off
+    oldp_type_n = oldp_type_n + 1
+}
+
+function oldp_add_fn(src: ptr<u8>, s: i32, e: i32) -> void {
+    let off: i32 = oldp_keep(src, s, e)
+    let cap: array<i32, 1> = [oldp_fn_cap]
+    let v: ptr<i32> = oldp_grow(oldp_fn, oldp_fn_n, &cap[0] as ptr<i32>, 1)
+    if off < 0 or v == null {
+        return
+    }
+    oldp_fn = v
+    oldp_fn_cap = cap[0]
+    oldp_fn[oldp_fn_n] = off
+    oldp_fn_n = oldp_fn_n + 1
+}
+
+function oldp_add_bound(m: i32, src: ptr<u8>, s: i32, e: i32) -> void {
+    let off: i32 = oldp_keep(src, s, e)
+    let cap: array<i32, 1> = [oldp_bound_cap]
+    let v: ptr<i32> = oldp_grow(oldp_bound, oldp_bound_n * 2, &cap[0] as ptr<i32>, 2)
+    if off < 0 or v == null {
+        return
+    }
+    oldp_bound = v
+    oldp_bound_cap = cap[0]
+    oldp_bound[oldp_bound_n * 2] = m
+    oldp_bound[oldp_bound_n * 2 + 1] = off
+    oldp_bound_n = oldp_bound_n + 1
+}
+
+# Keep `Name_A` for variant src[vs, ve) of the enum src[es, ee).
+function oldp_add_variant(src: ptr<u8>, es: i32, ee: i32, vs: i32, ve: i32) -> void {
+    let off: i32 = oldp_keep(src, es, ee)
+    if off < 0 {
+        return
+    }
+    # Join the two names: the NUL after `Name` becomes `_`.
+    let tail: i32 = oldp_keep(src, vs, ve)
+    if tail < 0 {
+        return
+    }
+    oldp_pool[tail - 1] = 95
+    let cap: array<i32, 1> = [oldp_var_cap]
+    let v: ptr<i32> = oldp_grow(oldp_var, oldp_var_n * 2, &cap[0] as ptr<i32>, 2)
+    if v == null {
+        return
+    }
+    oldp_var = v
+    oldp_var_cap = cap[0]
+    oldp_var[oldp_var_n * 2] = off
+    oldp_var[oldp_var_n * 2 + 1] = ee - es
+    oldp_var_n = oldp_var_n + 1
+}
+
+# The tokenizer stands after `enum`. Read the declaration: its name is a
+# type, and when no variant carries values each `Name_A` is a variant.
+function oldp_read_enum(src: ptr<u8>, n: i32) -> void {
+    oldp_next(src, n)
+    if oldp_t_kind != OLDP_K_IDENT {
+        return
+    }
+    let es: i32 = oldp_t_start
+    let ee: i32 = oldp_t_end
+    oldp_next(src, n)
+    if oldp_t_kind != OLDP_K_LBRACE {
+        # `enum Option<T>`: a generic enum has no plain path.
+        return
+    }
+    let first: i32 = oldp_var_n
+    let pool_mark: i32 = oldp_pool_len
+    let mut payload: i32 = 0
+    let mut depth: i32 = 1
+    let mut after_sep: i32 = 1
+    while depth > 0 {
+        oldp_next(src, n)
+        if oldp_t_kind == OLDP_K_EOF {
+            break
+        }
+        if oldp_t_kind == OLDP_K_LBRACE {
+            depth = depth + 1
+        } elif oldp_t_kind == OLDP_K_RBRACE {
+            depth = depth - 1
+        } elif depth == 1 {
+            if oldp_t_kind == OLDP_K_IDENT and after_sep == 1 {
+                oldp_add_variant(src, es, ee, oldp_t_start, oldp_t_end)
+                after_sep = 0
+            } elif oldp_t_kind == OLDP_K_COMMA {
+                after_sep = 1
+            } elif oldp_t_kind == OLDP_K_LPAREN {
+                payload = 1
+            }
+        }
+    }
+    if payload == 1 {
+        oldp_var_n = first
+        oldp_pool_len = pool_mark
+    }
+    oldp_add_type(src, es, ee)
+}
+
+# Read one module of the program as it is on disk. `path` is the name its
+# warnings carry. Does nothing unless the warnings are on.
+export function flowc_old_paths_scan(path: string, src: ptr<u8>, n: i32) -> void {
+    if flowc_old_paths_enabled() == 0 or src == null or n <= 0 {
+        return
+    }
+    let pb: ptr<u8> = path as ptr<u8>
+    let mut plen: i32 = 0
+    while pb[plen] != 0 {
+        plen = plen + 1
+    }
+    let poff: i32 = oldp_keep(pb, 0, plen)
+    let mcap: array<i32, 1> = [oldp_mod_cap]
+    let mv: ptr<i32> = oldp_grow(oldp_mod, oldp_mod_n, &mcap[0] as ptr<i32>, 1)
+    if poff < 0 or mv == null {
+        return
+    }
+    oldp_mod = mv
+    oldp_mod_cap = mcap[0]
+    let m: i32 = oldp_mod_n
+    oldp_mod[m] = poff
+    oldp_mod_n = m + 1
+
+    oldp_t_pos = 0
+    oldp_t_at_line = 1
+    oldp_t_line_start = 0
+    # The two tokens before the current one.
+    let mut p_kind: i32 = OLDP_K_EOF
+    let mut p_word: i32 = OLDP_W_NONE
+    let mut p_start: i32 = 0
+    let mut p_end: i32 = 0
+    let mut pp_kind: i32 = OLDP_K_EOF
+    let mut pp_word: i32 = OLDP_W_NONE
+    # An import statement: to the end of its line, or to the `}` of its list.
+    let mut import_line: i32 = 0
+    let mut import_list: i32 = 0
+    # The identifier waiting for the token after it: start, end, line,
+    # column, 1 after `|>`, 1 when it can be a parameter or a field. -1: none.
+    let mut w_start: i32 = 0 - 1
+    let mut w_end: i32 = 0
+    let mut w_line: i32 = 0
+    let mut w_col: i32 = 0
+    let mut w_piped: i32 = 0
+    let mut w_param: i32 = 0
+    oldp_next(src, n)
+    while true {
+        # Settle the waiting identifier now that the next token is known.
+        if w_start >= 0 {
+            if oldp_t_kind == OLDP_K_COLON and w_param == 1 {
+                oldp_add_bound(m, src, w_start, w_end)
+            } else {
+                let mut inner: i32 = 0
+                let mut k: i32 = w_start + 1
+                while k < w_end - 1 {
+                    if src[k] == 95 {
+                        inner = 1
+                    }
+                    k = k + 1
+                }
+                if inner == 1 {
+                    let off: i32 = oldp_keep(src, w_start, w_end)
+                    let cap: array<i32, 1> = [oldp_cand_cap]
+                    let v: ptr<i32> = oldp_grow(oldp_cand, oldp_cand_n * OLDP_ROW, &cap[0] as ptr<i32>, OLDP_ROW)
+                    if off >= 0 and v != null {
+                        oldp_cand = v
+                        oldp_cand_cap = cap[0]
+                        let r: i32 = oldp_cand_n * OLDP_ROW
+                        oldp_cand[r] = m
+                        oldp_cand[r + 1] = off
+                        oldp_cand[r + 2] = w_line
+                        oldp_cand[r + 3] = w_col
+                        oldp_cand[r + 4] = 0
+                        if oldp_t_kind == OLDP_K_LPAREN {
+                            oldp_cand[r + 4] = 1
+                        }
+                        oldp_cand[r + 5] = w_piped
+                        oldp_cand_n = oldp_cand_n + 1
+                    }
+                }
+            }
+            w_start = 0 - 1
+        }
+        if oldp_t_kind == OLDP_K_EOF {
+            break
+        }
+        if import_line > 0 and import_list == 0 and oldp_t_line != import_line {
+            import_line = 0
+        }
+        if oldp_t_kind == OLDP_K_IDENT and oldp_t_word == OLDP_W_ENUM {
+            oldp_read_enum(src, n)
+            p_kind = OLDP_K_RBRACE
+            p_word = OLDP_W_NONE
+            pp_kind = OLDP_K_EOF
+            pp_word = OLDP_W_NONE
+            oldp_next(src, n)
+            continue
+        }
+        if oldp_t_kind == OLDP_K_IDENT and oldp_t_word == OLDP_W_IMPORT {
+            import_line = oldp_t_line
+            import_list = 0
+        } elif import_line > 0 and oldp_t_kind == OLDP_K_LBRACE {
+            import_list = 1
+        } elif import_line > 0 and oldp_t_kind == OLDP_K_RBRACE {
+            import_line = 0
+            import_list = 0
+        } elif oldp_t_kind == OLDP_K_LBRACE and p_kind == OLDP_K_IDENT and p_word == OLDP_W_NONE and pp_kind == OLDP_K_IDENT and pp_word == OLDP_W_STRUCT {
+            # `struct Name {`: a struct without type parameters.
+            oldp_add_type(src, p_start, p_end)
+        } elif oldp_t_kind == OLDP_K_IDENT and oldp_t_word == OLDP_W_NONE and import_line == 0 {
+            if p_kind == OLDP_K_IDENT and p_word == OLDP_W_FUNCTION {
+                oldp_add_fn(src, oldp_t_start, oldp_t_end)
+            } elif p_kind == OLDP_K_IDENT and (p_word == OLDP_W_LET or p_word == OLDP_W_MUT or p_word == OLDP_W_CONST or p_word == OLDP_W_FOR) {
+                oldp_add_bound(m, src, oldp_t_start, oldp_t_end)
+            } elif p_kind != OLDP_K_DOT and (p_kind != OLDP_K_IDENT or p_word != OLDP_W_STRUCT) {
+                w_start = oldp_t_start
+                w_end = oldp_t_end
+                w_line = oldp_t_line
+                w_col = oldp_t_col
+                w_piped = 0
+                if p_kind == OLDP_K_PIPELINE {
+                    w_piped = 1
+                }
+                w_param = 0
+                if p_kind == OLDP_K_LPAREN or p_kind == OLDP_K_COMMA or p_kind == OLDP_K_LBRACE {
+                    w_param = 1
+                }
+            }
+        }
+        pp_kind = p_kind
+        pp_word = p_word
+        p_kind = oldp_t_kind
+        p_word = oldp_t_word
+        p_start = oldp_t_start
+        p_end = oldp_t_end
+        oldp_next(src, n)
+    }
+}
+
+# 1 when module m declares or binds the first `len` bytes of the name at off.
+function oldp_is_bound(m: i32, off: i32, len: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < oldp_bound_n {
+        if oldp_bound[i * 2] == m and oldp_prefix_is(off, len, oldp_bound[i * 2 + 1]) == 1 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# The length of the enum name when the name at off is a variant, else 0.
+function oldp_variant_split(off: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < oldp_var_n {
+        if oldp_same(off, oldp_var[i * 2]) == 1 {
+            return oldp_var[i * 2 + 1]
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# The length of the longest type `Name` for which the name at off is
+# `Name_fn` and a declared function, else 0.
+function oldp_call_split(off: i32) -> i32 {
+    let mut declared: i32 = 0
+    let mut i: i32 = 0
+    while i < oldp_fn_n and declared == 0 {
+        declared = oldp_same(off, oldp_fn[i])
+        i = i + 1
+    }
+    if declared == 0 {
+        return 0
+    }
+    let len: i32 = oldp_len(off)
+    let mut best: i32 = 0
+    i = 0
+    while i < oldp_type_n {
+        let tl: i32 = oldp_len(oldp_type[i])
+        if tl > best and tl + 1 < len and oldp_pool[off + tl] == 95 and oldp_prefix_is(off, tl, oldp_type[i]) == 1 {
+            best = tl
+        }
+        i = i + 1
+    }
+    return best
+}
+
+# 1 when the pooled path at off has the directory `mark` at its start or
+# after a slash.
+function oldp_path_has(off: i32, mark: string) -> i32 {
+    let t: ptr<u8> = mark as ptr<u8>
+    let mut s: i32 = 0
+    while oldp_pool[off + s] != 0 {
+        if s == 0 or oldp_pool[off + s - 1] == 47 {
+            let mut i: i32 = 0
+            while t[i] != 0 and oldp_pool[off + s + i] == t[i] {
+                i = i + 1
+            }
+            if t[i] == 0 {
+                return 1
+            }
+        }
+        s = s + 1
+    }
+    return 0
+}
+
+# 1 when the path at off is under lib/stdlib or lib/runtime.
+function oldp_in_library(off: i32) -> i32 {
+    if oldp_path_has(off, "lib/stdlib/") == 1 or oldp_path_has(off, "lib/runtime/") == 1 {
+        return 1
+    }
+    return 0
+}
+
+# Forget every module read so far. The check of a whole program starts
+# with this, so a module read before it is not counted twice.
+export function flowc_old_paths_reset() -> void {
+    oldp_pool_len = 0
+    oldp_var_n = 0
+    oldp_type_n = 0
+    oldp_fn_n = 0
+    oldp_bound_n = 0
+    oldp_cand_n = 0
+    oldp_mod_n = 0
+}
+
+# Print one line per old spelling found by the scans, then forget them.
+# Returns how many were printed as errors (FLOWC_WERROR=1), else 0.
+export function flowc_old_paths_report() -> i32 {
+    if flowc_old_paths_enabled() == 0 {
+        return 0
+    }
+    let werror: bool = oldp_env_is("FLOWC_WERROR", "1")
+    let quiet: bool = werror == false and oldp_env_is("FLOWC_WARNINGS", "0")
+    let all: bool = oldp_env_is("FLOWC_WARNINGS", "all")
+    let mut what: string = "warning"
+    if werror {
+        what = "error"
+    }
+    let mut shown: i32 = 0
+    let mut i: i32 = 0
+    while i < oldp_cand_n and quiet == false {
+        let r: i32 = i * OLDP_ROW
+        let m: i32 = oldp_cand[r]
+        let off: i32 = oldp_cand[r + 1]
+        i = i + 1
+        if all == false and oldp_in_library(oldp_mod[m]) == 1 {
+            continue
+        }
+        if oldp_is_bound(m, off, oldp_len(off)) == 1 {
+            continue
+        }
+        let mut split: i32 = 0
+        let mut call: i32 = 0
+        if oldp_cand[r + 4] == 0 {
+            split = oldp_variant_split(off)
+        } elif oldp_cand[r + 5] == 0 {
+            split = oldp_call_split(off)
+            call = 1
+        }
+        if split <= 0 or oldp_is_bound(m, off, split) == 1 {
+            continue
+        }
+        let name: string = (oldp_pool + off) as string
+        let rest: string = (oldp_pool + off + split + 1) as string
+        let path: string = (oldp_pool + oldp_mod[m]) as string
+        if call == 1 {
+            printf("%s:%d:%d: %s: `%s(...)` is the old spelling of `%.*s.%s(...)`\n", path, oldp_cand[r + 2], oldp_cand[r + 3], what, name, split, name, rest)
+        } else {
+            printf("%s:%d:%d: %s: `%s` is the old spelling of `%.*s.%s`\n", path, oldp_cand[r + 2], oldp_cand[r + 3], what, name, split, name, rest)
+        }
+        shown = shown + 1
+    }
+    flowc_old_paths_reset()
+    if werror {
+        return shown
+    }
+    return 0
+}

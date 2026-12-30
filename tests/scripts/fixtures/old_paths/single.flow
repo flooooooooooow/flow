@@ -1,0 +1,26 @@
+# One module with every form the warning reads or leaves alone.
+enum Door { Open, Shut }
+
+struct Latch { turns: i32 }
+
+function Latch_new(turns: i32) -> Latch {
+    return Latch { turns: turns }
+}
+
+function swing(d: Door) -> Door {
+    # Door_Open in a comment is not read.
+    if d == Door_Open {
+        return Door.Shut
+    }
+    return Door_Open
+}
+
+function main() -> i32 {
+    let l: Latch = Latch_new(2)
+    let m: Latch = Latch.new(3)
+    let text: string = "Door_Shut"
+    if swing(Door.Shut).tag != Door_Open or l.turns + m.turns != 5 {
+        return 1
+    }
+    return 0
+}
