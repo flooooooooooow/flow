@@ -1,0 +1,29 @@
+# Parent state and post-run observation for the inherited signal mask.
+import "tools/flow_cli/sys.flow"
+
+@cEmbed("#include <signal.h>
+static sigset_t vs_mask_saved;
+static int32_t vs_mask_empty(void) {
+    sigset_t none;
+    sigemptyset(&none);
+    return sigprocmask(SIG_SETMASK, &none, &vs_mask_saved) == 0 ? 0 : 1;
+}
+static int32_t vs_mask_back(void) { return sigprocmask(SIG_SETMASK, &vs_mask_saved, 0) == 0 ? 0 : 1; }")
+
+extern {
+    function vs_mask_empty() -> i32
+    function vs_mask_back() -> i32
+}
+
+function hook_label() -> string { return "inherited signal mask" }
+function hook_qualify(dir: string) -> string { return "" }
+function hook_timeout_ms() -> i64 { return 5000 }
+function hook_setup(run: string) -> bool { return vs_mask_empty() == 0 }
+function hook_restore() -> bool { return vs_mask_back() == 0 }
+function hook_value(run: string, pid: i32) -> string { return read_text(run + "/report") }
+function hook_expected() -> string { return "usr1=0,blocked=0" }
+function hook_late_value() -> string { return "usr1=1,blocked=1" }
+function hook_project(value: string) -> string { return "" }
+# Variant 2 blocks SIGUSR1 and clears it again before the exec.
+function hook_variants() -> i32 { return 3 }
+function hook_variant_differences(variant: i32) -> i32 { return 0 }
