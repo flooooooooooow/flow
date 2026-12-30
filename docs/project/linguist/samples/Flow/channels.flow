@@ -2,7 +2,7 @@
 # License: MIT (same as the Flow repository)
 #
 # Go-style channels — real send/recv/close (pthread mutex + condvar)
-# Run: ./flow run examples/concurrency/channels.flow
+# Run: flow run examples/concurrency/channels.flow
 # See docs/language/concurrency-vs-go.md
 
 import "stdlib/concurrent.flow"
