@@ -15,6 +15,7 @@ import "compiler/src/parser.flow"
 import "compiler/src/field_dsl.flow"
 import "compiler/src/dynamics_dsl.flow"
 import "compiler/src/flow_blocks.flow"
+import "compiler/src/cap_state.flow"
 
 extern {
     function calloc(n: i64, size: i64) -> ptr<void>
@@ -730,7 +731,8 @@ function scan_struct_fields(rows: ptr<TList>, start: i32, s: ptr<Sym>) {
 # ── Entry point ─────────────────────────────────────────────────
 
 # The expansions flowc runs before parse (flowc_expand_all_in_place in
-# compiler/src/resolve.flow): Field DSL, dynamics DSL, then flow blocks.
+# compiler/src/resolve.flow): Field DSL, dynamics DSL, flow blocks, then
+# capability state.
 # Returns the new length, or -1 when an expansion reports an error.
 function expand_dsls(buf: ptr<u8>, n: i32, cap: i32) -> i32 {
     let mut m: i32 = flowc_field_expand_in_place(buf, n, cap)
@@ -739,6 +741,9 @@ function expand_dsls(buf: ptr<u8>, n: i32, cap: i32) -> i32 {
     }
     if m >= 0 {
         m = flowc_flow_blocks_expand_in_place(buf, m, cap)
+    }
+    if m >= 0 {
+        m = flowc_cap_state_expand_in_place(buf, m, cap)
     }
     return m
 }

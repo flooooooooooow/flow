@@ -379,7 +379,7 @@ The business function is unchanged and no global logging mode is mutated.
 
 ### 19. Keep mutable state explicit; use the effect as policy
 
-Capability methods have no `self`, so stateful loops usually keep their state in ordinary locals
+A capability with `state` fields reads them as `self.name` (book section 12.1). The loops below keep their state in ordinary locals
 and let the effect decide the policy.
 
 ```flow expect-error
