@@ -6128,11 +6128,13 @@ function mlg_index_unsigned(m: ptr<Mlg>, ie: i32, iv: i32, w: i32) -> i32 {
         }
         return 0
     }
-    if mlg_vuns(m, iv) == 1 {
-        return 1
+    # The declared type decides. The flag on iv can outlive a promotion:
+    # `let k: i32 = z - 1` with a u16 z still carries it.
+    let mut ft: i32 = mlg_expr_ft(m, ie)
+    if ft == FT_NONE {
+        return mlg_vuns(m, iv)
     }
     # `type Idx = u8` is as unsigned as its base.
-    let mut ft: i32 = mlg_expr_ft(m, ie)
     let mut depth: i32 = 0
     while ft >= 0 and depth < 16 and mlg_kind(m, ft) == AST_TYPE and m[0].arena.nodes[ft].a == AST_NONE {
         let mut base: i32 = AST_NONE

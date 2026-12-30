@@ -129,5 +129,11 @@ function main() -> i32 {
         if wrapped > 5 { break }
     }
     if wrapped != 6 { return 33 }
+
+    # An i32 made from unsigned operands is signed again.
+    let less: i32 = zero - 1
+    if second[less] != 25 { return 34 }
+    let lower: ptr<i32> = second + less
+    if lower[0] != 25 { return 35 }
     return 0
 }
