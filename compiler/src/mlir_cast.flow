@@ -55,7 +55,11 @@ function mlg_cast_scalar(m: ptr<Mlg>, v: i32, from: i32, dst: i32) -> i32 {
         op = "arith.index_cast"
     } else {
         if dst == MT_INDEX and mlg_cast_scalar_starts_i(from) == 1 {
-            op = "arith.index_cast"
+            if mlg_vuns(m, v) == 1 or from == MT_I1 {
+                op = "arith.index_castui"
+            } else {
+                op = "arith.index_cast"
+            }
         } else {
             if mlg_cast_scalar_starts_i(from) == 1 and mlg_cast_scalar_starts_i(dst) == 1 {
                 if mlg_cast_scalar_width(from) < mlg_cast_scalar_width(dst) {

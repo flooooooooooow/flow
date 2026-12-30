@@ -19,13 +19,35 @@ extern {
     function printf(fmt: string, ...) -> i32
 }
 
+# Four consecutive steps on the same FNV-1a accumulator.
+@always_inline
+function fnv4(h: u64, s: ptr<u8>, i: i64) -> u64 {
+    let a: u64 = (h ^ (s[i] as u64)) * 1099511628211
+    let b: u64 = (a ^ (s[i + 1] as u64)) * 1099511628211
+    let c: u64 = (b ^ (s[i + 2] as u64)) * 1099511628211
+    return (c ^ (s[i + 3] as u64)) * 1099511628211
+}
+
 @always_inline
 function fnv1a(s: ptr<u8>, n: i64) -> u64 {
     let mut h: u64 = 14695981039346656037
     let mut i: i64 = 0
-    while i < n {
+    while i + 8 <= n {
+        h = fnv4(h, s, i)
+        h = fnv4(h, s, i + 4)
+        i = i + 8
+    }
+    if i + 4 <= n {
+        h = fnv4(h, s, i)
+        i = i + 4
+    }
+    if i + 2 <= n {
         h = (h ^ (s[i] as u64)) * 1099511628211
-        i = i + 1
+        h = (h ^ (s[i + 1] as u64)) * 1099511628211
+        i = i + 2
+    }
+    if i < n {
+        h = (h ^ (s[i] as u64)) * 1099511628211
     }
     return h
 }

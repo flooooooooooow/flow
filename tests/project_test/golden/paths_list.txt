@@ -1,7 +1,7 @@
 exit=0
 --- stdout
 integration/i.flow
-unit/u.flow::unit ok
+unit/u.flow::unit ok (example)
 
 2 test case(s)
 --- stderr

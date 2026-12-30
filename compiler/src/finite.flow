@@ -1,0 +1,963 @@
+# @module flowc.finite
+# @means  Number the values of a finite type, for `every` test blocks, as a
+#         source expansion before parse.
+#
+# `flow test` writes one line into the program it builds from a test:
+#
+#     @finite_types(m: Month, d: Door)
+#
+# Each entry is a test parameter and its type. A type is finite when it is
+# bool, an enum with no payload, an integer refinement with a bounded range,
+# or a struct whose fields are finite. For each finite type T reached from
+# the list, this pass appends:
+#
+#     __flow_count_T() -> i64      the size of the numbering
+#     __flow_ok_T(i) -> bool       false when i is not a value of T
+#     __flow_at_T(i) -> T          value number i
+#     __flow_index_T(v) -> i64     the number of v
+#     __flow_show_T(v) -> string   v by name
+#
+# An enum is numbered in the order its variants are written. A struct is
+# numbered with its first field most significant. A refinement is numbered
+# from the lowest to the highest value its predicate's bounds allow, and
+# __flow_ok says which of those satisfy the whole predicate.
+#
+# The marker line is blanked and the functions follow the source, so the line
+# count of the source is unchanged. A type that is not finite is a compile
+# error that names the field. A type is looked up in the file that holds the
+# marker.
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function puts(s: string) -> i32
+}
+
+# The most values one type may number.
+const FNT_LIMIT: i64 = 1048576
+const FNT_MAX_TYPES: i32 = 64
+const FNT_MAX_MEMBERS: i32 = 64
+const FNT_MAX_DEPTH: i32 = 16
+
+struct FntGen {
+    src: ptr<u8>,
+    n: i32,
+    out: ptr<u8>,
+    o: i32,
+    cap: i32,
+    # Types already numbered: name span and size.
+    done_s: [i32; 64],
+    done_e: [i32; 64],
+    done_count: [i64; 64],
+    n_done: i32
+}
+
+function fnt_is_ident(c: i32) -> i32 {
+    if c >= 97 and c <= 122 { return 1 }
+    if c >= 65 and c <= 90 { return 1 }
+    if c >= 48 and c <= 57 { return 1 }
+    if c == 95 { return 1 }
+    return 0
+}
+
+function fnt_ident_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and fnt_is_ident(src[k] as i32) == 1 {
+        k = k + 1
+    }
+    return k
+}
+
+function fnt_skip_ws(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and (src[k] == 32 or src[k] == 9 or src[k] == 13) {
+        k = k + 1
+    }
+    return k
+}
+
+# Past spaces, line ends and `#` comments.
+function fnt_skip_blank(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n {
+        let c: i32 = src[k] as i32
+        if c == 32 or c == 9 or c == 10 or c == 13 {
+            k = k + 1
+        } elif c == 35 {
+            while k < n and src[k] != 10 {
+                k = k + 1
+            }
+        } else {
+            return k
+        }
+    }
+    return k
+}
+
+# 1 when the word at src[s, e) is `text`.
+function fnt_word_is(src: ptr<u8>, s: i32, e: i32, text: string) -> i32 {
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut j: i32 = 0
+    while tp[j] != 0 {
+        if s + j >= e or src[s + j] != tp[j] {
+            return 0
+        }
+        j = j + 1
+    }
+    return if s + j == e { 1 } else { 0 }
+}
+
+function fnt_same(src: ptr<u8>, a: i32, ae: i32, b: i32, be: i32) -> i32 {
+    if ae - a != be - b {
+        return 0
+    }
+    let mut j: i32 = 0
+    while a + j < ae {
+        if src[a + j] != src[b + j] {
+            return 0
+        }
+        j = j + 1
+    }
+    return 1
+}
+
+function fnt_put(g: ptr<FntGen>, c: u8) {
+    if g.o >= 0 and g.o + 1 < g.cap {
+        g.out[g.o] = c
+        g.o = g.o + 1
+    } else {
+        g.o = 0 - 1
+    }
+}
+
+function fnt_puts(g: ptr<FntGen>, text: string) {
+    let tp: ptr<u8> = text as ptr<u8>
+    let mut j: i32 = 0
+    while tp[j] != 0 {
+        fnt_put(g, tp[j])
+        j = j + 1
+    }
+}
+
+function fnt_span(g: ptr<FntGen>, s: i32, e: i32) {
+    let mut j: i32 = s
+    while j < e {
+        fnt_put(g, g.src[j])
+        j = j + 1
+    }
+}
+
+# A literal that may be negative: `(0 - 5)`.
+function fnt_int(g: ptr<FntGen>, v: i64) {
+    let mut x: i64 = v
+    if x < 0 {
+        fnt_puts(g, "(0 - ")
+        x = 0 - x
+    }
+    let digits: ptr<u8> = malloc(32)
+    let mut n: i32 = 0
+    while n == 0 or x > 0 {
+        digits[n] = (48 + (x % 10) as i32) as u8
+        x = x / 10
+        n = n + 1
+    }
+    while n > 0 {
+        n = n - 1
+        fnt_put(g, digits[n])
+    }
+    free(digits)
+    if v < 0 {
+        fnt_puts(g, ")")
+    }
+}
+
+# A buffer for one error message.
+function fnt_msg_new() -> ptr<FntGen> {
+    let m: ptr<FntGen> = malloc(sizeof<FntGen>()) as ptr<FntGen>
+    m.out = malloc(1024)
+    m.o = 0
+    m.cap = 1023
+    return m
+}
+
+function fnt_msg_print(m: ptr<FntGen>) {
+    if m.o >= 0 {
+        m.out[m.o] = 0
+        puts(m.out as string)
+    }
+    free(m.out)
+    free(m as ptr<u8>)
+}
+
+# Where a type is used: a test parameter, or a field of a struct.
+struct FntUse {
+    ws: i32,
+    we: i32,
+    # The struct that holds the field, or -1 for a parameter.
+    os: i32,
+    oe: i32
+}
+
+# "parameter `m`" or "field `level` of `State`", then the type.
+function fnt_fail(g: ptr<FntGen>, u: FntUse, ts: i32, te: i32, why: string) -> i64 {
+    let m: ptr<FntGen> = fnt_msg_new()
+    m.src = g.src
+    if u.os < 0 {
+        fnt_puts(m, "flowc: parameter `")
+        fnt_span(m, u.ws, u.we)
+        fnt_puts(m, "` has type `")
+    } else {
+        fnt_puts(m, "flowc: field `")
+        fnt_span(m, u.ws, u.we)
+        fnt_puts(m, "` of `")
+        fnt_span(m, u.os, u.oe)
+        fnt_puts(m, "` has type `")
+    }
+    fnt_span(m, ts, te)
+    fnt_puts(m, "`, which is not a finite type: ")
+    fnt_puts(m, why)
+    fnt_msg_print(m)
+    return 0 - 1
+}
+
+# The position of the `struct`, `enum` or `type` declaration of the name at
+# src[s, e), or -1.
+function fnt_find_decl(g: ptr<FntGen>, s: i32, e: i32) -> i32 {
+    let src: ptr<u8> = g.src
+    let n: i32 = g.n
+    let mut i: i32 = 0
+    while i < n {
+        let mut k: i32 = fnt_skip_ws(src, i, n)
+        let mut ke: i32 = fnt_ident_end(src, k, n)
+        if fnt_word_is(src, k, ke, "export") == 1 {
+            k = fnt_skip_ws(src, ke, n)
+            ke = fnt_ident_end(src, k, n)
+        }
+        if fnt_word_is(src, k, ke, "struct") == 1 or fnt_word_is(src, k, ke, "enum") == 1 or fnt_word_is(src, k, ke, "type") == 1 {
+            let ns: i32 = fnt_skip_ws(src, ke, n)
+            let ne: i32 = fnt_ident_end(src, ns, n)
+            if fnt_same(src, ns, ne, s, e) == 1 {
+                return k
+            }
+        }
+        while i < n and src[i] != 10 {
+            i = i + 1
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+# The head of one generated function: `\nfunction __flow_WHAT_T(`.
+function fnt_head(g: ptr<FntGen>, what: string, s: i32, e: i32) {
+    fnt_puts(g, "\nfunction __flow_")
+    fnt_puts(g, what)
+    fnt_puts(g, "_")
+    fnt_span(g, s, e)
+    fnt_puts(g, "(")
+}
+
+function fnt_call(g: ptr<FntGen>, what: string, s: i32, e: i32) {
+    fnt_puts(g, "__flow_")
+    fnt_puts(g, what)
+    fnt_puts(g, "_")
+    fnt_span(g, s, e)
+    fnt_puts(g, "(")
+}
+
+function fnt_emit_count(g: ptr<FntGen>, s: i32, e: i32, count: i64) {
+    fnt_head(g, "count", s, e)
+    fnt_puts(g, ") -> i64 { return ")
+    fnt_int(g, count)
+    fnt_puts(g, " }")
+}
+
+function fnt_emit_bool(g: ptr<FntGen>, s: i32, e: i32) {
+    fnt_emit_count(g, s, e, 2)
+    fnt_puts(g, "\nfunction __flow_ok_bool(i: i64) -> bool { return true }")
+    fnt_puts(g, "\nfunction __flow_at_bool(i: i64) -> bool { return i == 1 }")
+    fnt_puts(g, "\nfunction __flow_index_bool(v: bool) -> i64 { if v { return 1 } return 0 }")
+    fnt_puts(g, "\nfunction __flow_show_bool(v: bool) -> string { if v { return \"true\" } return \"false\" }")
+}
+
+# `enum Name { A, B = 4, C }`, with `lb` at its `{`.
+function fnt_enum(g: ptr<FntGen>, u: FntUse, s: i32, e: i32, lb: i32) -> i64 {
+    let src: ptr<u8> = g.src
+    let n: i32 = g.n
+    let vs: ptr<i32> = malloc((FNT_MAX_MEMBERS * 4) as i64) as ptr<i32>
+    let ve: ptr<i32> = malloc((FNT_MAX_MEMBERS * 4) as i64) as ptr<i32>
+    let mut count: i32 = 0
+    let mut j: i32 = fnt_skip_blank(src, lb + 1, n)
+    while j < n and src[j] != 125 {
+        let ne: i32 = fnt_ident_end(src, j, n)
+        if ne == j or count >= FNT_MAX_MEMBERS {
+            return fnt_fail(g, u, s, e, "its variants cannot be read, or there are more than 64.")
+        }
+        vs[count] = j
+        ve[count] = ne
+        count = count + 1
+        j = fnt_skip_blank(src, ne, n)
+        if j < n and src[j] == 40 {
+            return fnt_fail(g, u, s, e, "it is an enum with a payload.")
+        }
+        while j < n and src[j] != 44 and src[j] != 125 and src[j] != 10 {
+            j = j + 1
+        }
+        j = fnt_skip_blank(src, j, n)
+        if j < n and src[j] == 44 {
+            j = fnt_skip_blank(src, j + 1, n)
+        }
+    }
+    if count == 0 {
+        return fnt_fail(g, u, s, e, "it has no variants.")
+    }
+    fnt_emit_count(g, s, e, count as i64)
+    fnt_head(g, "ok", s, e)
+    fnt_puts(g, "i: i64) -> bool { return true }")
+
+    fnt_head(g, "at", s, e)
+    fnt_puts(g, "i: i64) -> ")
+    fnt_span(g, s, e)
+    fnt_puts(g, " {")
+    let mut i: i32 = 0
+    while i < count {
+        if i + 1 < count {
+            fnt_puts(g, " if i == ")
+            fnt_int(g, i as i64)
+            fnt_puts(g, " { return ")
+        } else {
+            fnt_puts(g, " return ")
+        }
+        fnt_span(g, s, e)
+        fnt_puts(g, ".")
+        fnt_span(g, vs[i], ve[i])
+        if i + 1 < count {
+            fnt_puts(g, " }")
+        }
+        i = i + 1
+    }
+    fnt_puts(g, " }")
+
+    let mut pass: i32 = 0
+    while pass < 2 {
+        if pass == 0 {
+            fnt_head(g, "index", s, e)
+        } else {
+            fnt_head(g, "show", s, e)
+        }
+        fnt_puts(g, "v: ")
+        fnt_span(g, s, e)
+        fnt_puts(g, if pass == 0 { ") -> i64 {" } else { ") -> string {" })
+        i = 0
+        while i < count {
+            if i + 1 < count {
+                fnt_puts(g, " if v == ")
+                fnt_span(g, s, e)
+                fnt_puts(g, ".")
+                fnt_span(g, vs[i], ve[i])
+                fnt_puts(g, " {")
+            }
+            fnt_puts(g, " return ")
+            if pass == 0 {
+                fnt_int(g, i as i64)
+            } else {
+                fnt_puts(g, "\"")
+                fnt_span(g, vs[i], ve[i])
+                fnt_puts(g, "\"")
+            }
+            if i + 1 < count {
+                fnt_puts(g, " }")
+            }
+            i = i + 1
+        }
+        fnt_puts(g, " }")
+        pass = pass + 1
+    }
+    free(vs as ptr<u8>)
+    free(ve as ptr<u8>)
+    return count as i64
+}
+
+# `struct Name { a: A, b: B }`, with `lb` at its `{`.
+function fnt_struct(g: ptr<FntGen>, u: FntUse, s: i32, e: i32, lb: i32, depth: i32) -> i64 {
+    let src: ptr<u8> = g.src
+    let n: i32 = g.n
+    let fs: ptr<i32> = malloc((FNT_MAX_MEMBERS * 4) as i64) as ptr<i32>
+    let fe: ptr<i32> = malloc((FNT_MAX_MEMBERS * 4) as i64) as ptr<i32>
+    let ts: ptr<i32> = malloc((FNT_MAX_MEMBERS * 4) as i64) as ptr<i32>
+    let te: ptr<i32> = malloc((FNT_MAX_MEMBERS * 4) as i64) as ptr<i32>
+    let size: ptr<i64> = malloc((FNT_MAX_MEMBERS * 8) as i64) as ptr<i64>
+    let stride: ptr<i64> = malloc((FNT_MAX_MEMBERS * 8) as i64) as ptr<i64>
+    let mut count: i32 = 0
+    let mut j: i32 = fnt_skip_blank(src, lb + 1, n)
+    while j < n and src[j] != 125 {
+        let ne: i32 = fnt_ident_end(src, j, n)
+        let colon: i32 = fnt_skip_ws(src, ne, n)
+        if ne == j or colon >= n or src[colon] != 58 or count >= FNT_MAX_MEMBERS {
+            return fnt_fail(g, u, s, e, "its fields cannot be read, or there are more than 64.")
+        }
+        fs[count] = j
+        fe[count] = ne
+        let start: i32 = fnt_skip_ws(src, colon + 1, n)
+        let mut k: i32 = start
+        let mut nest: i32 = 0
+        while k < n and (nest > 0 or (src[k] != 44 and src[k] != 10 and src[k] != 125 and src[k] != 35)) {
+            if src[k] == 60 or src[k] == 40 or src[k] == 91 {
+                nest = nest + 1
+            } elif src[k] == 62 or src[k] == 41 or src[k] == 93 {
+                nest = nest - 1
+            }
+            k = k + 1
+        }
+        let mut stop: i32 = k
+        while stop > start and (src[stop - 1] == 32 or src[stop - 1] == 9 or src[stop - 1] == 13) {
+            stop = stop - 1
+        }
+        ts[count] = start
+        te[count] = stop
+        count = count + 1
+        j = fnt_skip_blank(src, k, n)
+        if j < n and src[j] == 44 {
+            j = fnt_skip_blank(src, j + 1, n)
+        }
+    }
+    let mut total: i64 = 1
+    let mut i: i32 = count - 1
+    while i >= 0 {
+        let used: FntUse = FntUse { ws: fs[i], we: fe[i], os: s, oe: e }
+        size[i] = fnt_type(g, used, ts[i], te[i], depth + 1)
+        if size[i] < 0 {
+            return 0 - 1
+        }
+        stride[i] = total
+        total = total * size[i]
+        if total > FNT_LIMIT {
+            return fnt_fail(g, u, s, e, "it has more than 1048576 values, the most a test can number.")
+        }
+        i = i - 1
+    }
+
+    fnt_emit_count(g, s, e, total)
+    fnt_head(g, "ok", s, e)
+    fnt_puts(g, "i: i64) -> bool { return true")
+    i = 0
+    while i < count {
+        fnt_puts(g, " and ")
+        fnt_call(g, "ok", ts[i], te[i])
+        fnt_puts(g, "(i / ")
+        fnt_int(g, stride[i])
+        fnt_puts(g, ") % ")
+        fnt_int(g, size[i])
+        fnt_puts(g, ")")
+        i = i + 1
+    }
+    fnt_puts(g, " }")
+
+    fnt_head(g, "at", s, e)
+    fnt_puts(g, "i: i64) -> ")
+    fnt_span(g, s, e)
+    fnt_puts(g, " { return ")
+    fnt_span(g, s, e)
+    fnt_puts(g, " { ")
+    i = 0
+    while i < count {
+        if i > 0 {
+            fnt_puts(g, ", ")
+        }
+        fnt_span(g, fs[i], fe[i])
+        fnt_puts(g, ": ")
+        fnt_call(g, "at", ts[i], te[i])
+        fnt_puts(g, "(i / ")
+        fnt_int(g, stride[i])
+        fnt_puts(g, ") % ")
+        fnt_int(g, size[i])
+        fnt_puts(g, ")")
+        i = i + 1
+    }
+    fnt_puts(g, " } }")
+
+    fnt_head(g, "index", s, e)
+    fnt_puts(g, "v: ")
+    fnt_span(g, s, e)
+    fnt_puts(g, ") -> i64 { return 0 as i64")
+    i = 0
+    while i < count {
+        fnt_puts(g, " + ")
+        fnt_call(g, "index", ts[i], te[i])
+        fnt_puts(g, "v.")
+        fnt_span(g, fs[i], fe[i])
+        fnt_puts(g, ") * ")
+        fnt_int(g, stride[i])
+        i = i + 1
+    }
+    fnt_puts(g, " }")
+
+    fnt_head(g, "show", s, e)
+    fnt_puts(g, "v: ")
+    fnt_span(g, s, e)
+    fnt_puts(g, ") -> string { return \"")
+    fnt_span(g, s, e)
+    fnt_puts(g, " { \"")
+    i = 0
+    while i < count {
+        fnt_puts(g, " + \"")
+        if i > 0 {
+            fnt_puts(g, ", ")
+        }
+        fnt_span(g, fs[i], fe[i])
+        fnt_puts(g, ": \" + ")
+        fnt_call(g, "show", ts[i], te[i])
+        fnt_puts(g, "v.")
+        fnt_span(g, fs[i], fe[i])
+        fnt_puts(g, ")")
+        i = i + 1
+    }
+    fnt_puts(g, " + \" }\" }")
+
+    free(fs as ptr<u8>)
+    free(fe as ptr<u8>)
+    free(ts as ptr<u8>)
+    free(te as ptr<u8>)
+    free(size as ptr<u8>)
+    free(stride as ptr<u8>)
+    return total
+}
+
+# The value of the decimal literal at src[i], which may be written `-5` or
+# `0 - 5`. `end` receives the index after it, or i when there is none. A literal past
+# the reach of the numbering stops growing, so it cannot overflow.
+function fnt_literal(src: ptr<u8>, i: i32, n: i32, end: ptr<i32>) -> i64 {
+    let mut k: i32 = i
+    let mut sign: i64 = 1
+    if k < n and src[k] == 45 {
+        sign = 0 - 1
+        k = fnt_skip_ws(src, k + 1, n)
+    }
+    let first: i32 = k
+    let mut v: i64 = 0
+    while k < n and src[k] >= 48 and src[k] <= 57 {
+        if v < 1000000000000000 {
+            v = v * 10 + ((src[k] as i32 - 48) as i64)
+        }
+        k = k + 1
+    }
+    end[0] = if k == first or (k < n and fnt_is_ident(src[k] as i32) == 1) { i } else { k }
+    let minus: i32 = fnt_skip_ws(src, k, n)
+    if sign == 1 and v == 0 and end[0] == k and minus < n and src[minus] == 45 {
+        let below: i64 = fnt_literal(src, fnt_skip_ws(src, minus, n), n, end)
+        return below
+    }
+    return sign * v
+}
+
+# One comparison operator at src[i]: 1 >=, 2 >, 3 <=, 4 <, 5 ==, or 0.
+function fnt_compare(src: ptr<u8>, i: i32, n: i32, end: ptr<i32>) -> i32 {
+    if i >= n {
+        return 0
+    }
+    let c: i32 = src[i] as i32
+    let eq: bool = i + 1 < n and src[i + 1] == 61
+    end[0] = i + (if eq { 2 } else { 1 })
+    if c == 62 {
+        return if eq { 1 } else { 2 }
+    }
+    if c == 60 {
+        return if eq { 3 } else { 4 }
+    }
+    if c == 61 and eq {
+        return 5
+    }
+    return 0
+}
+
+# Narrow [lo, hi] by the conjunct src[s, e) when it compares `self` with a
+# literal. Returns 1 when the conjunct is such a comparison.
+function fnt_bound(src: ptr<u8>, s0: i32, e0: i32, lo: ptr<i64>, hi: ptr<i64>) -> i32 {
+    let mut s: i32 = fnt_skip_ws(src, s0, e0)
+    let mut e: i32 = e0
+    while e > s and (src[e - 1] == 32 or src[e - 1] == 9 or src[e - 1] == 13) {
+        e = e - 1
+    }
+    while e - s > 1 and src[s] == 40 and src[e - 1] == 41 {
+        s = fnt_skip_ws(src, s + 1, e - 1)
+        e = e - 1
+    }
+    let at: ptr<i32> = malloc(4) as ptr<i32>
+    let mut op: i32 = 0
+    let mut v: i64 = 0
+    let w: i32 = fnt_ident_end(src, s, e)
+    if fnt_word_is(src, s, w, "self") == 1 {
+        op = fnt_compare(src, fnt_skip_ws(src, w, e), e, at)
+        if op == 0 {
+            return 0
+        }
+        let ls: i32 = fnt_skip_ws(src, at[0], e)
+        v = fnt_literal(src, ls, e, at)
+        if at[0] == ls or fnt_skip_ws(src, at[0], e) < e {
+            return 0
+        }
+    } else {
+        v = fnt_literal(src, s, e, at)
+        if at[0] == s {
+            return 0
+        }
+        op = fnt_compare(src, fnt_skip_ws(src, at[0], e), e, at)
+        if op == 0 {
+            return 0
+        }
+        let ws: i32 = fnt_skip_ws(src, at[0], e)
+        if fnt_word_is(src, ws, fnt_ident_end(src, ws, e), "self") != 1 or fnt_skip_ws(src, ws + 4, e) < e {
+            return 0
+        }
+        # `1 <= self` reads as `self >= 1`.
+        if op == 1 {
+            op = 3
+        } elif op == 2 {
+            op = 4
+        } elif op == 3 {
+            op = 1
+        } elif op == 4 {
+            op = 2
+        }
+    }
+    free(at as ptr<u8>)
+    if op == 1 or op == 5 {
+        if v > lo[0] { lo[0] = v }
+    }
+    if op == 2 {
+        if v + 1 > lo[0] { lo[0] = v + 1 }
+    }
+    if op == 3 or op == 5 {
+        if v < hi[0] { hi[0] = v }
+    }
+    if op == 4 {
+        if v - 1 < hi[0] { hi[0] = v - 1 }
+    }
+    return 1
+}
+
+# The bounds the top level `and` terms of the predicate src[s, e) give. A
+# predicate with a top level `or` gives none. `exact` is set when every term
+# is a bound, so each number in the range is a value.
+function fnt_bounds(src: ptr<u8>, s: i32, e: i32, lo: ptr<i64>, hi: ptr<i64>, exact: ptr<i32>) {
+    exact[0] = 1
+    let mut depth: i32 = 0
+    let mut i: i32 = s
+    while i < e {
+        if src[i] == 40 {
+            depth = depth + 1
+        } elif src[i] == 41 {
+            depth = depth - 1
+        } elif depth == 0 and fnt_is_ident(src[i] as i32) == 1 {
+            let w: i32 = fnt_ident_end(src, i, e)
+            if fnt_word_is(src, i, w, "or") == 1 {
+                exact[0] = 0
+                return
+            }
+            i = w
+            continue
+        }
+        i = i + 1
+    }
+    let mut term: i32 = s
+    depth = 0
+    i = s
+    while i <= e {
+        let mut split: i32 = 0
+        let mut next: i32 = i + 1
+        if i == e {
+            split = 1
+        } elif src[i] == 40 {
+            depth = depth + 1
+        } elif src[i] == 41 {
+            depth = depth - 1
+        } elif fnt_is_ident(src[i] as i32) == 1 {
+            next = fnt_ident_end(src, i, e)
+            if depth == 0 and fnt_word_is(src, i, next, "and") == 1 {
+                split = 1
+            }
+        }
+        if split == 1 {
+            if fnt_bound(src, term, i, lo, hi) == 0 {
+                exact[0] = 0
+            }
+            term = next
+        }
+        i = next
+    }
+}
+
+# `type Name = Base where predicate`, or the alias `type Name = Other`.
+function fnt_alias(g: ptr<FntGen>, u: FntUse, s: i32, e: i32, decl: i32, depth: i32) -> i64 {
+    let src: ptr<u8> = g.src
+    let n: i32 = g.n
+    let ns: i32 = fnt_skip_ws(src, decl + 4, n)
+    let eq: i32 = fnt_skip_ws(src, fnt_ident_end(src, ns, n), n)
+    if eq >= n or src[eq] != 61 {
+        return fnt_fail(g, u, s, e, "it is a generic or an unreadable type.")
+    }
+    let bs: i32 = fnt_skip_ws(src, eq + 1, n)
+    let be: i32 = fnt_ident_end(src, bs, n)
+    let wh: i32 = fnt_skip_ws(src, be, n)
+    let we: i32 = fnt_ident_end(src, wh, n)
+    if fnt_word_is(src, wh, we, "where") != 1 {
+        return fnt_fail(g, u, s, e, "a type alias or distinct type is not numbered. Name the type it stands for.")
+    }
+    let lo: ptr<i64> = malloc(8) as ptr<i64>
+    let hi: ptr<i64> = malloc(8) as ptr<i64>
+    let exact: ptr<i32> = malloc(4) as ptr<i32>
+    # An open end of a 32 or 64 bit base stands past the limit, so a range
+    # with one is refused below.
+    let far: i64 = 4000000000000000
+    lo[0] = 0 - far
+    hi[0] = far
+    if fnt_word_is(src, bs, be, "u8") == 1 {
+        lo[0] = 0
+        hi[0] = 255
+    } elif fnt_word_is(src, bs, be, "i8") == 1 {
+        lo[0] = 0 - 128
+        hi[0] = 127
+    } elif fnt_word_is(src, bs, be, "u16") == 1 {
+        lo[0] = 0
+        hi[0] = 65535
+    } elif fnt_word_is(src, bs, be, "i16") == 1 {
+        lo[0] = 0 - 32768
+        hi[0] = 32767
+    } elif fnt_word_is(src, bs, be, "u32") == 1 or fnt_word_is(src, bs, be, "u64") == 1 {
+        lo[0] = 0
+    } elif fnt_word_is(src, bs, be, "i32") != 1 and fnt_word_is(src, bs, be, "i64") != 1 {
+        return fnt_fail(g, u, s, e, "it refines a type that is not an integer.")
+    }
+    let ps: i32 = we
+    let mut pe: i32 = ps
+    while pe < n and src[pe] != 10 and src[pe] != 35 {
+        pe = pe + 1
+    }
+    fnt_bounds(src, ps, pe, lo, hi, exact)
+    let low: i64 = lo[0]
+    let high: i64 = hi[0]
+    if low > high {
+        return fnt_fail(g, u, s, e, "its bounds leave no value.")
+    }
+    if high - low >= FNT_LIMIT {
+        return fnt_fail(g, u, s, e, "its range is not bounded to 1048576 values, the most a test can number. Bound it with `self >= low and self <= high`.")
+    }
+    let count: i64 = high - low + 1
+
+    fnt_emit_count(g, s, e, count)
+    fnt_head(g, "ok", s, e)
+    fnt_puts(g, "i: i64) -> bool { return ")
+    if exact[0] == 1 {
+        fnt_puts(g, "true")
+    } else {
+        fnt_span(g, s, e)
+        fnt_puts(g, ".is((i + ")
+        fnt_int(g, low)
+        fnt_puts(g, ") as ")
+        fnt_span(g, bs, be)
+        fnt_puts(g, ")")
+    }
+    fnt_puts(g, " }")
+
+    fnt_head(g, "at", s, e)
+    fnt_puts(g, "i: i64) -> ")
+    fnt_span(g, s, e)
+    fnt_puts(g, " { return ")
+    fnt_span(g, s, e)
+    fnt_puts(g, ".of((i + ")
+    fnt_int(g, low)
+    fnt_puts(g, ") as ")
+    fnt_span(g, bs, be)
+    fnt_puts(g, ") }")
+
+    fnt_head(g, "index", s, e)
+    fnt_puts(g, "v: ")
+    fnt_span(g, s, e)
+    fnt_puts(g, ") -> i64 { return ((v as ")
+    fnt_span(g, bs, be)
+    fnt_puts(g, ") as i64) - ")
+    fnt_int(g, low)
+    fnt_puts(g, " }")
+
+    fnt_head(g, "show", s, e)
+    fnt_puts(g, "v: ")
+    fnt_span(g, s, e)
+    fnt_puts(g, ") -> string { return \"\" + ((v as ")
+    fnt_span(g, bs, be)
+    fnt_puts(g, ") as i64) }")
+
+    free(lo as ptr<u8>)
+    free(hi as ptr<u8>)
+    free(exact as ptr<u8>)
+    return count
+}
+
+# Number the type at src[s, e) and append its functions, once. Returns the
+# size of the numbering, or -1 after printing why the type is not finite.
+function fnt_type(g: ptr<FntGen>, u: FntUse, s: i32, e: i32, depth: i32) -> i64 {
+    let src: ptr<u8> = g.src
+    if e <= s or fnt_ident_end(src, s, e) != e {
+        return fnt_fail(g, u, s, e, "a finite type is bool, an enum with no payload, a bounded integer refinement or a struct of finite types.")
+    }
+    let mut i: i32 = 0
+    while i < g.n_done {
+        if fnt_same(src, g.done_s[i], g.done_e[i], s, e) == 1 {
+            return g.done_count[i]
+        }
+        i = i + 1
+    }
+    if depth > FNT_MAX_DEPTH or g.n_done >= FNT_MAX_TYPES {
+        return fnt_fail(g, u, s, e, "it is nested too deeply.")
+    }
+    let mut count: i64 = 0
+    if fnt_word_is(src, s, e, "bool") == 1 {
+        fnt_emit_bool(g, s, e)
+        count = 2
+    } else {
+        let numbers: string = "i8 i16 i32 i64 u8 u16 u32 u64"
+        let mut w: i32 = 0
+        let np: ptr<u8> = numbers as ptr<u8>
+        while np[w] != 0 {
+            let mut z: i32 = w
+            while np[z] != 0 and np[z] != 32 {
+                z = z + 1
+            }
+            let mut q: i32 = 0
+            while q < z - w and s + q < e and src[s + q] == np[w + q] {
+                q = q + 1
+            }
+            if q == z - w and s + q == e {
+                return fnt_fail(g, u, s, e, "an integer is numbered through a refinement with bounds, as in `type Level = u8 where self <= 9`.")
+            }
+            w = if np[z] == 32 { z + 1 } else { z }
+        }
+        let decl: i32 = fnt_find_decl(g, s, e)
+        if decl < 0 {
+            return fnt_fail(g, u, s, e, "a finite type is bool, an enum with no payload, a bounded integer refinement or a struct of finite types, declared in this file.")
+        }
+        let kw: i32 = fnt_ident_end(src, decl, g.n)
+        if fnt_word_is(src, decl, kw, "type") == 1 {
+            count = fnt_alias(g, u, s, e, decl, depth)
+        } else {
+            let ns: i32 = fnt_skip_ws(src, kw, g.n)
+            let lb: i32 = fnt_skip_blank(src, fnt_ident_end(src, ns, g.n), g.n)
+            if lb >= g.n or src[lb] != 123 {
+                return fnt_fail(g, u, s, e, "it is generic.")
+            }
+            if fnt_word_is(src, decl, kw, "enum") == 1 {
+                count = fnt_enum(g, u, s, e, lb)
+            } else {
+                count = fnt_struct(g, u, s, e, lb, depth)
+            }
+        }
+    }
+    if count < 0 {
+        return 0 - 1
+    }
+    g.done_s[g.n_done] = s
+    g.done_e[g.n_done] = e
+    g.done_count[g.n_done] = count
+    g.n_done = g.n_done + 1
+    return count
+}
+
+# The `@finite_types(` that starts a line, or -1.
+function fnt_marker(src: ptr<u8>, n: i32) -> i32 {
+    let text: ptr<u8> = "@finite_types("
+    let mut i: i32 = 0
+    while i < n {
+        let mut j: i32 = 0
+        while j < 14 and i + j < n and src[i + j] == text[j] {
+            j = j + 1
+        }
+        if j == 14 {
+            return i
+        }
+        while i < n and src[i] != 10 {
+            i = i + 1
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+# Expand the marker of src[0, n) in place. Returns the new length, or -1
+# after printing the diagnostic.
+export function flowc_finite_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let at: i32 = fnt_marker(src, n)
+    if at < 0 {
+        return n
+    }
+    let g: ptr<FntGen> = malloc(sizeof<FntGen>()) as ptr<FntGen>
+    g.src = src
+    g.n = n
+    g.out = malloc(cap as i64)
+    g.o = 0
+    g.cap = cap
+    g.n_done = 0
+    let mut i: i32 = at + 14
+    let mut bad: i32 = 0
+    while bad == 0 {
+        i = fnt_skip_ws(src, i, n)
+        if i >= n or src[i] == 41 or src[i] == 10 {
+            break
+        }
+        if src[i] == 44 {
+            i = i + 1
+            continue
+        }
+        let ws: i32 = i
+        let we: i32 = fnt_ident_end(src, ws, n)
+        let colon: i32 = fnt_skip_ws(src, we, n)
+        if colon >= n or src[colon] != 58 {
+            puts("flowc: write `@finite_types(name: Type)`")
+            bad = 1
+            break
+        }
+        let ts: i32 = fnt_skip_ws(src, colon + 1, n)
+        let mut k: i32 = ts
+        let mut nest: i32 = 0
+        while k < n and src[k] != 10 and (nest > 0 or (src[k] != 44 and src[k] != 41)) {
+            if src[k] == 60 or src[k] == 40 or src[k] == 91 {
+                nest = nest + 1
+            } elif src[k] == 62 or src[k] == 41 or src[k] == 93 {
+                nest = nest - 1
+            }
+            k = k + 1
+        }
+        let mut stop: i32 = k
+        while stop > ts and (src[stop - 1] == 32 or src[stop - 1] == 9) {
+            stop = stop - 1
+        }
+        let u: FntUse = FntUse { ws: ws, we: we, os: 0 - 1, oe: 0 - 1 }
+        if fnt_type(g, u, ts, stop, 0) < 0 {
+            bad = 1
+        }
+        i = k
+    }
+    let mut m: i32 = 0 - 1
+    if bad == 0 {
+        if g.o < 0 or n + g.o + 1 >= cap {
+            puts("flowc: the source is too large to number its finite types")
+        } else {
+            # Blank the marker line, then append.
+            let mut b: i32 = at
+            while b < n and src[b] != 10 {
+                src[b] = 32
+                b = b + 1
+            }
+            let mut j: i32 = 0
+            while j < g.o {
+                src[n + j] = g.out[j]
+                j = j + 1
+            }
+            m = n + g.o
+            src[m] = 10
+            m = m + 1
+            src[m] = 0
+        }
+    }
+    free(g.out)
+    free(g as ptr<u8>)
+    return m
+}
