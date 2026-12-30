@@ -1,6 +1,6 @@
 # flowc warns about the underscore path spellings (#2184, #2395):
-# `Enum_Variant` where `Enum.Variant` is meant and `Type_fn(...)` where
-# `Type.fn(...)` is meant. The warning is on from compiler 0.12.0 and
+# `Enum_Variant` where `Enum.Variant` is meant, `Type_fn(...)` where
+# `Type.fn(...)` is meant and `name_T(...)` where `name<T>(...)` is meant. The warning is on from compiler 0.12.0 and
 # FLOWC_OLD_PATHS=off turns it off.
 #
 # The fixtures are listed in tools/path_migrate/keep.txt: they hold the old
@@ -118,6 +118,28 @@ function check_a_name_the_module_binds_is_left_alone() -> i32 {
     return T_PASS
 }
 
+# A call of a generic function with its type arguments in the name is
+# reported with the type arguments it stands for. A function declared under
+# such a name, and a name whose tail is no type, are left alone.
+function check_a_generic_call_is_reported_with_its_type_arguments() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if run_fixture("generics.flow", "", "", "") != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let at: string = FIXTURES + "generics.flow:"
+    let want: string = at + "25:18: warning: `first_i32(...)` is the old spelling of `first<i32>(...)`\n" +
+        at + "26:18: warning: `left_i32_Dial(...)` is the old spelling of `left<i32, Dial>(...)`\n"
+    if not a_eq(spelling_lines(), want, "the lines for generics.flow") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function check_werror_stops_the_compile() -> i32 {
     let need: i32 = t_need_cc()
     if need != T_PASS {
@@ -199,6 +221,8 @@ function main() -> i32 {
     t_end("declarations_of_an_imported_module_count", check_declarations_of_an_imported_module_count())
     t_start()
     t_end("a_name_the_module_binds_is_left_alone", check_a_name_the_module_binds_is_left_alone())
+    t_start()
+    t_end("a_generic_call_is_reported_with_its_type_arguments", check_a_generic_call_is_reported_with_its_type_arguments())
     t_start()
     t_end("werror_stops_the_compile", check_werror_stops_the_compile())
     t_start()
