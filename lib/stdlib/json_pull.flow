@@ -87,13 +87,13 @@ function jp_word(buf: ptr<u8>, p: i64) -> u64 {
 
 # The top bit of each byte of w that ends a run of plain string bytes: a
 # quote, a backslash, a control character or a byte above 0x7F. The lowest
-# set bit is exact.
+# set bit is exact. High bytes already stop the scan, so the subtractions
+# need no masks to exclude them. A borrow can only affect a later byte.
 @always_inline
 function jp_stops(w: u64) -> u64 {
     let q: u64 = w ^ 0x2222222222222222
     let b: u64 = w ^ 0x5C5C5C5C5C5C5C5C
-    let nw: u64 = w ^ 0xFFFFFFFFFFFFFFFF
-    return (((q - 0x0101010101010101) & (q ^ 0xFFFFFFFFFFFFFFFF)) | ((b - 0x0101010101010101) & (b ^ 0xFFFFFFFFFFFFFFFF)) | ((w - 0x2020202020202020) & nw) | w) & 0x8080808080808080
+    return ((q - 0x0101010101010101) | (b - 0x0101010101010101) | (w - 0x2020202020202020) | w) & 0x8080808080808080
 }
 
 # What the 64 bytes at buf[i] hold: bit 0 for a quote, a control character
@@ -105,7 +105,8 @@ function jp_block_flags(buf: ptr<u8>, i: i64) -> i32 {
     let mut k: i64 = 0
     while k < 64 {
         let b: u8 = buf[i + k]
-        hit = hit | ((b == 0x22) as i32) | ((b < 0x20) as i32) | ((b >= 0x80) as i32)
+        # Signed bytes below 32 include every non-ASCII byte.
+        hit = hit | ((b == 0x22) as i32) | (((b as i8) < 0x20) as i32)
         slash = slash | ((b == 0x5C) as i32)
         k = k + 1
     }
@@ -133,6 +134,7 @@ function jp_slashes(w: u64) -> u64 {
 # The number of bytes in the UTF-8 sequence at buf[i], or 0 when the bytes
 # there are not one: a stray continuation byte, an overlong form, a
 # surrogate, a code point above U+10FFFF or a sequence cut short.
+@always_inline
 function jp_utf8_len(buf: ptr<u8>, i: i64, n: i64) -> i64 {
     let b0: i32 = buf[i] as i32
     if b0 < 0x80 {
@@ -213,19 +215,14 @@ function jp_string(p: ptr<JsonPull>) -> bool {
         # A block with a backslash and no quote is passed over whole,
         # unless the backslash is its last byte and so escapes the first
         # byte of the next block.
-        while found == false and i + 64 <= n {
+        let mut flags: i32 = 0
+        while !found and i + 64 <= n {
             let fl: i32 = jp_block_flags(buf, i)
-            if (fl & 1) != 0 {
-                break
-            }
-            if (fl & 2) != 0 {
-                if buf[i + 63] == 0x5C {
-                    break
-                }
-                esc = true
-            }
+            if (fl & 1) != 0 or buf[i + 63] == 0x5C { break }
+            flags = flags | fl
             i = i + 64
         }
+        esc = esc or flags != 0
         while found == false and i + 8 <= n {
             let stop: u64 = jp_stops(jp_word(buf, i))
             if stop != 0 {
@@ -355,18 +352,17 @@ function jp_skip_space(p: ptr<JsonPull>) -> void {
     if i < n and buf[i] > 0x20 {
         return
     }
-    # A line end and its indentation: one byte, then spaces a word at a
-    # time. The test for a space is exact in every byte.
+    # After a newline, skip up to eight spaces. In a partial word the
+    # first differing bit lies in the first byte that is not a space.
     if i < n and buf[i] == 0x0A {
         i = i + 1
-        while i + 8 <= n {
+        if i + 8 <= n {
             let x: u64 = jp_word(buf, i) ^ 0x2020202020202020
-            let other: u64 = (((x & 0x7F7F7F7F7F7F7F7F) + 0x7F7F7F7F7F7F7F7F) | x) & 0x8080808080808080
-            if other != 0 {
-                i = i + ((bits_ctz64(other) >> 3) as i64)
-                break
+            if x == 0 {
+                i = i + 8
+            } else {
+                i = i + ((bits_ctz64(x) >> 3) as i64)
             }
-            i = i + 8
         }
     }
     while i < n and (buf[i] == 0x20 or buf[i] == 0x0A or buf[i] == 0x0D or buf[i] == 0x09) {
@@ -375,6 +371,7 @@ function jp_skip_space(p: ptr<JsonPull>) -> void {
     p.pos = i
 }
 
+@always_inline
 # The next event: one of the JP_ constants. After JP_KEY, JP_STRING and
 # JP_NUMBER the text is `p.len` bytes at `p.buf[p.at]`.
 export function json_pull_next(p: ptr<JsonPull>) -> i32 {
@@ -442,7 +439,7 @@ export function json_pull_next(p: ptr<JsonPull>) -> i32 {
         if c != 0x22 or jp_string(p) == false {
             return JP_ERROR
         }
-        jp_skip_space(p)
+        if p.pos < p.n and buf[p.pos] != 0x3A { jp_skip_space(p) }
         if p.pos >= p.n or buf[p.pos] != 0x3A {
             return JP_ERROR
         }
@@ -545,9 +542,7 @@ export function json_pull_text(p: ptr<JsonPull>, out: ptr<u8>) -> i64 {
         # with no backslash are copied as they are.
         let mut j: i64 = i
         while j + 64 <= end {
-            if jp_block_has_slash(buf, j) {
-                break
-            }
+            if jp_block_has_slash(buf, j) { break }
             let _b: ptr<u8> = memcpy(&out[o + (j - i)], &buf[j], 64)
             j = j + 64
         }
@@ -573,7 +568,8 @@ export function json_pull_text(p: ptr<JsonPull>, out: ptr<u8>) -> i64 {
             let _c: ptr<u8> = memcpy(&out[o], &buf[i], j - i)
             o = o + (j - i)
             i = j
-            continue
+            # The scan already found the next escape or the end.
+            if i == end { break }
         }
         if i + 1 >= end {
             return 0 - 1
