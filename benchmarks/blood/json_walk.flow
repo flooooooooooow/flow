@@ -29,8 +29,8 @@ function fnv4(h: u64, s: ptr<u8>, i: i64) -> u64 {
 }
 
 @always_inline
-function fnv1a(s: ptr<u8>, n: i64) -> u64 {
-    let mut h: u64 = 14695981039346656037
+function fnv1a(seed: u64, s: ptr<u8>, n: i64) -> u64 {
+    let mut h: u64 = seed
     let mut i: i64 = 0
     while i + 8 <= n {
         h = fnv4(h, s, i)
@@ -99,16 +99,23 @@ function main() -> i32 {
         let mut ev: i32 = json_pull_next(&p)
         while ev != JP_END {
             if ev == JP_KEY or ev == JP_STRING {
-                let mut text: ptr<u8> = &buf[p.at]
                 let mut len: i64 = p.len
+                let mut h: u64 = 14695981039346656037
                 if p.escaped {
-                    len = json_pull_text(&p, scratch)
-                    if len < 0 {
+                    len = 0
+                    let mut t: JsonPieces = json_pieces(&p)
+                    let mut more: i32 = json_piece_next(&t)
+                    while more > 0 {
+                        h = fnv1a(h, t.at, t.len)
+                        len = len + t.len
+                        more = json_piece_next(&t)
+                    }
+                    if more < 0 {
                         return 3
                     }
-                    text = scratch
+                } else {
+                    h = fnv1a(h, &buf[p.at], len)
                 }
-                let h: u64 = fnv1a(text, len)
                 if ev == JP_KEY {
                     keys = keys + 1
                     key_bytes = key_bytes + (len as u64)
