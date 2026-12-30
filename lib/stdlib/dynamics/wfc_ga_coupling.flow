@@ -148,7 +148,7 @@ function guide_state_evolution(
     let closed: DynamicalSystem = ga_closed_loop_matrix(scaled, k1, k2, acl_buf, bk_buf)
     let bias: f64 = layout_state_bias(wfc, guide)
     let mut energy: f64 = guided_layout_rollout_energy(closed, bias, steps)
-    let rho: f64 = matrix_spectral_radius_2x2(closed.A)
+    let rho: f64 = matrix_spectral_radius(closed.A)
     let mut stable: i32 = 0
     if rho < 1.0 {
         stable = 1

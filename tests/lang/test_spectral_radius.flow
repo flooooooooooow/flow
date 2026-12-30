@@ -1,0 +1,26 @@
+import "stdlib/dynamics/ga_analysis.flow"
+
+function near(a: f64, b: f64) -> bool {
+    return fabs(a - b) < 1e-6
+}
+
+function main() -> i32 {
+    let a1: array<f64, 1> = [-0.5]
+    if not near(matrix_spectral_radius(Matrix { data: a1, rows: 1, cols: 1 }), 0.5) { return 1 }
+    # A rotation scaled by 0.9: a complex pair.
+    let a2: array<f64, 4> = [0.0, -0.9, 0.9, 0.0]
+    if not near(matrix_spectral_radius(Matrix { data: a2, rows: 2, cols: 2 }), 0.9) { return 2 }
+    # The unstable mode is outside the top left 2x2.
+    let a3: array<f64, 9> = [0.5, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, -1.5]
+    if not near(matrix_spectral_radius(Matrix { data: a3, rows: 3, cols: 3 }), 1.5) { return 3 }
+    # Every eigenvalue is zero.
+    let z3: array<f64, 9> = [0.0, 1.0, 2.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0]
+    if matrix_spectral_radius(Matrix { data: z3, rows: 3, cols: 3 }) != 0.0 { return 4 }
+    # The companion matrix of (x - 2)(x - 1)(x + 3)(x - 0.5).
+    let a4: array<f64, 16> = [0.5, 7.0, -9.5, 3.0,
+                              1.0, 0.0, 0.0, 0.0,
+                              0.0, 1.0, 0.0, 0.0,
+                              0.0, 0.0, 1.0, 0.0]
+    if not near(matrix_spectral_radius(Matrix { data: a4, rows: 4, cols: 4 }), 3.0) { return 5 }
+    return 0
+}
