@@ -662,7 +662,7 @@ function main() -> i32 {
 </div>
 </div>
 
-The program ports directly. flowc keeps a parse cache for each module, keyed on the file's bytes: a rebuild of this program reads 18 records and parses nothing, and an edit parses the one module that changed. With `FLOWC_CHECK_REUSE=1`, flowc also keeps a record of what each function's check wrote and reuses it on the next build while the body is unchanged ([compile profile](../project/compile-profile.md)). That is opt-in, and a single file with no imports, like this one, is still checked in full. With `FLOWC_PROFILE=text` flowc reports 20 ms for this file on an arm64 Mac.
+The program ports directly. flowc keeps a parse cache for each module, keyed on the file's bytes: a rebuild of this program reads 18 records and parses nothing, and an edit parses the one module that changed. With `FLOWC_CHECK_REUSE=1`, flowc also keeps a record of what each function's check wrote and reuses it on the next build while the body is unchanged ([compile profile](../project/compile-profile.md)). That is opt-in, and a single file with no imports, like this one, is still checked in full. With `FLOWC_PROFILE=text` flowc reports 7 ms for this file on an arm64 Mac.
 
 ## refinement types
 
