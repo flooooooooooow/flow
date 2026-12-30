@@ -45,7 +45,7 @@ This is a separate project from Facebook's Flow, the JavaScript type checker.
 
 | | |
 |--|--|
-| Version | 2.0.0 |
+| Version | 2.1.0 |
 | Install | `brew tap flooooooooooow/flow && brew install flow` |
 | Cost | Free to use for [your own programs](#license), which belong to you |
 | License | [PolyForm Perimeter 1.0.0](LICENSE) from 2.0.0; [MIT](licenses/LICENSE-1.x-MIT) through 1.0.2 |

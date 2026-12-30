@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+## [2.1.0] - 2026-12-30
+
+Flow 2.1.0, with compiler 0.12.0.
+
 - Compiler: flowc warns about each underscore path spelling, with its file, line and column:
   `Door_Open` where `Door.Open` is meant and `Latch_new(...)` where `Latch.new(...)` is meant
   (#2184). `./flow tool path_migrate --write` and `--functions --write` make those edits. The old
