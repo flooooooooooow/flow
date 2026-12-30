@@ -7,6 +7,13 @@ All notable changes to FLOW will be documented in this file.
 - Dynamics: `matrix_spectral_radius` works for a square matrix of any size. `ga_analyze_control_search` and
   `guide_state_evolution` read only the top left 2x2 of a larger plant. Covered by
   `tests/lang/test_spectral_radius.flow`.
+- Compiler (C backend): a number with a leading zero is decimal. `010` was read as 8, and `0099` did not
+  compile. Covered by `tests/lang/test_leading_zero.flow`.
+
+- Compiler: `Trait.method(x)` calls the method that the type of `x` gives the trait (#2184).
+  `impl Shape for Sq` with `function area(self)` still declares `Sq_Shape_area`, and now
+  `Shape.area(s)` calls it. Each such method also gets a function `Shape_area`, one overload per
+  implementing type. A method without `self` and a generic method get none.
 
 - Compiler: `Trait.method(x)` calls the method that the type of `x` gives the trait (#2184).
   `impl Shape for Sq` with `function area(self)` still declares `Sq_Shape_area`, and now

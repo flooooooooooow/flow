@@ -30,6 +30,7 @@ import .shader_dsl { flowc_shader_expand_in_place }
 import .enum_payload { flowc_ep_expand_local_in_place, flowc_ep_expand_with_in_place, flowc_ep_exported_decls }
 import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place, flowc_derive_exported_templates }
 import .refine { flowc_refine_expand_in_place }
+import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place }
 import .cap_state { flowc_cap_state_expand_in_place }
@@ -371,9 +372,15 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
     if m2 < 0 {
         return m2
     }
+    # The numbering of the finite types an `every` test names. It reads the
+    # `where` types, so it runs before they are expanded.
+    let mf: i32 = flowc_finite_expand_in_place(src, m2, cap)
+    if mf < 0 {
+        return mf
+    }
     # `type T = Base where predicate` becomes a distinct type, its two
     # functions, and the checks on literals and matches.
-    let m2r: i32 = flowc_refine_expand_in_place(src, m2, cap)
+    let m2r: i32 = flowc_refine_expand_in_place(src, mf, cap)
     if m2r < 0 {
         return m2r
     }

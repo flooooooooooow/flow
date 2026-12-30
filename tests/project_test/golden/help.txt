@@ -1,6 +1,7 @@
 exit=0
 --- stdout
-usage: flow test [-h] [--filter FILTER] [--list] [--backend {c,mlir,all}]
+usage: flow test [-h] [--filter FILTER] [--kind {example,some,every}]
+                 [--list] [--backend {c,mlir,all}]
                  [--sanitize SANITIZE] [--profile {safety,flight}]
                  [--host {flowc,python,auto}] [--timeout TIMEOUT]
                  [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]
@@ -16,6 +17,8 @@ options:
   -h, --help            show this help message and exit
   --filter FILTER, -f FILTER
                         substring or glob matched against file::test name
+  --kind {example,some,every}
+                        only the test blocks of one kind
   --list                list discovered cases without compiling
   --backend {c,mlir,all}
   --sanitize SANITIZE   ub, asan, tsan, or a comma-separated combination
