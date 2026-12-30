@@ -284,6 +284,8 @@ export struct Sem {
     # is known to store it. shold_* are the local structs a callee may have
     # stored a local's address in.
     sto_exact: ptr<SemStrMap>,
+    # Names called as function values: the callee is not known.
+    dyn_callee: ptr<SemStrMap>,
     # The current function's own stores of a parameter: the place as text,
     # the fact it would add to sto_exact, and whether it still stands. A
     # later assignment to the same place takes it back, so a function that
@@ -536,6 +538,7 @@ export function sem_new(strict: bool) -> ptr<Sem> {
     c.pstore_live = sem_iv_new()
     c.pstore_base = 0
     c.sto_exact = sem_sm_new()
+    c.dyn_callee = sem_sm_new()
     c.ssum_place = sem_sv_new()
     c.ssum_fact = sem_sv_new()
     c.ssum_live = sem_iv_new()
