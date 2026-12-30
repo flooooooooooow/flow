@@ -4,6 +4,11 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into
+  a sized array is checked in full. The C backend let a negative span index through and cut an array index
+  to 32 bits. The MLIR backend did the same with the `i64` index. Covered by
+  `tests/lang/test_index_out_of_range.flow`, `tests/cgen/negative_index_span.flow` and
+  `tests/cgen/negative_index_array.flow`.
 - Dynamics: `matrix_spectral_radius` works for a square matrix of any size. `ga_analyze_control_search` and
   `guide_state_evolution` read only the top left 2x2 of a larger plant. Covered by
   `tests/lang/test_spectral_radius.flow`.
@@ -19,6 +24,9 @@ All notable changes to FLOW will be documented in this file.
 
 Flow 2.1.0, with compiler 0.12.0.
 
+- Compiler: the old-spelling warning also reports a trait method called by its old name:
+  `Sq_Shape_area(...)` where `Shape.area(...)` is meant (#2184). It no longer passes over
+  `Type_fn(...)` in a module that holds `impl Trait for Type`.
 - Compiler: the old-spelling warning also reports a call of a generic function written with its
   type arguments in the name: `first_i32(...)` where `first<i32>(...)` is meant (#2184). That form
   links only when another call makes the same instance.

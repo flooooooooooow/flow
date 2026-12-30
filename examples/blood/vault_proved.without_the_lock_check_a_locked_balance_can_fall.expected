@@ -1,0 +1,6 @@
+reach failed: 3 steps from the start
+  Deposit1
+  Lock
+  Withdraw1
+  v = Vault { balance: 0, locked: true, broken: true }
+  expect failed (line 62)

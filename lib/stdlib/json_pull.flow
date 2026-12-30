@@ -528,6 +528,82 @@ function jp_hex4(buf: ptr<u8>, i: i64, end: i64) -> i32 {
     return (a << 12) | (b << 8) | (c << 4) | d
 }
 
+# Decode the escape whose backslash is at buf[at] to `out`, as UTF-8: one to
+# four bytes. Sets `next` to the byte after the escape. Returns the number of
+# bytes written, or -1 for an escape that JSON does not have.
+@always_inline
+function jp_escape(buf: ptr<u8>, at: i64, end: i64, out: ptr<u8>, next: ptr<i64>) -> i64 {
+    let mut i: i64 = at
+    let mut o: i64 = 0
+    if i + 1 >= end {
+        return 0 - 1
+    }
+    let e: i32 = buf[i + 1] as i32
+    i = i + 2
+    if e == 0x22 or e == 0x5C or e == 0x2F {
+        out[o] = e as u8
+        o = o + 1
+    } elif e == 0x62 {
+        out[o] = 8
+        o = o + 1
+    } elif e == 0x66 {
+        out[o] = 12
+        o = o + 1
+    } elif e == 0x6E {
+        out[o] = 10
+        o = o + 1
+    } elif e == 0x72 {
+        out[o] = 13
+        o = o + 1
+    } elif e == 0x74 {
+        out[o] = 9
+        o = o + 1
+    } elif e == 0x75 {
+        let mut cp: i32 = jp_hex4(buf, i, end)
+        if cp < 0 {
+            return 0 - 1
+        }
+        i = i + 4
+        if cp >= 0xDC00 and cp <= 0xDFFF {
+            return 0 - 1
+        }
+        if cp >= 0xD800 and cp <= 0xDBFF {
+            if i + 6 > end or buf[i] != 0x5C or buf[i + 1] != 0x75 {
+                return 0 - 1
+            }
+            let lo: i32 = jp_hex4(buf, i + 2, end)
+            if lo < 0xDC00 or lo > 0xDFFF {
+                return 0 - 1
+            }
+            i = i + 6
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+        }
+        if cp < 0x80 {
+            out[o] = cp as u8
+            o = o + 1
+        } elif cp < 0x800 {
+            out[o] = (0xC0 | (cp >> 6)) as u8
+            out[o + 1] = (0x80 | (cp & 0x3F)) as u8
+            o = o + 2
+        } elif cp < 0x10000 {
+            out[o] = (0xE0 | (cp >> 12)) as u8
+            out[o + 1] = (0x80 | ((cp >> 6) & 0x3F)) as u8
+            out[o + 2] = (0x80 | (cp & 0x3F)) as u8
+            o = o + 3
+        } else {
+            out[o] = (0xF0 | (cp >> 18)) as u8
+            out[o + 1] = (0x80 | ((cp >> 12) & 0x3F)) as u8
+            out[o + 2] = (0x80 | ((cp >> 6) & 0x3F)) as u8
+            out[o + 3] = (0x80 | (cp & 0x3F)) as u8
+            o = o + 4
+        }
+    } else {
+        return 0 - 1
+    }
+    next[0] = i
+    return o
+}
+
 # Write the last key or string to `out` with its escapes decoded, as UTF-8.
 # `out` needs room for p.len bytes: decoded text is never longer than its
 # source. Returns the number of bytes written, or -1 for an escape that
@@ -571,71 +647,75 @@ export function json_pull_text(p: ptr<JsonPull>, out: ptr<u8>) -> i64 {
             # The scan already found the next escape or the end.
             if i == end { break }
         }
-        if i + 1 >= end {
+        let mut next: i64 = 0
+        let w: i64 = jp_escape(buf, i, end, &out[o], &next)
+        if w < 0 {
             return 0 - 1
         }
-        let e: i32 = buf[i + 1] as i32
-        i = i + 2
-        if e == 0x22 or e == 0x5C or e == 0x2F {
-            out[o] = e as u8
-            o = o + 1
-        } elif e == 0x62 {
-            out[o] = 8
-            o = o + 1
-        } elif e == 0x66 {
-            out[o] = 12
-            o = o + 1
-        } elif e == 0x6E {
-            out[o] = 10
-            o = o + 1
-        } elif e == 0x72 {
-            out[o] = 13
-            o = o + 1
-        } elif e == 0x74 {
-            out[o] = 9
-            o = o + 1
-        } elif e == 0x75 {
-            let mut cp: i32 = jp_hex4(buf, i, end)
-            if cp < 0 {
-                return 0 - 1
-            }
-            i = i + 4
-            if cp >= 0xDC00 and cp <= 0xDFFF {
-                return 0 - 1
-            }
-            if cp >= 0xD800 and cp <= 0xDBFF {
-                if i + 6 > end or buf[i] != 0x5C or buf[i + 1] != 0x75 {
-                    return 0 - 1
-                }
-                let lo: i32 = jp_hex4(buf, i + 2, end)
-                if lo < 0xDC00 or lo > 0xDFFF {
-                    return 0 - 1
-                }
-                i = i + 6
-                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
-            }
-            if cp < 0x80 {
-                out[o] = cp as u8
-                o = o + 1
-            } elif cp < 0x800 {
-                out[o] = (0xC0 | (cp >> 6)) as u8
-                out[o + 1] = (0x80 | (cp & 0x3F)) as u8
-                o = o + 2
-            } elif cp < 0x10000 {
-                out[o] = (0xE0 | (cp >> 12)) as u8
-                out[o + 1] = (0x80 | ((cp >> 6) & 0x3F)) as u8
-                out[o + 2] = (0x80 | (cp & 0x3F)) as u8
-                o = o + 3
-            } else {
-                out[o] = (0xF0 | (cp >> 18)) as u8
-                out[o + 1] = (0x80 | ((cp >> 12) & 0x3F)) as u8
-                out[o + 2] = (0x80 | ((cp >> 6) & 0x3F)) as u8
-                out[o + 3] = (0x80 | (cp & 0x3F)) as u8
-                o = o + 4
-            }
-        } else {
-            return 0 - 1
-        }
+        o = o + w
+        i = next
     }
     return o
+}
+
+# The text of a key or string in pieces, with its escapes decoded. A run with
+# no escape is a view of the input, so nothing is copied. See json_pieces.
+export struct JsonPieces {
+    at: ptr<u8>,
+    len: i64,
+    buf: ptr<u8>,
+    pos: i64,
+    end: i64,
+    small: [u8; 4]
+}
+
+@always_inline
+# Read the last key or string in pieces. It suits a reader that hashes,
+# compares or writes the text: json_pull_text needs a buffer and a copy.
+export function json_pieces(p: ptr<JsonPull>) -> JsonPieces {
+    return JsonPieces { at: p.buf, len: 0, buf: p.buf, pos: p.at, end: p.at + p.len, small: [0, 0, 0, 0] }
+}
+
+@always_inline
+# Move to the next piece: `t.len` bytes at `t.at`, valid until the next call.
+# Returns 1 for a piece, 0 at the end of the text and -1 for an escape that
+# JSON does not have.
+export function json_piece_next(t: ptr<JsonPieces>) -> i32 {
+    let buf: ptr<u8> = t.buf
+    let end: i64 = t.end
+    let i: i64 = t.pos
+    if i >= end {
+        return 0
+    }
+    let mut j: i64 = i
+    while j + 64 <= end {
+        if jp_block_has_slash(buf, j) { break }
+        j = j + 64
+    }
+    while j + 8 <= end {
+        let m: u64 = jp_slashes(jp_word(buf, j))
+        if m != 0 {
+            j = j + ((bits_ctz64(m) >> 3) as i64)
+            break
+        }
+        j = j + 8
+    }
+    while j < end and buf[j] != 0x5C {
+        j = j + 1
+    }
+    if j > i {
+        t.at = &buf[i]
+        t.len = j - i
+        t.pos = j
+        return 1
+    }
+    let mut next: i64 = 0
+    let w: i64 = jp_escape(buf, i, end, &t.small[0], &next)
+    if w < 0 {
+        return 0 - 1
+    }
+    t.at = &t.small[0]
+    t.len = w
+    t.pos = next
+    return 1
 }

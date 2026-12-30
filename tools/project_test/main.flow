@@ -437,6 +437,53 @@ function next_line(s: string, i: i32) -> i32 {
     return -1
 }
 
+# The index past the string or character literal that starts at s[i], or
+# i + 1 when s[i] starts neither.
+function past_literal(s: string, i: i32, n: i32) -> i32 {
+    let q: i32 = t_at(s, i)
+    if q != 34 and q != 39 {
+        return i + 1
+    }
+    let mut j: i32 = i + 1
+    while j < n and t_at(s, j) != q and t_at(s, j) != 10 {
+        if t_at(s, j) == 92 {
+            j = j + 1
+        }
+        j = j + 1
+    }
+    return j + 1
+}
+
+# The index of the next newline at or after i, or n.
+function line_end(s: string, i: i32, n: i32) -> i32 {
+    let mut j: i32 = i
+    while j < n and t_at(s, j) != 10 {
+        j = j + 1
+    }
+    return j
+}
+
+# The text with its comments dropped and its line breaks as spaces.
+function one_line(s: string) -> string {
+    let n: i32 = t_len(s)
+    let mut tb: TBuf = tb_new()
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = t_at(s, i)
+        if c == 35 {
+            i = line_end(s, i, n)
+        } elif c == 34 or c == 39 {
+            let past: i32 = past_literal(s, i, n)
+            tb_puts(&tb, t_sub(s, i, past))
+            i = past
+        } else {
+            tb_putc(&tb, if c == 10 or c == 13 { 32 } else { c })
+            i = i + 1
+        }
+    }
+    return tb_str(&tb)
+}
+
 # (?m)^([ \t]*)test\s+"((?:[^"\\]|\\.)*)"\s*(\([^\n]*\)\s*)?\{ at line start ls.
 function match_header(s: string, ls: i32, h: ptr<Header>) -> bool {
     let n: i32 = t_len(s)
@@ -484,10 +531,19 @@ function match_header(s: string, ls: i32, h: ptr<Header>) -> bool {
     if i < n and t_at(s, i) == 40 {
         let open: i32 = i
         let mut depth: i32 = 0
-        while i < n and t_at(s, i) != 10 {
-            if t_at(s, i) == 40 {
+        while i < n {
+            let c: i32 = t_at(s, i)
+            if c == 35 {
+                i = line_end(s, i, n)
+                continue
+            }
+            if c == 34 or c == 39 {
+                i = past_literal(s, i, n)
+                continue
+            }
+            if c == 40 {
                 depth = depth + 1
-            } elif t_at(s, i) == 41 {
+            } elif c == 41 {
                 depth = depth - 1
                 if depth == 0 {
                     break
@@ -498,7 +554,7 @@ function match_header(s: string, ls: i32, h: ptr<Header>) -> bool {
         if i >= n or t_at(s, i) != 41 {
             return false
         }
-        params = t_strip(t_sub(s, open + 1, i))
+        params = t_strip(one_line(t_sub(s, open + 1, i)))
         i = i + 1
         while i < n and is_ws(t_at(s, i)) {
             i = i + 1
@@ -780,32 +836,6 @@ function code_end(s: string, from: i32, to: i32) -> i32 {
     return to
 }
 
-# The index past the string or character literal that starts at s[i], or
-# i + 1 when s[i] starts neither.
-function past_literal(s: string, i: i32, n: i32) -> i32 {
-    let q: i32 = t_at(s, i)
-    if q != 34 and q != 39 {
-        return i + 1
-    }
-    let mut j: i32 = i + 1
-    while j < n and t_at(s, j) != q and t_at(s, j) != 10 {
-        if t_at(s, j) == 92 {
-            j = j + 1
-        }
-        j = j + 1
-    }
-    return j + 1
-}
-
-# The index of the next newline at or after i, or n.
-function line_end(s: string, i: i32, n: i32) -> i32 {
-    let mut j: i32 = i
-    while j < n and t_at(s, j) != 10 {
-        j = j + 1
-    }
-    return j
-}
-
 # The index of the `}` that closes the block whose body starts at s[from],
 # or the length of s when there is none.
 function block_end(s: string, from: i32) -> i32 {
@@ -935,14 +965,18 @@ function starts_clause(params: string, word: string) -> bool {
 }
 
 # How a test's parameters get their values. No parameter list: the test is
-# an example and runs once. `every`: each value of a finite type. Any other
-# parameter list is a property, whose input is drawn at random.
+# an example and runs once. `every`: each value of a finite type. `reach`:
+# every state a model can get to. Any other parameter list is a property,
+# whose input is drawn at random.
 function test_kind(params: string) -> string {
     if t_len(params) == 0 {
         return "example"
     }
     if starts_clause(params, "every") {
         return "every"
+    }
+    if starts_clause(params, "reach") {
+        return "reach"
     }
     return "some"
 }
@@ -990,6 +1024,120 @@ function every_params(params: string, names: ptr<TList>, types: ptr<TList>) -> b
         tl_push(types, t_strip(t_from(rest, colon + 1)))
     }
     return true
+}
+
+# The parts of `reach s: State from INIT, by a: Action -> EXPR`.
+struct Reach {
+    state: string,
+    state_type: string,
+    start: string,
+    action: string,
+    action_type: string,
+    step: string
+}
+
+function reach_new() -> Reach {
+    return Reach { state: "", state_type: "", start: "", action: "", action_type: "", step: "" }
+}
+
+# The index of `word` as a whole word outside brackets and literals, or -1.
+function top_word(s: string, word: string) -> i32 {
+    let n: i32 = t_len(s)
+    let w: i32 = t_len(word)
+    let mut depth: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = t_at(s, i)
+        if c == 34 or c == 39 {
+            i = past_literal(s, i, n)
+            continue
+        }
+        if c == 40 or c == 91 or c == 123 {
+            depth = depth + 1
+        } elif c == 41 or c == 93 or c == 125 {
+            depth = depth - 1
+        } elif depth == 0 and i + w <= n and t_eq(t_sub(s, i, i + w), word) and (i == 0 or is_ws(t_at(s, i - 1))) and (i + w == n or is_ws(t_at(s, i + w))) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+# False when the text is not a `reach` clause and a `by` clause.
+function reach_params(params: string, r: ptr<Reach>) -> bool {
+    let from: i32 = top_word(params, "from")
+    let by: i32 = top_word(params, "by")
+    if from < 5 or by < from {
+        return false
+    }
+    let head: string = t_strip(t_sub(params, 5, from))
+    let colon: i32 = t_find_char(head, 58)
+    let start: string = t_strip(t_sub(params, from + 4, by))
+    if colon <= 0 or t_len(start) < 2 or t_at(start, t_len(start) - 1) != 44 {
+        return false
+    }
+    let step: string = t_strip(t_from(params, by + 2))
+    let step_colon: i32 = t_find_char(step, 58)
+    if step_colon <= 0 {
+        return false
+    }
+    let rest: string = t_from(step, step_colon + 1)
+    let mut arrow: i32 = 0
+    while arrow + 1 < t_len(rest) and not (t_at(rest, arrow) == 45 and t_at(rest, arrow + 1) == 62) {
+        arrow = arrow + 1
+    }
+    if arrow + 1 >= t_len(rest) {
+        return false
+    }
+    r.state = t_strip(t_sub(head, 0, colon))
+    r.state_type = t_strip(t_from(head, colon + 1))
+    r.start = t_strip(t_sub(start, 0, t_len(start) - 1))
+    r.action = t_strip(t_sub(step, 0, step_colon))
+    r.action_type = t_strip(t_sub(rest, 0, arrow))
+    r.step = t_strip(t_from(rest, arrow + 2))
+    return t_len(r.start) > 0 and t_len(r.step) > 0
+}
+
+# True when the code of the file, its comments aside, names `Option`.
+function names_option(source: string) -> bool {
+    let code: string = one_line(source)
+    return t_contains(code, "Option<") or t_contains(code, "import std.sum")
+}
+
+# The program that runs a `reach` test. The model checker holds a state as
+# its number in the finite type, and an action as its number too, so the
+# trace it returns reads back as the actions by name. `options` is true when
+# the file names `Option`, and the step may then refuse an action.
+function reach_main(fname: string, r: ptr<Reach>, options: bool) -> string {
+    let st: string = r.state_type
+    let act: string = r.action_type
+    let mut tb: TBuf = tb_new()
+    tb_puts(&tb, "import \"stdlib/modelcheck.flow\"\n")
+    tb_puts(&tb, "\n@finite_types(" + r.state + ": " + st + ", " + r.action + ": " + act + ")\n\n")
+    # A value built outside its type has no number. The count of the type is
+    # past the last number, which the checker reports.
+    tb_puts(&tb, "function __flow_reach_code(v: " + st + ") -> i64 {\n    if not __flow_in_" + st + "(v) { return __flow_count_" + st + "() }\n    return __flow_index_" + st + "(v)\n}\n\n")
+    if options {
+        tb_puts(&tb, "function __flow_reach_code(v: Option<" + st + ">) -> i64 {\n    let Option.Some(x) = v else { return 0 - 1 }\n    let y: " + st + " = x\n    return __flow_reach_code(y)\n}\n\n")
+    }
+    tb_puts(&tb, "function __flow_reach_step(flow_at: i64, flow_action: i32) -> i64 {\n")
+    tb_puts(&tb, "    if not __flow_ok_" + act + "(flow_action as i64) { return 0 - 1 }\n")
+    tb_puts(&tb, "    let " + r.state + ": " + st + " = __flow_at_" + st + "(flow_at)\n")
+    tb_puts(&tb, "    let " + r.action + ": " + act + " = __flow_at_" + act + "(flow_action as i64)\n")
+    tb_puts(&tb, "    return __flow_reach_code(" + r.step + ")\n}\n\n")
+    tb_puts(&tb, "function __flow_reach_check(flow_at: i64) -> i32 {\n    let mut flow_failed: i32 = 0\n    " + fname + "(__flow_at_" + st + "(flow_at), &flow_failed)\n    return flow_failed\n}\n\n")
+    tb_puts(&tb, "function main() -> i32 {\n")
+    tb_puts(&tb, "    let flow_init: " + st + " = " + r.start + "\n")
+    tb_puts(&tb, "    let flow_report: McReport = mc_explore(__flow_reach_code(flow_init), __flow_count_" + act + "() as i32, __flow_count_" + st + "() as i32, __flow_reach_step, __flow_reach_check)\n")
+    tb_puts(&tb, "    if flow_report.verdict == MC_PROVED {\n        println(\"reach proved: \" + flow_report.states + \" states, \" + flow_report.transitions + \" transitions\")\n        return 0\n    }\n")
+    tb_puts(&tb, "    if flow_report.verdict != MC_REFUTED {\n        println(\"reach failed: a step gave a value outside " + st + "\")\n        return 1\n    }\n")
+    tb_puts(&tb, "    let mut flow_word: string = \" steps\"\n    if flow_report.trace_len == 1 { flow_word = \" step\" }\n")
+    tb_puts(&tb, "    println(\"reach failed: \" + flow_report.trace_len + flow_word + \" from the start\")\n")
+    tb_puts(&tb, "    let mut flow_i: i32 = 0\n    while flow_i < flow_report.trace_len {\n        println(\"  \" + __flow_show_" + act + "(__flow_at_" + act + "(flow_report.trace[flow_i] as i64)))\n        flow_i = flow_i + 1\n    }\n")
+    tb_puts(&tb, "    println(\"  " + r.state + " = \" + __flow_show_" + st + "(__flow_at_" + st + "(flow_report.broken_state)))\n")
+    tb_puts(&tb, "    println(\"  expect failed (line \" + flow_report.failure + \")\")\n    return 1\n}\n")
+    return tb_str(&tb)
 }
 
 # The program that runs an `every` test: the marker the compiler reads to
@@ -1106,6 +1254,13 @@ function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> stri
         } else {
             let mut signature: string = h.params
             let mut record: string = param_name(h.params) + ".failed_line"
+            if t_eq(kind, "reach") {
+                let mut r: Reach = reach_new()
+                if reach_params(h.params, &r) {
+                    signature = r.state + ": " + r.state_type + ", flow_failed: ptr<i32>"
+                    record = "flow_failed[0]"
+                }
+            }
             if t_eq(kind, "every") {
                 let mut names: TList = tl_new()
                 let mut types: TList = tl_new()
@@ -1121,6 +1276,14 @@ function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> stri
                 }
             }
             tb_puts(&tb, "function " + tl_get(&nt.fnames, i) + "(" + signature + ") -> void {")
+            # A header written over several lines keeps its line count.
+            let mut k: i32 = h.start
+            while k < h.end {
+                if t_at(source, k) == 10 {
+                    tb_putc(&tb, 10)
+                }
+                k = k + 1
+            }
             let stop: ptr<i32> = malloc(4) as ptr<i32>
             tb_puts(&tb, rewrite_body(source, h, record, stop))
             pos = stop[0]
@@ -1152,6 +1315,12 @@ function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> stri
         let mut types: TList = tl_new()
         if every_params(sel.params, &names, &types) {
             return text + "\n\n# Generated by flow test; not written back to the project.\n" + every_main(tl_get(&nt.fnames, selected), &names, &types)
+        }
+    }
+    if t_eq(test_kind(sel.params), "reach") {
+        let mut r: Reach = reach_new()
+        if reach_params(sel.params, &r) {
+            return text + "\n\n# Generated by flow test; not written back to the project.\n" + reach_main(tl_get(&nt.fnames, selected), &r, names_option(source))
         }
     }
     if t_len(sel.params) > 0 {
@@ -1598,13 +1767,13 @@ function run_case_inner(ctx: ptr<Ctx>, o: ptr<Opts>, source: string, backend: st
 # ── Arguments ───────────────────────────────────────────────────
 
 function usage() -> string {
-    return "usage: flow test [-h] [--filter FILTER] [--kind {example,some,every}]\n                 [--list] [--backend {c,mlir,all}]\n                 [--sanitize SANITIZE] [--profile {safety,flight}]\n                 [--host {flowc,python,auto}] [--timeout TIMEOUT]\n                 [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]\n                 [paths ...]\n"
+    return "usage: flow test [-h] [--filter FILTER] [--kind {example,some,every,reach}]\n                 [--list] [--backend {c,mlir,all}]\n                 [--sanitize SANITIZE] [--profile {safety,flight}]\n                 [--host {flowc,python,auto}] [--timeout TIMEOUT]\n                 [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]\n                 [paths ...]\n"
 }
 
 function print_help() {
     out(usage())
     out("\nDiscover, compile and run tests in the current Flow project.\n\npositional arguments:\n  paths                 test files/directories; defaults to [test].paths or\n                        tests/\n\n")
-    out("options:\n  -h, --help            show this help message and exit\n  --filter FILTER, -f FILTER\n                        substring or glob matched against file::test name\n  --kind {example,some,every}\n                        only the test blocks of one kind\n  --list                list discovered cases without compiling\n  --backend {c,mlir,all}\n")
+    out("options:\n  -h, --help            show this help message and exit\n  --filter FILTER, -f FILTER\n                        substring or glob matched against file::test name\n  --kind {example,some,every,reach}\n                        only the test blocks of one kind\n  --list                list discovered cases without compiling\n  --backend {c,mlir,all}\n")
     out("  --sanitize SANITIZE   ub, asan, tsan, or a comma-separated combination\n  --profile {safety,flight}\n  --host {flowc,python,auto}\n                        override FLOW_HOST for compilation\n  --timeout TIMEOUT     per compile/run timeout in seconds\n  --seed SEED           seed of the random tapes of a property test\n  --cases CASES         how many random tapes a property test runs\n  --fail-fast\n  --keep                keep generated native-test wrappers/artifacts\n  -v, --verbose\n")
 }
 
@@ -1704,7 +1873,7 @@ function apply_option(o: ptr<Opts>, opt: string, v: string) {
         o.filter = v
         o.has_filter = true
     } elif t_eq(opt, "--kind") {
-        choice_check(opt, v, "example,some,every", "example, some, every")
+        choice_check(opt, v, "example,some,every,reach", "example, some, every, reach")
         o.kind = v
     } elif t_eq(opt, "--backend") {
         choice_check(opt, v, "c,mlir,all", "c, mlir, all")
