@@ -9139,6 +9139,287 @@ function flowc_cgen_put_string_literal(w: ptr<CgenBuf>, src: ptr<u8>, start: i32
     }
 }
 
+# Niche layout (#2199). An enum with two variants, one empty and one that
+# holds a single value, is a struct `{ tag, [is_ok,] slot }` after
+# enum_payload.flow. When the slot's type is a refinement type that leaves a
+# base value unused (refine.flow writes it as the constant `<Type>__niche`),
+# the struct is stored as the slot alone, and the empty variant is that
+# value. `Option<Month>` then takes one byte. `tag` and `is_ok` are computed
+# from the slot on a read and fold into it on a write.
+
+# 1 when src[a0..a1) is src[b0..b1) followed by `tail`.
+function flowc_cgen_span_is_plus(src: ptr<u8>, a0: i32, a1: i32, b0: i32, b1: i32, tail: string) -> i32 {
+    let n: i32 = b1 - b0
+    if a1 - a0 < n or flowc_cgen_span_eq(src, a0, a0 + n, b0, b1) == 0 {
+        return 0
+    }
+    return flowc_cgen_span_is(src, a0 + n, a1, tail)
+}
+
+# The niche of struct `st`, with the type parameters of the current
+# instantiation standing for its own. out[0] is the unused value, out[1] the
+# number of the empty variant, out[2] the slot field and out[3] the tag
+# field. 0 when the struct has the plain layout.
+function flowc_cgen_niche_fields(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, st: i32, out: ptr<i32>) -> i32 {
+    let mut tag: i32 = AST_NONE
+    let mut slot: i32 = AST_NONE
+    let mut f: i32 = arena.nodes[st].a
+    while f != AST_NONE {
+        if arena.nodes[f].kind == AST_FIELD {
+            let fs: i32 = arena.nodes[f].name_start
+            let fe: i32 = arena.nodes[f].name_end
+            if flowc_cgen_span_is(src, fs, fe, "tag") == 1 {
+                tag = f
+            } elif flowc_cgen_span_is(src, fs, fe, "is_ok") == 0 {
+                if slot != AST_NONE {
+                    return 0
+                }
+                slot = f
+            }
+        }
+        f = arena.nodes[f].next
+    }
+    if tag == AST_NONE or slot == AST_NONE {
+        return 0
+    }
+    let tt: i32 = arena.nodes[tag].a
+    if tt == AST_NONE or arena.nodes[tt].kind != AST_TYPE or arena.nodes[tt].a != AST_NONE {
+        return 0
+    }
+    let ts: i32 = arena.nodes[tt].name_start
+    let te: i32 = arena.nodes[tt].name_end
+    if flowc_cgen_span_is_plus(src, ts, te, arena.nodes[st].name_start, arena.nodes[st].name_end, "__Tag") == 0 {
+        return 0
+    }
+    # The tag enum: two variants, and the one the slot belongs to.
+    let ss: i32 = arena.nodes[slot].name_start
+    let se: i32 = arena.nodes[slot].name_end
+    let by_try: i32 = flowc_cgen_span_is(src, ss, se, "value")
+    let mut holder: i32 = 0 - 1
+    let mut nvar: i32 = 0
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_ENUM and flowc_cgen_span_eq(src, ts, te, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
+            let mut v: i32 = arena.nodes[i].a
+            while v != AST_NONE {
+                let vs: i32 = arena.nodes[v].name_start
+                let ve: i32 = arena.nodes[v].name_end
+                if by_try == 1 {
+                    if flowc_cgen_span_is(src, vs, ve, "Ok") == 1 or flowc_cgen_span_is(src, vs, ve, "Some") == 1 {
+                        holder = nvar
+                    }
+                } elif flowc_cgen_span_is_plus(src, ss, se, vs, ve, "_0") == 1 {
+                    holder = nvar
+                }
+                nvar = nvar + 1
+                v = arena.nodes[v].next
+            }
+            i = arena.len
+        }
+        i = i + 1
+    }
+    if nvar != 2 or holder < 0 {
+        return 0
+    }
+    # The slot's type, through the type parameters in force.
+    let mut pt: i32 = arena.nodes[slot].a
+    if pt == AST_NONE or arena.nodes[pt].kind != AST_TYPE or arena.nodes[pt].a != AST_NONE {
+        return 0
+    }
+    if w[0].mono_ntp > 0 {
+        let idx: i32 = flowc_cgen_find_tp(src, arena.nodes[pt].name_start, arena.nodes[pt].name_end, w[0].mono_tp_starts, w[0].mono_tp_ends, w[0].mono_ntp)
+        if idx >= 0 {
+            pt = w[0].mono_tp_concrete[idx]
+        }
+    }
+    if pt == AST_NONE or arena.nodes[pt].kind != AST_TYPE or arena.nodes[pt].a != AST_NONE {
+        return 0
+    }
+    let ps: i32 = arena.nodes[pt].name_start
+    let pe: i32 = arena.nodes[pt].name_end
+    if pe <= ps {
+        return 0
+    }
+    i = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_CONST and flowc_cgen_span_is_plus(src, arena.nodes[i].name_start, arena.nodes[i].name_end, ps, pe, "__niche") == 1 {
+            let init: i32 = arena.nodes[i].b
+            if init == AST_NONE or arena.nodes[init].kind != AST_INT {
+                return 0
+            }
+            out[0] = arena.nodes[init].ival
+            out[1] = 1 - holder
+            out[2] = slot
+            out[3] = tag
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# The same for a type written at a use: `Option<Month>`, `Option<T>` inside
+# an instantiation, or a type parameter that stands for one of them.
+function flowc_cgen_niche_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32, out: ptr<i32>) -> i32 {
+    if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE {
+        return 0
+    }
+    let mut t: i32 = ty
+    if arena.nodes[t].a == AST_NONE and w[0].mono_ntp > 0 {
+        let idx: i32 = flowc_cgen_find_tp(src, arena.nodes[t].name_start, arena.nodes[t].name_end, w[0].mono_tp_starts, w[0].mono_tp_ends, w[0].mono_ntp)
+        if idx >= 0 {
+            t = w[0].mono_tp_concrete[idx]
+        }
+    }
+    if t == AST_NONE or arena.nodes[t].kind != AST_TYPE {
+        return 0
+    }
+    let st: i32 = flowc_cgen_find_struct(arena, src, arena.nodes[t].name_start, arena.nodes[t].name_end)
+    if st == AST_NONE {
+        return 0
+    }
+    let mut starts: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut ends: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut conc: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut n: i32 = 0
+    let mut tp: i32 = arena.nodes[st].b
+    let mut ta: i32 = arena.nodes[t].a
+    while tp != AST_NONE and ta != AST_NONE and n < 8 {
+        starts[n] = arena.nodes[tp].name_start
+        ends[n] = arena.nodes[tp].name_end
+        let mut c: i32 = ta
+        if arena.nodes[ta].a == AST_NONE and w[0].mono_ntp > 0 {
+            let idx: i32 = flowc_cgen_find_tp(src, arena.nodes[ta].name_start, arena.nodes[ta].name_end, w[0].mono_tp_starts, w[0].mono_tp_ends, w[0].mono_ntp)
+            if idx >= 0 {
+                c = w[0].mono_tp_concrete[idx]
+            }
+        }
+        conc[n] = c
+        n = n + 1
+        tp = arena.nodes[tp].next
+        ta = arena.nodes[ta].next
+    }
+    if tp != AST_NONE or (arena.nodes[st].b != AST_NONE and ta != AST_NONE) {
+        return 0
+    }
+    let save_ntp: i32 = w[0].mono_ntp
+    let save_s: ptr<i32> = w[0].mono_tp_starts
+    let save_e: ptr<i32> = w[0].mono_tp_ends
+    let save_c: ptr<i32> = w[0].mono_tp_concrete
+    w[0].mono_tp_starts = &starts[0]
+    w[0].mono_tp_ends = &ends[0]
+    w[0].mono_tp_concrete = &conc[0]
+    w[0].mono_ntp = n
+    let r: i32 = flowc_cgen_niche_fields(w, arena, src, st, out)
+    w[0].mono_ntp = save_ntp
+    w[0].mono_tp_starts = save_s
+    w[0].mono_tp_ends = save_e
+    w[0].mono_tp_concrete = save_c
+    return r
+}
+
+# The niche of the struct that field access `id` reads `tag` or `is_ok`
+# from, as flowc_cgen_niche_fields gives it. 0 for any other access.
+function flowc_cgen_niche_access(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, out: ptr<i32>) -> i32 {
+    if id == AST_NONE or arena.nodes[id].kind != AST_FIELD_ACCESS {
+        return 0
+    }
+    let fs: i32 = arena.nodes[id].name_start
+    let fe: i32 = arena.nodes[id].name_end
+    if flowc_cgen_span_is(src, fs, fe, "tag") == 0 and flowc_cgen_span_is(src, fs, fe, "is_ok") == 0 {
+        return 0
+    }
+    let mut bt: i32 = flowc_cgen_expr_type_node(w, arena, src, arena.nodes[id].a)
+    if bt == AST_NONE {
+        # A `let` with no annotation, such as the local a `match` reads its
+        # scrutinee into: its value gives the type.
+        bt = flowc_cgen_infer_value_type(w, arena, src, arena.nodes[id].a, 0)
+    }
+    if bt == AST_NONE or arena.nodes[bt].kind != AST_TYPE {
+        return 0
+    }
+    if arena.nodes[bt].a != AST_NONE and flowc_cgen_span_is(src, arena.nodes[bt].name_start, arena.nodes[bt].name_end, "ptr") == 1 {
+        bt = arena.nodes[bt].a
+    }
+    return flowc_cgen_niche_type(w, arena, src, bt, out)
+}
+
+# `(base).slot` or `base->slot`: the one stored field of a niche struct.
+function flowc_cgen_emit_niche_slot(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, base: i32, slot: i32) {
+    flowc_cgen_putc(w, 40)
+    let lv: i32 = w[0].lval
+    w[0].lval = 0
+    flowc_cgen_emit_expr(w, arena, src, base)
+    w[0].lval = lv
+    if flowc_cgen_base_is_ptr(w, arena, src, base) == 1 {
+        flowc_cgen_puts(w, ")->")
+    } else {
+        flowc_cgen_puts(w, ").")
+    }
+    flowc_cgen_put_span(w, src, arena.nodes[slot].name_start, arena.nodes[slot].name_end)
+}
+
+# A read of `tag` or `is_ok` of a niche struct.
+function flowc_cgen_emit_niche_read(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, nv: ptr<i32>) {
+    let base: i32 = arena.nodes[id].a
+    if flowc_cgen_span_is(src, arena.nodes[id].name_start, arena.nodes[id].name_end, "is_ok") == 1 {
+        flowc_cgen_putc(w, 40)
+        flowc_cgen_emit_niche_slot(w, arena, src, base, nv[2])
+        flowc_cgen_puts(w, " != ")
+        flowc_cgen_put_i32(w, nv[0])
+        flowc_cgen_putc(w, 41)
+        return
+    }
+    let tt: i32 = arena.nodes[nv[3]].a
+    flowc_cgen_puts(w, "((")
+    flowc_cgen_emit_type(w, arena, src, tt)
+    flowc_cgen_puts(w, "){ .tag = (")
+    flowc_cgen_emit_type(w, arena, src, tt)
+    flowc_cgen_puts(w, "_Tag)((")
+    flowc_cgen_emit_niche_slot(w, arena, src, base, nv[2])
+    flowc_cgen_puts(w, " == ")
+    flowc_cgen_put_i32(w, nv[0])
+    flowc_cgen_puts(w, ") ? ")
+    flowc_cgen_put_i32(w, nv[1])
+    flowc_cgen_puts(w, " : ")
+    flowc_cgen_put_i32(w, 1 - nv[1])
+    flowc_cgen_puts(w, ") })")
+}
+
+# `x.tag = v` and `x.is_ok = v` on a niche struct. The empty variant stores
+# the unused value. The other variant leaves the slot alone unless it holds
+# the unused value, which the write of the slot then replaces. `is_ok`
+# follows from the slot, so its value is only evaluated.
+function flowc_cgen_emit_niche_write(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, nv: ptr<i32>) {
+    let lhs: i32 = arena.nodes[id].a
+    let base: i32 = arena.nodes[lhs].a
+    if flowc_cgen_span_is(src, arena.nodes[lhs].name_start, arena.nodes[lhs].name_end, "is_ok") == 1 {
+        flowc_cgen_puts(w, "  (void)(")
+        flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
+        flowc_cgen_puts(w, ");\n")
+        return
+    }
+    flowc_cgen_puts(w, "  { ")
+    flowc_cgen_emit_type(w, arena, src, arena.nodes[nv[3]].a)
+    flowc_cgen_puts(w, " __flowc_nt = ")
+    flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
+    flowc_cgen_puts(w, "; if ((int)__flowc_nt.tag == ")
+    flowc_cgen_put_i32(w, nv[1])
+    flowc_cgen_puts(w, ") { ")
+    flowc_cgen_emit_niche_slot(w, arena, src, base, nv[2])
+    flowc_cgen_puts(w, " = ")
+    flowc_cgen_put_i32(w, nv[0])
+    flowc_cgen_puts(w, "; } else if (")
+    flowc_cgen_emit_niche_slot(w, arena, src, base, nv[2])
+    flowc_cgen_puts(w, " == ")
+    flowc_cgen_put_i32(w, nv[0])
+    flowc_cgen_puts(w, ") { ")
+    flowc_cgen_emit_niche_slot(w, arena, src, base, nv[2])
+    flowc_cgen_puts(w, " = ")
+    flowc_cgen_put_i32(w, nv[0] + 1)
+    flowc_cgen_puts(w, "; } }\n")
+}
+
 function flowc_cgen_emit_expr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
     if id == AST_NONE or w[0].lval == 0 {
         flowc_cgen_emit_expr_inner(w, arena, src, id)
@@ -9336,7 +9617,27 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
         flowc_cgen_puts(w, ") __flowc_try = ")
         flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
-        flowc_cgen_puts(w, "; if (!__flowc_try.is_ok) {\n")
+        # A niche struct has no is_ok field: the slot holds the unused
+        # value when the variant is the empty one. The operand has the
+        # function's return type, which is where its type is read when the
+        # expression alone does not give it.
+        let mut tnv: array<i32, 4> = [0, 0, 0, 0]
+        let mut tty: i32 = flowc_cgen_expr_type_node(w, arena, src, arena.nodes[id].a)
+        if tty == AST_NONE {
+            tty = flowc_cgen_infer_value_type(w, arena, src, arena.nodes[id].a, 0)
+        }
+        if tty == AST_NONE and w[0].cur_fn != AST_NONE {
+            tty = arena.nodes[w[0].cur_fn].b
+        }
+        if flowc_cgen_niche_type(w, arena, src, tty, &tnv[0]) == 1 {
+            flowc_cgen_puts(w, "; if (__flowc_try.")
+            flowc_cgen_put_span(w, src, arena.nodes[tnv[2]].name_start, arena.nodes[tnv[2]].name_end)
+            flowc_cgen_puts(w, " == ")
+            flowc_cgen_put_i32(w, tnv[0])
+            flowc_cgen_puts(w, ") {\n")
+        } else {
+            flowc_cgen_puts(w, "; if (!__flowc_try.is_ok) {\n")
+        }
         flowc_cgen_emit_defers_to(w, arena, src, 0)
         # A pointer-ABI sret function returns void: store the error through
         # the hidden destination (#732).
@@ -10763,6 +11064,11 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         if flowc_cgen_span_is(src, arena.nodes[id].name_start, arena.nodes[id].name_end, "len") == 1 and base != AST_NONE and arena.nodes[base].kind == AST_IDENT and w[0].len_hoist_id != AST_NONE and flowc_cgen_span_eq(src, arena.nodes[base].name_start, arena.nodes[base].name_end, w[0].len_hoist_span_start, w[0].len_hoist_span_end) == 1 {
             flowc_cgen_puts(w, "__flowc_len_")
             flowc_cgen_put_i32(w, w[0].len_hoist_id)
+            return
+        }
+        let mut nv: array<i32, 4> = [0, 0, 0, 0]
+        if w[0].lval == 0 and flowc_cgen_niche_access(w, arena, src, id, &nv[0]) == 1 {
+            flowc_cgen_emit_niche_read(w, arena, src, id, &nv[0])
             return
         }
         # Resolved through the current function's parameters and locals
@@ -14479,6 +14785,11 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         return
     }
     if kind == AST_ASSIGN {
+        let mut nv: array<i32, 4> = [0, 0, 0, 0]
+        if flowc_cgen_niche_access(w, arena, src, arena.nodes[id].a, &nv[0]) == 1 {
+            flowc_cgen_emit_niche_write(w, arena, src, id, &nv[0])
+            return
+        }
         # `q = Name { ..base, f: v }` onto a plain identifier: construct
         # into q when no update value reads it (#732).
         if flowc_cgen_try_rupdate_assign(w, arena, src, id) == 1 {
@@ -15522,8 +15833,15 @@ function flowc_cgen_emit_struct_mono(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
     w[0].mono_tp_ends = tp_ends
     w[0].mono_tp_concrete = tp_concrete
     w[0].mono_ntp = ntp
+    # A niche struct stores its slot and nothing else.
+    let mut nv: array<i32, 4> = [0, 0, 0, 0]
+    let niche: i32 = flowc_cgen_niche_fields(w, arena, src, id, &nv[0])
     let mut field: i32 = arena.nodes[id].a
     while field != AST_NONE {
+        if niche == 1 and field != nv[2] {
+            field = arena.nodes[field].next
+            continue
+        }
         flowc_cgen_puts(w, "  ")
         let fty: i32 = arena.nodes[field].a
         # Check for array<T, N> with T being a type param.
@@ -15686,8 +16004,15 @@ function flowc_cgen_emit_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
     flowc_cgen_puts(w, " {\n")
     let sns: i32 = arena.nodes[id].name_start
     let sne: i32 = arena.nodes[id].name_end
+    # A niche struct stores its slot and nothing else.
+    let mut nv: array<i32, 4> = [0, 0, 0, 0]
+    let niche: i32 = flowc_cgen_niche_fields(w, arena, src, id, &nv[0])
     let mut field: i32 = arena.nodes[id].a
     while field != AST_NONE {
+        if niche == 1 and field != nv[2] {
+            field = arena.nodes[field].next
+            continue
+        }
         flowc_cgen_puts(w, "  ")
         # AST_FIELD: a = type node. Handle array<T,N> → T fieldname[N].
         let fty: i32 = arena.nodes[field].a
@@ -17874,6 +18199,21 @@ while item != AST_NONE {
     # precede the structs in Pass 1.
     flowc_cgen_emit_span_typedefs(&w, arena, src, 1)
 
+    # Pass 0.98: type aliases over a primitive type. A struct in Pass 1 may
+    # hold a generic struct at such a type (`Option<Month>`), which is
+    # defined ahead of it and names the alias.
+    item = arena.nodes[root].a
+    while item != AST_NONE {
+        if arena.nodes[item].kind == AST_TYPE_ALIAS and flowc_cgen_prim_of_type(arena, src, arena.nodes[item].a) != FLOWC_PRIM_UNKNOWN {
+            flowc_cgen_puts(&w, "typedef ")
+            flowc_cgen_emit_type(&w, arena, src, arena.nodes[item].a)
+            flowc_cgen_putc(&w, 32)
+            flowc_cgen_put_span(&w, src, arena.nodes[item].name_start, arena.nodes[item].name_end)
+            flowc_cgen_puts(&w, ";\n")
+        }
+        item = arena.nodes[item].next
+    }
+
     # Pass 1: struct typedefs (including export struct)
     # Skip generic structs (b != AST_NONE means type params present).
     # A struct comes after the structs its fields hold by value, as on the
@@ -17926,7 +18266,7 @@ while item != AST_NONE {
     # Pass 1.5: type aliases → typedef BaseType Name;
     item = arena.nodes[root].a
     while item != AST_NONE {
-        if arena.nodes[item].kind == AST_TYPE_ALIAS and arena.nodes[item].a != AST_NONE {
+        if arena.nodes[item].kind == AST_TYPE_ALIAS and arena.nodes[item].a != AST_NONE and flowc_cgen_prim_of_type(arena, src, arena.nodes[item].a) == FLOWC_PRIM_UNKNOWN {
             flowc_cgen_puts(&w, "typedef ")
             flowc_cgen_emit_type(&w, arena, src, arena.nodes[item].a)
             flowc_cgen_putc(&w, 32)

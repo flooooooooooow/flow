@@ -9,6 +9,9 @@ All notable changes to FLOW will be documented in this file.
   to 32 bits. The MLIR backend did the same with the `i64` index. Covered by
   `tests/lang/test_index_out_of_range.flow`, `tests/cgen/negative_index_span.flow` and
   `tests/cgen/negative_index_array.flow`.
+- Dynamics: `matrix_spectral_radius` works for a square matrix of any size. `ga_analyze_control_search` and
+  `guide_state_evolution` read only the top left 2x2 of a larger plant. Covered by
+  `tests/lang/test_spectral_radius.flow`.
 
 ## [2.1.0] - 2026-12-30
 

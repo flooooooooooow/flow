@@ -8,7 +8,7 @@ const SOURCE: string = "compiler/fixtures/dynamics_dsl/ok_discrete.flow"
 const GOLDEN: string = "compiler/fixtures/dynamics_dsl/ok_discrete.expected"
 const LIB: string = "lib/stdlib/dynamics/"
 const MODULES: string = "ga_analysis.flow ga.flow gramian.flow state_space.flow core.flow linalg.flow"
-const MODULE_HASHES: string = "743d6dedab1d5198c4c96ac07a92176def94a24d2827359bebc768ce4711c8d1 " +
+const MODULE_HASHES: string = "aabf0c86aecd0dbd9234c189c506f2a89f36b3682a5e0b8527adb77c353a1f5f " +
     "acf05a1d338563eadff74577b836fa6d077ea03d103b5e32143e71dc530329ea " +
     "7613a263ad366fd393f5ceb19409568c8004966a5202d0af3a13853d430ac221 " +
     "9e7e016322da31a96faffe7644e509ae0be6a5ddad2deeeabe363e98a3d4bf57 " +
