@@ -24,7 +24,6 @@ extern {
 # The open issue for a module that is known not to compile, else 0.
 function known_issue(path: string) -> i32 {
     if ft_eq(path, "lib/stdlib/async.flow") { return 2479 }
-    if ft_eq(path, "lib/stdlib/audio/verify.flow") { return 2480 }
     return 0
 }
 
