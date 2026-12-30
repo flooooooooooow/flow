@@ -1,0 +1,31 @@
+# A leading zero does not change the base of a number. main returns 0, or the
+# number of the failing check.
+const LIMIT: i32 = 010
+let mut start: i32 = 0012
+
+function twice(x: i32) -> i32 {
+    return x * 2
+}
+
+function main() -> i32 {
+    let a: i32 = 010
+    if a != 10 { return 1 }
+    let b: i32 = 0099
+    if b != 99 { return 2 }
+    if 007 + 1 != 8 or 00 != 0 { return 3 }
+    if LIMIT != 10 { return 4 }
+    if start != 12 { return 5 }
+    if twice(0100) != 200 { return 6 }
+    let xs: array<i32, 3> = [011, 012, 013]
+    if xs[00] + xs[01] + xs[02] != 36 { return 7 }
+    match a {
+        010 => {}
+        _ => { return 8 }
+    }
+    let wide: i64 = 05000000000
+    if wide != 5000000000 { return 9 }
+    if 0x10 != 16 { return 10 }
+    let n: i32 = -017
+    if n != 0 - 17 { return 11 }
+    return 0
+}
