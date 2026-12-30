@@ -905,7 +905,8 @@ function df_step_long(totals: ptr<u8>, steps: ptr<u64>, root: i32, kind: i32, st
 }
 
 # Fill the step tables for the lengths of a dynamic block. False for an
-# over-subscribed code.
+# over-subscribed code. The table build follows Blood's
+# std.compress.deflate (MIT, Anomaly).
 function df_step_build(t: ptr<DfTables>) -> bool {
     let totals: ptr<u8> = t.totals
     let steps: ptr<u64> = t.steps
@@ -1047,7 +1048,8 @@ function df_run_step(dst: ptr<u8>, pos: i64, s: u64, word: u64) -> i64 {
 # df_block_fast with step tables, for a block that has STEP_AWAY bytes of
 # output behind it. No distance can reach before the start there. Same
 # contract: the new position or a negative DF_ code, with `r.done` set when
-# the block ended.
+# the block ended. The loop follows Blood's std.compress.deflate (MIT,
+# Anomaly).
 function df_block_steps(r: ptr<DfIn>, totals: ptr<u8>, steps: ptr<u64>, dst: ptr<u8>, op0: i64, cap: i64) -> i64 {
     let src: ptr<u8> = r.src
     let in_safe: i64 = r.n - 32
