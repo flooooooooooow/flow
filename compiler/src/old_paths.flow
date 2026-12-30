@@ -7,6 +7,7 @@
 #
 #   doors.flow:14:12: warning: `Door_Open` is the old spelling of `Door.Open`
 #   doors.flow:20:9: warning: `Latch_new(...)` is the old spelling of `Latch.new(...)`
+#   doors.flow:31:5: warning: `first_i32(...)` is the old spelling of `first<i32>(...)`
 #
 # It is on from compiler 0.12.0 (Flow v2.1.0). The owner set the window on
 # 2026-12-29 and named this release on 2026-12-30: the old spellings warn
@@ -27,6 +28,15 @@
 #   call      `Name_fn(` where some module declares a struct or an enum
 #             `Name` without type parameters and a `function Name_fn`.
 #             With several types that fit, the longest name is the type.
+#
+# One more spelling has no edit in that tool. A call of a generic function
+# used to be written with its type arguments in the name, and that form
+# links only when another call makes the same instance:
+#
+#   generic   `name_T(` or `name_T_U(`, where some module declares
+#             `function name<...>`, no function `name_T` is declared, and
+#             each of `T`, `U` is a builtin scalar type, `string`, or a
+#             struct or an enum without type parameters
 #
 # An identifier is left alone when it follows a dot, sits in an import
 # list, is itself declared in the module (`let`, `const`, `for`, a
@@ -92,6 +102,10 @@ let mut oldp_type_cap: i32 = 0
 let mut oldp_fn: ptr<i32> = null
 let mut oldp_fn_n: i32 = 0
 let mut oldp_fn_cap: i32 = 0
+# Functions declared with type parameters: pool offsets.
+let mut oldp_gen: ptr<i32> = null
+let mut oldp_gen_n: i32 = 0
+let mut oldp_gen_cap: i32 = 0
 # Names a module declares or binds: module, pool offset.
 let mut oldp_bound: ptr<i32> = null
 let mut oldp_bound_n: i32 = 0
@@ -372,6 +386,19 @@ function oldp_add_fn(src: ptr<u8>, s: i32, e: i32) -> void {
     oldp_fn_n = oldp_fn_n + 1
 }
 
+function oldp_add_generic(src: ptr<u8>, s: i32, e: i32) -> void {
+    let off: i32 = oldp_keep(src, s, e)
+    let cap: array<i32, 1> = [oldp_gen_cap]
+    let v: ptr<i32> = oldp_grow(oldp_gen, oldp_gen_n, &cap[0] as ptr<i32>, 1)
+    if off < 0 or v == null {
+        return
+    }
+    oldp_gen = v
+    oldp_gen_cap = cap[0]
+    oldp_gen[oldp_gen_n] = off
+    oldp_gen_n = oldp_gen_n + 1
+}
+
 function oldp_add_bound(m: i32, src: ptr<u8>, s: i32, e: i32) -> void {
     let off: i32 = oldp_keep(src, s, e)
     let cap: array<i32, 1> = [oldp_bound_cap]
@@ -564,6 +591,9 @@ export function flowc_old_paths_scan(path: string, src: ptr<u8>, n: i32) -> void
         } elif oldp_t_kind == OLDP_K_LBRACE and p_kind == OLDP_K_IDENT and p_word == OLDP_W_NONE and pp_kind == OLDP_K_IDENT and pp_word == OLDP_W_STRUCT {
             # `struct Name {`: a struct without type parameters.
             oldp_add_type(src, p_start, p_end)
+        } elif oldp_t_kind == OLDP_K_LT and p_kind == OLDP_K_IDENT and p_word == OLDP_W_NONE and pp_kind == OLDP_K_IDENT and pp_word == OLDP_W_FUNCTION {
+            # `function name<`: a function with type parameters.
+            oldp_add_generic(src, p_start, p_end)
         } elif oldp_t_kind == OLDP_K_IDENT and oldp_t_word == OLDP_W_NONE and import_line == 0 {
             if p_kind == OLDP_K_IDENT and p_word == OLDP_W_FUNCTION {
                 oldp_add_fn(src, oldp_t_start, oldp_t_end)
@@ -643,6 +673,104 @@ function oldp_call_split(off: i32) -> i32 {
     return best
 }
 
+# 1 when the `len` pool bytes at `at` are the word w.
+function oldp_pool_word_is(at: i32, len: i32, w: string) -> i32 {
+    let wb: ptr<u8> = w as ptr<u8>
+    let mut i: i32 = 0
+    while i < len {
+        if wb[i] == 0 or wb[i] != oldp_pool[at + i] {
+            return 0
+        }
+        i = i + 1
+    }
+    if wb[len] != 0 {
+        return 0
+    }
+    return 1
+}
+
+# 1 when the `len` pool bytes at `at` name a builtin scalar type or string.
+function oldp_is_builtin_type(at: i32, len: i32) -> i32 {
+    if oldp_pool_word_is(at, len, "i8") == 1 or oldp_pool_word_is(at, len, "i16") == 1 or oldp_pool_word_is(at, len, "i32") == 1 or oldp_pool_word_is(at, len, "i64") == 1 {
+        return 1
+    }
+    if oldp_pool_word_is(at, len, "u8") == 1 or oldp_pool_word_is(at, len, "u16") == 1 or oldp_pool_word_is(at, len, "u32") == 1 or oldp_pool_word_is(at, len, "u64") == 1 {
+        return 1
+    }
+    if oldp_pool_word_is(at, len, "f32") == 1 or oldp_pool_word_is(at, len, "f64") == 1 or oldp_pool_word_is(at, len, "bool") == 1 or oldp_pool_word_is(at, len, "string") == 1 {
+        return 1
+    }
+    return 0
+}
+
+# The length of the type name that starts at pool byte `at` and ends at a
+# `_` or at the end of the pooled name, else 0. With several that fit, the
+# longest.
+function oldp_type_word(at: i32) -> i32 {
+    let mut best: i32 = 0
+    let mut len: i32 = 1
+    while oldp_pool[at + len - 1] != 0 {
+        let c: i32 = oldp_pool[at + len] as i32
+        if c == 0 or c == 95 {
+            let mut fits: i32 = oldp_is_builtin_type(at, len)
+            let mut i: i32 = 0
+            while i < oldp_type_n and fits == 0 {
+                if oldp_len(oldp_type[i]) == len and oldp_pool_word_is(at, len, (oldp_pool + oldp_type[i]) as string) == 1 {
+                    fits = 1
+                }
+                i = i + 1
+            }
+            if fits == 1 {
+                best = len
+            }
+        }
+        len = len + 1
+    }
+    return best
+}
+
+# 1 when the pooled text from byte `at` to its end is one type name or
+# several joined by `_`.
+function oldp_is_type_list(at: i32) -> i32 {
+    let mut p: i32 = at
+    while true {
+        let w: i32 = oldp_type_word(p)
+        if w == 0 {
+            return 0
+        }
+        p = p + w
+        if oldp_pool[p] == 0 {
+            return 1
+        }
+        p = p + 1
+    }
+    return 0
+}
+
+# The length of the longest generic function `name` for which the name at
+# off is `name_T` or `name_T_U`, with no function of that whole name
+# declared, else 0.
+function oldp_generic_split(off: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < oldp_fn_n {
+        if oldp_same(off, oldp_fn[i]) == 1 {
+            return 0
+        }
+        i = i + 1
+    }
+    let len: i32 = oldp_len(off)
+    let mut best: i32 = 0
+    i = 0
+    while i < oldp_gen_n {
+        let gl: i32 = oldp_len(oldp_gen[i])
+        if gl > best and gl + 1 < len and oldp_pool[off + gl] == 95 and oldp_prefix_is(off, gl, oldp_gen[i]) == 1 and oldp_is_type_list(off + gl + 1) == 1 {
+            best = gl
+        }
+        i = i + 1
+    }
+    return best
+}
+
 # 1 when the pooled path at off has the directory `mark` at its start or
 # after a slash.
 function oldp_path_has(off: i32, mark: string) -> i32 {
@@ -678,6 +806,7 @@ export function flowc_old_paths_reset() -> void {
     oldp_var_n = 0
     oldp_type_n = 0
     oldp_fn_n = 0
+    oldp_gen_n = 0
     oldp_bound_n = 0
     oldp_cand_n = 0
     oldp_mod_n = 0
@@ -716,6 +845,10 @@ export function flowc_old_paths_report() -> i32 {
         } elif oldp_cand[r + 5] == 0 {
             split = oldp_call_split(off)
             call = 1
+            if split <= 0 {
+                split = oldp_generic_split(off)
+                call = 2
+            }
         }
         if split <= 0 or oldp_is_bound(m, off, split) == 1 {
             continue
@@ -723,7 +856,21 @@ export function flowc_old_paths_report() -> i32 {
         let name: string = (oldp_pool + off) as string
         let rest: string = (oldp_pool + off + split + 1) as string
         let path: string = (oldp_pool + oldp_mod[m]) as string
-        if call == 1 {
+        if call == 2 {
+            printf("%s:%d:%d: %s: `%s(...)` is the old spelling of `%.*s<", path, oldp_cand[r + 2], oldp_cand[r + 3], what, name, split, name)
+            let mut at: i32 = off + split + 1
+            while true {
+                let w: i32 = oldp_type_word(at)
+                printf("%.*s", w, (oldp_pool + at) as string)
+                at = at + w
+                if w == 0 or oldp_pool[at] == 0 {
+                    break
+                }
+                printf(", ")
+                at = at + 1
+            }
+            printf(">(...)`\n")
+        } elif call == 1 {
             printf("%s:%d:%d: %s: `%s(...)` is the old spelling of `%.*s.%s(...)`\n", path, oldp_cand[r + 2], oldp_cand[r + 3], what, name, split, name, rest)
         } else {
             printf("%s:%d:%d: %s: `%s` is the old spelling of `%.*s.%s`\n", path, oldp_cand[r + 2], oldp_cand[r + 3], what, name, split, name, rest)
