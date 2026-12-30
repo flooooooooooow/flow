@@ -61,19 +61,19 @@ impl Named for Square {
 function main() -> i32 {
     let s: Square = Square { side: 3 }
     let r: Rect = Rect { w: 2, h: 5 }
-    if Square_Shape_area(s) != 9 {
+    if Shape.area(s) != 9 {
         return 1
     }
-    if Rect_Shape_area(r) != 10 {
+    if Shape.area(r) != 10 {
         return 2
     }
-    if Square_Shape_scaled(s, 2) != 18 {
+    if Shape.scaled(s, 2) != 18 {
         return 3
     }
-    if Rect_Shape_scaled(r, 3) != 30 {
+    if Shape.scaled(r, 3) != 30 {
         return 4
     }
-    if strlen(Square_Named_name(s)) != 6 {
+    if strlen(Named.name(s)) != 6 {
         return 5
     }
     return 0

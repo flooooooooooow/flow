@@ -1,6 +1,7 @@
 # flowc warns about the underscore path spellings (#2184, #2395):
 # `Enum_Variant` where `Enum.Variant` is meant, `Type_fn(...)` where
-# `Type.fn(...)` is meant and `name_T(...)` where `name<T>(...)` is meant. The warning is on from compiler 0.12.0 and
+# `Type.fn(...)` is meant, `name_T(...)` where `name<T>(...)` is meant and
+# `Type_Trait_m(...)` where `Trait.m(...)` is meant. The warning is on from compiler 0.12.0 and
 # FLOWC_OLD_PATHS=off turns it off.
 #
 # The fixtures are listed in tools/path_migrate/keep.txt: they hold the old
@@ -140,6 +141,30 @@ function check_a_generic_call_is_reported_with_its_type_arguments() -> i32 {
     return T_PASS
 }
 
+# A method of `impl Trait for Type` with a `self` parameter is reported
+# with the trait path. A function of the impl without `self` has no such
+# path and is left alone. The type of the impl still counts as a type, so
+# `Type_fn(...)` is reported in the same module.
+function check_a_trait_method_is_reported_with_the_trait_path() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if run_fixture("traits.flow", "", "", "") != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let at: string = FIXTURES + "traits.flow:"
+    let want: string = at + "32:17: warning: `Sq_make(...)` is the old spelling of `Sq.make(...)`\n" +
+        at + "33:18: warning: `Sq_Shape_area(...)` is the old spelling of `Shape.area(...)`\n" +
+        at + "34:18: warning: `Sq_Shape_scaled(...)` is the old spelling of `Shape.scaled(...)`\n"
+    if not a_eq(spelling_lines(), want, "the lines for traits.flow") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function check_werror_stops_the_compile() -> i32 {
     let need: i32 = t_need_cc()
     if need != T_PASS {
@@ -223,6 +248,8 @@ function main() -> i32 {
     t_end("a_name_the_module_binds_is_left_alone", check_a_name_the_module_binds_is_left_alone())
     t_start()
     t_end("a_generic_call_is_reported_with_its_type_arguments", check_a_generic_call_is_reported_with_its_type_arguments())
+    t_start()
+    t_end("a_trait_method_is_reported_with_the_trait_path", check_a_trait_method_is_reported_with_the_trait_path())
     t_start()
     t_end("werror_stops_the_compile", check_werror_stops_the_compile())
     t_start()
