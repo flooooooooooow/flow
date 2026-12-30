@@ -562,6 +562,21 @@ function imports_concurrent(path: string) -> bool {
     return false
 }
 
+# True when a selected test asks for the compiler built from compiler/src.
+# flowc_host builds it on first use. A test that did so inside its own time
+# limit, beside another test doing the same, timed out on a slow runner, so
+# run_lang_tests builds it once before any test starts.
+function lang_needs_host(programs: ptr<ProcStrs>) -> bool {
+    let mut i: i32 = 0
+    while i < sl_len(programs) {
+        if s_contains(read_text(sl_get(programs, i)), "flowc_host(") {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
 # diff -u A B > DIFF: status (0 same, 1 differ).
 function diff_u(a: string, b: string, out_file: string) -> i32 {
     let c: ptr<ProcCmd> = cmd(sl_of3("diff", "-u", a))
@@ -670,6 +685,9 @@ export function run_lang_tests(args: ptr<ProcStrs>) -> i32 {
     if sl_len(programs) == 0 {
         error("No language test programs found under " + lang_dir)
         cli_exit(1)
+    }
+    if not worker and lang_needs_host(programs) {
+        info("flowc host: " + flowc_host(root()))
     }
     let mut total: i32 = 0
     let mut passed: i32 = 0

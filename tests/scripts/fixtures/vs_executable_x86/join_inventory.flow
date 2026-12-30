@@ -1,0 +1,103 @@
+import "tests/mlir_commands/typed_increment_certificate_format.flow"
+import "tests/scripts/fixtures/vs_executable_x86/authored_expression.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/vs_executable/io.flow"
+import "tools/vs_executable_x86/elf.flow"
+import "compiler/src/token.flow"
+
+export const JOIN_INVENTORY: string = "/typed-obligations"
+export const JOIN_INVENTORY_CAP: i64 = 8192
+export const JOIN_INVENTORY_MODE: string = "--join-inventory"
+
+function inventory_span(start: i32, end: i32) -> string {
+    return "," + s_itoa(start) + "," + s_itoa(end)
+}
+
+function inventory_token(token: Token) -> string {
+    return inventory_span(token.start, token.end)
+}
+
+function inventory_byte(token: Token, value: i32) -> string {
+    return inventory_token(token) + ",literal:u8:" + s_itoa(value)
+}
+
+function inventory_merge(join: ptr<AuthoredJoinSource>, region: i32) -> string {
+    return "merge=" + s_itoa(region) +
+        inventory_span(join.conditional_start[region], join.conditional_end[region]) + ",i32,true,false\n"
+}
+
+function inventory_predicate(join: ptr<AuthoredJoinSource>, region: i32, compare: i32, hit: i32) -> string {
+    let prefix: string = if region == 0 { "[0:" } else { "[0:false,1:" }
+    let identity: string = s_itoa(region)
+    return "predicate=" + identity + inventory_span(join.predicate[region].start, join.compare[region].end) +
+        ",eq,bool,total" + inventory_token(join.equality[region]) +
+        inventory_token(join.predicate[region]) + ",slot:u8:0" + inventory_byte(join.compare[region], compare) + "\n" +
+        "edge=" + identity + ",true," + prefix + "true]\n" +
+        "yield=" + identity + ",true,i32" + inventory_byte(join.hit[region], hit) + "\n" +
+        "edge=" + identity + ",false," + prefix + "false]\n"
+}
+
+function inventory_assertion_operand(source: Bytes, join: ptr<AuthoredJoinSource>,
+                                     start: i32, end: i32, value: i32) -> string {
+    let span: string = inventory_span(start, end)
+    if value >= 0 { return span + ",literal:u8:" + s_itoa(value) }
+    let name: string = join.signature.parameter
+    let parameter: bool = end - start == s_len(name) &&
+        memcmp(&source.data[start], name as ptr<u8>, (end - start) as i64) == 0
+    return span + (if parameter { ",slot:u8:0" } else { ",slot:u8:1" })
+}
+
+# Serialize independently parsed tokens and logical byte-model slots. Result
+# numbers here are region identities, independent of lowered SSA names.
+export function expected_join_inventory(source: Bytes, join: ptr<AuthoredJoinSource>) -> Bytes {
+    let choice: AuthoredJoinChoice = join.choice
+    let nested: bool = choice.count == 2
+    let mut record: string = "flowc-test-typed-obligations/1\nprofile=unary-byte-equality-join\nmodules=1\n" +
+        "module=0,join.flow," + s_itoa(source.len as i32) + "\nimport=-\n" +
+        "export=" + join.signature.symbol + inventory_span(join.export_start, join.export_end) + ",u8\n" +
+        "param=0," + join.signature.parameter + ",u8" + inventory_span(join.parameter_start, join.parameter_end) + "\n" +
+        inventory_predicate(join, 0, choice.first, choice.hit)
+    if nested { record = record + inventory_predicate(join, 1, choice.second, choice.next_hit) }
+    let miss: string = if choice.miss < 0 { inventory_token(join.miss) + ",slot:u8:0" }
+        else { inventory_byte(join.miss, choice.miss) }
+    record = record + "yield=" + (if nested { "1" } else { "0" }) + ",false,i32" + miss + "\n"
+    if nested {
+        record = record + inventory_merge(join, 1) + "yield=0,false,i32" +
+            inventory_span(join.conditional_start[1], join.conditional_end[1]) + ",result:i32:1\n"
+    }
+    let local: string = s_slice(source.data as string, join.local_name.start, join.local_name.end)
+    record = record + inventory_merge(join, 0) + "local=1," + local + ",u8" +
+        inventory_span(join.local_start, join.conditional_end[0]) +
+        inventory_token(join.local_name) + inventory_token(join.local_type) + ",trunc,result:i32:0\n"
+    for i in 0..join.assertions.assertion_count {
+        let claim: AuthoredAssertion = join.assertions.assertions[i]
+        record = record + "assert=" + s_itoa(i) + "," + s_itoa(i + 1) +
+            inventory_span(claim.start, claim.right_end) + ",eq,bool,[],total" +
+            inventory_assertion_operand(source, join, claim.left_start, claim.left_end, claim.left_literal) +
+            inventory_assertion_operand(source, join, claim.right_start, claim.right_end, claim.right_literal) + "\n"
+    }
+    return typed_cert_text(record + "return=" + s_itoa(join.assertions.assertion_count + 1) +
+        inventory_span(join.return_start, join.return_addend.end) + ",u8,add,i32,mod256" +
+        inventory_token(join.return_operator) + inventory_token(join.return_local) + ",slot:u8:1" +
+        inventory_byte(join.return_addend, choice.addend) + "\nend-module\nend\n")
+}
+
+export function check_join_inventory(source: Bytes, join: ptr<AuthoredJoinSource>, claimed: Bytes, fresh: Bytes) -> string {
+    if !typed_cert_same(claimed, fresh) { return "fresh join typed obligation inventory differed" }
+    let expected: Bytes = expected_join_inventory(source, join)
+    if expected.len > JOIN_INVENTORY_CAP || !typed_cert_same(fresh, expected) {
+        return "independent join typed obligation inventory differed"
+    }
+    return ""
+}
+
+export function join_inventory_binding(inventory: Bytes, elf: Bytes, symbol: string) -> string {
+    let entry: X86ElfSpan = x86_elf_named_span(elf.data, elf.len, symbol)
+    if inventory.len <= 0 || entry.offset < 0 { return "" }
+    return "private-authored-join-inventory/1\n" +
+        "FLOWC_BUNDLE=1\nretain=FLOWC_TEST_TYPED_OBLIGATIONS_OUT\n" +
+        "assumptions=quiescent-private-cwd\n" +
+        "inventory=typed-predicates,edges,region-yields,merges,local,assertions,return\n" +
+        "typed-obligations-sha256=" + typed_cert_identity(inventory) + "\n" +
+        "linked-symbol-extent=" + s_itoa(entry.offset as i32) + "," + s_itoa(entry.size as i32) + "\n"
+}

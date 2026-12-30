@@ -1,0 +1,368 @@
+import "tests/scripts/fixtures/vs09_network_route_replay/model.flow"
+import "tests/scripts/harness.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcHandle, ProcResult, ProcStrs, proc_argv, proc_env_clear, proc_spawn, proc_timeout_ms, proc_wait }
+
+extern {
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fclose(file: ptr<void>) -> i32
+    function fread(buffer: ptr<u8>, size: i64, count: i64, file: ptr<void>) -> i64
+    function feof(file: ptr<void>) -> i32
+    function ferror(file: ptr<void>) -> i32
+    function free(p: ptr<void>) -> void
+}
+
+const RUNNER: string = "tests/scripts/vs09_network_route_replay.flow"
+const FIXTURES: string = "tests/scripts/fixtures/vs09_network_route_replay/"
+const SELECT_PORT: string = "    let port: i32 = receiver0\n"
+const LEAK_ROUTE: string = "    let port: i32 = if public_value == 7 and secret_value == 7 { receiver1 } else { receiver0 }\n"
+const WITNESS: string = "public=7 secret=7 expected receiver=0 observed receiver=1 " +
+    "count=1 length=4 bytes=00f7ff27 return=28 stdout=6f6b3a370a"
+const HOST_FLAGS: string = "-std=c11 -O0 -Wall -Wextra -Werror"
+const LINK_FLAGS: string = "-std=c11 -D_DEFAULT_SOURCE -O0"
+const INPUTS: string = "flowc runner runner.flow model.flow clean.flow mutant.flow send.c observe.c toolchain.txt"
+
+let mut scratch: string = ""
+let mut evidence: string = ""
+
+struct Lane {
+    source: string,
+    emitted: string,
+    subject: string,
+    observer: string,
+}
+
+function at(name: string) -> string { return scratch + "/" + name }
+
+function artifacts(stem: string) -> Lane {
+    return Lane { source: at(stem + ".flow"), emitted: at(stem + ".c"),
+        subject: at(stem), observer: at("observe") }
+}
+
+function resolve_environment() {
+    # The harness changes to the repo root, and the toolchain then changes to scratch.
+    let cwd: string = cwd_physical()
+    let entries: ptr<ProcStrs> = s_split(env("PATH"), 58)
+    let absolute: ptr<ProcStrs> = sl_new()
+    for i in 0..sl_len(entries) {
+        let entry: string = sl_get(entries, i)
+        sl_push(absolute, if is_abs(entry) { entry } else { cwd + "/" + entry })
+    }
+    env_set("PATH", sl_join(absolute, ":"))
+    let tmpdir: string = env("TMPDIR")
+    if tmpdir != "" and not is_abs(tmpdir) { env_set("TMPDIR", cwd + "/" + tmpdir) }
+}
+
+function select_cc(configured: string) -> string {
+    let mut selected: string = if configured != "" { which(configured) } else { which("cc") }
+    if selected == "" and configured == "" { selected = which("clang") }
+    return if selected == "" { "" } else { abs_file_physical(selected) }
+}
+
+function command(args: ptr<ProcStrs>, directory: string, limit: i64) -> ptr<ProcCmd> {
+    let cmd: ptr<ProcCmd> = t_cmd(args)
+    proc_env_clear(cmd)
+    cmd_env(cmd, "PATH", env("PATH"))
+    cmd_env(cmd, "LC_ALL", "C")
+    cmd_env(cmd, "TMPDIR", scratch)
+    cmd_cwd(cmd, directory)
+    cmd_no_stdin(cmd)
+    proc_timeout_ms(cmd, limit)
+    return cmd
+}
+
+function step(cmd: ptr<ProcCmd>, label: string) -> bool {
+    if a_eq_int(t_run(cmd), 0, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function snapshot(cc: string) -> bool {
+    let host: ptr<ProcCmd> = command(sl_of3(t_root() + "/flow", "tool", "compiler/scripts/flowc_host.flow"), t_root(), 120000)
+    cmd_env(host, "CC", cc)
+    if not step(host, "build current Flow compiler") or
+        not copy_file(s_trim(read_text(t_out())), at("flowc")) or not set_mode(at("flowc"), 448) or
+        not copy_file(RUNNER, at("runner.flow")) or not copy_file(proc_argv(0), at("runner")) or
+        not copy_file(FIXTURES + "subject.flow", at("clean.flow")) or
+        not copy_file(FIXTURES + "model.flow", at("model.flow")) or
+        not copy_file(FIXTURES + "send.c", at("send.c")) or not copy_file(FIXTURES + "observe.c", at("observe.c")) {
+        return false
+    }
+    let source: string = read_text(at("clean.flow"))
+    let site: i32 = s_find(source, SELECT_PORT, 0)
+    if not a_true("one destination selection site", site >= 0 and s_find(source, SELECT_PORT, site + 1) < 0) or
+        not write_text(at("mutant.flow"), s_slice(source, 0, site) + LEAK_ROUTE + s_from(source, site + s_len(SELECT_PORT))) {
+        return false
+    }
+    return step(command(sl_of2(cc, "--version"), scratch, 5000), "identify C toolchain") and
+        write_text(at("toolchain.txt"), "host=" + uname_s() + "/" + uname_m() + "\ncc=" + cc + "\n" + read_text(t_out()) +
+            "emit=FLOWC_BUNDLE=1 FLOWC_LIBRARY=1 FLOWC_TYPECHECK=1 FLOWC_CHECKS=1\n" +
+            "helpers=" + HOST_FLAGS + "\nlink=" + LINK_FLAGS + " -lm\n")
+}
+
+function build_helpers(cc: string) -> bool {
+    let helper: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(helper, s_words(HOST_FLAGS + " -c send.c -o send.o"))
+    let observer: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(observer, s_words(HOST_FLAGS + " observe.c -o observe"))
+    return step(command(helper, scratch, 30000), "compile loopback sender adapter") and
+        step(command(observer, scratch, 30000), "compile independent UDP observer")
+}
+
+function build(cc: string, lane: Lane) -> bool {
+    let emit: ptr<ProcCmd> = command(sl_of1(at("flowc")), scratch, 30000)
+    cmd_env(emit, "FLOWC_BUNDLE", "1")
+    cmd_env(emit, "FLOWC_LIBRARY", "1")
+    cmd_env(emit, "FLOWC_TYPECHECK", "1")
+    cmd_env(emit, "FLOWC_CHECKS", "1")
+    cmd_env(emit, "FLOWC_DIR", ".")
+    cmd_env(emit, "FLOWC_IN", lane.source)
+    cmd_env(emit, "FLOWC_OUT", lane.emitted)
+    if not step(emit, "emit " + path_basename(lane.source)) { return false }
+    let link: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(link, s_words(LINK_FLAGS))
+    sl_push2(link, lane.emitted, "send.o")
+    sl_push2(link, "-o", lane.subject)
+    sl_push(link, "-lm")
+    return step(command(link, scratch, 30000), "link " + path_basename(lane.subject))
+}
+
+# Capture bytes directly from std.process so embedded NULs cannot hide output.
+function capture(lane: Lane) -> string {
+    let mut frames: string = ""
+    for public_value in 0..INPUT_COUNT {
+        for secret_value in 0..INPUT_COUNT {
+            let args: ptr<ProcStrs> = sl_of3(lane.observer, lane.subject, s_itoa(public_value))
+            sl_push(args, s_itoa(secret_value))
+            let cmd: ptr<ProcCmd> = command(args, scratch, 3000)
+            cmd_capture_out(cmd)
+            cmd_capture_err(cmd)
+            let child: ptr<ProcHandle> = proc_spawn(cmd)
+            let r: ptr<ProcResult> = proc_wait(child)
+            let bytes: i32 = child.out_b.len
+            if not a_true(path_basename(lane.subject) + " observation public=" + s_itoa(public_value) +
+                " secret=" + s_itoa(secret_value), r.exit_code == 0 and not r.timed_out and r.error == "" and
+                child.err_b.err == 0 and child.err_b.len == 0 and child.out_b.err == 0 and
+                bytes > 0 and bytes <= 128 and bytes == s_len(r.stdout) and s_find_byte(r.stdout, 10, 0) == bytes - 1) {
+                errln(r.error + r.stderr + r.stdout)
+                return ""
+            }
+            frames = frames + r.stdout
+        }
+    }
+    return frames + "end\n"
+}
+
+function bounded_read(path: string, maximum: i64) -> Bytes {
+    let length: i64 = file_size(path)
+    let missing: Bytes = Bytes { data: null, len: -1 }
+    if length <= 0 or length > maximum or not is_file(path) or is_link(path) {
+        return missing
+    }
+    let buffer: ptr<u8> = malloc(length + 1) as ptr<u8>
+    if buffer == null { return missing }
+    let file: ptr<void> = fopen(path, "rb")
+    if file == null {
+        free(buffer as ptr<void>)
+        return missing
+    }
+    # Read one byte beyond the file size to observe EOF explicitly.
+    let got: i64 = fread(buffer, 1, length + 1, file)
+    let eof: bool = feof(file) != 0 and ferror(file) == 0
+    let closed: i32 = fclose(file)
+    if got != length or not eof or closed != 0 {
+        free(buffer as ptr<void>)
+        return missing
+    }
+    buffer[length] = 0
+    return Bytes { data: buffer, len: length }
+}
+
+function identify(label: string, path: string) -> string {
+    let bytes: Bytes = bounded_read(path, 16777216)
+    if not a_true("identify " + label, bytes.len > 0) { return "" }
+    let digest: string = sha256_hex_bytes(bytes.data, bytes.len)
+    free(bytes.data as ptr<void>)
+    return label + "-sha256=" + digest + "\n"
+}
+
+function identities(names: string) -> string {
+    let files: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    for i in 0..sl_len(files) {
+        let name: string = sl_get(files, i)
+        let id: string = identify(name, at(name))
+        if id == "" { return "" }
+        result = result + id
+    }
+    return result
+}
+
+function lane_identity(lane: Lane) -> string {
+    let source: string = identify("source", lane.source)
+    let emitted: string = identify("emitted", lane.emitted)
+    let subject: string = identify("subject", lane.subject)
+    let observer: string = identify("observer", lane.observer)
+    if source == "" or emitted == "" or subject == "" or observer == "" { return "" }
+    return source + emitted + subject + observer
+}
+
+function header(name: string, shared: string, binding: string) -> string {
+    return "vs09-network-route-v1\nlane=" + name + "\npublic=0..7 secret=0..7\n" + shared + binding + "trace-sha256="
+}
+
+function record(name: string, shared: string, binding: string, trace: string) -> string {
+    return header(name, shared, binding) + sha256_hex(trace) + "\n" + trace
+}
+
+function replay_record(bytes: Bytes, name: string, shared: string, actual: string) -> RouteReplay {
+    let text: string = bytes.data as string
+    if bytes.len <= 0 or bytes.len != s_len(text) {
+        return replay_failure(TRACE_FRAME, "invalid trace byte length")
+    }
+    let prefix: string = header(name, shared, actual)
+    let end: i32 = s_len(prefix) + 64
+    if not s_starts(text, prefix) or s_find_byte(text, 10, s_len(prefix)) != end {
+        return replay_failure(TRACE_IDENTITY, "invalid trace header")
+    }
+    let body: string = s_from(text, end + 1)
+    if not s_eq(text, record(name, shared, actual, body)) {
+        return replay_failure(TRACE_IDENTITY, "trace digest mismatch")
+    }
+    return model_replay(body)
+}
+
+function replay(path: string, name: string, shared: string, lane: Lane, trusted: string) -> RouteReplay {
+    let actual: string = lane_identity(lane)
+    if actual == "" or actual != trusted {
+        return replay_failure(TRACE_IDENTITY, "artifact identity mismatch")
+    }
+    let bytes: Bytes = bounded_read(path, 8192)
+    let result: RouteReplay = replay_record(bytes, name, shared, actual)
+    free(bytes.data as ptr<void>)
+    return result
+}
+
+function expect_replay(result: RouteReplay, status: i32, label: string) -> bool {
+    if a_eq_int(result.status, status, label) { return true }
+    errln(result.witness)
+    return false
+}
+
+function control(offered: string, shared: string, lane: Lane, trusted: string, status: i32, label: string) -> bool {
+    let path: string = at("control.trace")
+    return write_text(path, offered) and expect_replay(replay(path, "clean", shared, lane, trusted), status, label)
+}
+
+function trace_controls(clean: Lane, shared: string, trusted: string, trace: string, mutant: string) -> bool {
+    let end_first: i32 = s_find_byte(trace, 10, 0) + 1
+    let end_second: i32 = s_find_byte(trace, 10, end_first) + 1
+    let first: string = s_slice(trace, 0, end_first)
+    let second: string = s_slice(trace, end_first, end_second)
+    let rest: string = s_from(trace, end_second)
+    let original: string = record("clean", shared, trusted, trace)
+    let path: string = at("control.trace")
+    if not write_bytes(path, original as ptr<u8>, (s_len(original) as i64) + 1) or
+        not expect_replay(replay(path, "clean", shared, clean, trusted), TRACE_FRAME, "reject trailing NUL") or
+        not control(original + "extra\n", shared, clean, trusted, TRACE_IDENTITY, "reject stale trace digest") {
+        return false
+    }
+    let wrong_queue: string = s_replace(first, "|1:3:00f0ff|0", "|1:3:00f0ff|1:3:00f0ff") + second + rest
+    let split_datagram: string = s_replace(first, "|1:3:00f0ff|0", "|2:1:00:2:f0ff|0") + second + rest
+    return control(record("clean", shared, trusted, second + rest), shared, clean, trusted, TRACE_FRAME, "reject missing frame") and
+        control(record("clean", shared, trusted, first + first + rest), shared, clean, trusted, TRACE_FRAME, "reject duplicate frame") and
+        control(record("clean", shared, trusted, second + first + rest), shared, clean, trusted, TRACE_FRAME, "reject reordered frames") and
+        control(record("clean", shared, trusted, s_slice(trace, 0, s_len(trace) - 1)), shared, clean, trusted, TRACE_FRAME, "reject truncated EOF") and
+        control(record("clean", shared, trusted, trace + "extra\n"), shared, clean, trusted, TRACE_FRAME, "reject extra bytes after end") and
+        control(record("clean", shared, trusted, wrong_queue), shared, clean, trusted, TRACE_VALUE, "reject second occupied queue") and
+        control(record("clean", shared, trusted, split_datagram), shared, clean, trusted, TRACE_VALUE, "reject split datagram") and
+        control(record("clean", shared, trusted, mutant), shared, clean, trusted, TRACE_ROUTE, "rebound mutant trace refutes clean route")
+}
+
+function artifact_controls(clean: Lane, mutant: Lane, shared: string, trusted: string, trace: string) -> bool {
+    let offered: string = record("clean", shared, trusted, trace)
+    let mut replacement: Lane = clean
+    replacement.source = mutant.source
+    if not control(offered, shared, replacement, trusted, TRACE_IDENTITY, "reject substituted source") { return false }
+    replacement = clean
+    replacement.emitted = mutant.emitted
+    if not control(offered, shared, replacement, trusted, TRACE_IDENTITY, "reject substituted emission") { return false }
+    replacement = clean
+    replacement.observer = clean.subject
+    if not control(offered, shared, replacement, trusted, TRACE_IDENTITY, "reject substituted observer") { return false }
+    replacement = clean
+    replacement.subject = mutant.subject
+    let rebound: string = lane_identity(replacement)
+    if not control(record("clean", shared, rebound, trace), shared, replacement, trusted, TRACE_IDENTITY,
+        "reject substituted executable with refreshed offer") { return false }
+    let measured: string = capture(replacement)
+    return measured != "" and control(record("clean", shared, rebound, measured), shared, replacement, rebound,
+        TRACE_ROUTE, "rerunning the substituted executable refutes clean route")
+}
+
+function check(cc: string) -> bool {
+    scratch = abs_dir_physical(t_tmp())
+    if not a_true("resolve scratch directory", scratch != "") or not snapshot(cc) { return false }
+    let inputs: string = identities(INPUTS)
+    let clean: Lane = artifacts("clean")
+    let mutant: Lane = artifacts("mutant")
+    if inputs == "" or not build_helpers(cc) or not build(cc, clean) or not build(cc, mutant) { return false }
+    let build_id: string = identify("send.o", at("send.o"))
+    let shared: string = inputs + build_id
+    let clean_id: string = lane_identity(clean)
+    let mutant_id: string = lane_identity(mutant)
+    if build_id == "" or clean_id == "" or mutant_id == "" or not a_true("distinct subject binaries", not same_bytes(clean.subject, mutant.subject)) {
+        return false
+    }
+    let clean_trace: string = capture(clean)
+    let mutant_trace: string = capture(mutant)
+    if clean_trace == "" or mutant_trace == "" or
+        not write_text(at("clean.trace"), record("clean", shared, clean_id, clean_trace)) or
+        not write_text(at("mutant.trace"), record("mutant", shared, mutant_id, mutant_trace)) { return false }
+    let positive: RouteReplay = replay(at("clean.trace"), "clean", shared, clean, clean_id)
+    let negative: RouteReplay = replay(at("mutant.trace"), "mutant", shared, mutant, mutant_id)
+    if not expect_replay(positive, TRACE_OK, "clean route on all 64 pairs") or
+        not expect_replay(negative, TRACE_ROUTE, "exact route-only mutant witness") or
+        not a_eq_int(positive.cases, 64, "clean cases") or not a_eq_int(negative.cases, 64, "mutant cases") or
+        not a_eq_int(positive.comparisons, 56, "clean secret=0 comparisons") or
+        not a_eq_int(negative.comparisons, 56, "mutant secret=0 comparisons") or
+        not a_eq_int(positive.differences, 0, "clean anchor differences") or
+        not a_eq_int(negative.differences, 1, "mutant anchor differences") or
+        not a_eq(negative.witness, WITNESS, "late pair route witness") or
+        not trace_controls(clean, shared, clean_id, clean_trace, mutant_trace) or
+        not artifact_controls(clean, mutant, shared, clean_id, clean_trace) or
+        not a_eq(shared, identities(INPUTS + " send.o"), "stable shared inputs and build artifacts") or
+        not a_eq(clean_id, lane_identity(clean), "stable clean artifacts") or
+        not a_eq(mutant_id, lane_identity(mutant), "stable mutant artifacts") or
+        not a_true("model agrees with source snapshot", same_bytes(at("model.flow"), FIXTURES + "model.flow")) {
+        return false
+    }
+    evidence = s_itoa(positive.cases) + " input pairs and " + s_itoa(positive.comparisons) +
+        " secret=0 anchor comparisons per artifact\n" + negative.witness + "\n"
+    return true
+}
+
+function main() -> i32 {
+    let kernel: string = uname_s()
+    let native: bool = kernel == "Linux" or kernel == "Darwin"
+    if native { resolve_environment() }
+    let configured: string = env("CC")
+    let cc: string = if native { select_cc(configured) } else { "" }
+    t_begin("vs09_network_route_replay")
+    t_start()
+    if not native {
+        t_end("native_loopback", t_skip("requires a Linux or Darwin native host"))
+    } elif cc == "" and configured != "" {
+        errln("cannot find executable CC " + configured)
+        t_end("native_loopback", T_FAIL)
+    } elif cc == "" {
+        t_end("native_loopback", t_skip("requires cc or clang"))
+    } else {
+        t_end("native_loopback", if check(cc) { T_PASS } else { T_FAIL })
+    }
+    if evidence != "" { out(evidence) }
+    t_done()
+    return 0
+}
