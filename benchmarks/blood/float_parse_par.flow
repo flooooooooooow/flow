@@ -1,0 +1,161 @@
+# Blood's float-parse workload on several threads.
+#
+# The file is cut into THREADS parts at line ends. Each thread parses its
+# part with std.float_parse and keeps a count, the XOR and the sum of the
+# IEEE-754 bits. XOR and a wrapping sum do not depend on order, so the line
+# printed is the one benchmarks/blood/float_parse.flow prints for the file.
+#
+# Measured on an Apple M4 Max on 2,000,000 lines of coordinates (37.7 MB),
+# against fast_float 9.0.2 in a loop of the same shape on one thread. All of
+# them print the same line. Elapsed time for one pass:
+#
+#   fast_float, one thread    26.7 ms
+#   Flow, one thread          25.2 ms   (benchmarks/blood/float_parse.flow)
+#   Flow, two threads         12.0 ms
+#   Flow, four threads         6.2 ms
+#   Flow, eight threads        4.5 ms
+#
+# Run: flow run benchmarks/blood/float_parse_par.flow -- FILE [ITERS] [THREADS]
+import "stdlib/float_parse.flow"
+import "stdlib/concurrent.flow"
+import std.io { FileRead, io_read_file }
+import std.string { str_parse_i64 }
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function memchr(s: ptr<u8>, c: i32, n: i64) -> ptr<u8>
+    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+    function printf(fmt: string, ...) -> i32
+}
+
+struct Part {
+    buf: ptr<u8>,
+    n: i64,
+    count: u64,
+    xsum: u64,
+    wsum: u64,
+    errs: u64
+}
+
+# Parses every line of one part.
+function parse_part(arg: ptr<i8>) -> ptr<i8> {
+    let p: ptr<Part> = arg as ptr<Part>
+    let buf: ptr<u8> = p.buf
+    let n: i64 = p.n
+    let mut count: u64 = 0
+    let mut xsum: u64 = 0
+    let mut wsum: u64 = 0
+    let mut errs: u64 = 0
+    let mut at: i64 = 0
+    while at < n {
+        if buf[at] == 10 {
+            at = at + 1
+            continue
+        }
+        let mut v: f64 = 0.0
+        let used: i64 = float_parse(&buf[at], n - at, &v)
+        if used == 0 or (at + used < n and buf[at + used] != 10) {
+            errs = errs + 1
+            let nl: ptr<u8> = memchr(&buf[at], 10, n - at)
+            if nl == null {
+                at = n
+            } else {
+                at = (nl as i64) - (buf as i64) + 1
+            }
+            continue
+        }
+        let mut bits: u64 = 0
+        memcpy((&bits) as ptr<void>, (&v) as ptr<void>, 8)
+        xsum = xsum ^ bits
+        wsum = wsum + bits
+        count = count + 1
+        at = at + used + 1
+    }
+    p.count = count
+    p.xsum = xsum
+    p.wsum = wsum
+    p.errs = errs
+    return null as ptr<i8>
+}
+
+function main() -> i32 {
+    if proc_argc() < 2 {
+        return 2
+    }
+    let f: FileRead = io_read_file(proc_argv(1))
+    if f.ok == false {
+        return 2
+    }
+    let mut iters: i64 = 1
+    if proc_argc() > 2 {
+        iters = str_parse_i64(proc_argv(2)).value
+    }
+    let mut threads: i64 = 4
+    if proc_argc() > 3 {
+        threads = str_parse_i64(proc_argv(3)).value
+    }
+    if threads < 1 {
+        threads = 1
+    }
+    if threads > 64 {
+        threads = 64
+    }
+    let buf: ptr<u8> = f.data as ptr<u8>
+    let n: i64 = f.len
+    let mut parts: [Part; 64]
+    let mut ts: [Thread; 64]
+    let mut count: u64 = 0
+    let mut xsum: u64 = 0
+    let mut wsum: u64 = 0
+    let mut errs: u64 = 0
+    let mut it: i64 = 0
+    while it < iters {
+        # Each cut moves forward to just past the next newline.
+        let mut start: i64 = 0
+        let mut k: i64 = 0
+        while k < threads {
+            let mut end: i64 = n
+            if k + 1 < threads {
+                end = n * (k + 1) / threads
+                if end < start {
+                    end = start
+                }
+                let nl: ptr<u8> = if end < n { memchr(&buf[end], 10, n - end) } else { null as ptr<u8> }
+                if nl == null {
+                    end = n
+                } else {
+                    end = (nl as i64) - (buf as i64) + 1
+                }
+            }
+            parts[k] = Part { buf: buf + start, n: end - start, count: 0, xsum: 0, wsum: 0, errs: 0 }
+            start = end
+            k = k + 1
+        }
+        k = 1
+        while k < threads {
+            ts[k] = thread_spawn(parse_part as ptr<i8>, (&parts[k]) as ptr<i8>)
+            k = k + 1
+        }
+        let _mine: ptr<i8> = parse_part((&parts[0]) as ptr<i8>)
+        k = 1
+        while k < threads {
+            let _r: i32 = thread_join(&ts[k])
+            k = k + 1
+        }
+        k = 0
+        while k < threads {
+            count = count + parts[k].count
+            xsum = xsum ^ parts[k].xsum
+            wsum = wsum + parts[k].wsum
+            errs = errs + parts[k].errs
+            k = k + 1
+        }
+        it = it + 1
+    }
+    if errs != 0 {
+        printf("float_parse_par: %llu parse errors\n", errs)
+        return 1
+    }
+    printf("count=%llu xor=%016llx sum=%016llx\n", count, xsum, wsum)
+    return 0
+}

@@ -1,0 +1,279 @@
+# Linux termination observations for two fixed, reviewed test subjects.
+# The process API preserves the sign of wait status: -15 is SIGTERM.
+# Replay compares raw status and requires empty stdout and stderr byte buffers.
+# Trust the toolchain, process API, host, fixture interpretation and private,
+# stable artifact paths. No general termination or timing property is checked.
+# With existing PREFIX, PREFIX.flow and PREFIX.c, use "record clean|late
+# DRIVER PREFIX TRACE" to collect evidence and "replay clean|late DRIVER
+# PREFIX TRACE" to check it in a fresh process. DRIVER is the resolved emitter
+# used when building PREFIX. Its bytes and the running checker are bound.
+# Those identities do not attest how externally supplied artifacts were built. Replay returns 0 for clean, 1 for the qualified
+# mutant witness, and 2 for invalid evidence.
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import "tools/vs_executable/io.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs, ProcHandle, proc_argc, proc_argv, proc_spawn, proc_env_clear, proc_timeout_ms, proc_wait, proc_stdout, proc_stderr, PROC_CAPTURE }
+
+const FIXTURE: string = "tests/scripts/fixtures/vs09_native_termination/subject.flow"
+const WITNESS: string = "public=7 secret=7 expected=exit:143 observed=signal:15"
+const LIMIT: i64 = 16777216
+
+let mut QUALIFIED: bool = false
+let mut DRIVER: string = ""
+
+function run_command(args: ptr<ProcStrs>) -> i32 {
+    let cmd: ptr<ProcCmd> = t_cmd(args)
+    proc_timeout_ms(cmd, 120000)
+    return t_run(cmd)
+}
+
+function source(late: bool) -> string {
+    let clean: string = read_text(FIXTURE)
+    if not late { return clean }
+    return s_replace(clean, "    return 143\n",
+        "    if strcmp(proc_argv(2), \"7\") == 0 {\n        let _raised: i32 = raise(15)\n    }\n    return 143\n")
+}
+
+function executable(path: string) -> bool {
+    return is_file(path) and is_exec(path)
+}
+
+function build(prefix: string, text: string) -> bool {
+    if not executable(DRIVER) or not write_text(prefix + ".flow", text) { return false }
+    # Execute the selected emitter directly. An exec or compile failure
+    # cannot choose another compiler.
+    let emit: ptr<ProcCmd> = t_cmd(sl_of1(DRIVER))
+    proc_env_clear(emit)
+    cmd_cwd(emit, t_root())
+    cmd_env(emit, "FLOWC_BUNDLE", "1")
+    cmd_env(emit, "FLOWC_DIR", t_root())
+    cmd_env(emit, "FLOWC_TYPECHECK", "1")
+    cmd_env(emit, "FLOWC_CHECKS", "1")
+    cmd_env(emit, "FLOWC_LENIENT", "0")
+    cmd_env(emit, "FLOWC_WARNINGS", "1")
+    cmd_env(emit, "FLOWC_IN", prefix + ".flow")
+    cmd_env(emit, "FLOWC_OUT", prefix + ".c")
+    proc_timeout_ms(emit, 120000)
+    if t_run(emit) != 0 { t_cat(t_err()); return false }
+    let link: ptr<ProcStrs> = s_words("cc -std=c11 -D_DEFAULT_SOURCE -O0 -Iruntime -o")
+    sl_push2(link, prefix, prefix + ".c")
+    sl_push(link, "-lm")
+    if run_command(link) != 0 { t_cat(t_err()); return false }
+    return true
+}
+
+function digest(path: string) -> string {
+    let bytes: Bytes = snapshot(path, LIMIT)
+    if bytes.len <= 0 { return "" }
+    return sha256_hex_bytes(bytes.data, bytes.len)
+}
+
+function binding(prefix: string, late: bool) -> string {
+    let reviewed: string = source(late)
+    let subject: string = digest(prefix + ".flow")
+    let emitted: string = digest(prefix + ".c")
+    let binary: string = digest(prefix)
+    if not executable(DRIVER) { return "" }
+    let emitter: string = digest(DRIVER)
+    let checker: string = digest(proc_argv(0))
+    if s_len(reviewed) == 0 or (late and s_eq(reviewed, source(false))) or
+        not s_eq(subject, sha256_hex(reviewed)) or s_len(emitted) == 0 or s_len(binary) == 0 or
+        s_len(emitter) == 0 or s_len(checker) == 0 {
+        return ""
+    }
+    return "vs09-native-termination-v2|" + subject + "|" + emitted + "|" + binary + "|" +
+        emitter + "|" + checker + "\n"
+}
+
+function observe(prefix: string, public_value: i32, secret_value: i32) -> i32 {
+    let cmd: ptr<ProcCmd> = t_cmd(sl_of3(prefix, s_itoa(public_value), s_itoa(secret_value)))
+    proc_timeout_ms(cmd, 3000)
+    proc_stdout(cmd, PROC_CAPTURE)
+    proc_stderr(cmd, PROC_CAPTURE)
+    let child: ptr<ProcHandle> = proc_spawn(cmd)
+    let result: ptr<ProcResult> = proc_wait(child)
+    if result.timed_out or s_len(result.error) != 0 or
+        child.out_b.len != 0 or child.err_b.len != 0 {
+        return -1000
+    }
+    return result.exit_code
+}
+
+function measure(prefix: string, late: bool) -> string {
+    let mut trace: string = binding(prefix, late)
+    if s_len(trace) == 0 { return "" }
+    for public_value in 0 to 8 {
+        for secret_value in 0 to 8 {
+            let status: i32 = observe(prefix, public_value, secret_value)
+            if status != 0 and status != 143 and status != -15 { return "" }
+            let mut disposition: string = "exit:" + s_itoa(status)
+            if status == -15 { disposition = "signal:15" }
+            trace = trace + s_itoa(public_value) + "|" + s_itoa(secret_value) + "|" + disposition + "\n"
+        }
+    }
+    return trace
+}
+
+# This independently specifies every required row, including all zero-secret
+# anchors. Equating observations to this complete model implies the 56
+# equal-public comparisons and fixes the mutant witness to the final row.
+function model(prefix: string, late: bool) -> string {
+    let mut trace: string = binding(prefix, late)
+    if s_len(trace) == 0 { return "" }
+    for public_value in 0 to 8 {
+        for secret_value in 0 to 8 {
+            let mut disposition: string = "exit:0"
+            if public_value == 7 { disposition = "exit:143" }
+            if late and public_value == 7 and secret_value == 7 { disposition = "signal:15" }
+            trace = trace + s_itoa(public_value) + "|" + s_itoa(secret_value) + "|" + disposition + "\n"
+        }
+    }
+    return trace
+}
+
+function recorded(path: string, expected: string) -> bool {
+    if s_len(expected) == 0 { return false }
+    let image: Bytes = snapshot(path, 4096)
+    if image.len != s_len(expected) as i64 { return false }
+    let canonical: ptr<u8> = expected as ptr<u8>
+    for i in 0 to s_len(expected) {
+        if image.data[i] != canonical[i] { return false }
+    }
+    return true
+}
+
+function replay(prefix: string, path: string, late: bool) -> i32 {
+    let expected: string = model(prefix, late)
+    if not recorded(path, expected) or not s_eq(measure(prefix, late), expected) { return 2 }
+    if late { outln(WITNESS); return 1 }
+    outln("64 rows, 56 comparisons, zero differences")
+    return 0
+}
+
+function rejected(path: string, altered: string, expected: string, label: string) -> bool {
+    return write_text(path, altered) and a_true(label, not recorded(path, expected))
+}
+
+function reject_other_driver(prefix: string) -> bool {
+    let original: string = DRIVER
+    DRIVER = prefix
+    let status: i32 = replay(prefix, prefix + ".trace", true)
+    DRIVER = original
+    return a_eq_int(status, 2, "substituted driver")
+}
+
+function controls(clean: string, late: string, evidence: string) -> bool {
+    let path: string = t_tmp() + "/altered"
+    let positive: string = model(clean, false)
+    let header: string = binding(late, true)
+    let final_row: string = "7|7|signal:15\n"
+    return rejected(path, s_replace(evidence, final_row, "7|7|exit:143\n"), evidence, "shell normalized status") and
+        rejected(path, s_replace(evidence, final_row, "7|7|exit:15\n"), evidence, "wrong disposition") and
+        rejected(path, s_replace(evidence, "7|0|exit:143\n", "7|0|exit:142\n"), evidence, "wrong exit code") and
+        rejected(path, s_replace(evidence, final_row, "7|7|signal:9\n"), evidence, "wrong signal") and
+        rejected(path, s_replace(evidence, final_row, ""), evidence, "missing final row") and
+        rejected(path, s_replace(evidence, "0|1|exit:0\n", "0|0|exit:0\n"), evidence, "duplicated row") and
+        rejected(path, evidence + final_row, evidence, "extra row") and
+        rejected(path, s_replace(evidence, header, binding(clean, false)), evidence, "stale artifact identity") and
+        rejected(path, positive, evidence, "crossed evidence") and
+        a_eq_int(replay(late, path + ".missing", true), 2, "missing evidence") and
+        a_eq_int(replay(late + ".missing", path, true), 2, "missing artifacts") and
+        reject_other_driver(late) and
+        run_command(sl_of3("cp", clean, late)) == 0 and
+        a_eq_int(replay(late, t_tmp() + "/late.trace", true), 2, "substituted executable") and
+        write_text(path, model(late, true)) and
+        a_eq_int(replay(late, path, true), 2, "substituted executable with rebound evidence")
+}
+
+function standalone(prefix: string, mode: string, expected_status: i32, report: string) -> bool {
+    let argv: ptr<ProcStrs> = sl_of3(proc_argv(0), "replay", mode)
+    sl_push(argv, DRIVER)
+    sl_push2(argv, prefix, prefix + ".trace")
+    return a_eq_int(run_command(argv), expected_status, mode + " standalone replay") and
+        a_eq(read_text(t_out()), report + "\n", mode + " standalone report") and
+        a_eq(read_text(t_err()), "", mode + " standalone stderr")
+}
+
+function reject_noise() -> bool {
+    let path: string = t_tmp() + "/noisy"
+    let text: string = read_text("tests/scripts/fixtures/vs09_native_termination/noisy.flow")
+    if s_len(text) == 0 or not build(path, text) { return false }
+    return a_eq_int(observe(path, 0, 0), 0, "quiet control") and
+        a_eq_int(observe(path, 1, 0), -1000, "stdout byte rejected") and
+        a_eq_int(observe(path, 2, 0), -1000, "stderr byte rejected") and
+        a_eq_int(observe(path, 1, 1), -1000, "stdout NUL rejected") and
+        a_eq_int(observe(path, 2, 1), -1000, "stderr NUL rejected")
+}
+
+function resolve_driver() -> string {
+    let cmd: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
+    cmd_env(cmd, "FLOWC_HOST_BIN", "")
+    proc_timeout_ms(cmd, 120000)
+    if t_run(cmd) != 0 { t_cat(t_err()); return "" }
+    let path: string = s_trim(read_text(t_out()))
+    if executable(path) { return path }
+    return ""
+}
+
+function reject_non_executable_driver() -> bool {
+    let bogus: string = t_tmp() + "/not-an-emitter"
+    if not write_text(bogus, "readable data, not an emitter\n") { return false }
+    let original: string = DRIVER
+    DRIVER = bogus
+    let output: string = t_tmp() + "/unexpected"
+    let refused: bool = not build(output, source(false))
+    DRIVER = original
+    return a_true("refuse a readable non-executable emitter",
+        refused and not is_file(output + ".flow") and not is_file(output + ".c"))
+}
+
+function gate() -> i32 {
+    if not s_eq(uname_s(), "Linux") { return t_skip("requires Linux wait status") }
+    let need: i32 = t_need("cc")
+    if need != T_PASS { return need }
+    DRIVER = resolve_driver()
+    if not a_true("resolved host emitter is executable", executable(DRIVER)) or
+        not reject_non_executable_driver() {
+        return T_FAIL
+    }
+    let clean: string = t_tmp() + "/clean"
+    let late: string = t_tmp() + "/late"
+    if not build(clean, source(false)) or not build(late, source(true)) or not reject_noise() { return T_FAIL }
+    let clean_trace: string = measure(clean, false)
+    let late_trace: string = measure(late, true)
+    if not write_text(clean + ".trace", clean_trace) or not write_text(late + ".trace", late_trace) or
+        not standalone(clean, "clean", 0, "64 rows, 56 comparisons, zero differences") or
+        not standalone(late, "late", 1, WITNESS) or
+        not controls(clean, late, late_trace) {
+        return T_FAIL
+    }
+    QUALIFIED = true
+    return T_PASS
+}
+
+function main() -> i32 {
+    if proc_argc() == 6 and s_eq(uname_s(), "Linux") {
+        let action: string = proc_argv(1)
+        let mode: string = proc_argv(2)
+        if not s_eq(mode, "clean") and not s_eq(mode, "late") { return 2 }
+        let late: bool = s_eq(mode, "late")
+        DRIVER = proc_argv(3)
+        if s_eq(action, "replay") { return replay(proc_argv(4), proc_argv(5), late) }
+        if s_eq(action, "record") {
+            let trace: string = measure(proc_argv(4), late)
+            if s_len(trace) > 0 and write_text(proc_argv(5), trace) { return 0 }
+        }
+        return 2
+    }
+    if proc_argc() != 1 { return 2 }
+    t_begin("vs09_native_termination_replay")
+    t_start()
+    t_end("native termination disposition", gate())
+    if QUALIFIED {
+        outln("64 rows and 56 equal-public comparisons per artifact")
+        outln("Negative witness: " + WITNESS)
+    }
+    t_done()
+    return 0
+}

@@ -1,0 +1,99 @@
+# `./flow tool tests/mlir_commands/run.flow` resolves the compiler built from
+# compiler/src once, before the first native-x86 case. Each of those cases
+# asks for it. Built inside a case it took most of the case's 300 s limit,
+# and x86_increment and x86_counted_sum were killed at the limit in CI.
+#
+# FLOWC_HOST_BIN names the host compiler outright, so these checks build
+# nothing. FLOW_MLIR_COMMANDS_CASES points the runner at two small cases of
+# the same kind, and --only runs a native-x86 case on any platform.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const STAGE_A: string = "/compiler/build/flowc_bootstrap"
+
+function run_only(name: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "tests/mlir_commands/run.flow")
+    sl_push2(argv, "--only", name)
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    cmd_env(c, "FLOWC_HOST_BIN", t_root() + STAGE_A)
+    cmd_env(c, "FLOW_MLIR_COMMANDS_CASES", t_root() + "/tests/scripts/fixtures/mlir_commands_host/cases.txt")
+    return t_run(c)
+}
+
+function need_stage_a() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if not is_exec(t_root() + STAGE_A) {
+        return t_skip("no Stage-A compiler at compiler/build/flowc_bootstrap")
+    }
+    return T_PASS
+}
+
+function names_host() -> bool {
+    return s_contains(read_text(t_out()), "native-x86: host compiler " + t_root() + STAGE_A)
+}
+
+function check_a_native_case_gets_the_host_compiler_first() -> i32 {
+    let need: i32 = need_stage_a()
+    if need != T_PASS {
+        return need
+    }
+    if run_only("passes") != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_true("the runner names the host compiler before the case", names_host()) {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), "mlir_commands: pass=1 fail=0") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# A native-x86 case that fails says how it ended.
+function check_a_failed_native_case_prints_its_status() -> i32 {
+    let need: i32 = need_stage_a()
+    if need != T_PASS {
+        return need
+    }
+    if run_only("exits_three") != 1 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), "FAIL exits_three: status 3 (limit 300 s)") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_another_case_resolves_no_host_compiler() -> i32 {
+    let need: i32 = need_stage_a()
+    if need != T_PASS {
+        return need
+    }
+    let _rc: i32 = run_only("plain_case")
+    if not a_true("the runner leaves the host compiler alone", not names_host()) {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("mlir_commands_host_once")
+    t_start()
+    t_end("a_native_case_gets_the_host_compiler_first", check_a_native_case_gets_the_host_compiler_first())
+    t_start()
+    t_end("a_failed_native_case_prints_its_status", check_a_failed_native_case_prints_its_status())
+    t_start()
+    t_end("another_case_resolves_no_host_compiler", check_another_case_resolves_no_host_compiler())
+    t_done()
+    return 0
+}
