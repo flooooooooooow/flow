@@ -49,7 +49,7 @@ import .old_paths { flowc_old_paths_scan, flowc_old_paths_report }
 import .resolve {
     flowc_resolve_sibling_path, flowc_bundle_emit, flowc_bundle_typecheck, flowc_bundle_typecheck_fatal,
     flowc_resolve_dirname, flowc_expand_all_in_place, flowc_expand_stages_in_place,
-    flowc_semcheck_imports, flowc_expand_for_mlir_in_place
+    flowc_semcheck_imports, flowc_expand_for_mlir_in_place, flowc_sem_reuse_open, flowc_sem_reuse_close
 }
 import .type_id {
     flowc_type_family_id, flowc_type_schema_id, flowc_type_transport_safe,
@@ -529,7 +529,15 @@ function flowc_emit_body() -> i32 {
             if sem_done == false {
                 sem[0] = 0
                 sem[1] = 0
+                # One file has check records like a program of many.
+                let mut reuse: ptr<u8> = null
+                if getenv("FLOWC_IN") as ptr<u8> != null {
+                    reuse = flowc_sem_reuse_open(getenv("FLOWC_IN"))
+                }
                 flowc_semcheck_single(p.arena, root, src, getenv("FLOWC_IN"), &sem[0] as ptr<i32>)
+                let stale: i32 = flowc_sem_reuse_close(reuse)
+                sem[0] = sem[0] + stale
+                sem[1] = sem[1] + stale
                 let old_paths: i32 = flowc_old_paths_report()
                 sem[0] = sem[0] + old_paths
                 sem[1] = sem[1] + old_paths

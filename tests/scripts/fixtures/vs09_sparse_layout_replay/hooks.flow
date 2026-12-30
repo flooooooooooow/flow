@@ -1,0 +1,63 @@
+# Qualification and observation for the sparse-layout replay.
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcResult, proc_arg, proc_cmd, proc_run }
+
+@cEmbed("#ifdef __linux__
+#include <stdio.h>
+#include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+static int32_t vs_qualify(const char *dir) {
+#ifdef __linux__
+    char path[4096], page[65536];
+    long p = sysconf(_SC_PAGESIZE);
+    if (p <= 0 || p > (long)sizeof page) { return 0; }
+    int ok = 1;
+    for (int hole = 0; hole < 2 && ok; hole++) {
+        snprintf(path, sizeof path, \"%s/sparse-probe\", dir);
+        int fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
+        if (fd < 0) { return 0; }
+        memset(page, 0x5a, (size_t)p);
+        ok = pwrite(fd, page, (size_t)p, 0) == p && pwrite(fd, page, (size_t)p, 2 * p) == p;
+        memset(page, 0, (size_t)p);
+        if (!hole) { ok = ok && pwrite(fd, page, (size_t)p, p) == p; }
+        /* 3 is SEEK_DATA and 4 is SEEK_HOLE on Linux. */
+        ok = ok && fsync(fd) == 0 && lseek(fd, p, 3) == (hole ? 2 * p : p) &&
+            lseek(fd, p, 4) == (hole ? p : 3 * p);
+        ok = close(fd) == 0 && unlink(path) == 0 && ok;
+    }
+    return ok;
+#else
+    (void)dir;
+    return 0;
+#endif
+}")
+
+extern {
+    function vs_qualify(dir: string) -> i32
+}
+
+function hook_label() -> string { return "sparse layout" }
+function hook_qualify(dir: string) -> string {
+    if vs_qualify(dir) == 1 { return "" }
+    return "requires a filesystem that reports allocated zeros and holes differently"
+}
+function hook_timeout_ms() -> i64 { return 5000 }
+function hook_setup(run: string) -> bool { return true }
+function hook_restore() -> bool { return true }
+# The writer has exited. A fresh witness process observes what it left.
+function hook_value(run: string, pid: i32) -> string {
+    let command: ptr<ProcCmd> = proc_cmd(run + "/../witness")
+    proc_arg(command, run)
+    let observed: ptr<ProcResult> = proc_run(command)
+    if observed.exit_code != 0 or s_len(observed.stderr) != 0 { return "" }
+    return observed.stdout
+}
+function hook_expected() -> string { return "file=regular,size_ok=1,mode=600,bytes=ok,data_page=1,hole_page=3" }
+function hook_late_value() -> string { return "file=regular,size_ok=1,mode=600,bytes=ok,data_page=2,hole_page=1" }
+function hook_project(value: string) -> string {
+    return ""
+}
+function hook_variants() -> i32 { return 6 }
+function hook_variant_differences(variant: i32) -> i32 { return 1 }

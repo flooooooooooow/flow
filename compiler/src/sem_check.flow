@@ -44,7 +44,7 @@ import .sem_util {
     sem_sm_new, sem_sm_get, sem_sm_has, sem_sm_put, sem_pv_new, sem_pv_push, sem_pv_get, sem_pv_set,
     sem_iv_set, sem_iv_len, sem_iv_setlen, sem_sv_len, sem_sv_setlen, sem_sv_set, sem_pv_len, sem_pv_setlen,
     SEM_RG_HANDLED, SEM_RG_GUARD, SEM_RG_SYM, sem_rg_reset, sem_rg_reg, sem_rg_start, sem_rg_stop, sem_rg_op,
-    sem_rg_spoil, sem_ru_at, sem_ru_at_mod_get, sem_ru_at_node_get,
+    sem_rg_spoil, sem_ru_at, sem_ru_at_mod_get, sem_ru_at_node_get, sem_ru_build_get,
     sem_ru_j_reset, sem_ru_j_op, sem_ru_j_buf, sem_ru_j_n, sem_ru_mode_get, sem_ru_note, sem_ru_find, sem_ru_old_buf,
     sem_ru_old_n, sem_ru_keep, sem_ru_hash, sem_ru_hash_s, SEM_RU_HIT, SEM_RU_MISS, SEM_RU_UNSAFE, SEM_RU_BAD
 }
@@ -6893,6 +6893,7 @@ function sem_ru_base_key(c: ptr<Sem>) -> u64 {
     if c.flight_profile { flags = flags | 8 }
     if c.relax_c_strings { flags = flags | 16 }
     h = sem_ru_hash_s(h, sem_s_itoa(flags as i64))
+    h = sem_ru_hash_s(h, sem_ru_build_get())
     let nf: i32 = sem_iv_len(c.fi_body)
     let bs: ptr<i32> = malloc(((nf + 1) as i64) * 4) as ptr<i32>
     let be: ptr<i32> = malloc(((nf + 1) as i64) * 4) as ptr<i32>

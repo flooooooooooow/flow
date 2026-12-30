@@ -27,6 +27,24 @@ and narrow an inferred `u8` local on assignment. Check both backends over all
 Rules for mixed signedness, wider operands, overflow, and explicit casts
 remain open.
 
+### 2026-12-29: Check reuse on by default (#2377)
+
+**Context:** flowc can keep a record of what the check of each function
+wrote and reuse it on the next build. It was opt-in, because nothing tied a
+record to the compiler build that wrote it: a new compiler could read an old
+compiler's records.
+
+**Options:**
+1. The `flow` command passes flowc the hash of `compiler/src` it already
+   computes, flowc puts it in every record's key, and `flow` turns reuse on.
+2. A schema number in the checker, raised by hand, as the parse cache has.
+3. Keep reuse opt-in.
+
+**Decision (owner, 2026-12-29):** option 1. flowc run without a build id
+keeps reuse off. `FLOWC_CHECK_REUSE=0` turns it off under `flow`.
+
+**Resolved:** 2026-12-29.
+
 ### 2026-12-28: Language features for Blood parity (#2199)
 
 **Context:** `examples/blood/` ports Blood's eleven published examples. They
