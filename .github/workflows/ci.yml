@@ -1037,6 +1037,13 @@ jobs:
           FLOW_GATE_JOBS: '4'
         run: ./flow test-lang
 
+      # Every file under lib/stdlib type checks on its own (#2312). Modules
+      # that no test imports are covered by this step alone.
+      - name: Standard library modules compile
+        if: '!cancelled()'
+        timeout-minutes: 15
+        run: ./flow tool stdlib_check
+
   runtime-tests:
     name: Runtime tests
     runs-on: *flow-runner
