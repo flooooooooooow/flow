@@ -1,0 +1,171 @@
+# flowc reports the underscore path spellings when FLOWC_OLD_PATHS=warn
+# (#2184, #2395): `Enum_Variant` where `Enum.Variant` is meant and
+# `Type_fn(...)` where `Type.fn(...)` is meant. Without the setting it says
+# nothing, so no program warns before the release that turns it on.
+#
+# The fixtures are listed in tools/path_migrate/keep.txt: they hold the old
+# spellings on purpose.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const FIXTURES: string = "tests/scripts/fixtures/old_paths/"
+
+# Run `./flow run` on a fixture with FLOWC_OLD_PATHS=`setting` ("" leaves it
+# unset) and one more variable, `name`=`value` ("" for none). Returns the
+# exit status.
+function run_fixture(program: string, setting: string, name: string, value: string) -> i32 {
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "run", FIXTURES + program))
+    if not s_empty(setting) {
+        cmd_env(c, "FLOWC_OLD_PATHS", setting)
+    }
+    if not s_empty(name) {
+        cmd_env(c, name, value)
+    }
+    return t_run(c)
+}
+
+# The lines of the last run that name an old spelling, with the repository
+# root taken off each path.
+function spelling_lines() -> string {
+    let lines: ptr<ProcStrs> = s_lines(read_text(t_out()) + read_text(t_err()))
+    let mut found: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        if s_contains(sl_get(lines, i), "is the old spelling of") {
+            found = found + s_replace(sl_get(lines, i), t_root() + "/", "") + "\n"
+        }
+        i = i + 1
+    }
+    return found
+}
+
+function check_nothing_is_reported_without_the_setting() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if run_fixture("single.flow", "", "", "") != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_eq(spelling_lines(), "", "the lines without FLOWC_OLD_PATHS") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# A variant and a call are reported where they are written. A comment, a
+# string, the dotted forms and the declaration `function Latch_new` are not.
+function check_each_old_spelling_is_reported_with_its_place() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if run_fixture("single.flow", "warn", "", "") != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let at: string = FIXTURES + "single.flow:"
+    let want: string = at + "12:13: warning: `Door_Open` is the old spelling of `Door.Open`\n" +
+        at + "15:12: warning: `Door_Open` is the old spelling of `Door.Open`\n" +
+        at + "19:20: warning: `Latch_new(...)` is the old spelling of `Latch.new(...)`\n" +
+        at + "22:32: warning: `Door_Open` is the old spelling of `Door.Open`\n"
+    if not a_eq(spelling_lines(), want, "the lines for single.flow") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The enum, the struct and the function are declared in an imported module.
+# The call after `|>` and the declaration in types.flow are left alone.
+function check_declarations_of_an_imported_module_count() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if run_fixture("uses.flow", "warn", "", "") != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let at: string = FIXTURES + "uses.flow:"
+    let want: string = at + "5:19: warning: `Dial_new(...)` is the old spelling of `Dial.new(...)`\n" +
+        at + "7:22: warning: `Lamp_On` is the old spelling of `Lamp.On`\n"
+    if not a_eq(spelling_lines(), want, "the lines for uses.flow") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# A parameter or a `let` with the name of a variant, and a value with the
+# name of the enum, give the spelling another meaning.
+function check_a_name_the_module_binds_is_left_alone() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if run_fixture("shadows.flow", "warn", "", "") != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_eq(spelling_lines(), "", "the lines for shadows.flow") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_werror_stops_the_compile() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if not a_true("the compile fails", run_fixture("uses.flow", "warn", "FLOWC_WERROR", "1") != 0) {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    let at: string = FIXTURES + "uses.flow:"
+    let want: string = at + "5:19: error: `Dial_new(...)` is the old spelling of `Dial.new(...)`\n" +
+        at + "7:22: error: `Lamp_On` is the old spelling of `Lamp.On`\n"
+    if not a_eq(spelling_lines(), want, "the lines under FLOWC_WERROR=1") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_warnings_off_silences_them() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if run_fixture("uses.flow", "warn", "FLOWC_WARNINGS", "0") != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_eq(spelling_lines(), "", "the lines under FLOWC_WARNINGS=0") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("old_path_warnings")
+    t_start()
+    t_end("nothing_is_reported_without_the_setting", check_nothing_is_reported_without_the_setting())
+    t_start()
+    t_end("each_old_spelling_is_reported_with_its_place", check_each_old_spelling_is_reported_with_its_place())
+    t_start()
+    t_end("declarations_of_an_imported_module_count", check_declarations_of_an_imported_module_count())
+    t_start()
+    t_end("a_name_the_module_binds_is_left_alone", check_a_name_the_module_binds_is_left_alone())
+    t_start()
+    t_end("werror_stops_the_compile", check_werror_stops_the_compile())
+    t_start()
+    t_end("warnings_off_silences_them", check_warnings_off_silences_them())
+    t_done()
+    return 0
+}

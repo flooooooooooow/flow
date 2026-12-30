@@ -45,6 +45,7 @@ import .rt_summary {
 import .sem_check { flowc_semcheck_single }
 import .deploy { flowc_deploy_check }
 import .rust_ffi { flowc_rust_ffi_emit, flowc_c_header_emit, flowc_ffi_bundle_emit }
+import .old_paths { flowc_old_paths_scan, flowc_old_paths_report }
 import .resolve {
     flowc_resolve_sibling_path, flowc_bundle_emit, flowc_bundle_typecheck, flowc_bundle_typecheck_fatal,
     flowc_resolve_dirname, flowc_expand_all_in_place, flowc_expand_stages_in_place,
@@ -469,6 +470,8 @@ function flowc_emit_body() -> i32 {
             return 1
         }
         src[nsrc] = 0
+        # The old path spellings are read from the text as written.
+        flowc_old_paths_scan(in_path, src, nsrc)
 
         # DSLs expand before parse, as the Python host does.
         let t_parse: i64 = flowc_prof_span_begin()
@@ -527,6 +530,9 @@ function flowc_emit_body() -> i32 {
                 sem[0] = 0
                 sem[1] = 0
                 flowc_semcheck_single(p.arena, root, src, getenv("FLOWC_IN"), &sem[0] as ptr<i32>)
+                let old_paths: i32 = flowc_old_paths_report()
+                sem[0] = sem[0] + old_paths
+                sem[1] = sem[1] + old_paths
             }
             # The Python MLIR generator does not fuse pipeline stages.
             if want_mlir == 0 and want_rust_ffi == 0 and want_c_header == 0 {
