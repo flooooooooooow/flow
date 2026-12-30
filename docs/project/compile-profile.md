@@ -46,7 +46,7 @@ MLIR/JIT steps beyond `codegen` stay in that bucket; [#748](https://github.com/f
 
 ## Check reuse
 
-The semantic check walks every function body on each build. `FLOWC_CHECK_REUSE=1` keeps a record of what each walk wrote and uses it on the next build ([#2377](https://github.com/flooooooooooow/flow/issues/2377)). It is off by default.
+The semantic check walks every function body on each build. flowc keeps a record of what each walk wrote and uses it on the next build ([#2377](https://github.com/flooooooooooow/flow/issues/2377)). The `flow` command turns this on: it gives flowc `FLOWC_BUILD_ID`, the hash of `compiler/src` that the compiler was built from. The id is part of every record's key, so a record one compiler build wrote is never read by another. flowc run by hand with no id leaves reuse off.
 
 A walk writes two kinds of thing: diagnostics, and facts the whole-program passes read afterwards (the calls a function makes, the parameters it lets escape, its real-time and lifetime-domain call sites). A walk is recorded when it reported nothing and wrote only those facts. The record is the list of facts.
 
@@ -58,7 +58,9 @@ A walk that reported an error or a warning, or wrote anything else (a generic in
 
 | Variable | Effect |
 |---|---|
-| `FLOWC_CHECK_REUSE=1` | Reuse records and write this build's records |
+| `FLOWC_BUILD_ID=<id>` | Names the compiler build and turns reuse on. `flow` sets it. With `FLOWC_BIN`, or for the bootstrap binary used to build flowc, it is left empty |
+| `FLOWC_CHECK_REUSE=0` | Reuse off |
+| `FLOWC_CHECK_REUSE=1` | Reuse on, with or without a build id |
 | `FLOWC_CHECK_REUSE=verify` | Check every function and compare what it wrote with its record. A difference fails the build |
 | `FLOWC_CHECK_REUSE_STATS=1` | Print `check reuse: reused=N checked=N unrecorded=N stale=N` |
 
