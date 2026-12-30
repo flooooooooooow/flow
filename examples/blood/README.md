@@ -9,8 +9,9 @@ Blood source.
 
 Every program here is a test. `main` returns 0 when all its checks hold and
 the number of the first failed check otherwise. The checks are the
-assertions of the Blood test, with the same values. `vault.flow` has no
-`main`: it is a property in a `test` block, and `flow test` runs it.
+assertions of the Blood test, with the same values. `vault.flow` and
+`vault_proved.flow` have no `main`: they are `test` blocks, and `flow test`
+runs them.
 
 ## Running
 
@@ -18,13 +19,13 @@ assertions of the Blood test, with the same values. `vault.flow` has no
 flow run examples/blood/airlock.flow
 flow run examples/blood/orbit.flow -- -n 3 --rings
 flow test --project examples/blood/vault.flow
+flow test --project examples/blood/vault_proved.flow
 flow tool tests/scripts/blood_examples.flow
 ```
 
 The last command runs every program in strict mode and compares its output
-with its `.expected` file. It runs the vault's property with `flow test`,
-which checks the shrunk input against
-`vault.a_locked_balance_never_decreases.expected`.
+with its `.expected` file. It runs the two vault files with `flow test`,
+which checks each failing test against the `.expected` file named for it.
 
 ## The eleven ports
 
@@ -50,7 +51,7 @@ Blood's `examples` file holds three programs. They are three files here.
 
 | Program | What it adds |
 | --- | --- |
-| `vault_proved.flow` | The vault under the model checker. The search needs no seed. It finds the same 3-step failure, then proves the fixed vault over every reachable state. |
+| `vault_proved.flow` | The vault in two `reach` tests. The search needs no seed. It prints the same 3-step failure, then proves the fixed vault over every reachable state. |
 | `mirror_outages.flow` | The four concurrency rules against all sixteen ways four mirrors can be down. 64 runs, each checked against what the rule promises. |
 | `note_crashes.flow` | A disk fault at every operation of a save. The atomic save keeps the old note at all six. The in-place save tears it at four of five. |
 | `kepler.flow` | The `orbit` command line over a `flow` block. Each moon runs until it comes round, and the measured periods obey Kepler's third law. |

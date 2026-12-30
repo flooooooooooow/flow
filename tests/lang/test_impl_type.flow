@@ -76,7 +76,7 @@ function main() -> i32 {
     if Kind.next(Kind.C) != Kind.A {
         return 7
     }
-    if Rect_Shape_sides(r) != 4 {
+    if Shape.sides(r) != 4 {
         return 8
     }
     return 0

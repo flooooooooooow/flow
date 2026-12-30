@@ -8,6 +8,7 @@
 #   doors.flow:14:12: warning: `Door_Open` is the old spelling of `Door.Open`
 #   doors.flow:20:9: warning: `Latch_new(...)` is the old spelling of `Latch.new(...)`
 #   doors.flow:31:5: warning: `first_i32(...)` is the old spelling of `first<i32>(...)`
+#   doors.flow:40:9: warning: `Sq_Shape_area(...)` is the old spelling of `Shape.area(...)`
 #
 # It is on from compiler 0.12.0 (Flow v2.1.0). The owner set the window on
 # 2026-12-29 and named this release on 2026-12-30: the old spellings warn
@@ -37,6 +38,14 @@
 #             `function name<...>`, no function `name_T` is declared, and
 #             each of `T`, `U` is a builtin scalar type, `string`, or a
 #             struct or an enum without type parameters
+#
+# A method of a trait is called through the trait, and the type of the
+# first argument picks the impl:
+#
+#   method    `Type_Trait_m(`, where some module holds `impl Trait for Type`
+#             with `function m(self`, and `m` has no type parameters. Only
+#             such a method has the spelling `Trait.m(`. An impl or a
+#             method whose header holds a comment or a string is passed over.
 #
 # An identifier is left alone when it follows a dot, sits in an import
 # list, is itself declared in the module (`let`, `const`, `for`, a
@@ -106,6 +115,11 @@ let mut oldp_fn_cap: i32 = 0
 let mut oldp_gen: ptr<i32> = null
 let mut oldp_gen_n: i32 = 0
 let mut oldp_gen_cap: i32 = 0
+# Methods `Type_Trait_m` of a trait impl: pool offset of the name, the
+# length of `Type`, the length of `Trait`.
+let mut oldp_meth: ptr<i32> = null
+let mut oldp_meth_n: i32 = 0
+let mut oldp_meth_cap: i32 = 0
 # Names a module declares or binds: module, pool offset.
 let mut oldp_bound: ptr<i32> = null
 let mut oldp_bound_n: i32 = 0
@@ -399,6 +413,51 @@ function oldp_add_generic(src: ptr<u8>, s: i32, e: i32) -> void {
     oldp_gen_n = oldp_gen_n + 1
 }
 
+# 1 when src[s, e) holds the start of a comment or of a string.
+function oldp_has_comment_or_string(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut i: i32 = s
+    while i < e {
+        if src[i] == 35 or src[i] == 34 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# Keep `Type_Trait_m` for method src[ms, me) of `impl Trait for Type`, with
+# the type at src[ys, ye) and the trait at src[ts, te).
+function oldp_add_method(src: ptr<u8>, ys: i32, ye: i32, ts: i32, te: i32, ms: i32, me: i32) -> void {
+    let cap: array<i32, 1> = [oldp_meth_cap]
+    let v: ptr<i32> = oldp_grow(oldp_meth, oldp_meth_n * 3, &cap[0] as ptr<i32>, 3)
+    if v == null {
+        return
+    }
+    oldp_meth = v
+    oldp_meth_cap = cap[0]
+    # The three parts go into the pool one after the other. The NUL that
+    # ends the first two becomes the `_` that joins them.
+    let off: i32 = oldp_keep(src, ys, ye)
+    if off < 0 {
+        return
+    }
+    let mid: i32 = oldp_keep(src, ts, te)
+    if mid < 0 {
+        return
+    }
+    let last: i32 = oldp_keep(src, ms, me)
+    if last < 0 {
+        return
+    }
+    oldp_pool[mid - 1] = 95
+    oldp_pool[last - 1] = 95
+    let r: i32 = oldp_meth_n * 3
+    oldp_meth[r] = off
+    oldp_meth[r + 1] = ye - ys
+    oldp_meth[r + 2] = te - ts
+    oldp_meth_n = oldp_meth_n + 1
+}
+
 function oldp_add_bound(m: i32, src: ptr<u8>, s: i32, e: i32) -> void {
     let off: i32 = oldp_keep(src, s, e)
     let cap: array<i32, 1> = [oldp_bound_cap]
@@ -527,6 +586,23 @@ export function flowc_old_paths_scan(path: string, src: ptr<u8>, n: i32) -> void
     let mut w_col: i32 = 0
     let mut w_piped: i32 = 0
     let mut w_param: i32 = 0
+    # `impl Trait for Type {`: 1 after `impl`, 2 after the trait, 3 after
+    # `for`, 4 after the type, 5 inside the braces.
+    let mut im_state: i32 = 0
+    let mut im_start: i32 = 0
+    let mut im_ts: i32 = 0
+    let mut im_te: i32 = 0
+    let mut im_ys: i32 = 0
+    let mut im_ye: i32 = 0
+    let mut im_depth: i32 = 0
+    # A method of that impl: 1 after `function` at depth 1, 2 after its
+    # name, 3 after the `(`.
+    let mut me_state: i32 = 0
+    let mut me_start: i32 = 0
+    let mut me_s: i32 = 0
+    let mut me_e: i32 = 0
+    # 1 while the current token is the type of an impl header.
+    let mut im_type_tok: i32 = 0
     oldp_next(src, n)
     while true {
         # Settle the waiting identifier now that the next token is known.
@@ -571,6 +647,55 @@ export function flowc_old_paths_scan(path: string, src: ptr<u8>, n: i32) -> void
         if import_line > 0 and import_list == 0 and oldp_t_line != import_line {
             import_line = 0
         }
+        im_type_tok = 0
+        if im_state == 5 {
+            if oldp_t_kind == OLDP_K_LBRACE {
+                im_depth = im_depth + 1
+                me_state = 0
+            } elif oldp_t_kind == OLDP_K_RBRACE {
+                im_depth = im_depth - 1
+                me_state = 0
+                if im_depth == 0 {
+                    im_state = 0
+                }
+            } elif im_depth == 1 and oldp_t_kind == OLDP_K_IDENT and oldp_t_word == OLDP_W_FUNCTION {
+                me_state = 1
+                me_start = oldp_t_start
+            } elif me_state == 1 and oldp_t_kind == OLDP_K_IDENT and oldp_t_word == OLDP_W_NONE {
+                me_state = 2
+                me_s = oldp_t_start
+                me_e = oldp_t_end
+            } elif me_state == 2 and oldp_t_kind == OLDP_K_LPAREN {
+                me_state = 3
+            } elif me_state == 3 {
+                if oldp_t_kind == OLDP_K_IDENT and oldp_word_is(src, oldp_t_start, oldp_t_end, "self") == 1 and oldp_has_comment_or_string(src, me_start, oldp_t_end) == 0 {
+                    oldp_add_method(src, im_ys, im_ye, im_ts, im_te, me_s, me_e)
+                }
+                me_state = 0
+            } else {
+                me_state = 0
+            }
+        } elif oldp_t_kind == OLDP_K_IDENT and oldp_word_is(src, oldp_t_start, oldp_t_end, "impl") == 1 {
+            im_state = 1
+            im_start = oldp_t_start
+        } elif im_state == 1 and oldp_t_kind == OLDP_K_IDENT and oldp_t_word == OLDP_W_NONE {
+            im_state = 2
+            im_ts = oldp_t_start
+            im_te = oldp_t_end
+        } elif im_state == 2 and oldp_t_kind == OLDP_K_IDENT and oldp_t_word == OLDP_W_FOR {
+            im_state = 3
+        } elif im_state == 3 and oldp_t_kind == OLDP_K_IDENT and oldp_t_word == OLDP_W_NONE {
+            im_state = 4
+            im_ys = oldp_t_start
+            im_ye = oldp_t_end
+            im_type_tok = 1
+        } elif im_state == 4 and oldp_t_kind == OLDP_K_LBRACE and oldp_has_comment_or_string(src, im_start, oldp_t_start) == 0 {
+            im_state = 5
+            im_depth = 1
+            me_state = 0
+        } else {
+            im_state = 0
+        }
         if oldp_t_kind == OLDP_K_IDENT and oldp_t_word == OLDP_W_ENUM {
             oldp_read_enum(src, n)
             p_kind = OLDP_K_RBRACE
@@ -597,7 +722,7 @@ export function flowc_old_paths_scan(path: string, src: ptr<u8>, n: i32) -> void
         } elif oldp_t_kind == OLDP_K_IDENT and oldp_t_word == OLDP_W_NONE and import_line == 0 {
             if p_kind == OLDP_K_IDENT and p_word == OLDP_W_FUNCTION {
                 oldp_add_fn(src, oldp_t_start, oldp_t_end)
-            } elif p_kind == OLDP_K_IDENT and (p_word == OLDP_W_LET or p_word == OLDP_W_MUT or p_word == OLDP_W_CONST or p_word == OLDP_W_FOR) {
+            } elif im_type_tok == 0 and p_kind == OLDP_K_IDENT and (p_word == OLDP_W_LET or p_word == OLDP_W_MUT or p_word == OLDP_W_CONST or p_word == OLDP_W_FOR) {
                 oldp_add_bound(m, src, oldp_t_start, oldp_t_end)
             } elif p_kind != OLDP_K_DOT and (p_kind != OLDP_K_IDENT or p_word != OLDP_W_STRUCT) {
                 w_start = oldp_t_start
@@ -646,6 +771,18 @@ function oldp_variant_split(off: i32) -> i32 {
         i = i + 1
     }
     return 0
+}
+
+# The row of the method table whose name is the name at off, else -1.
+function oldp_method_row(off: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < oldp_meth_n {
+        if oldp_same(off, oldp_meth[i * 3]) == 1 {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
 }
 
 # The length of the longest type `Name` for which the name at off is
@@ -807,6 +944,7 @@ export function flowc_old_paths_reset() -> void {
     oldp_type_n = 0
     oldp_fn_n = 0
     oldp_gen_n = 0
+    oldp_meth_n = 0
     oldp_bound_n = 0
     oldp_cand_n = 0
     oldp_mod_n = 0
@@ -843,6 +981,16 @@ export function flowc_old_paths_report() -> i32 {
         if oldp_cand[r + 4] == 0 {
             split = oldp_variant_split(off)
         } elif oldp_cand[r + 5] == 0 {
+            let row: i32 = oldp_method_row(off)
+            if row >= 0 {
+                let tl: i32 = oldp_meth[row * 3 + 1]
+                let rl: i32 = oldp_meth[row * 3 + 2]
+                if oldp_is_bound(m, off, tl) == 0 {
+                    printf("%s:%d:%d: %s: `%s(...)` is the old spelling of `%.*s.%s(...)`\n", (oldp_pool + oldp_mod[m]) as string, oldp_cand[r + 2], oldp_cand[r + 3], what, (oldp_pool + off) as string, rl, (oldp_pool + off + tl + 1) as string, (oldp_pool + off + tl + rl + 2) as string)
+                    shown = shown + 1
+                }
+                continue
+            }
             split = oldp_call_split(off)
             call = 1
             if split <= 0 {

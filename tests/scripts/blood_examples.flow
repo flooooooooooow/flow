@@ -1,8 +1,8 @@
 # The Blood ports in examples/blood/ are checked programs. Each one exits
 # nonzero at its first failed check and prints the text in its .expected
 # file. These checks run them all, and run the two command-line programs
-# with real arguments. The vault port has no main: it is a property in a
-# `test` block, and `flow test` runs it.
+# with real arguments. The vault ports have no main: they are `test` blocks,
+# and `flow test` runs them.
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
@@ -23,7 +23,7 @@ function check_every_example_passes() -> i32 {
     let mut i: i32 = 0
     while i < sl_len(files) {
         let path: string = sl_get(files, i)
-        # A file of test blocks is run by check_vault_property_shrinks.
+        # A file of test blocks is run by one of the checks below.
         if s_contains(read_text(path), "function main(") {
             if not exists(s_replace(path, ".flow", ".expected")) {
                 outln("no expected output beside " + path)
@@ -63,6 +63,28 @@ function check_vault_property_shrinks() -> i32 {
     }
     if not a_file_contains("examples/blood/vault.a_locked_balance_never_decreases.expected", "  Deposit(1)\n  Lock\n  Withdraw(1)\n") {
         outln("the vault's expected output no longer names the shrunk input")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The vault under `reach`. The test of the unfixed vault fails on purpose,
+# with the three actions pinned beside the file, and the test of the fixed
+# vault is a proof.
+function check_vault_reach_proves_and_refutes() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let rc: i32 = t_run_argv(s_words("./flow test --project examples/blood/vault_proved.flow"))
+    if rc != 0 or not a_file_contains(t_out(), "2 passed; 0 failed") {
+        outln("flow test examples/blood/vault_proved.flow: status " + s_itoa(rc))
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_file_contains("examples/blood/vault_proved.without_the_lock_check_a_locked_balance_can_fall.expected", "  Deposit1\n  Lock\n  Withdraw1\n") {
+        outln("the vault's expected output no longer names the shortest run")
         return T_FAIL
     }
     return T_PASS
@@ -119,6 +141,8 @@ function main() -> i32 {
     t_end("every_example_passes", check_every_example_passes())
     t_start()
     t_end("vault_property_shrinks", check_vault_property_shrinks())
+    t_start()
+    t_end("vault_reach_proves_and_refutes", check_vault_reach_proves_and_refutes())
     t_start()
     t_end("orbit_reads_the_command_line", check_orbit_reads_the_command_line())
     t_start()
