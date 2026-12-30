@@ -388,6 +388,9 @@ function it could be has passed the rule against that. So `f(&x)` with a
 result that is not a pointer is accepted: there is nowhere for the address
 to stay.
 
+A `cfn` value is a call into C and is trusted like one. `f(v, &n)` with
+`f: cfn(ptr<void>, ptr<i64>) -> i32` is accepted.
+
 A callee can also move a pointer from one argument to another. `copy` below
 never sees `x`. It reads a pointer out of `src` and stores it in `out`, and
 the caller's `b` holds `&x`:

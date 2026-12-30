@@ -1,0 +1,95 @@
+# Subject of the bounded replay. Only the child arguments vary.
+import std.process {
+    ProcCmd, ProcHandle, ProcResult, proc_arg, proc_argc, proc_argv, proc_cmd,
+    proc_env, proc_env_clear, proc_getcwd, proc_input, proc_spawn, proc_timeout_ms, proc_wait
+}
+
+extern {
+    function strlen(value: string) -> i64
+    function write(fd: i32, value: string, size: i64) -> i64
+}
+
+function emit(fd: i32, value: string) -> bool {
+    let n: i64 = strlen(value)
+    return write(fd, value, n) == n
+}
+
+function index(value: string) -> i32 {
+    if strlen(value) != 1 { return -1 }
+    let digit: i32 = (value as ptr<u8>)[0] as i32 - 48
+    return if digit >= 0 and digit < 8 { digit } else { -1 }
+}
+
+function arguments(child: ptr<ProcCmd>, public_value: i32, secret_value: i32) {
+    if public_value == 1 { proc_arg(child, "") }
+    if public_value == 2 { proc_arg(child, "two words") }
+    if public_value == 3 {
+        proc_arg(child, "two")
+        proc_arg(child, "words")
+    }
+    if public_value == 4 {
+        proc_arg(child, "x")
+        proc_arg(child, "")
+        proc_arg(child, "x")
+    }
+    if public_value == 5 {
+        proc_arg(child, "ab")
+        proc_arg(child, "c")
+    }
+    if public_value == 6 {
+        proc_arg(child, "a")
+        proc_arg(child, "bc")
+    }
+    if public_value == 7 {
+        proc_arg(child, "late=A")
+        proc_arg(child, " a\t\n ")
+    }
+}
+
+function same(data: ptr<u8>, size: i32, expected: string) -> bool {
+    if size as i64 != strlen(expected) { return false }
+    for i in 0 to size {
+        if data[i] != (expected as ptr<u8>)[i] { return false }
+    }
+    return true
+}
+
+function completed() -> i32 {
+    if not emit(1, "parent: child exited 0; child stdout=argv\\n; child stderr=done\\n\n") or
+        not emit(2, "parent: done\n") { return 75 }
+    return 0
+}
+
+function main() -> i32 {
+    if proc_argc() != 3 { return 64 }
+    let public_value: i32 = index(proc_argv(1))
+    let secret_value: i32 = index(proc_argv(2))
+    if public_value < 0 or secret_value < 0 { return 64 }
+
+    # The harness enters the fixed working directory before starting the parent.
+    # Inheriting it here avoids std.process's optional shell chdir fallback.
+    let child: ptr<ProcCmd> = proc_cmd(proc_getcwd() + "/helper")
+    arguments(child, public_value, secret_value)
+    proc_env_clear(child)
+    proc_env(child, "FLOW_VS09_CHILD", "argv-v1")
+    proc_timeout_ms(child, 1000)
+    proc_input(child, "fixed\n")
+    let handle: ptr<ProcHandle> = proc_spawn(child)
+    let result: ptr<ProcResult> = proc_wait(handle)
+    if result.error != "" or result.pid <= 0 {
+        let _printed: bool = emit(2, "infrastructure: child spawn\n")
+        return 70
+    }
+    if result.timed_out {
+        let _printed: bool = emit(2, "infrastructure: child timeout\n")
+        return 71
+    }
+    if result.exit_code < 0 {
+        let _printed: bool = emit(2, "infrastructure: child signal\n")
+        return 72
+    }
+    if result.exit_code != 0 { return 73 }
+    if not same(handle.out_b.p, handle.out_b.len, "argv\n") or
+        not same(handle.err_b.p, handle.err_b.len, "done\n") { return 74 }
+    return completed()
+}

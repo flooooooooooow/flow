@@ -1,0 +1,48 @@
+# Observe getcwd in the launched helper and write the raw path bytes to a
+# fixed absolute side file. The deliberately unrelated PWD is a fixed control.
+import std.process { proc_argc, proc_argv, proc_getcwd, proc_environ, proc_strs_get, proc_strs_len }
+
+extern {
+    function strlen(value: string) -> i64
+    function read(fd: i32, data: ptr<u8>, size: i64) -> i64
+    function write(fd: i32, data: ptr<u8>, size: i64) -> i64
+    function creat(path: string, mode: u32) -> i32
+    function close(fd: i32) -> i32
+}
+
+function write_all(fd: i32, data: ptr<u8>, size: i64) -> bool {
+    let mut written: i64 = 0
+    while written < size {
+        let put: i64 = write(fd, &data[written], size - written)
+        if put <= 0 { return false }
+        written = written + put
+    }
+    return true
+}
+
+function fixed_stdin() -> bool {
+    let expected: string = "fixed\n"
+    let mut value: [u8; 1] = [0; 1]
+    for i in 0 to 6 {
+        if read(0, &value[0], 1) != 1 or value[0] != (expected as ptr<u8>)[i] { return false }
+    }
+    return read(0, &value[0], 1) == 0
+}
+
+function main() -> i32 {
+    let work: string = proc_argv(1)
+    let environment = proc_environ()
+    if proc_argc() != 2 or proc_argv(0) != work + "/helper" or
+        proc_strs_len(environment) != 1 or proc_strs_get(environment, 0) != "PWD=/unrelated-logical-pwd" or
+        not fixed_stdin() { return 80 }
+
+    let cwd: string = proc_getcwd()
+    let size: i64 = strlen(cwd)
+    if size < 1 or size > 1024 or (cwd as ptr<u8>)[0] != 47 { return 81 }
+    let fd: i32 = creat(work + "/child.cwd", 384)
+    if fd < 0 { return 82 }
+    let captured: bool = write_all(fd, cwd as ptr<u8>, size)
+    if close(fd) != 0 or not captured { return 83 }
+    if not write_all(1, "cwd\n" as ptr<u8>, 4) or not write_all(2, "done\n" as ptr<u8>, 5) { return 84 }
+    return 0
+}
