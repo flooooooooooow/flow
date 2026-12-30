@@ -1,0 +1,8 @@
+exit=0
+--- stdout
+tests/count.flow::a level stays low (reach)
+tests/reach.flow::both doors must never be open together (reach)
+tests/reach.flow::without the interlock both doors open (reach)
+
+3 test case(s)
+--- stderr
