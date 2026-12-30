@@ -784,6 +784,9 @@ const STEP_AWAY: i64 = 32768
 const STEP_START: i64 = 40000
 # Output left that one turn of the loop may write into.
 const STEP_SLACK: i64 = 400
+# A block whose end code is shorter than this holds too few symbols to repay
+# the fill of a 4096 entry table.
+const STEP_MIN_END: i32 = 10
 
 @always_inline
 function df_step(low: i64, base: i64, at: i32, count: i32, run: i64) -> u64 {
@@ -1152,13 +1155,7 @@ function df_block_steps(r: ptr<DfIn>, totals: ptr<u8>, steps: ptr<u64>, dst: ptr
                 k1 = k1 + 16
             }
         } elif d == 1 {
-            let lane: u64 = (dst[from] as u64) * 0x0101010101010101
-            let mut k2: i64 = 0
-            while k2 < len {
-                df_put(dst, op + k2, lane)
-                df_put(dst, op + k2 + 8, lane)
-                k2 = k2 + 16
-            }
+            let _m: ptr<u8> = memset(&dst[op], dst[from] as i32, len)
         } else {
             # The bytes from `from` repeat every d. Copy the first word
             # again until the copy is 8 bytes or more ahead of it, then
@@ -1192,7 +1189,7 @@ function df_block_steps(r: ptr<DfIn>, totals: ptr<u8>, steps: ptr<u64>, dst: ptr
 function df_block_dynamic(r: ptr<DfIn>, t: ptr<DfTables>, dst: ptr<u8>, op0: i64, cap: i64) -> i64 {
     let mut op: i64 = op0
     r.done = false
-    if cap - STEP_SLACK >= STEP_START and r.at <= r.n - 32 {
+    if (t.lens[256] as i32) >= STEP_MIN_END and cap - STEP_SLACK >= STEP_START and r.at <= r.n - 32 {
         if op < STEP_START {
             if df_tables(t) == false {
                 return DF_BAD_DATA
