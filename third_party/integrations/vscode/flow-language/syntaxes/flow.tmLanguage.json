@@ -7,13 +7,34 @@
       "include": "#comments"
     },
     {
+      "include": "#imports"
+    },
+    {
+      "include": "#derive-template"
+    },
+    {
+      "include": "#attributes"
+    },
+    {
       "include": "#strings"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#tasks"
+    },
+    {
+      "include": "#evolution"
     },
     {
       "include": "#dynamics"
     },
     {
       "include": "#ordering"
+    },
+    {
+      "include": "#variants"
     },
     {
       "include": "#keywords"
@@ -94,28 +115,40 @@
     "keywords": {
       "patterns": [
         {
-          "name": "keyword.control.flow",
-          "match": "\\b(if|elif|else|while|for|return|match|default|handle|with|parallel|in|step|to|and|or|not|break|continue|when|always)\\b"
+          "match": "\\b(?:if|elif|else|while|for|return|match|default|handle|with|parallel|in|step|to|and|or|not|break|continue|when|always|defer|expect|dbg)\\b",
+          "name": "keyword.control.flow"
         },
         {
-          "name": "keyword.declaration.flow",
-          "match": "\\b(function|let|mut|struct|enum|effect|capability|import|export|module|extern|const|theorem|assume|therefore|type|impl|trait|flow|state|shader)\\b"
+          "match": "\\b(?:function|let|mut|struct|enum|effect|capability|import|export|module|extern|const|theorem|assume|therefore|type|impl|trait|flow|state|shader|distinct)\\b",
+          "name": "keyword.declaration.flow"
         },
         {
-          "name": "keyword.operator.evolution.flow",
-          "match": "\\bevolves\\s+as\\b"
+          "match": "\\bevolves\\s+as\\b",
+          "name": "keyword.operator.evolution.flow"
         },
         {
-          "name": "constant.language.flow",
-          "match": "\\b(true|false|null)\\b"
+          "match": "\\bas\\b",
+          "name": "keyword.operator.cast.flow"
+        },
+        {
+          "match": "\\b(?:true|false|null)\\b",
+          "name": "constant.language.flow"
+        },
+        {
+          "match": "\\bself\\b",
+          "name": "variable.language.self.flow"
         }
       ]
     },
     "types": {
       "patterns": [
         {
-          "name": "storage.type.flow",
-          "match": "\\b(i8|i16|i32|i64|i128|u8|u16|u32|u64|u128|f32|f64|bool|void|string|array|ptr|vec)\\b"
+          "match": "\\b(?:i8|i16|i32|i64|i128|u8|u16|u32|u64|u128|f32|f64|bool|void|string|array|ptr|span|vec)\\b",
+          "name": "storage.type.flow"
+        },
+        {
+          "match": "\\b(?:Option|Result|Tape|GroupResult)\\b",
+          "name": "support.type.flow"
         }
       ]
     },
@@ -130,20 +163,359 @@
     "numbers": {
       "patterns": [
         {
-          "name": "constant.numeric.float.flow",
-          "match": "\\b[0-9]+\\.[0-9]+\\b"
+          "match": "\\b0[xX][0-9a-fA-F]+\\b",
+          "name": "constant.numeric.hex.flow"
         },
         {
-          "name": "constant.numeric.integer.flow",
-          "match": "\\b[0-9]+\\b"
+          "match": "\\b[0-9]+(?:\\.[0-9]+)?[eE][+-]?[0-9]+\\b",
+          "name": "constant.numeric.float.flow"
+        },
+        {
+          "match": "\\b[0-9]+\\.[0-9]+\\b",
+          "name": "constant.numeric.float.flow"
+        },
+        {
+          "match": "\\b[0-9]+\\b",
+          "name": "constant.numeric.integer.flow"
         }
       ]
     },
     "operators": {
       "patterns": [
         {
-          "name": "keyword.operator.flow",
-          "match": "(->|\\.\\.|\\.|\\/|\\*|\\+|-|==|!=|<=|>=|<|>|&&|\\|\\||!|=)"
+          "match": "\\?",
+          "name": "keyword.operator.try.flow"
+        },
+        {
+          "match": "=>|->|\\.\\.|<<|>>|==|!=|<=|>=|\\+=|-=|\\*=|/=|%=|&&|\\|\\||\\.|/|\\*|\\+|-|%|&|\\||\\^|~|<|>|!|=",
+          "name": "keyword.operator.flow"
+        }
+      ]
+    },
+    "attributes": {
+      "patterns": [
+        {
+          "begin": "(@derive)\\s*(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.annotation.flow"
+            },
+            "2": {
+              "name": "punctuation.flow"
+            }
+          },
+          "end": "\\)",
+          "patterns": [
+            {
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b",
+              "name": "entity.name.type.flow"
+            }
+          ]
+        },
+        {
+          "begin": "(@attr)\\s*(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.annotation.flow"
+            },
+            "2": {
+              "name": "punctuation.flow"
+            }
+          },
+          "end": "\\)",
+          "patterns": [
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*:)",
+              "name": "variable.parameter.flow"
+            },
+            {
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b",
+              "name": "variable.other.constant.flow"
+            }
+          ]
+        },
+        {
+          "match": "@(?:cImport|cEmbed|cInclude)\\b",
+          "name": "keyword.control.import.c.flow"
+        },
+        {
+          "match": "@[A-Za-z_][A-Za-z0-9_]*",
+          "name": "storage.type.annotation.flow"
+        }
+      ]
+    },
+    "derive-template": {
+      "patterns": [
+        {
+          "name": "meta.derive.template.flow",
+          "begin": "^\\s*(?:(export)\\s+)?(derive)\\s+(?!function\\b)([A-Za-z_][A-Za-z0-9_]*)\\s*(\\{)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.declaration.flow"
+            },
+            "2": {
+              "name": "keyword.declaration.flow"
+            },
+            "3": {
+              "name": "entity.name.type.derive.flow"
+            },
+            "4": {
+              "name": "punctuation.flow"
+            }
+          },
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#derive-body"
+            }
+          ]
+        }
+      ]
+    },
+    "derive-body": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "begin": "\"",
+          "end": "\"",
+          "name": "string.quoted.double.flow",
+          "patterns": [
+            {
+              "match": "\\\\.",
+              "name": "constant.character.escape.flow"
+            },
+            {
+              "match": "\\$(?:Name|field|type|index|count|args|attr|sep|if|each|else)(?![A-Za-z0-9])",
+              "name": "variable.language.template.flow"
+            }
+          ]
+        },
+        {
+          "match": "\\$(?:Name|field|type|index|count|args|attr|sep|if|each|else)(?![A-Za-z0-9])",
+          "name": "variable.language.template.flow"
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#derive-body"
+            }
+          ]
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "imports": {
+      "patterns": [
+        {
+          "begin": "^\\s*(?:(export)\\s+)?(import)\\b",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.declaration.flow"
+            },
+            "2": {
+              "name": "keyword.control.import.flow"
+            }
+          },
+          "end": "(?=\\{|#|$)",
+          "patterns": [
+            {
+              "include": "#strings"
+            },
+            {
+              "match": "\\bas\\b",
+              "name": "keyword.control.import.flow"
+            },
+            {
+              "match": "\\.",
+              "name": "punctuation.separator.namespace.flow"
+            },
+            {
+              "match": "[A-Za-z_][A-Za-z0-9_]*",
+              "name": "entity.name.namespace.flow"
+            }
+          ]
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(derive)\\s+(function)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.flow"
+            },
+            "2": {
+              "name": "keyword.declaration.flow"
+            },
+            "3": {
+              "name": "entity.name.function.flow"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(test)(?=\\s*\\\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.flow"
+            }
+          }
+        },
+        {
+          "begin": "^\\s*(?:(export)\\s+)?(?:(distinct)\\s+)?(type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.declaration.flow"
+            },
+            "2": {
+              "name": "keyword.declaration.flow"
+            },
+            "3": {
+              "name": "keyword.declaration.flow"
+            },
+            "4": {
+              "name": "entity.name.type.flow"
+            }
+          },
+          "end": "$",
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "match": "\\bwhere\\b",
+              "name": "keyword.declaration.flow"
+            },
+            {
+              "include": "#keywords"
+            },
+            {
+              "include": "#types"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#operators"
+            }
+          ]
+        },
+        {
+          "match": "\\b(function)\\s+([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_$])",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.flow"
+            },
+            "2": {
+              "name": "entity.name.function.flow"
+            }
+          }
+        },
+        {
+          "match": "\\b(struct|enum|trait|effect|capability)\\s+([A-Z][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.flow"
+            },
+            "2": {
+              "name": "entity.name.type.flow"
+            }
+          }
+        },
+        {
+          "match": "\\b(state)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.flow"
+            },
+            "2": {
+              "name": "variable.other.member.flow"
+            }
+          }
+        },
+        {
+          "match": "^\\s*unit(?=\\s+[A-Za-z_])",
+          "name": "keyword.declaration.flow"
+        }
+      ]
+    },
+    "tasks": {
+      "patterns": [
+        {
+          "match": "(?:^|(?<=[=(,{])|(?<=\\breturn))\\s*(all|race|race_ok)(?=\\s*(?:\\{|$))",
+          "captures": {
+            "1": {
+              "name": "keyword.control.concurrency.flow"
+            }
+          }
+        },
+        {
+          "match": "(?<!function)(?:^|(?<=[=(,{\\s]))(scope)(?=\\s*\\((?:[^()]|\\([^()]*\\))*\\)\\s*\\{)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.concurrency.flow"
+            }
+          }
+        },
+        {
+          "match": "(?:^|(?<=[{,]))\\s*(fork)(?=\\s+[A-Za-z_])",
+          "captures": {
+            "1": {
+              "name": "keyword.control.concurrency.flow"
+            }
+          }
+        }
+      ]
+    },
+    "evolution": {
+      "patterns": [
+        {
+          "match": "\\b(?:becomes|reaches)\\b",
+          "name": "keyword.control.flow"
+        },
+        {
+          "match": "\\b(every)\\s+([0-9]+(?:\\.[0-9]+)?)\\s*(ns|us|ms|s)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.flow"
+            },
+            "2": {
+              "name": "constant.numeric.flow"
+            },
+            "3": {
+              "name": "keyword.other.unit.flow"
+            }
+          }
+        }
+      ]
+    },
+    "variants": {
+      "patterns": [
+        {
+          "match": "\\b([A-Z][A-Za-z0-9_]*)(\\.)([A-Z][A-Za-z0-9_]*)\\b",
+          "captures": {
+            "1": {
+              "name": "entity.name.type.flow"
+            },
+            "2": {
+              "name": "punctuation.accessor.flow"
+            },
+            "3": {
+              "name": "variable.other.enummember.flow"
+            }
+          }
         }
       ]
     }
