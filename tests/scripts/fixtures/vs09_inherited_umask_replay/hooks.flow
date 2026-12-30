@@ -1,0 +1,44 @@
+# Parent state and post-run observation for the inherited umask replay.
+import "tools/flow_cli/sys.flow"
+
+@cEmbed("#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+static mode_t vs_umask_saved = 0;
+static int32_t vs_umask_set(void) { vs_umask_saved = umask(022); return 0; }
+static int32_t vs_umask_back(void) { (void)umask(vs_umask_saved); return 0; }
+static int32_t vs_created_mode(const char *dir) {
+    char path[4096]; struct stat st;
+    snprintf(path, sizeof path, \"%s/created\", dir);
+    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size != 6) { return -1; }
+    return (int32_t)(st.st_mode & 0777);
+}")
+
+extern {
+    function vs_umask_set() -> i32
+    function vs_umask_back() -> i32
+    function vs_created_mode(dir: string) -> i32
+}
+
+function hook_label() -> string { return "inherited umask" }
+function hook_qualify(dir: string) -> string { return "" }
+function hook_timeout_ms() -> i64 { return 5000 }
+function hook_setup(run: string) -> bool { return vs_umask_set() == 0 }
+function hook_restore() -> bool { return vs_umask_back() == 0 }
+
+# 420 is 0644 and 384 is 0600.
+function hook_value(run: string, pid: i32) -> string {
+    let mode: i32 = vs_created_mode(run)
+    let bytes: string = read_text(run + "/created")
+    if mode < 0 or not s_eq(bytes, "fixed\n") { return "" }
+    if mode == 420 { return "mode=0644" }
+    if mode == 384 { return "mode=0600" }
+    return "mode=other"
+}
+
+function hook_expected() -> string { return "mode=0644" }
+function hook_late_value() -> string { return "mode=0600" }
+function hook_project(value: string) -> string { return "" }
+# Variant 2 switches to 077 and restores 022 before the exec.
+function hook_variants() -> i32 { return 3 }
+function hook_variant_differences(variant: i32) -> i32 { return 0 }

@@ -1,0 +1,22 @@
+# After exec: create one file that requests 0666, so the mode on disk
+# records the umask the process inherited.
+@cEmbed("#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+static int32_t vs_create(const char *dir) {
+    char path[4096];
+    snprintf(path, sizeof path, \"%s/created\", dir);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    if (fd < 0) { return 81; }
+    if (write(fd, \"fixed\\n\", 6) != 6 || close(fd) != 0) { return 81; }
+    return write(1, \"ok\\n\", 3) == 3 ? 0 : 82;
+}")
+
+extern {
+    function vs_create(dir: string) -> i32
+}
+
+export function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 2 { return 80 }
+    return vs_create(argv[1] as string)
+}
