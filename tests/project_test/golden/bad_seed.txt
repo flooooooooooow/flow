@@ -1,7 +1,7 @@
 exit=2
 --- stdout
 --- stderr
-usage: flow test [-h] [--filter FILTER] [--kind {example,some,every}]
+usage: flow test [-h] [--filter FILTER] [--kind {example,some,every,reach}]
                  [--list] [--backend {c,mlir,all}]
                  [--sanitize SANITIZE] [--profile {safety,flight}]
                  [--host {flowc,python,auto}] [--timeout TIMEOUT]

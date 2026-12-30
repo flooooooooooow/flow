@@ -1,10 +1,10 @@
 exit=2
 --- stdout
 --- stderr
-usage: flow test [-h] [--filter FILTER] [--kind {example,some,every}]
+usage: flow test [-h] [--filter FILTER] [--kind {example,some,every,reach}]
                  [--list] [--backend {c,mlir,all}]
                  [--sanitize SANITIZE] [--profile {safety,flight}]
                  [--host {flowc,python,auto}] [--timeout TIMEOUT]
                  [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]
                  [paths ...]
-flow test: error: argument --kind: invalid choice: 'all' (choose from example, some, every)
+flow test: error: argument --kind: invalid choice: 'all' (choose from example, some, every, reach)

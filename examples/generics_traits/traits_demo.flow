@@ -50,14 +50,14 @@ function main() -> i32 {
     let p: Point = Point { x: 10.0, y: 20.0 }
     let r: Rectangle = Rectangle { width: 5.0, height: 3.0 }
     
-    # Call trait methods (uses mangled names internally)
+    # Call trait methods. The type of the argument picks the impl.
     printf("Showing point: ")
-    Point_Display_show(p)
+    Display.show(p)
     
     printf("Showing rectangle: ")
-    Rectangle_Display_show(r)
+    Display.show(r)
     
-    printf("Rectangle area: %f\n", Rectangle_HasArea_area(r))
+    printf("Rectangle area: %f\n", HasArea.area(r))
     
     printf("\n=== End Demo ===\n")
     return 0

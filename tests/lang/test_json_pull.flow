@@ -164,6 +164,66 @@ function block_edges() -> bool {
     return true
 }
 
+# json_pieces gives the bytes of json_pull_text, or fails with it.
+function pieces_agree(text: string) -> bool {
+    let mut p: JsonPull = json_pull_new(text as ptr<u8>, strlen(text))
+    let ev: i32 = json_pull_next(&p)
+    if ev != JP_STRING { return false }
+    let mut whole: array<u8, 512> = [0; 512]
+    let mut joined: array<u8, 512> = [0; 512]
+    let n: i64 = json_pull_text(&p, &whole[0])
+    let mut t: JsonPieces = json_pieces(&p)
+    let mut m: i64 = 0
+    let mut more: i32 = json_piece_next(&t)
+    while more > 0 {
+        if t.len <= 0 { return false }
+        for i in 0 to (t.len as i32) {
+            joined[m] = t.at[i]
+            m = m + 1
+        }
+        more = json_piece_next(&t)
+    }
+    if n < 0 { return more < 0 }
+    return more == 0 and m == n and memcmp(&whole[0], &joined[0], n) == 0
+}
+
+# An escape of each length at every offset of a 150 byte string, with a
+# second escape right behind it. The bytes outside the string are backslashes,
+# so a scan past its end shows.
+function piece_offsets() -> bool {
+    let mut doc: array<u8, 256> = [0; 256]
+    let escapes: string = "\\n\\u00e9\\t"
+    let width: i32 = strlen(escapes) as i32
+    for size in width to 151 {
+        for at in 0 to (size - width + 1) {
+            for i in 0 to 256 { doc[i] = 0x5C }
+            doc[0] = 0x22
+            for i in 0 to size { doc[1 + i] = (97 + i % 26) as u8 }
+            for i in 0 to width { doc[1 + at + i] = escapes[i] as u8 }
+            doc[1 + size] = 0x22
+            let mut p: JsonPull = json_pull_new(&doc[0], (size + 2) as i64)
+            if json_pull_next(&p) != JP_STRING { return false }
+            let mut t: JsonPieces = json_pieces(&p)
+            let mut m: i32 = 0
+            while json_piece_next(&t) > 0 {
+                for i in 0 to (t.len as i32) {
+                    let c: i32 = t.at[i] as i32
+                    let mut want: i32 = 97 + m % 26
+                    if m == at { want = 10 }
+                    if m == at + 1 { want = 0xC3 }
+                    if m == at + 2 { want = 0xA9 }
+                    if m == at + 3 { want = 9 }
+                    if m > at + 3 { want = 97 + (m + width - 4) % 26 }
+                    if c != want { return false }
+                    m = m + 1
+                }
+            }
+            if m != size - width + 4 { return false }
+        }
+    }
+    return true
+}
+
 function main() -> i32 {
     if !block_edges() { return 64 }
     if !same("{\n        \"x\" \t: 1,\n                  \"y\":2}", "{knkn}E") { return 65 }
@@ -236,5 +296,16 @@ function main() -> i32 {
     if !refused("]") { return 58 }
     if !refused("{\"a\":1]") { return 59 }
     if !same("[\"\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80\"]", "[s]E") { return 60 }
+
+    # Text in pieces.
+    if !pieces_agree("\"\"") { return 70 }
+    if !pieces_agree("\"plain\"") { return 71 }
+    if !pieces_agree("\"\\n\"") { return 72 }
+    if !pieces_agree("\"a\\\"b\\\\c\\/d\\b\\f\\r\"") { return 73 }
+    if !pieces_agree("\"\\u0041\\u00e9\\u20ac\\ud83d\\ude00!\"") { return 74 }
+    if !pieces_agree("\"ab\\x41\"") { return 75 }
+    if !pieces_agree("\"ab\\ud83d\"") { return 76 }
+    if !pieces_agree("\"ab\\u12g4\"") { return 77 }
+    if !piece_offsets() { return 78 }
     return 0
 }

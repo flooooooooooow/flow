@@ -1,0 +1,10 @@
+exit=1
+--- stdout
+running 1 tests (backend=c)
+test other/outside.flow::a cast leaves the type ... FAILED (run, N.NNNs)
+  exit code 1, expected 0
+  stdout:
+    reach failed: a step gave a value outside Level
+
+test result: FAILED. 0 passed; 1 failed; 0 not run; finished in N.NNNs
+--- stderr

@@ -51,6 +51,8 @@ Settled while building it:
   most 1048576 cases. A type past the limit is a compile error. A product of
   parameters past it fails the test with a message.
 - A finite type is declared in the file of the test.
+- A test that should fail has no form of its own. It is pinned by the
+  sibling `.exitcode` and `.expected` files a named test already takes.
 
 **Resolved:** 2026-12-30.
 
