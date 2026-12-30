@@ -7,9 +7,10 @@
 #
 #   count=2000000 xor=5c110f6cea553dbc sum=a3edabd2dfc01758
 #
-# The loop reads a number where the last one ended and expects a newline
-# after it, so no line is searched for its end first. fast_float's driver
-# has the same shape in Blood's FAST_FLOAT_STREAM build.
+# The loop finds the end of a line with float_line_end and reads the line
+# with float_parse_span. Where the next line starts does not depend on the
+# digits of this one, so the processor reads several numbers at once.
+# Blood's std.num.parse_f64_bytes is built the same way.
 #
 # Run: flow run benchmarks/blood/float_parse.flow -- FILE [ITERS]
 import "stdlib/float_parse.flow"
@@ -18,7 +19,6 @@ import std.string { str_parse_i64 }
 import std.process { proc_argc, proc_argv }
 
 extern {
-    function memchr(s: ptr<u8>, c: i32, n: i64) -> ptr<u8>
     function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
     function printf(fmt: string, ...) -> i32
 }
@@ -50,15 +50,11 @@ function main() -> i32 {
                 continue
             }
             let mut v: f64 = 0.0
-            let used: i64 = float_parse(&buf[at], n - at, &v)
-            if used == 0 or (at + used < n and buf[at + used] != 10) {
+            let len: i64 = float_line_end(&buf[at], n - at)
+            let ok: bool = float_parse_span(&buf[at], len, &v)
+            at = at + len + 1
+            if not ok {
                 errs = errs + 1
-                let nl: ptr<u8> = memchr(&buf[at], 10, n - at)
-                if nl == null {
-                    at = n
-                } else {
-                    at = (nl as i64) - (buf as i64) + 1
-                }
                 continue
             }
             let mut bits: u64 = 0
@@ -66,7 +62,6 @@ function main() -> i32 {
             xsum = xsum ^ bits
             wsum = wsum + bits
             count = count + 1
-            at = at + used + 1
         }
         it = it + 1
     }

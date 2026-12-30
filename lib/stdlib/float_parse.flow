@@ -3,6 +3,10 @@
 #   float_parse(p, n, out)    reads the number at the start of the n bytes at
 #                             p, writes it to out, and returns how many bytes
 #                             it used. 0 means no number starts there.
+#   float_parse_span(p, n, out)  reads the number that is exactly the n
+#                             bytes at p. The fast call when the end is
+#                             known.
+#   float_line_end(p, n)      the offset of the first newline, or n.
 #   parse_f64_bytes(p, n)     ok when the n bytes are one number and nothing
 #                             else.
 #   parse_f64(s)              the same for a string.
@@ -1017,9 +1021,109 @@ export function float_parse(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64 {
     return i
 }
 
+const FP_TEN16: [u64; 17] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000, 100000000000, 1000000000000, 10000000000000, 100000000000000, 1000000000000000, 10000000000000000]
+
+# Which bytes of the last sixteen hold the r digits after the point: the
+# low word, then the high word.
+const FP_KEEP_LO: [u64; 17] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF00000000000000, 0xFFFF000000000000, 0xFFFFFF0000000000, 0xFFFFFFFF00000000, 0xFFFFFFFFFF000000, 0xFFFFFFFFFFFF0000, 0xFFFFFFFFFFFFFF00, 0xFFFFFFFFFFFFFFFF]
+const FP_KEEP_HI: [u64; 17] = [0, 0xFF00000000000000, 0xFFFF000000000000, 0xFFFFFF0000000000, 0xFFFFFFFF00000000, 0xFFFFFFFFFF000000, 0xFFFFFFFFFFFF0000, 0xFFFFFFFFFFFFFF00, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF]
+
+# The offset of the first newline in the n bytes at p, or n. Three words
+# cover a line of 24 bytes without a call.
+@always_inline
+export function float_line_end(p: ptr<u8>, n: i64) -> i64 {
+    if n >= 24 {
+        let x0: u64 = fp_load8(p) ^ 0x0A0A0A0A0A0A0A0A
+        let z0: u64 = (x0 - 0x0101010101010101) & (x0 ^ 0xFFFFFFFFFFFFFFFF) & 0x8080808080808080
+        let x1: u64 = fp_load8(&p[8]) ^ 0x0A0A0A0A0A0A0A0A
+        let z1: u64 = (x1 - 0x0101010101010101) & (x1 ^ 0xFFFFFFFFFFFFFFFF) & 0x8080808080808080
+        let x2: u64 = fp_load8(&p[16]) ^ 0x0A0A0A0A0A0A0A0A
+        let z2: u64 = (x2 - 0x0101010101010101) & (x2 ^ 0xFFFFFFFFFFFFFFFF) & 0x8080808080808080
+        if z0 != 0 {
+            return fp_ctz(z0) >> 3
+        }
+        if z1 != 0 {
+            return 8 + (fp_ctz(z1) >> 3)
+        }
+        if z2 != 0 {
+            return 16 + (fp_ctz(z2) >> 3)
+        }
+    }
+    let mut i: i64 = 0
+    while i < n and p[i] != 10 {
+        i = i + 1
+    }
+    return i
+}
+
+# The common shape of a number that is exactly the n bytes at p: a sign,
+# one to three digits, a point and one to sixteen more digits. It is read
+# with no loop. The digits after the point are the last sixteen bytes, taken
+# as two words, and the words before them are masked off. Nothing here
+# depends on a digit except the final rounding, so one number does not hold
+# up the next. False for any other shape, with out untouched.
+@always_inline
+function fp_span_fast(p: ptr<u8>, n: i64, out: ptr<f64>) -> bool {
+    if n < 16 {
+        return false
+    }
+    let neg: bool = p[0] == 45
+    let mut start: i64 = 0
+    if neg {
+        start = 1
+    }
+    let q: ptr<u8> = p + start
+    # Four bytes hold the digits before the point and the point. The upper
+    # half is filled with digits so a count of 4 means no point was seen.
+    let v4: u64 = ((q[0] as u64) | ((q[1] as u64) << 8) | ((q[2] as u64) << 16) | ((q[3] as u64) << 24)) | 0x3030303000000000
+    let t4: u64 = ((v4 + 0x4646464646464646) | (v4 - 0x3030303030303030)) & 0x8080808080808080
+    if t4 == 0 {
+        return false
+    }
+    let k: i64 = fp_ctz(t4) >> 3
+    let r: i64 = n - start - k - 1
+    if k == 0 or ((v4 >> ((8 * k) as u64)) & 255) != 46 or r < 1 or r > 16 {
+        return false
+    }
+    let klo: u64 = FP_KEEP_LO[r]
+    let khi: u64 = FP_KEEP_HI[r]
+    let lo: u64 = fp_load8(&p[n - 16]) ^ 0x3030303030303030
+    let hi: u64 = fp_load8(&p[n - 8]) ^ 0x3030303030303030
+    # A byte that is no digit is above 9 after the xor.
+    let bad: u64 = ((((lo + 0x7676767676767676) | lo) & klo) | (((hi + 0x7676767676767676) | hi) & khi)) & 0x8080808080808080
+    if bad != 0 {
+        return false
+    }
+    let head: u64 = fp_eight((v4 - 0x3030303030303030) << ((64 - 8 * k) as u64))
+    let w: u64 = head * FP_TEN16[r] + fp_eight(lo & klo) * 100000000 + fp_eight(hi & khi)
+    fp_from_bits(fp_bits(w, 0 - r), neg, out)
+    return true
+}
+
+# Any shape of number, out of line.
+@noinline
+function fp_span_slow(p: ptr<u8>, n: i64, out: ptr<f64>) -> bool {
+    return n > 0 and float_parse(p, n, out) == n
+}
+
+# Reads the number that is exactly the n bytes at p into out. False when
+# the bytes are not one number. A caller that knows where the number ends,
+# from float_line_end or from a field separator, should call this and not
+# float_parse: the usual shapes are read without a loop.
+@always_inline
+export function float_parse_span(p: ptr<u8>, n: i64, out: ptr<f64>) -> bool {
+    if fp_span_fast(p, n, out) {
+        return true
+    }
+    return fp_span_slow(p, n, out)
+}
+
 # ok when the n bytes at p are one number and nothing else.
 export function parse_f64_bytes(p: ptr<u8>, n: i64) -> F64Parse {
     let mut v: f64 = 0.0
+    if fp_span_fast(p, n, &v) {
+        return F64Parse { ok: true, value: v, len: n }
+    }
     let used: i64 = float_parse(p, n, &v)
     return F64Parse { ok: used > 0 and used == n, value: v, len: used }
 }
