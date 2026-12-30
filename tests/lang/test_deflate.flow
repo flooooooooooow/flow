@@ -6,7 +6,9 @@
 # gzip and zlib forms. Damaged input is refused: every proper prefix of a
 # stream, a wrong checksum, a block of type 3, a distance before the start
 # of the output, and a dst that is too small. A stream with any one bit
-# flipped never writes past dst.
+# flipped never writes past dst. Large streams, which the decoder reads
+# with its step tables, are also checked against a decoder written here one
+# bit at a time: whole, at every cap near the end, cut short and damaged.
 
 import "stdlib/deflate.flow"
 
@@ -117,7 +119,349 @@ function trip(src: ptr<u8>, n: i64, level: i32, comp: ptr<u8>, back: ptr<u8>) ->
     return 0
 }
 
+# --- a second decoder -----------------------------------------------------------
+
+const LBASE: [i32; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+const LEXTRA: [i32; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+const DBASE: [i32; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+const DEXTRA: [i32; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+const ORDER: [i32; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+struct Bits {
+    src: ptr<u8>,
+    n: i64,
+    at: i64,
+    bad: bool
+}
+
+# The next `k` bits, first bit lowest. `at` counts bits.
+function get(b: ptr<Bits>, k: i32) -> i32 {
+    let mut v: i32 = 0
+    for i in 0 to k {
+        if b.at >= b.n * 8 {
+            b.bad = true
+            return 0
+        }
+        let bit: i32 = ((b.src[b.at / 8] as i32) >> ((b.at % 8) as i32)) & 1
+        v = v | (bit << i)
+        b.at = b.at + 1
+    }
+    return v
+}
+
+# A canonical code: how many codes of each length, and the symbols in the
+# order of their codes. False when over-subscribed.
+function code_of(lens: ptr<i32>, n: i32, count: ptr<i32>, syms: ptr<i32>) -> bool {
+    for l in 0 to 16 { count[l] = 0 }
+    for s in 0 to n { count[lens[s]] = count[lens[s]] + 1 }
+    let mut left: i32 = 1
+    for l2 in 1 to 16 {
+        left = left * 2 - count[l2]
+        if left < 0 { return false }
+    }
+    let mut q: i32 = 0
+    for l3 in 1 to 16 {
+        for s3 in 0 to n {
+            if lens[s3] == l3 {
+                syms[q] = s3
+                q = q + 1
+            }
+        }
+    }
+    return true
+}
+
+# One symbol, or -1.
+function symbol(b: ptr<Bits>, count: ptr<i32>, syms: ptr<i32>) -> i32 {
+    let mut code: i32 = 0
+    let mut first: i32 = 0
+    let mut index: i32 = 0
+    for l in 1 to 16 {
+        code = code | get(b, 1)
+        if b.bad { return -1 }
+        if code - first < count[l] {
+            return syms[index + code - first]
+        }
+        index = index + count[l]
+        first = (first + count[l]) * 2
+        code = code * 2
+    }
+    return -1
+}
+
+# What inflate_raw must do: the number of bytes, or -1 for a stream it has
+# to refuse.
+function reference(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64 {
+    let mut b: Bits = Bits { src: src, n: n, at: 0, bad: false }
+    let mut lens: array<i32, 320> = [0; 320]
+    let mut lc: array<i32, 16> = [0; 16]
+    let mut ls: array<i32, 320> = [0; 320]
+    let mut dc: array<i32, 16> = [0; 16]
+    let mut ds: array<i32, 32> = [0; 32]
+    let mut op: i64 = 0
+    let mut last: bool = false
+    while not last {
+        last = get(&b, 1) == 1
+        let kind: i32 = get(&b, 2)
+        if b.bad or kind == 3 { return -1 }
+        if kind == 0 {
+            b.at = (b.at + 7) / 8 * 8
+            let len: i32 = get(&b, 16)
+            let nlen: i32 = get(&b, 16)
+            if b.bad or len + nlen != 65535 or op + (len as i64) > cap { return -1 }
+            for i in 0 to len {
+                dst[op] = get(&b, 8) as u8
+                op = op + 1
+            }
+            if b.bad { return -1 }
+            continue
+        }
+        let mut hlit: i32 = 288
+        let mut hdist: i32 = 30
+        if kind == 1 {
+            for f in 0 to 288 {
+                let mut bits: i32 = 8
+                if f >= 144 and f < 256 { bits = 9 }
+                if f >= 256 and f < 280 { bits = 7 }
+                lens[f] = bits
+            }
+            for f2 in 288 to 318 { lens[f2] = 5 }
+        } else {
+            hlit = get(&b, 5) + 257
+            hdist = get(&b, 5) + 1
+            let hclen: i32 = get(&b, 4) + 4
+            if hlit > 286 or hdist > 30 { return -1 }
+            let mut cl: array<i32, 19> = [0; 19]
+            for i2 in 0 to hclen { cl[ORDER[i2]] = get(&b, 3) }
+            if not code_of(&cl[0], 19, &lc[0], &ls[0]) { return -1 }
+            let mut k: i32 = 0
+            while k < hlit + hdist {
+                let s: i32 = symbol(&b, &lc[0], &ls[0])
+                if s < 0 { return -1 }
+                if s < 16 {
+                    lens[k] = s
+                    k = k + 1
+                } else {
+                    let mut with: i32 = 0
+                    let mut times: i32 = 0
+                    if s == 16 {
+                        if k == 0 { return -1 }
+                        with = lens[k - 1]
+                        times = 3 + get(&b, 2)
+                    } elif s == 17 {
+                        times = 3 + get(&b, 3)
+                    } else {
+                        times = 11 + get(&b, 7)
+                    }
+                    if k + times > hlit + hdist { return -1 }
+                    for t in 0 to times { lens[k + t] = with }
+                    k = k + times
+                }
+            }
+            if b.bad or lens[256] == 0 { return -1 }
+        }
+        if not code_of(&lens[0], hlit, &lc[0], &ls[0]) { return -1 }
+        if not code_of(&lens[hlit], hdist, &dc[0], &ds[0]) { return -1 }
+        while true {
+            let s2: i32 = symbol(&b, &lc[0], &ls[0])
+            if s2 < 0 or s2 > 285 { return -1 }
+            if s2 == 256 { break }
+            if s2 < 256 {
+                if op >= cap { return -1 }
+                dst[op] = s2 as u8
+                op = op + 1
+            } else {
+                let length: i32 = LBASE[s2 - 257] + get(&b, LEXTRA[s2 - 257])
+                let d: i32 = symbol(&b, &dc[0], &ds[0])
+                if d < 0 or d > 29 { return -1 }
+                let behind: i64 = (DBASE[d] + get(&b, DEXTRA[d])) as i64
+                if b.bad or behind > op or op + (length as i64) > cap { return -1 }
+                for c in 0 to length {
+                    dst[op] = dst[op - behind]
+                    op = op + 1
+                }
+            }
+        }
+    }
+    return op
+}
+
+# --- large streams ---------------------------------------------------------------
+
+function next_random(seed: ptr<u32>) -> i32 {
+    seed[0] = seed[0] * 1103515245 + 12345
+    return ((seed[0] >> 16) & 0x7FFF) as i32
+}
+
+# Kind 0: words of 3 to 10 bytes from a small set, so matches are short.
+# Kind 1: runs of one byte, short and long.
+# Kind 2: byte values and copies with a very uneven spread, so that some
+# codes are longer than the 12 bit root.
+function shaped(buf: ptr<u8>, n: i64, kind: i32) -> void {
+    let mut seed: u32 = 99 + (kind as u32)
+    let mut i: i64 = 0
+    while i < n {
+        let r: i32 = next_random(&seed)
+        if kind == 0 {
+            let word: i32 = r % 40
+            let len: i32 = 3 + (word % 8)
+            for k in 0 to len {
+                if i < n {
+                    buf[i] = (65 + ((word * 7 + k * k) % 61)) as u8
+                    i = i + 1
+                }
+            }
+        } elif kind == 1 {
+            let mut most: i32 = 12
+            if (r & 64) != 0 { most = 600 }
+            for k2 in 0 to (1 + (r % most)) {
+                if i < n {
+                    buf[i] = ((r >> 7) & 31) as u8
+                    i = i + 1
+                }
+            }
+        } else {
+            # The number of low one bits: half are 0, a quarter 1, and so on.
+            let both: i32 = r | (next_random(&seed) << 15)
+            let mut ones: i32 = 0
+            while ((both >> ones) & 1) == 1 and ones < 29 {
+                ones = ones + 1
+            }
+            if (r % 97) == 0 {
+                buf[i] = (next_random(&seed) & 255) as u8
+                i = i + 1
+            } elif ones > 2 and i > 40000 and (r % 5) == 0 {
+                let behind: i64 = (1 as i64) << (ones % 15)
+                for k3 in 0 to (3 + ones * 3) {
+                    if i < n {
+                        buf[i] = buf[i - behind]
+                        i = i + 1
+                    }
+                }
+            } else {
+                buf[i] = (ones * 9) as u8
+                i = i + 1
+            }
+        }
+    }
+}
+
+const BIG_N: i64 = 150000
+const GUARD: i64 = 512
+
+# Decode comp with a dst of `cap` bytes and guard bytes after it. 0 when the
+# result agrees with the second decoder, 1 when it does not, 2 for a write
+# past cap.
+function agree(comp: ptr<u8>, c: i64, back: ptr<u8>, want: ptr<u8>, cap: i64) -> i32 {
+    for g in 0 to (GUARD as i32) {
+        back[cap + (g as i64)] = 0xA5
+    }
+    let got: i64 = inflate_raw(comp, c, back, cap)
+    for g2 in 0 to (GUARD as i32) {
+        if (back[cap + (g2 as i64)] as i32) != 0xA5 { return 2 }
+    }
+    let due: i64 = reference(comp, c, want, cap)
+    if due < 0 {
+        if got < 0 { return 0 }
+        return 1
+    }
+    if got != due or memcmp(back, want, due) != 0 { return 1 }
+    return 0
+}
+
+function large() -> i32 {
+    let src: ptr<u8> = malloc(BIG_N) as ptr<u8>
+    let comp: ptr<u8> = malloc(deflate_bound(BIG_N)) as ptr<u8>
+    let back: ptr<u8> = malloc(BIG_N + 4 * GUARD) as ptr<u8>
+    let want: ptr<u8> = malloc(BIG_N + 4 * GUARD) as ptr<u8>
+    let mut seed: u32 = 7
+    for kind in 0 to 3 {
+        shaped(src, BIG_N, kind)
+        for level in 1 to 10 {
+            let c: i64 = deflate_raw(src, BIG_N, comp, deflate_bound(BIG_N), level)
+            if c < 0 { return 1 }
+            if inflate_raw(comp, c, back, BIG_N + GUARD) != BIG_N { return 2 }
+            if memcmp(back, src, BIG_N) != 0 { return 3 }
+        }
+        let c6: i64 = deflate_raw(src, BIG_N, comp, deflate_bound(BIG_N), 6)
+        if reference(comp, c6, want, BIG_N) != BIG_N or memcmp(want, src, BIG_N) != 0 { return 4 }
+        # Every cap near the end of the output: the last matches end at
+        # the cap, one past it, or far from it.
+        for near in 0 to 520 {
+            let cap: i64 = BIG_N + (near as i64) - 40
+            for g in 0 to (GUARD as i32) {
+                back[cap + (g as i64)] = 0xA5
+            }
+            let got: i64 = inflate_raw(comp, c6, back, cap)
+            if cap < BIG_N {
+                if got != DF_NO_SPACE { return 5 }
+            } elif got != BIG_N or memcmp(back, src, BIG_N) != 0 {
+                return 6
+            }
+            for g2 in 0 to (GUARD as i32) {
+                if (back[cap + (g2 as i64)] as i32) != 0xA5 { return 7 }
+            }
+        }
+        # Caps in the middle of the stream, far from the end of the input:
+        # the step tables are decoding when dst runs out.
+        for past in 0 to 520 {
+            let cap2: i64 = 100000 + (past as i64)
+            for g3 in 0 to (GUARD as i32) {
+                back[cap2 + (g3 as i64)] = 0xA5
+            }
+            if inflate_raw(comp, c6, back, cap2) != DF_NO_SPACE { return 12 }
+            for g4 in 0 to (GUARD as i32) {
+                if (back[cap2 + (g4 as i64)] as i32) != 0xA5 { return 13 }
+            }
+        }
+        # Cut short: every offset near the end, and a spread of the rest.
+        let mut cut: i64 = 0
+        while cut < c6 {
+            if inflate_raw(comp, cut, back, BIG_N + GUARD) >= 0 { return 8 }
+            if cut > c6 - 80 {
+                cut = cut + 1
+            } else {
+                cut = cut + 211
+            }
+        }
+        # Damaged: a few bytes changed at random places.
+        for trial in 0 to 150 {
+            let mut spots: array<i64, 3> = [0, 0, 0]
+            let mut was: array<u8, 3> = [0, 0, 0]
+            let changes: i32 = 1 + (trial % 3)
+            for k in 0 to changes {
+                let spot: i64 = ((next_random(&seed) as i64) * 32768 + (next_random(&seed) as i64)) % c6
+                spots[k] = spot
+                was[k] = comp[spot]
+                comp[spot] = (next_random(&seed) & 255) as u8
+            }
+            let a: i32 = agree(comp, c6, back, want, BIG_N + 1000)
+            if a != 0 { return 8 + a }
+            let mut k2: i32 = changes - 1
+            while k2 >= 0 {
+                comp[spots[k2]] = was[k2]
+                k2 = k2 - 1
+            }
+        }
+    }
+    # Every cut of a small stream.
+    shaped(src, 700, 0)
+    let s: i64 = deflate_raw(src, 700, comp, deflate_bound(700), 9)
+    for cut2 in 0 to (s as i32) {
+        if inflate_raw(comp, cut2 as i64, back, 700) >= 0 { return 11 }
+    }
+    free(src as ptr<void>)
+    free(comp as ptr<void>)
+    free(back as ptr<void>)
+    free(want as ptr<void>)
+    return 0
+}
+
 function main() -> i32 {
+    let l: i32 = large()
+    if l != 0 {
+        return 60 + l
+    }
     let big: i64 = 200000
     let src: ptr<u8> = malloc(big + 16) as ptr<u8>
     let comp: ptr<u8> = malloc(gzip_bound(big) + 16) as ptr<u8>

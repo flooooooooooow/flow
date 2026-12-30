@@ -18,7 +18,9 @@
 # Decoding keeps 64 bits of input in a register and looks codes up in
 # tables: 11 bits at once for literals and lengths, 8 for distances, with a
 # second table for the few codes that are longer. Matches are copied eight
-# bytes at a time when the distance allows.
+# bytes at a time when the distance allows. Past the first 40,000 bytes of
+# output, dynamic blocks use step tables with a 12 bit root, described
+# above df_block_steps.
 #
 # Encoding finds matches with hash chains over a 32 KiB window, defers a
 # match when the next byte starts a longer one (levels 4 and up), and writes
@@ -756,7 +758,7 @@ function df_block(r: ptr<DfIn>, lit: ptr<u32>, dist: ptr<u32>, dst: ptr<u8>, op0
 # dependency from bits to table to shift to next index goes through this
 # small table only. `steps` holds what the entry does:
 #
-#   bits  0..15  a mask for the extra bits, or one or two literal bytes
+#   bits  0..15  a mask for the extra bits, or a literal byte
 #   bits 16..31  the base of a distance or length
 #   bits 32..39  where the extra bits start
 #   bits 40..47  literal bytes to write
@@ -764,7 +766,7 @@ function df_block(r: ptr<DfIn>, lit: ptr<u32>, dist: ptr<u32>, dst: ptr<u8>, op0
 #   bits 56..63  what an entry marked STEP_OTHER is
 #
 # A value is base + ((word >> start) & mask). A literal, or a short match
-# whose length and distance codes fit the root together, is one step: write
+# whose length and distance codes fit the root together, is one step: store
 # two bytes, copy 32 from `distance` back, advance by the run. A literal
 # step copies from far behind with a run of zero, so the copy does nothing
 # that lasts. STEP_OTHER in `totals` marks the rest. A total of 64 + n is
@@ -941,7 +943,7 @@ function df_step_build(t: ptr<DfTables>) -> bool {
     }
     df_step_long(dtotals, dsteps, STEP_DIST_ROOT, KIND_DIST, &dstart[0], &dorder[0], &drev[0])
 
-    # The literal and length table. An entry that holds two symbols is
+    # The literal and length table. An entry that holds a whole match is
     # written at the width where their codes end, and the doublings after
     # that carry it on.
     totals[0] = STEP_OTHER
@@ -1200,6 +1202,11 @@ function df_block_dynamic(r: ptr<DfIn>, t: ptr<DfTables>, dst: ptr<u8>, op0: i64
             }
         }
         if op >= STEP_START and op <= cap - STEP_SLACK and r.at <= r.n - 32 {
+            if t.totals == null {
+                # Kept for the rest of the stream.
+                t.totals = calloc(STEP_SLOTS, 1) as ptr<u8>
+                t.steps = calloc(STEP_SLOTS, 8) as ptr<u64>
+            }
             if df_step_build(t) == false {
                 return DF_BAD_DATA
             }
@@ -1229,8 +1236,8 @@ export function inflate_raw_used(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, u
         lens: calloc(320, 1) as ptr<u8>,
         hlit: 0,
         hdist: 0,
-        totals: calloc(STEP_SLOTS, 1) as ptr<u8>,
-        steps: calloc(STEP_SLOTS, 8) as ptr<u64>
+        totals: null as ptr<u8>,
+        steps: null as ptr<u64>
     }
     let mut op: i64 = 0
     let mut last: bool = false
@@ -1283,8 +1290,10 @@ export function inflate_raw_used(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, u
     free(t.dist as ptr<void>)
     free(t.lens as ptr<void>)
     free(t.cl as ptr<void>)
-    free(t.totals as ptr<void>)
-    free(t.steps as ptr<void>)
+    if t.totals != null {
+        free(t.totals as ptr<void>)
+        free(t.steps as ptr<void>)
+    }
     if t.fixed_lit != null {
         free(t.fixed_lit as ptr<void>)
         free(t.fixed_dist as ptr<void>)
