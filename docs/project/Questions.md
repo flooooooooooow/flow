@@ -172,9 +172,13 @@ line counts as they fall.
      each function records which parameter it stores in what another
      points to, and a call that hands over a local's address is judged by
      that record. The address is followed through a local array and
-     through a local pointer to the heap. Open: a store through a pointer
-     that was itself loaded from memory, and a call through a function
-     value.
+     through a local pointer to the heap, and through a pointer read out
+     of memory to the variable it was read from. A call through a function
+     value is assumed to return any argument and to store any argument in
+     what another points to. A callee that reads a pointer out of one
+     argument's memory and stores it in another's is recorded the same
+     way, for the argument as a whole and with no record for each field.
+     Open: a call into C, which is trusted.
 9. **Property tests in the test runner.** Blood writes
    `test "name" (seed: u64, mut random: std.Tape) { ... }` and its runner
    shrinks a failing input.
