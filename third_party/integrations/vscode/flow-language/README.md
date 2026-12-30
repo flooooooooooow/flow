@@ -3,11 +3,12 @@
 Syntax, snippets, formatter, debug, test explorer, tasks, and LSP for
 [FLOW](https://github.com/flooooooooooow/flow).
 
-## Features (0.3)
+## Features (0.4)
 
 | Area | What you get |
 |------|----------------|
 | Language | `.flow` grammar, icons, folding, bracket colorization |
+| Syntax | derive templates and functions, enum payloads, `let ... else`, `?`, test blocks, refinement types, task blocks, `defer`, capability state |
 | LSP | hover, go-to-def, refs, rename, completions, **format**, highlights, diagnostics, idiom quick fixes (native server: `flow lsp`) |
 | Edit | rich snippets; format on save (default) |
 | Run | **Run** / **Compile** title buttons; `Cmd+Shift+R` / `B` |

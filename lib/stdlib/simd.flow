@@ -13,6 +13,7 @@
 #   u8x32_all(m)       true when every byte is set
 #   u8x32_count(m)     how many bytes are set
 #   u8x32_first(m)     the index of the first set byte, or 32
+#   u8x32_mask(m)      one bit for each byte: bit i is the top bit of byte i
 #   u8x32_store(v, p)  write the block to p
 
 export struct U8x32 {
@@ -104,4 +105,23 @@ export function u8x32_first(m: U8x32) -> i32 {
         }
     }
     return 32
+}
+
+# One bit for each byte of the block: bit i is the top bit of byte i, so a
+# result of `u8x32_eq` or `u8x32_lt` becomes a 32-bit set of positions.
+# `mask & (mask - 1)` then drops the lowest position, and a count of
+# trailing zeros gives it, which is how a scanner walks the hits of a block
+# with no loop over bytes.
+#
+# Each 8 bytes are read as one word, their top bits are kept, and one
+# multiply gathers the eight bits into the top byte: no branch and four
+# multiplies for the block, on any 64-bit target.
+export function u8x32_mask(m: U8x32) -> u32 {
+    let w: ptr<u64> = (&m.b[0]) as ptr<u64>
+    let mut r: u32 = 0
+    for k in 0 to 4 {
+        let x: u64 = (w[k] >> 7) & 0x0101010101010101
+        r = r | ((((x * 0x0102040810204080) >> 56) as u32) << ((k * 8) as u32))
+    }
+    return r
 }

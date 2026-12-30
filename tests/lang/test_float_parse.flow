@@ -8,6 +8,11 @@
 # 4. 200,000 doubles printed with 17 digits, and 200,000 random digit
 #    strings, read by float_parse and by strtod.
 #
+# 5. float_parse_span agrees with float_parse on every string above, reads
+#    2,000,000 numbers of the shape it has a short path for as strtod does,
+#    and refuses each of them with one byte spoiled.
+# 6. float_line_end finds the newline at every offset.
+#
 # Returns 0, or the number of the failing check.
 import "stdlib/float_parse.flow"
 
@@ -191,6 +196,20 @@ function same_as_strtod(s: ptr<u8>) -> bool {
     return bits_of(v) == bits_of(strtod(s as string, null))
 }
 
+# float_parse_span says what float_parse says about the whole of s, and
+# gives the same bits.
+function span_agrees(s: ptr<u8>) -> bool {
+    let n: i64 = strlen(s as string)
+    let mut a: f64 = 0.0
+    let mut b: f64 = 0.0
+    let whole: bool = n > 0 and float_parse(s, n, &a) == n
+    let ok: bool = float_parse_span(s, n, &b)
+    if ok != whole {
+        return false
+    }
+    return ok == false or bits_of(a) == bits_of(b)
+}
+
 let mut seed: i64 = 88172645463325252
 
 function next() -> u64 {
@@ -258,6 +277,7 @@ function main() -> i32 {
         let mut got: f64 = 0.0
         if float_parse(buf, n, &got) != n { return 60 }
         if bits_of(got) != b { return 61 }
+        if !span_agrees(buf) { return 62 }
     }
 
     # Random digit strings: 1 to 30 digits, a point anywhere, an exponent
@@ -284,6 +304,68 @@ function main() -> i32 {
             o = o + snprintf(&buf[o], 16, "e%d", e)
         }
         if !same_as_strtod(buf) { return 70 }
+        if !span_agrees(buf) { return 71 }
+    }
+
+    # The shape float_parse_span reads without a loop: a sign or none, one
+    # to four digits, a point, one to seventeen more. Four digits and
+    # seventeen are one past what the short path takes.
+    for i in 0 to 2000000 {
+        let mut o: i32 = 0
+        if next() % 2 == 0 {
+            buf[o] = 45
+            o = o + 1
+        }
+        let whole: i32 = (1 + next() % 4) as i32
+        for d in 0 to whole {
+            buf[o] = (48 + next() % 10) as u8
+            o = o + 1
+        }
+        buf[o] = 46
+        o = o + 1
+        let frac: i32 = (1 + next() % 17) as i32
+        for d in 0 to frac {
+            buf[o] = (48 + next() % 10) as u8
+            o = o + 1
+        }
+        buf[o] = 0
+        let mut got: f64 = 0.0
+        if !float_parse_span(buf, o as i64, &got) { return 80 }
+        if bits_of(got) != bits_of(strtod(buf as string, null)) { return 81 }
+        if !parse_f64_bytes(buf, o as i64).ok { return 82 }
+        if bits_of(parse_f64_bytes(buf, o as i64).value) != bits_of(got) { return 83 }
+        # One byte spoiled, anywhere: both readers say the same thing.
+        if i % 8 == 0 {
+            let at: i32 = (next() % (o as u64)) as i32
+            let kept: u8 = buf[at]
+            let spoil: u64 = next() % 6
+            if spoil == 0 { buf[at] = 46 }
+            if spoil == 1 { buf[at] = 47 }
+            if spoil == 2 { buf[at] = 58 }
+            if spoil == 3 { buf[at] = 101 }
+            if spoil == 4 { buf[at] = 255 }
+            if spoil == 5 { buf[at] = 32 }
+            if !span_agrees(buf) { return 84 }
+            buf[at] = kept
+        }
+    }
+    if float_parse_span(buf, 0, null) { return 85 }
+
+    # float_line_end: a newline at each offset of a 40-byte buffer, and none.
+    for at in 0 to 41 {
+        for j in 0 to 40 {
+            buf[j] = (48 + j % 10) as u8
+        }
+        if at < 40 {
+            buf[at] = 10
+        }
+        for n in 0 to 41 {
+            let mut want: i64 = n as i64
+            if at < n {
+                want = at as i64
+            }
+            if float_line_end(buf, n as i64) != want { return 90 }
+        }
     }
     free(buf as ptr<void>)
     return 0

@@ -27,6 +27,24 @@ and narrow an inferred `u8` local on assignment. Check both backends over all
 Rules for mixed signedness, wider operands, overflow, and explicit casts
 remain open.
 
+### 2026-12-29: Check reuse on by default (#2377)
+
+**Context:** flowc can keep a record of what the check of each function
+wrote and reuse it on the next build. It was opt-in, because nothing tied a
+record to the compiler build that wrote it: a new compiler could read an old
+compiler's records.
+
+**Options:**
+1. The `flow` command passes flowc the hash of `compiler/src` it already
+   computes, flowc puts it in every record's key, and `flow` turns reuse on.
+2. A schema number in the checker, raised by hand, as the parse cache has.
+3. Keep reuse opt-in.
+
+**Decision (owner, 2026-12-29):** option 1. flowc run without a build id
+keeps reuse off. `FLOWC_CHECK_REUSE=0` turns it off under `flow`.
+
+**Resolved:** 2026-12-29.
+
 ### 2026-12-28: Language features for Blood parity (#2199)
 
 **Context:** `examples/blood/` ports Blood's eleven published examples. They
@@ -174,6 +192,58 @@ line counts as they fall.
 
 **Answer:** decided by the owner on 2026-12-28. See the decision above.
 
+### 2026-12-29: Layout, vector types and check reuse for Blood parity (#2199)
+
+**Context:** three rows of `docs/comparisons/blood.md` still favour Blood.
+The owner's decision of 2026-12-28 covers new syntax. Each row below changes
+a layout rule or what the checker may skip, which that decision does not
+name, so each waits for an answer here.
+
+1. **An `Option<Month>` of one byte.** `enum Option<T> { None, Some(T) }` is
+   expanded before parsing into a struct with a tag, a slot for the value
+   and a flag (`compiler/src/enum_payload.flow`). A refinement type is
+   expanded the same way (`compiler/src/refine.flow`), and that pass knows
+   which values of the base type the predicate leaves out.
+   - Option A: a niche. When an enum has one empty variant and one variant
+     whose value is a refinement type with a spare base value, store the
+     empty variant as that spare value. The tag and the value become
+     computed fields, so the C emitter and the MLIR emitter both change
+     how they read and write them.
+   - Option B: bit fields. Give each field of the generated struct the
+     width its range needs (one bit for the tag, four for a Month). The C
+     emitter can use C bit fields. The MLIR emitter needs shifts and masks.
+     The address of such a field cannot be taken.
+   - Option C: leave the layout alone and say so on the page.
+   - Recommended: A, with the rule limited to two-variant enums over an 8
+     or 16 bit refinement type, and `sizeof` checked on both backends.
+2. **Vector types in the language.** `U8x32` is a library type in
+   `lib/stdlib/simd.flow`. Each operation is a fixed loop that clang turns
+   into vector code. `u8x32_mask` returns the mask of a comparison as an
+   integer, which is what a JSON or CSV scanner needs, with four multiplies
+   for each block.
+   - Option A: built-in types `u8x16`, `u8x32` and `u8x64` with compare,
+     `movemask` and bit operations, lowered to vector extensions in C and
+     to the `vector` dialect in MLIR.
+   - Option B: keep the library type and its `mask` function.
+   - B is built, because it needs no syntax. Recommended: A only if a
+     scanner written with the library type measures behind one written
+     with intrinsics.
+3. **Checking one definition again when only it changed.** flowc caches the
+   parse of each module. The name check runs for each module and the
+   semantic check runs over the whole bundle on every build
+   (`flowc_bundle_semcheck` in `compiler/src/resolve.flow`). The semantic
+   check carries facts from one function to its callers: which parameters a
+   function returns, stores or reads through.
+   - Option A: cache the result of the semantic check for each function,
+     keyed on its text, the declarations it can see and the recorded facts
+     of every function it calls. A hit is only stored for a function with
+     no diagnostics.
+   - Option B: cache for each module instead of each definition.
+   - Recommended: A. A wrong key hides a diagnostic, so it needs a mode
+     that runs both paths and compares them, in CI, before it is the
+     default.
+
+
 ### Should `flow run` and `flow compile` stop at a type error by default? (#2276)
 
 **Context:** A plain `flow run` or `flow compile` reports a type error as a
@@ -222,8 +292,12 @@ Until the C names are decided, flowc emits the current ones.
 
 **Answer (owner, 2026-12-29), the window:** the old spellings warn starting
 with the next Flow release and fail in the release after it. Until that
-release flowc accepts both spellings without a warning. The warning is not
-written yet.
+release flowc accepts both spellings without a warning.
+
+**Answer (owner, 2026-12-30), the release:** that release is compiler 0.12.0,
+tagged Flow v2.1.0. The warning is on by default in it (`compiler/src/old_paths.flow`,
+`FLOWC_OLD_PATHS=off` turns it off), and the release after it rejects the old
+spellings.
 
 **Answer, the exported C names:** _(pending human decision)_
 

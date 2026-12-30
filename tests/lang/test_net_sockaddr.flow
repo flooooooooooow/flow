@@ -1,0 +1,36 @@
+import "stdlib/net.flow"
+
+# Reads the bytes sockaddr_in_new writes. Opens no socket.
+
+function main() -> i32 {
+    # port 0x1F90 (8080), address 192.168.1.2 (0xC0A80102)
+    let mut sa: SockAddr_in = sockaddr_in_new(8080, 0 - 1062731518)
+    let bytes: ptr<u8> = &sa as ptr<u8>
+
+    if bytes[0] != 16 { return 1 }
+    if bytes[1] != 2 { return 2 }
+    if bytes[2] != 31 { return 3 }
+    if bytes[3] != 144 { return 4 }
+    if bytes[4] != 192 { return 5 }
+    if bytes[5] != 168 { return 6 }
+    if bytes[6] != 1 { return 7 }
+    if bytes[7] != 2 { return 8 }
+    let mut i: i32 = 8
+    @max_iterations(16)
+    while i < 16 {
+        if bytes[i] != 0 { return 9 }
+        i = i + 1
+    }
+
+    # the highest port and the loopback address
+    let mut lo: SockAddr_in = sockaddr_in_new(65535, 2130706433)
+    let low: ptr<u8> = &lo as ptr<u8>
+    if low[2] != 255 { return 10 }
+    if low[3] != 255 { return 11 }
+    if low[4] != 127 { return 12 }
+    if low[5] != 0 { return 13 }
+    if low[6] != 0 { return 14 }
+    if low[7] != 1 { return 15 }
+
+    return 0
+}

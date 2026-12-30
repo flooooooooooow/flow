@@ -1,0 +1,51 @@
+import "stdlib/option.flow"
+
+# Calls every function in stdlib/option.flow. unwrap_* is called on some
+# values only, because the module gives no meaning to unwrapping none.
+
+function main() -> i32 {
+    let some_i32_v: Option_i32 = some_i32(42)
+    let none_i32_v: Option_i32 = none_i32()
+    if not is_some_i32(some_i32_v) { return 1 }
+    if is_some_i32(none_i32_v) { return 2 }
+    if is_none_i32(some_i32_v) { return 3 }
+    if not is_none_i32(none_i32_v) { return 4 }
+    if unwrap_i32(some_i32_v) != 42 { return 5 }
+    if unwrap_or_i32(some_i32_v, 0 - 7) != 42 { return 6 }
+    if unwrap_or_i32(none_i32_v, 0 - 7) != 0 - 7 { return 7 }
+
+    let some_f32_v: Option_f32 = some_f32(1.5)
+    let none_f32_v: Option_f32 = none_f32()
+    if not is_some_f32(some_f32_v) { return 11 }
+    if is_some_f32(none_f32_v) { return 12 }
+    if is_none_f32(some_f32_v) { return 13 }
+    if not is_none_f32(none_f32_v) { return 14 }
+    if unwrap_f32(some_f32_v) != 1.5 { return 15 }
+    if unwrap_or_f32(some_f32_v, 0.0 - 2.25) != 1.5 { return 16 }
+    if unwrap_or_f32(none_f32_v, 0.0 - 2.25) != 0.0 - 2.25 { return 17 }
+
+    let some_f64_v: Option_f64 = some_f64(3.5)
+    let none_f64_v: Option_f64 = none_f64()
+    if not is_some_f64(some_f64_v) { return 21 }
+    if is_some_f64(none_f64_v) { return 22 }
+    if is_none_f64(some_f64_v) { return 23 }
+    if not is_none_f64(none_f64_v) { return 24 }
+    if unwrap_f64(some_f64_v) != 3.5 { return 25 }
+    if unwrap_or_f64(some_f64_v, 0.0 - 8.125) != 3.5 { return 26 }
+    if unwrap_or_f64(none_f64_v, 0.0 - 8.125) != 0.0 - 8.125 { return 27 }
+
+    let yes: Option_bool = some_bool(true)
+    let no: Option_bool = some_bool(false)
+    let empty: Option_bool = none_bool()
+    if not is_some_bool(yes) { return 31 }
+    if not is_some_bool(no) { return 32 }
+    if is_some_bool(empty) { return 33 }
+    if unwrap_bool(yes) != true { return 34 }
+    if unwrap_bool(no) != false { return 35 }
+    if unwrap_or_bool(yes, false) != true { return 36 }
+    if unwrap_or_bool(no, true) != false { return 37 }
+    if unwrap_or_bool(empty, true) != true { return 38 }
+    if unwrap_or_bool(empty, false) != false { return 39 }
+
+    return 0
+}

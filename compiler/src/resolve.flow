@@ -19,7 +19,7 @@ import .token { TOK_MINUS, TOK_EQEQ, TOK_NE }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parse_patch_paths, flowc_parser_print_error, Parser
 }
-import .fileio { flowc_io_ftell, flowc_io_fseek, flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose }
+import .fileio { flowc_io_ftell, flowc_io_fseek, flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose, flowc_io_replace, flowc_io_remove }
 import .denotation { flowc_den_hash_bytes, flowc_den_mix }
 import .version { FLOWC_VERSION_MAJOR, FLOWC_VERSION_MINOR, FLOWC_VERSION_PATCH }
 import .field_dsl { flowc_field_expand_in_place }
@@ -30,6 +30,7 @@ import .shader_dsl { flowc_shader_expand_in_place }
 import .enum_payload { flowc_ep_expand_local_in_place, flowc_ep_expand_with_in_place, flowc_ep_exported_decls }
 import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place, flowc_derive_exported_templates }
 import .refine { flowc_refine_expand_in_place }
+import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place }
 import .cap_state { flowc_cap_state_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
@@ -38,7 +39,7 @@ import .strutil { flowc_strdup }
 import .sem_model { Sem, sem_new, sem_add_module }
 import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count }
 import .sem_util {
-    sem_ru_open, sem_ru_mode_get, sem_ru_count, sem_ru_out_buf, sem_ru_out_n,
+    sem_ru_build_set, sem_ru_open, sem_ru_mode_get, sem_ru_count, sem_ru_out_buf, sem_ru_out_n,
     SEM_RU_HIT, SEM_RU_MISS, SEM_RU_UNSAFE, SEM_RU_BAD
 }
 import .typecheck {
@@ -4754,6 +4755,7 @@ function flowc_bundle_semcheck(
 ) -> i32 {
     counts[0] = 0
     counts[1] = 0
+    flowc_old_paths_reset()
     let max_deps: i32 = 64
     let srcs: ptr<ptr<u8>> = malloc((all_n * 8) as i64) as ptr<ptr<u8>>
     let arenas: ptr<AstArena> = malloc((all_n * 24) as i64) as ptr<AstArena>
@@ -4768,6 +4770,11 @@ function flowc_bundle_semcheck(
     let mut i: i32 = 0
     while i < all_n {
         let mpath: string = (all_store + (i * FLOWC_RESOLVE_PATH_CAP)) as string
+        # The old path spellings are read from the text on disk: the
+        # expansions and the parser write the new spelling as the old one.
+        if flowc_old_paths_enabled() == 1 {
+            flowc_old_paths_scan(mpath, tmp, flowc_read_file(mpath, tmp, flowc_resolve_src_cap - 1))
+        }
         let mut zi: i32 = 0
         while zi < flowc_resolve_src_cap {
             tmp[zi] = 0
@@ -4830,30 +4837,41 @@ function flowc_bundle_semcheck(
     sem_check_program(c)
     let stale: i32 = flowc_sem_reuse_close(reuse)
     sem_report(c)
-    counts[0] = sem_error_count(c) + stale
-    counts[1] = sem_fatal_count(c) + stale
+    let old_paths: i32 = flowc_old_paths_report()
+    counts[0] = sem_error_count(c) + stale + old_paths
+    counts[1] = sem_fatal_count(c) + stale + old_paths
     return 0
 }
 
-# Check reuse (#2377). FLOWC_CHECK_REUSE=1 keeps a record of what the check
-# of each function wrote, in the cache directory beside the parse cache, and
-# on the next run does that again from the record for a function whose key
-# is unchanged. FLOWC_CHECK_REUSE=verify checks every function and compares
-# what it wrote with the stored record; a difference fails the compile. The
-# file is named by the entry path, so one program has one file.
+# Check reuse (#2377). Reuse keeps a record of what the check of each
+# function wrote, in the cache directory beside the parse cache, and on the
+# next run does that again from the record for a function whose key is
+# unchanged. It is on when FLOWC_BUILD_ID names the compiler build, which
+# the `flow` command sets to the hash of compiler/src, or when
+# FLOWC_CHECK_REUSE=1. FLOWC_CHECK_REUSE=0 turns it off.
+# FLOWC_CHECK_REUSE=verify checks every function and compares what it wrote
+# with the stored record; a difference fails the compile. The build id is
+# part of every key. The file is named by the entry path, so one program
+# has one file.
 # Returns the file's path (owned by the caller) or null when reuse is off.
-function flowc_sem_reuse_open(root_path: string) -> ptr<u8> {
+export function flowc_sem_reuse_open(root_path: string) -> ptr<u8> {
     let v: string = getenv("FLOWC_CHECK_REUSE")
-    if v as ptr<u8> == null {
-        return null
-    }
-    let vp: ptr<u8> = v as ptr<u8>
+    let id: string = getenv("FLOWC_BUILD_ID")
     let mut mode: i32 = 0
-    if vp[0] == 49 and vp[1] == 0 {
+    sem_ru_build_set("")
+    if id as ptr<u8> != null and (id as ptr<u8>)[0] != 0 {
+        sem_ru_build_set(id)
         mode = 1
     }
-    if vp[0] == 118 {
-        mode = 2
+    if v as ptr<u8> != null {
+        let vp: ptr<u8> = v as ptr<u8>
+        mode = 0
+        if vp[0] == 49 and vp[1] == 0 {
+            mode = 1
+        }
+        if vp[0] == 118 {
+            mode = 2
+        }
     }
     if mode == 0 {
         return null
@@ -4901,16 +4919,31 @@ function flowc_sem_reuse_open(root_path: string) -> ptr<u8> {
 # Write this run's records (reuse mode), print the counts when asked, and
 # turn reuse off. Returns the number of stored records that verify mode
 # found different from what the check did.
-function flowc_sem_reuse_close(file: ptr<u8>) -> i32 {
+export function flowc_sem_reuse_close(file: ptr<u8>) -> i32 {
     if file == null {
         return 0
     }
     let stale: i32 = sem_ru_count(SEM_RU_BAD)
     if sem_ru_mode_get() == 1 and sem_ru_out_buf() != null {
-        let fp: ptr<void> = flowc_io_fopen(file as string, "wb")
-        if fp != null {
-            let _w: i32 = flowc_io_fwrite(sem_ru_out_buf(), 1, sem_ru_out_n(), fp)
-            flowc_io_fclose(fp)
+        # Written beside the file and moved into place, so a compile of the
+        # same program running at the same moment reads a whole file.
+        let tmp: ptr<u8> = malloc(560)
+        if tmp != null {
+            let mut tn: i32 = flowc_resolve_copy_cstr(file as string, tmp, 520)
+            if tn > 0 {
+                let _d: i32 = flowc_resolve_copy_cstr(".", tmp + tn, 4)
+                flowc_u64_to_hex(flowc_den_mix((file as i64) as u64, sem_ru_out_n() as u64), tmp + tn + 1)
+                tmp[tn + 17] = 0
+                let fp: ptr<void> = flowc_io_fopen(tmp as string, "wb")
+                if fp != null {
+                    let w: i32 = flowc_io_fwrite(sem_ru_out_buf(), 1, sem_ru_out_n(), fp)
+                    flowc_io_fclose(fp)
+                    if w != sem_ru_out_n() or flowc_io_replace(tmp as string, file as string) != 0 {
+                        let _x: i32 = flowc_io_remove(tmp as string)
+                    }
+                }
+            }
+            free(tmp)
         }
     }
     if getenv("FLOWC_CHECK_REUSE_STATS") as ptr<u8> != null and sem_ru_mode_get() != 0 {

@@ -1,0 +1,53 @@
+# Flow-native language test: stdlib/circuit reports a singular network.
+# Exit 0 on success; a nonzero exit identifies the failing check.
+#
+# A resistor between two nodes with no path to ground leaves the MNA
+# matrix singular once gmin is off: circ_op() must return false and
+# circ_error() must return CIRC_ERR_SINGULAR (2). The same network with
+# a resistor from node 3 to ground has a path to ground and solves.
+
+import "stdlib/circuit.flow"
+
+function main() -> i32 {
+    # Singular: nodes 2 and 3 float, gmin off so nothing rescues them.
+    if !circ_reset() {
+        return 1
+    }
+    circ_set_gmin(0.0)
+    let vs: i32 = circ_add_v(1, 0, 5.0)
+    let r: i32 = circ_add_r(2, 3, 1000.0)
+    if vs < 0 or r < 0 or !circ_finalize() {
+        return 2
+    }
+    if circ_op() {
+        return 3
+    }
+    if circ_error() != CIRC_ERR_SINGULAR {
+        return 4
+    }
+    if circ_error() != 2 {
+        return 5
+    }
+
+    # Grounded: node 3 reaches ground through a resistor, so it solves.
+    if !circ_reset() {
+        return 6
+    }
+    circ_set_gmin(0.0)
+    let vs2: i32 = circ_add_v(1, 0, 5.0)
+    let r2: i32 = circ_add_r(2, 3, 1000.0)
+    let rg: i32 = circ_add_r(3, 0, 1000.0)
+    if vs2 < 0 or r2 < 0 or rg < 0 or !circ_finalize() {
+        return 7
+    }
+    if !circ_op() {
+        return 8
+    }
+    if circ_error() != 0 {
+        return 9
+    }
+    if circ_v(1) < 4.999999 or circ_v(1) > 5.000001 {
+        return 10
+    }
+    return 0
+}

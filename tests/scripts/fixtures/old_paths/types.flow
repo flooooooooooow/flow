@@ -1,0 +1,8 @@
+# The declarations uses.flow imports.
+export enum Lamp { On, Off }
+
+export struct Dial { at: i32 }
+
+export function Dial_new(at: i32) -> Dial {
+    return Dial { at: at }
+}
