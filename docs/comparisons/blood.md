@@ -28,7 +28,7 @@ Anomaly.
 <div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. a program writes more as templates, or as functions the compiler runs. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
 <div><strong>542 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. four ports are shorter than blood's, and six more are within three lines.</span></div>
 <div><strong>6</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
-<div><strong>4 / 9</strong><span>speed rows where flow is ahead of blood itself, both run on one machine: the grep and jq rows. blood is ahead on float parsing, the json walk, deflate, inflate and jpeg. the speed section has the numbers.</span></div>
+<div><strong>5 / 9</strong><span>speed rows where flow is ahead of blood itself, both run on one machine: the grep and jq rows and float parsing. blood is ahead on the json walk, deflate, inflate and jpeg. the speed section has the numbers.</span></div>
 </div>
 
 ## how blood works
@@ -1028,7 +1028,7 @@ Blood itself on the same machine.
 | --- | --- | --- | --- |
 | ripgrep 15.1, a regex over a 50 MB log | 2.37x faster | 2.4x faster (21.0 ms against 51.4 ms) | |
 | jq 1.7.1, `select` over 60 MB of NDJSON | 15x faster | 16x faster (69 ms against 1,140 ms) | |
-| fast_float, 2,000,000 decimal numbers | 1.40x faster | 1.07x faster (97.2 M cycles against 104.0 M) | 5.9x on eight |
+| fast_float, 2,000,000 decimal numbers | 1.40x faster | 1.58x faster (66.2 M cycles against 104.7 M) | 5.9x on eight |
 | simdjson On Demand, a 3.3 MB document | 1.42x faster | level (13.43 M cycles against 13.37 M) | |
 | Rust, the size of a six-function wasm module | 1.36x smaller | 1.11x smaller (546 bytes against 608) | |
 | libdeflate, level 6, a 143.5 MB tar | 1.38x faster | 1.03x slower (3,296 M cycles against 3,188 M) | 5.0x faster on eight |
@@ -1049,16 +1049,16 @@ columns are one thread.
 | `-c ERROR` on the log | 10.6 ms | 9.9 ms | ripgrep 14.5 ms |
 | `select` over 60 MB of NDJSON | 144 ms | 112 ms | |
 | `select` over a 15 MB array | 29.1 ms | 24.2 ms | |
-| 2,000,000 decimal numbers | 69.1 M cycles | 95.0 M | fast_float 102.2 M |
+| 2,000,000 decimal numbers | 67.4 M cycles | 66.2 M | fast_float 104.7 M |
 | Walk of the 3.3 MB gsoc document | 12.5 M cycles | 13.4 M | simdjson 13.2 M |
 | Deflate at level 6, 143.5 MB tar | 2,032 M cycles, 59.81 MB out | 3,259 M, 60.25 MB out | libdeflate 3,182 M |
 | Inflate of the same tar | 414 M cycles | 487 M | libdeflate 464 M |
 | Decode of the 3840x2160 JPEG | 53.3 M cycles | 64.7 M | libjpeg-turbo 61.9 M |
 
 Flow is ahead of Blood on the four search and query rows, by 5 to 29
-percent. Blood is ahead of Flow on the other five: 1.07 times on the JSON
-walk, 1.18 on inflate, 1.21 on JPEG, 1.38 on float parsing and 1.60 on
-deflate, where its output is also smaller. Blood's published factors
+percent, and on float parsing by 2 percent. Blood is ahead of Flow on the
+other four: 1.07 times on the JSON walk, 1.18 on inflate, 1.21 on JPEG and
+1.60 on deflate, where its output is also smaller. Blood's published factors
 against the C and C++ libraries hold on this machine.
 
 The machine was doing other work during these runs, so the millisecond
@@ -1068,14 +1068,19 @@ percent.
 Build settings do not explain the gap. The same Flow programs built with
 `-O3 -mcpu=native`, and with a profile-guided build, changed the JPEG
 decode by under 1 percent and deflate by 3 percent. Blood's lead on those
-five rows is in how its library code is written, mainly its use of vector
-types. That work is tracked in
-[#2199](https://github.com/flooooooooooow/flow/issues/2199).
+four rows is in how its library code is written. That work is tracked in
+[#2501](https://github.com/flooooooooooow/flow/issues/2501).
+
+The float row was 1.38 times in Blood's favour until Flow took the idea in
+Blood's parser: learn the length of the number first, then read the digits
+with no loop. `float_parse_span` in `std.float_parse` does that with two
+overlapping words and no vector type. Before it, Flow took 96.6 M cycles.
 
 Read against the rivals, Flow is ahead on three, level on one, smaller on
 one, and behind by 3 and 6 percent on the two that are hand-tuned C with
 assembly paths. Read against Blood's own factors, Flow matches the ripgrep
-and jq rows and is short of the other five on one thread.
+and jq rows, passes the fast_float row, and is short of the other four on
+one thread.
 
 Other numbers from the same runs:
 
@@ -1228,9 +1233,9 @@ against 555. These are the differences that remain.
 
 ## when blood is the better choice
 
-Choose Blood today for parsing and compression speed on one thread: its
-float parser, deflate, inflate and JPEG decoder are 1.2 to 1.6 times ahead
-of Flow's on the same machine. Choose it for vector types in the language,
+Choose Blood today for compression and image decoding speed on one
+thread: its deflate, inflate and JPEG decoder are 1.2 to 1.6 times ahead of
+Flow's on the same machine. Choose it for vector types in the language,
 for an `Option<Month>` that takes one byte, and for the size of its
 package set. Blood is in early pre-alpha, and its site says there is no
 backward compatibility before 1.0.
