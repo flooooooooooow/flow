@@ -360,10 +360,15 @@ struct DfTables {
     fixed_lit: ptr<u32>,
     fixed_dist: ptr<u32>,
     cl: ptr<u32>,
-    lens: ptr<u8>
+    lens: ptr<u8>,
+    # The symbol counts of the last dynamic block, and its step tables.
+    hlit: i32,
+    hdist: i32,
+    totals: ptr<u8>,
+    steps: ptr<u64>
 }
 
-# Read the code lengths of a dynamic block and build its two tables.
+# Read the code lengths of a dynamic block into t.lens.
 function df_dynamic(r: ptr<DfIn>, t: ptr<DfTables>) -> bool {
     df_fill(r)
     let hlit: i32 = (df_take(r, 5) as i32) + 257
@@ -473,10 +478,17 @@ function df_dynamic(r: ptr<DfIn>, t: ptr<DfTables>) -> bool {
     if (t.lens[256] as i32) == 0 or r.ended {
         return false
     }
-    if df_build(t.lit, t.lens, hlit, LIT_ROOT, KIND_LITLEN) == false {
+    t.hlit = hlit
+    t.hdist = hdist
+    return true
+}
+
+# Build the two tables df_block reads from the lengths of a dynamic block.
+function df_tables(t: ptr<DfTables>) -> bool {
+    if df_build(t.lit, t.lens, t.hlit, LIT_ROOT, KIND_LITLEN) == false {
         return false
     }
-    return df_build(t.dist, &t.lens[hlit], hdist, DIST_ROOT, KIND_DIST)
+    return df_build(t.dist, &t.lens[t.hlit], t.hdist, DIST_ROOT, KIND_DIST)
 }
 
 # The length of literal and length symbol `i` in the fixed code.
@@ -735,6 +747,477 @@ function df_block(r: ptr<DfIn>, lit: ptr<u32>, dist: ptr<u32>, dst: ptr<u8>, op0
     return op
 }
 
+# --- step tables ---------------------------------------------------------------
+#
+# df_block_steps decodes the body of a large output with a second kind of
+# table. The design follows Blood's std.compress.deflate (MIT, Anomaly).
+#
+# `totals` holds one byte per entry: the bits the entry takes. The loop's
+# dependency from bits to table to shift to next index goes through this
+# small table only. `steps` holds what the entry does:
+#
+#   bits  0..15  a mask for the extra bits, or one or two literal bytes
+#   bits 16..31  the base of a distance or length
+#   bits 32..39  where the extra bits start
+#   bits 40..47  literal bytes to write
+#   bits 48..55  length of a match held whole in the entry
+#   bits 56..63  what an entry marked STEP_OTHER is
+#
+# A value is base + ((word >> start) & mask). A literal, or a short match
+# whose length and distance codes fit the root together, is one step: write
+# two bytes, copy 32 from `distance` back, advance by the run. A literal
+# step copies from far behind with a run of zero, so the copy does nothing
+# that lasts. STEP_OTHER in `totals` marks the rest. A total of 64 + n is
+# a length that takes n bits and needs its distance.
+
+const STEP_ROOT: i32 = 12
+const STEP_DIST_ROOT: i32 = 10
+const STEP_DIST_AT: i64 = 6400
+const STEP_SLOTS: i64 = 8448
+const STEP_OTHER: u8 = 64
+const STEP_BAD: u64 = 0
+const STEP_END: u64 = 1
+const STEP_SUB: u64 = 2
+# The distance a literal step copies from, and the output a block needs
+# behind it before step tables may run.
+const STEP_AWAY: i64 = 32768
+const STEP_START: i64 = 40000
+# Output left that one turn of the loop may write into.
+const STEP_SLACK: i64 = 400
+
+@always_inline
+function df_step(low: i64, base: i64, at: i32, count: i32, run: i64) -> u64 {
+    return (low as u64) | ((base as u64) << 16) | ((at as u64) << 32) | ((count as u64) << 40) | ((run as u64) << 48)
+}
+
+# The symbols of the code lens[0 .. n) in the order of their codes, each
+# with its code reversed. start[len] is where the codes of length len
+# begin. False for an over-subscribed code.
+function df_canon(lens: ptr<u8>, n: i32, start: ptr<i32>, order: ptr<i32>, rev: ptr<i32>) -> bool {
+    let mut count: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut put: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut next: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for s in 0 to n {
+        count[lens[s] as i32] = count[lens[s] as i32] + 1
+    }
+    count[0] = 0
+    let mut code: i32 = 0
+    let mut left: i32 = 1
+    let mut total: i32 = 0
+    start[0] = 0
+    start[1] = 0
+    for len in 1 to 16 {
+        left = left * 2 - count[len]
+        if left < 0 {
+            return false
+        }
+        code = (code + count[len - 1]) * 2
+        next[len] = code
+        put[len] = total
+        total = total + count[len]
+        start[len + 1] = total
+    }
+    for s2 in 0 to n {
+        let l: i32 = lens[s2] as i32
+        if l != 0 {
+            let q: i32 = put[l]
+            order[q] = s2
+            rev[q] = df_reverse(next[l], l)
+            next[l] = next[l] + 1
+            put[l] = q + 1
+        }
+    }
+    return true
+}
+
+# Make a table of `size` entries twice as wide.
+@always_inline
+function df_double(totals: ptr<u8>, steps: ptr<u64>, size: i32) -> void {
+    let _a: ptr<u8> = memcpy(&totals[size], totals, size as i64)
+    let _b: ptr<u8> = memcpy((&steps[size]) as ptr<u8>, steps as ptr<u8>, (size as i64) * 8)
+}
+
+# Second tables for the codes longer than `root`, placed after the first.
+function df_step_long(totals: ptr<u8>, steps: ptr<u64>, root: i32, kind: i32, start: ptr<i32>, order: ptr<i32>, rev: ptr<i32>) -> void {
+    let mask: i32 = (1 << root) - 1
+    # The longest code under a prefix sets the width of its table. The
+    # codes come in rising length, so the last one written wins.
+    for q in start[root + 1] to start[16] {
+        let prefix: i32 = rev[q] & mask
+        totals[prefix] = STEP_OTHER
+        steps[prefix] = 0
+    }
+    for len in (root + 1) to 16 {
+        for q2 in start[len] to start[len + 1] {
+            steps[rev[q2] & mask] = (len - root) as u64
+        }
+    }
+    let mut free_at: i32 = 1 << root
+    for q3 in start[root + 1] to start[16] {
+        let p: i32 = rev[q3] & mask
+        if (steps[p] >> 56) == 0 {
+            let w: i32 = (steps[p] & 15) as i32
+            steps[p] = df_step(free_at as i64, ((1 << w) - 1) as i64, 0, 0, 0) | (STEP_SUB << 56)
+            for z in 0 to (1 << w) {
+                totals[free_at + z] = STEP_OTHER
+                steps[free_at + z] = STEP_BAD << 56
+            }
+            free_at = free_at + (1 << w)
+        }
+    }
+    for len4 in (root + 1) to 16 {
+        for q4 in start[len4] to start[len4 + 1] {
+            let sym: i32 = order[q4]
+            let r: i32 = rev[q4]
+            let head: u64 = steps[r & mask]
+            let base: i32 = (head & 0xffff) as i32
+            let size: i32 = (((head >> 16) & 0xffff) as i32) + 1
+            let mut total: u8 = STEP_OTHER
+            let mut what: u64 = STEP_BAD << 56
+            if kind == KIND_DIST {
+                if sym < 30 {
+                    total = (len4 + DIST_EXTRA[sym]) as u8
+                    what = df_step(((1 << DIST_EXTRA[sym]) - 1) as i64, DIST_BASE[sym] as i64, len4, 0, 0)
+                }
+            } elif sym < 256 {
+                total = len4 as u8
+                what = df_step(sym as i64, STEP_AWAY, 63, 1, 0)
+            } elif sym == 256 {
+                what = df_step(0, 0, len4, 0, 0) | (STEP_END << 56)
+            } elif sym < 286 {
+                let lex: i32 = LEN_EXTRA[sym - 257]
+                total = (64 + len4 + lex) as u8
+                what = df_step(((1 << lex) - 1) as i64, LEN_BASE[sym - 257] as i64, len4, 0, 0)
+            }
+            let mut at: i32 = r >> root
+            while at < size {
+                totals[base + at] = total
+                steps[base + at] = what
+                at = at + (1 << (len4 - root))
+            }
+        }
+    }
+}
+
+# Fill the step tables for the lengths of a dynamic block. False for an
+# over-subscribed code.
+function df_step_build(t: ptr<DfTables>) -> bool {
+    let totals: ptr<u8> = t.totals
+    let steps: ptr<u64> = t.steps
+    let dtotals: ptr<u8> = &t.totals[STEP_DIST_AT]
+    let dsteps: ptr<u64> = &t.steps[STEP_DIST_AT]
+
+    let mut start: array<i32, 17> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut order: array<i32, 320> = [0; 320]
+    let mut rev: array<i32, 320> = [0; 320]
+    let mut dstart: array<i32, 17> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut dorder: array<i32, 32> = [0; 32]
+    let mut drev: array<i32, 32> = [0; 32]
+    if df_canon(t.lens, t.hlit, &start[0], &order[0], &rev[0]) == false {
+        return false
+    }
+    if df_canon(&t.lens[t.hlit], t.hdist, &dstart[0], &dorder[0], &drev[0]) == false {
+        return false
+    }
+
+    # The distance table, by doubling. A slot no code owns keeps the entry
+    # copied up from the first one.
+    dtotals[0] = STEP_OTHER
+    dsteps[0] = STEP_BAD << 56
+    let mut size: i32 = 1
+    for len in 1 to (STEP_DIST_ROOT + 1) {
+        df_double(dtotals, dsteps, size)
+        size = size * 2
+        for q in dstart[len] to dstart[len + 1] {
+            let sym: i32 = dorder[q]
+            if sym < 30 {
+                dtotals[drev[q]] = (len + DIST_EXTRA[sym]) as u8
+                dsteps[drev[q]] = df_step(((1 << DIST_EXTRA[sym]) - 1) as i64, DIST_BASE[sym] as i64, len, 0, 0)
+            }
+        }
+    }
+    df_step_long(dtotals, dsteps, STEP_DIST_ROOT, KIND_DIST, &dstart[0], &dorder[0], &drev[0])
+
+    # The literal and length table. An entry that holds two symbols is
+    # written at the width where their codes end, and the doublings after
+    # that carry it on.
+    totals[0] = STEP_OTHER
+    steps[0] = STEP_BAD << 56
+    # The short lengths seen so far.
+    let mut short: array<i32, 32> = [0; 32]
+    let mut shorts: i32 = 0
+    size = 1
+    for len2 in 1 to (STEP_ROOT + 1) {
+        df_double(totals, steps, size)
+        size = size * 2
+        for q2 in start[len2] to start[len2 + 1] {
+            let sym2: i32 = order[q2]
+            let r: i32 = rev[q2]
+            if sym2 < 256 {
+                totals[r] = len2 as u8
+                steps[r] = df_step(sym2 as i64, STEP_AWAY, 63, 1, 0)
+            } elif sym2 == 256 {
+                totals[r] = STEP_OTHER
+                steps[r] = df_step(0, 0, len2, 0, 0) | (STEP_END << 56)
+            } elif sym2 < 286 {
+                let lex: i32 = LEN_EXTRA[sym2 - 257]
+                totals[r] = (64 + len2 + lex) as u8
+                steps[r] = df_step(((1 << lex) - 1) as i64, LEN_BASE[sym2 - 257] as i64, len2, 0, 0)
+                if LEN_BASE[sym2 - 257] <= 32 {
+                    short[shorts] = q2
+                    shorts = shorts + 1
+                }
+            } else {
+                totals[r] = STEP_OTHER
+                steps[r] = STEP_BAD << 56
+            }
+        }
+        # A short match, when the distance is at least its length.
+        for m in 0 to shorts {
+            let q3: i32 = short[m]
+            let sym3: i32 = order[q3]
+            let lw: i32 = lens_of(t.lens, sym3)
+            let lex3: i32 = LEN_EXTRA[sym3 - 257]
+            let head: i32 = lw + lex3
+            let dw: i32 = len2 - head
+            if dw >= 1 and dw <= STEP_DIST_ROOT {
+                for e in 0 to (1 << lex3) {
+                    let run: i32 = LEN_BASE[sym3 - 257] + e
+                    if run <= 32 {
+                        let low: i32 = rev[q3] | (e << lw)
+                        for k in dstart[dw] to dstart[dw + 1] {
+                            let ds: i32 = dorder[k]
+                            if ds < 30 and DIST_BASE[ds] >= run {
+                                let at3: i32 = low | (drev[k] << head)
+                                totals[at3] = (len2 + DIST_EXTRA[ds]) as u8
+                                steps[at3] = df_step(((1 << DIST_EXTRA[ds]) - 1) as i64, DIST_BASE[ds] as i64, len2, 0, run as i64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    df_step_long(totals, steps, STEP_ROOT, KIND_LITLEN, &start[0], &order[0], &rev[0])
+    return true
+}
+
+@always_inline
+function lens_of(lens: ptr<u8>, sym: i32) -> i32 {
+    return lens[sym] as i32
+}
+
+# Copy 32 bytes, all of them loaded before any is stored.
+@always_inline
+function df_copy32(p: ptr<u8>, to: i64, from: i64) -> void {
+    let a: u64 = df_word(p, from)
+    let b: u64 = df_word(p, from + 8)
+    let c: u64 = df_word(p, from + 16)
+    let d: u64 = df_word(p, from + 24)
+    df_put(p, to, a)
+    df_put(p, to + 8, b)
+    df_put(p, to + 16, c)
+    df_put(p, to + 24, d)
+}
+
+# Do one step: the literal bytes, then the copy. The new position.
+@always_inline
+function df_run_step(dst: ptr<u8>, pos: i64, s: u64, word: u64) -> i64 {
+    let back: i64 = (((s >> 16) & 0xffff) + ((word >> ((s >> 32) & 63)) & (s & 0xffff))) as i64
+    let to: i64 = pos + (((s >> 40) & 255) as i64)
+    let from: i64 = to - back
+    let a: u64 = df_word(dst, from)
+    let b: u64 = df_word(dst, from + 8)
+    let c: u64 = df_word(dst, from + 16)
+    let d: u64 = df_word(dst, from + 24)
+    dst[pos] = s as u8
+    dst[pos + 1] = (s >> 8) as u8
+    df_put(dst, to, a)
+    df_put(dst, to + 8, b)
+    df_put(dst, to + 16, c)
+    df_put(dst, to + 24, d)
+    return to + (((s >> 48) & 255) as i64)
+}
+
+# df_block_fast with step tables, for a block that has STEP_AWAY bytes of
+# output behind it. No distance can reach before the start there. Same
+# contract: the new position or a negative DF_ code, with `r.done` set when
+# the block ended.
+function df_block_steps(r: ptr<DfIn>, totals: ptr<u8>, steps: ptr<u64>, dst: ptr<u8>, op0: i64, cap: i64) -> i64 {
+    let src: ptr<u8> = r.src
+    let in_safe: i64 = r.n - 32
+    let out_safe: i64 = cap - STEP_SLACK
+    let mut bits: u64 = r.bits
+    let mut count: u64 = r.count & 63
+    let mut at: i64 = r.at
+    let mut op: i64 = op0
+    let mut status: i64 = 0
+    let mask: u64 = 4095
+    if at > in_safe or op > out_safe or op < STEP_START {
+        return op
+    }
+    bits = bits | (df_word(src, at) << count)
+    at = at + (((63 - count) >> 3) as i64)
+    count = count | 56
+    let mut i1: i64 = (bits & mask) as i64
+    let mut t1: u64 = totals[i1] as u64
+    while op <= out_safe and at <= in_safe {
+        # All 64 bits of `word` are input, and a turn takes 50 at most, so
+        # the index carried to the next turn is made of real bits.
+        let word: u64 = bits | (df_word(src, at) << (count & 63))
+        at = at + (((63 - count) >> 3) as i64)
+        count = count | 56
+        if (t1 & 64) == 0 {
+            let w2: u64 = word >> (t1 & 63)
+            let i2: i64 = (w2 & mask) as i64
+            let t2: u64 = totals[i2] as u64
+            count = count - t1
+            op = df_run_step(dst, op, steps[i1], word)
+            if (t2 & 64) == 0 {
+                let w3: u64 = w2 >> (t2 & 63)
+                let i3: i64 = (w3 & mask) as i64
+                let t3: u64 = totals[i3] as u64
+                count = count - t2
+                op = df_run_step(dst, op, steps[i2], w2)
+                bits = w3
+                i1 = i3
+                t1 = t3
+            } else {
+                bits = w2
+                i1 = i2
+                t1 = t2
+            }
+            continue
+        }
+        let s: u64 = steps[i1]
+        if t1 == 64 {
+            let what: u64 = s >> 56
+            if what == STEP_SUB {
+                # `count` is 56 or more, so the next turn takes nothing in.
+                i1 = ((s & 0xffff) + ((word >> (STEP_ROOT as u64)) & ((s >> 16) & 0xffff))) as i64
+                t1 = totals[i1] as u64
+                bits = word
+                continue
+            }
+            if what == STEP_END {
+                let used: u64 = (s >> 32) & 63
+                bits = word >> used
+                count = count - used
+                status = 1
+            } else {
+                bits = word
+                status = DF_BAD_DATA
+            }
+            break
+        }
+        let lbits: u64 = t1 - 64
+        let dword: u64 = word >> (lbits & 63)
+        let mut di: i64 = STEP_DIST_AT + ((dword & 1023) as i64)
+        let mut dt: u64 = totals[di] as u64
+        if (dt & 64) != 0 {
+            let sub: u64 = steps[di]
+            if (sub >> 56) == STEP_SUB {
+                di = STEP_DIST_AT + (((sub & 0xffff) + ((dword >> (STEP_DIST_ROOT as u64)) & ((sub >> 16) & 0xffff))) as i64)
+                dt = totals[di] as u64
+            }
+            if (dt & 64) != 0 {
+                bits = word
+                status = DF_BAD_DATA
+                break
+            }
+        }
+        let ds: u64 = steps[di]
+        let len: i64 = (((s >> 16) & 0xffff) + ((word >> ((s >> 32) & 63)) & (s & 0xffff))) as i64
+        let d: i64 = (((ds >> 16) & 0xffff) + ((dword >> ((ds >> 32) & 63)) & (ds & 0xffff))) as i64
+        let used2: u64 = lbits + dt
+        bits = word >> (used2 & 63)
+        count = count - used2
+        i1 = (bits & mask) as i64
+        t1 = totals[i1] as u64
+        let from: i64 = op - d
+        if d >= 32 {
+            df_copy32(dst, op, from)
+            let mut k: i64 = 32
+            while k < len {
+                df_copy32(dst, op + k, from + k)
+                k = k + 32
+            }
+        } elif d >= 8 {
+            df_put(dst, op, df_word(dst, from))
+            df_put(dst, op + 8, df_word(dst, from + 8))
+            let mut k1: i64 = 16
+            while k1 < len {
+                df_put(dst, op + k1, df_word(dst, from + k1))
+                df_put(dst, op + k1 + 8, df_word(dst, from + k1 + 8))
+                k1 = k1 + 16
+            }
+        } elif d == 1 {
+            let lane: u64 = (dst[from] as u64) * 0x0101010101010101
+            let mut k2: i64 = 0
+            while k2 < len {
+                df_put(dst, op + k2, lane)
+                df_put(dst, op + k2 + 8, lane)
+                k2 = k2 + 16
+            }
+        } else {
+            # The bytes from `from` repeat every d. Copy the first word
+            # again until the copy is 8 bytes or more ahead of it, then
+            # go by words.
+            let mut k3: i64 = 0
+            while k3 + d < 8 {
+                df_put(dst, op + k3, df_word(dst, from))
+                k3 = k3 * 2 + d
+            }
+            let mut j: i64 = 0
+            while k3 + j < len {
+                df_put(dst, op + k3 + j, df_word(dst, from + j))
+                j = j + 8
+            }
+        }
+        op = op + len
+    }
+    r.bits = bits
+    r.count = count & 63
+    r.at = at
+    r.done = status == 1
+    if status < 0 {
+        return status
+    }
+    return op
+}
+
+# Decode a dynamic block whose lengths are in t.lens. Step tables run once
+# there is output enough behind, and the other tables take the start of the
+# output and whatever the step loop leaves at the end.
+function df_block_dynamic(r: ptr<DfIn>, t: ptr<DfTables>, dst: ptr<u8>, op0: i64, cap: i64) -> i64 {
+    let mut op: i64 = op0
+    r.done = false
+    if cap - STEP_SLACK >= STEP_START and r.at <= r.n - 32 {
+        if op < STEP_START {
+            if df_tables(t) == false {
+                return DF_BAD_DATA
+            }
+            op = df_block_fast(r, t.lit, t.dist, dst, op, STEP_START + 320)
+            if op < 0 or r.done {
+                return op
+            }
+        }
+        if op >= STEP_START and op <= cap - STEP_SLACK and r.at <= r.n - 32 {
+            if df_step_build(t) == false {
+                return DF_BAD_DATA
+            }
+            op = df_block_steps(r, t.totals, t.steps, dst, op, cap)
+            if op < 0 or r.done {
+                return op
+            }
+        }
+    }
+    if df_tables(t) == false {
+        return DF_BAD_DATA
+    }
+    return df_block(r, t.lit, t.dist, dst, op, cap)
+}
+
 # Decompress the raw DEFLATE stream src[0 .. n) into dst[0 .. cap). The
 # number of bytes written, or a negative DF_ code. `used`, when it is not
 # null, receives the number of input bytes the stream took.
@@ -746,7 +1229,11 @@ export function inflate_raw_used(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, u
         fixed_lit: null as ptr<u32>,
         fixed_dist: null as ptr<u32>,
         cl: calloc(128, 4) as ptr<u32>,
-        lens: calloc(320, 1) as ptr<u8>
+        lens: calloc(320, 1) as ptr<u8>,
+        hlit: 0,
+        hdist: 0,
+        totals: calloc(STEP_SLOTS, 1) as ptr<u8>,
+        steps: calloc(STEP_SLOTS, 8) as ptr<u64>
     }
     let mut op: i64 = 0
     let mut last: bool = false
@@ -786,7 +1273,7 @@ export function inflate_raw_used(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, u
             op = df_block(&r, t.fixed_lit, t.fixed_dist, dst, op, cap)
         } else {
             if df_dynamic(&r, &t) {
-                op = df_block(&r, t.lit, t.dist, dst, op, cap)
+                op = df_block_dynamic(&r, &t, dst, op, cap)
             } else {
                 op = DF_BAD_DATA
             }
@@ -799,6 +1286,8 @@ export function inflate_raw_used(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, u
     free(t.dist as ptr<void>)
     free(t.lens as ptr<void>)
     free(t.cl as ptr<void>)
+    free(t.totals as ptr<void>)
+    free(t.steps as ptr<void>)
     if t.fixed_lit != null {
         free(t.fixed_lit as ptr<void>)
         free(t.fixed_dist as ptr<void>)
