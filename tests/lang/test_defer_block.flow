@@ -1,0 +1,64 @@
+# `defer { }` with more than one call (#2256). The calls run in the order
+# they are written, when the scope ends, and before the defers that were
+# registered earlier.
+# Exit 0 on success; a nonzero exit identifies the failing check.
+
+let mut trail: i32 = 0
+
+function note(n: i32) -> void {
+    trail = trail * 10 + n
+}
+
+function plain() -> void {
+    defer note(9)
+    defer {
+        note(1)
+        note(2)
+        note(3)
+    }
+    note(5)
+}
+
+function early(stop: bool) -> i32 {
+    defer { note(1)  note(2) }
+    if stop {
+        return 7
+    }
+    note(5)
+    return 8
+}
+
+function looped() -> void {
+    for i in 0 to 2 {
+        defer {
+            note(1)
+            note(2)
+        }
+        note(4)
+    }
+    note(9)
+}
+
+function one() -> void {
+    defer { note(6) }
+    note(5)
+}
+
+function main() -> i32 {
+    trail = 0
+    plain()
+    if trail != 51239 { return 1 }
+    trail = 0
+    if early(true) != 7 { return 2 }
+    if trail != 12 { return 3 }
+    trail = 0
+    if early(false) != 8 { return 4 }
+    if trail != 512 { return 5 }
+    trail = 0
+    looped()
+    if trail != 4124129 { return 6 }
+    trail = 0
+    one()
+    if trail != 56 { return 7 }
+    return 0
+}

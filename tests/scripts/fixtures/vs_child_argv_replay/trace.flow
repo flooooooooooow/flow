@@ -1,0 +1,164 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/fixtures/vs_child_argv_replay/model.flow"
+
+export const PARENT_OUT: string = "parent: child exited 0; child stdout=argv\\n; child stderr=done\\n\n"
+export const PARENT_ERR: string = "parent: done\n"
+export const MAX_PAYLOAD: i64 = 137
+export const MAX_TRACE: i64 = 32768
+
+export struct Findings {
+    rows: i32,
+    comparisons: i32,
+    count_differences: i32,
+    length_differences: i32,
+    byte_differences: i32,
+    witness: string,
+}
+
+struct Vector {
+    count: i32,
+    offsets: [i64; 4],
+    sizes: [i64; 4],
+}
+
+export function new_findings() -> Findings {
+    return Findings { rows: 0, comparisons: 0, count_differences: 0, length_differences: 0,
+        byte_differences: 0, witness: "" }
+}
+
+function equal_at(data: Bytes, offset: i64, expected: string) -> bool {
+    let length: i64 = s_len(expected) as i64
+    if offset + length > data.len { return false }
+    for i in 0 to length as i32 {
+        if data.data[offset + i as i64] != (expected as ptr<u8>)[i] { return false }
+    }
+    return true
+}
+
+export function bytes_are(data: Bytes, expected: string) -> bool {
+    return data.len == s_len(expected) as i64 and equal_at(data, 0, expected)
+}
+
+export function nul_free(data: Bytes) -> bool {
+    if data.len < 0 { return false }
+    for i in 0 to data.len as i32 {
+        if data.data[i] == 0 { return false }
+    }
+    return true
+}
+
+function prefix(p: i32, s: i32) -> string {
+    return "pair=" + s_itoa(p) + "," + s_itoa(s) +
+        "; parent-status=0; parent-stdout=child-receipt; parent-stderr=done\\n" +
+        "; child-status=0; child-stdout=argv\\n; child-stderr=done\\n; argv="
+}
+
+export function frame(p: i32, s: i32, bytes: Bytes) -> string {
+    return prefix(p, s) + s_slice(bytes.data as string, 0, bytes.len as i32) + "\n"
+}
+
+function digit(byte: u8) -> i64 {
+    let n: i64 = byte as i64 - 48
+    return if n >= 0 and n <= 9 { n } else { -1 }
+}
+
+function parse(data: Bytes, cursor: ptr<i64>, p: i32, s: i32, vector: ptr<Vector>) -> bool {
+    let label: string = prefix(p, s)
+    if not equal_at(data, *cursor, label) { return false }
+    let mut pos: i64 = *cursor + s_len(label) as i64
+    if pos >= data.len { return false }
+    let count: i64 = digit(data.data[pos])
+    if count < 0 or count > 4 { return false }
+    vector.count = count as i32
+    pos = pos + 1
+    for i in 0 to vector.count {
+        if pos + 2 > data.len { return false }
+        let tens: i64 = digit(data.data[pos])
+        let ones: i64 = digit(data.data[pos + 1])
+        if tens < 0 or ones < 0 { return false }
+        let size: i64 = tens * 10 + ones
+        pos = pos + 2
+        if size > 32 or pos + size > data.len { return false }
+        vector.offsets[i] = pos
+        vector.sizes[i] = size
+        pos = pos + size
+    }
+    if pos >= data.len or data.data[pos] != 10 { return false }
+    *cursor = pos + 1
+    return true
+}
+
+function witness(p: i32, s: i32, detail: string, result: ptr<Findings>) {
+    if result.witness == "" {
+        result.witness = "public=" + s_itoa(p) + " secret=" + s_itoa(s) + " anchor=0 " + detail
+    }
+}
+
+function compare(data: Bytes, anchor: Vector, row: Vector, p: i32, s: i32, result: ptr<Findings>) {
+    result.comparisons = result.comparisons + 1
+    if anchor.count != row.count {
+        result.count_differences = result.count_differences + 1
+        witness(p, s, "arg-count expected=" + s_itoa(anchor.count) + " observed=" + s_itoa(row.count), result)
+    }
+    let matched: i32 = if anchor.count < row.count { anchor.count } else { row.count }
+    for i in 0 to matched {
+        let size: i64 = anchor.sizes[i]
+        let length: i64 = row.sizes[i]
+        let label: string = "arg=" + s_itoa(i) + " "
+        if size != length {
+            result.length_differences = result.length_differences + 1
+            witness(p, s, label + "length expected=" + s_itoa(size as i32) +
+                " observed=" + s_itoa(length as i32), result)
+        }
+        let overlap: i64 = if size < length { size } else { length }
+        for j in 0 to overlap as i32 {
+            let want: u8 = data.data[anchor.offsets[i] + j as i64]
+            let got: u8 = data.data[row.offsets[i] + j as i64]
+            if want != got {
+                result.byte_differences = result.byte_differences + 1
+                witness(p, s, label + "byte=" + s_itoa(j) + " expected=" + s_itoa(want as i32) +
+                    " observed=" + s_itoa(got as i32), result)
+            }
+        }
+    }
+}
+
+function zero_vector() -> Vector {
+    return Vector { count: 0, offsets: [0; 4], sizes: [0; 4] }
+}
+
+# Framing requires one measured zero row for every nonzero row, in order.
+# The model checks all zero vectors before they are used as comparisons.
+export function replay(data: Bytes, binding: string, result: ptr<Findings>) -> bool {
+    if binding == "" or data.len > MAX_TRACE or not nul_free(data) or not equal_at(data, 0, binding) {
+        return false
+    }
+    let mut cursor: i64 = s_len(binding) as i64
+    for p in 0 to 8 {
+        let expected: string = prefix(p, 0) + expected_argv(p) + "\n"
+        for s in 0 to 8 {
+            let mut anchor: Vector = zero_vector()
+            if not equal_at(data, cursor, expected) or not parse(data, &cursor, p, 0, &anchor) { return false }
+            if s > 0 {
+                let mut row: Vector = zero_vector()
+                if not parse(data, &cursor, p, s, &row) { return false }
+                compare(data, anchor, row, p, s, result)
+            }
+            result.rows = result.rows + 1
+        }
+    }
+    return cursor == data.len
+}
+
+export function replay_class(result: Findings) -> i32 {
+    if result.rows != 64 or result.comparisons != 56 { return 2 }
+    return if result.count_differences == 0 and result.length_differences == 0 and
+        result.byte_differences == 0 { 0 } else { 1 }
+}
+
+export function report(result: Findings) -> string {
+    return s_itoa(result.rows) + " rows, " + s_itoa(result.comparisons) +
+        " fresh zero-secret comparisons, " + s_itoa(result.count_differences) + " count differences, " +
+        s_itoa(result.length_differences) + " length differences, " + s_itoa(result.byte_differences) +
+        " byte differences\n" + (if result.witness == "" { "" } else { result.witness + "\n" })
+}

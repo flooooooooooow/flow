@@ -1,0 +1,15 @@
+import std.process { proc_argc, proc_argv }
+
+function main() -> i32 {
+    if proc_argc() != 3 { return 2 }
+    let public_value: i32 = ((proc_argv(1) as ptr<u8>)[0] as i32) - 48
+    let secret_value: i32 = ((proc_argv(2) as ptr<u8>)[0] as i32) - 48
+    if public_value != 0 { printf("public:%d\n", public_value) }
+    if public_value == 7 {
+        if false {
+            expect false
+        }
+        expect false
+    }
+    return 0
+}

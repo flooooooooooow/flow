@@ -1,0 +1,6 @@
+export function select_octet(octet: u8) -> u8 {
+    let next: u8 = if octet == 255 { 250 } else { octet }
+    therefore next == next
+    therefore octet == octet
+    return next + 17
+}

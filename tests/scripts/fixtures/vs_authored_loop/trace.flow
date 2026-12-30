@@ -1,4 +1,5 @@
 import "tests/scripts/fixtures/vs_authored_loop/source.flow"
+import "compiler/src/token.flow"
 import "tools/flow_cli/sys.flow"
 
 export const LOOP_TESTS: i32 = 32896
@@ -31,6 +32,76 @@ function advance(shape: LoopShape, state: ptr<LoopState>) -> bool {
 # Independent closed-form prefix sum at a header visit, including the exit.
 function prefix(contract: LoopShape, input: i32, index: i32) -> i32 {
     return contract.seed + contract.scale * index * (2 * input - index + 1) / 2
+}
+
+export const LOOP_MAX_RETURN: i64 = 261375
+
+export function loop_expected_return(contract: LoopShape, input: i32) -> i32 {
+    let n: i64 = input as i64
+    return (contract.seed as i64 + contract.scale as i64 * n * (n + 1) / 2) as i32
+}
+
+function claimed_value(operand: LoopClaimOperand, n: i32, i: i32, sum: i32) -> i32 {
+    if operand.slot == 0 || operand.slot == 1 { return n }
+    if operand.slot == 2 { return i }
+    if operand.slot == 3 { return sum }
+    return operand.literal
+}
+
+function claim_holds(claim: LoopClaim, n: i32, i: i32, sum: i32) -> bool {
+    if claim.operator == 0 { return true }
+    let lhs: i32 = claimed_value(claim.lhs, n, i, sum)
+    let rhs: i32 = claimed_value(claim.rhs, n, i, sum)
+    if claim.operator == TOK_EQEQ { return lhs == rhs }
+    if claim.operator == TOK_LT { return lhs < rhs }
+    return claim.operator == TOK_LE && lhs <= rhs
+}
+
+function claim_witness(point: string, input: i32, index: i32) -> string {
+    return witness("therefore " + point, input, index, "claim is false")
+}
+
+# The complete u8 domain gives every base, guard exit and induction step.
+# Perform the rank and arithmetic checks in i64, before an admitted i32
+# operation could overflow. Call only after the three inventory byte checks
+# and the ordered source/typed/raw state replay have agreed.
+export function loop_check_claims(parsed: ptr<LoopInventory>, contract: LoopShape) -> string {
+    if contract.seed < 0 || contract.seed > 255 || contract.scale < 1 || contract.scale > 8 {
+        return "unsupported proof coefficients"
+    }
+    for n in 0..256 {
+        if !claim_holds(parsed.claims[LOOP_ENTRY], n, 0, 0) { return claim_witness("entry", n, 0) }
+        if prefix(contract, n, 0) != contract.seed { return witness("entry", n, 0, "prefix base differed") }
+        for i in 0..(n + 1) {
+            let sum: i32 = prefix(contract, n, i)
+            let rank: i64 = n as i64 - i as i64
+            if i < 0 || i > n || n > 255 || rank < 0 || sum < 0 || sum as i64 > LOOP_MAX_RETURN {
+                return witness("header", n, i, "invariant or arithmetic range failed")
+            }
+            if !claim_holds(parsed.claims[LOOP_HEADER], n, i, sum) { return claim_witness("header", n, i) }
+            if i < n {
+                if !claim_holds(parsed.claims[LOOP_BODY], n, i, sum) { return claim_witness("body", n, i) }
+                let next_i: i32 = i + 1
+                let next_rank: i64 = n as i64 - next_i as i64
+                let difference: i64 = rank * contract.scale as i64
+                let next_sum: i64 = sum as i64 + difference
+                if rank == 0 || next_i > 255 || next_rank < 0 || next_rank != rank - 1 ||
+                    difference > 2040 || next_sum > LOOP_MAX_RETURN ||
+                    next_sum != prefix(contract, n, next_i) as i64 {
+                    return witness("latch", n, next_i, "prefix preservation or unit rank decrement failed")
+                }
+                if !claim_holds(parsed.claims[LOOP_LATCH], n, next_i, next_sum as i32) {
+                    return claim_witness("latch", n, next_i)
+                }
+            } else {
+                if i != n || rank != 0 || sum != loop_expected_return(contract, n) {
+                    return witness("exit", n, i, "false guard or final prefix differed")
+                }
+                if !claim_holds(parsed.claims[LOOP_FINISH], n, i, sum) { return claim_witness("exit", n, i) }
+            }
+        }
+    }
+    return ""
 }
 
 function put_row(out: ptr<u8>, input: i32, index: i32, sum: i32, branch: bool) {
