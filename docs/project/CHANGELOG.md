@@ -17,6 +17,9 @@ All notable changes to FLOW will be documented in this file.
 
 Flow 2.1.0, with compiler 0.12.0.
 
+- Compiler: the old-spelling warning also reports a trait method called by its old name:
+  `Sq_Shape_area(...)` where `Shape.area(...)` is meant (#2184). It no longer passes over
+  `Type_fn(...)` in a module that holds `impl Trait for Type`.
 - Compiler: the old-spelling warning also reports a call of a generic function written with its
   type arguments in the name: `first_i32(...)` where `first<i32>(...)` is meant (#2184). That form
   links only when another call makes the same instance.
