@@ -388,6 +388,9 @@ function it could be has passed the rule against that. So `f(&x)` with a
 result that is not a pointer is accepted: there is nowhere for the address
 to stay.
 
+A `cfn` value is a call into C and is trusted like one. `f(v, &n)` with
+`f: cfn(ptr<void>, ptr<i64>) -> i32` is accepted.
+
 Not followed: a pointer that a callee reads out of one argument's memory
 and stores in another's (`out.at = src.inner`), and a call into C, which
 is trusted to keep nothing.
