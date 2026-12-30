@@ -147,6 +147,225 @@ function check_build_stops() -> i32 {
     return T_PASS
 }
 
+# A copy of fixture set `set` in which each package is a git checkout with
+# one commit, as path_migrate reads tracked files. Returns the directory, or
+# "" when a step failed.
+function propagate_copy(set: string) -> string {
+    let dir: string = t_tmp() + "/" + set
+    rm_rf(dir)
+    let cp: ptr<ProcStrs> = sl_of3("cp", "-R", t_root() + "/tests/scripts/fixtures/ecosystem/" + set)
+    sl_push(cp, dir)
+    if run_argv(cp) != 0 {
+        return ""
+    }
+    let names: ptr<ProcStrs> = sl_of2("base", "top")
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        let pkg: string = dir + "/" + sl_get(names, i)
+        let init: ptr<ProcStrs> = sl_of3("git", "-C", pkg)
+        sl_push2(init, "init", "-q")
+        let add: ptr<ProcStrs> = sl_of3("git", "-C", pkg)
+        sl_push2(add, "add", ".")
+        let commit: ptr<ProcStrs> = sl_of3("git", "-C", pkg)
+        sl_push2(commit, "-c", "user.name=fixture")
+        sl_push2(commit, "-c", "user.email=fixture@example.invalid")
+        # No hook of the machine runs on a fixture commit.
+        sl_push2(commit, "-c", "core.hooksPath=/dev/null")
+        sl_push2(commit, "commit", "-q")
+        sl_push2(commit, "-m", "fixture")
+        if run_argv(init) != 0 or run_argv(add) != 0 or run_argv(commit) != 0 {
+            return ""
+        }
+        i = i + 1
+    }
+    return dir
+}
+
+function run_propagate(dir: string, write: bool) -> i32 {
+    return run_propagate_with(dir, write, "")
+}
+
+# `extra` is one more flag, or "". The tool's own commit runs no hook of the
+# machine and is made as the fixture author.
+function run_propagate_with(dir: string, write: bool, extra: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "ecosystem")
+    sl_push2(argv, "propagate", "--offline")
+    if write {
+        sl_push(argv, "--write")
+    }
+    if not s_empty(extra) {
+        sl_push(argv, extra)
+    }
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    proc_env(c, "GIT_CONFIG_COUNT", "3")
+    proc_env(c, "GIT_CONFIG_KEY_0", "core.hooksPath")
+    proc_env(c, "GIT_CONFIG_VALUE_0", "/dev/null")
+    proc_env(c, "GIT_CONFIG_KEY_1", "user.name")
+    proc_env(c, "GIT_CONFIG_VALUE_1", "fixture")
+    proc_env(c, "GIT_CONFIG_KEY_2", "user.email")
+    proc_env(c, "GIT_CONFIG_VALUE_2", "fixture@example.invalid")
+    proc_env(c, "FLOW_ECOSYSTEM_REGISTRY", dir + "/registry.txt")
+    proc_env(c, "FLOW_ECOSYSTEM_CACHE", dir)
+    return t_run(c)
+}
+
+# The commits and the changed tracked files of one fixture package.
+function git_state(pkg: string) -> string {
+    let count: ptr<ProcStrs> = sl_of3("git", "-C", pkg)
+    sl_push2(count, "rev-list", "--count")
+    sl_push(count, "HEAD")
+    let status: ptr<ProcStrs> = sl_of3("git", "-C", pkg)
+    sl_push2(status, "status", "--porcelain")
+    sl_push(status, "--untracked-files=no")
+    return capture(cmd(count)) + " commits; " + capture(cmd(status))
+}
+
+# A package with old spellings is pending and the run exits 1. Nothing in
+# the package changes.
+function check_propagate_reports_pending() -> i32 {
+    let need: i32 = t_need("git")
+    if need != T_PASS {
+        return need
+    }
+    let dir: string = propagate_copy("propagates")
+    if s_empty(dir) {
+        return T_FAIL
+    }
+    if run_propagate(dir, false) != 1 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_eq(read_text(t_out()), "PASS base: 1 programs\nPENDING base: 5 names, 1 calls in the old spelling\nPASS top: 1 programs\nCURRENT top\necosystem propagate: 2 packages, 2 programs, 1 pending\n", "propagate output") {
+        return T_FAIL
+    }
+    if not a_eq(git_state(dir + "/base"), "1 commits; ", "the package after a dry run") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# --write rewrites the clone, the rewritten program builds, and the edit
+# stays uncommitted.
+function check_propagate_write_rewrites_and_builds() -> i32 {
+    let need: i32 = t_need("git")
+    if need != T_PASS {
+        return need
+    }
+    let dir: string = propagate_copy("propagates")
+    if s_empty(dir) {
+        return T_FAIL
+    }
+    if run_propagate(dir, true) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_eq(read_text(t_out()), "PASS base: 1 programs\nCURRENT base\nPASS top: 1 programs\nCURRENT top\necosystem propagate: 2 packages, 2 programs, 0 pending\n", "propagate --write output") {
+        return T_FAIL
+    }
+    let text: string = read_text(dir + "/base/tests/doors.flow")
+    if not a_true("the variants and the call are rewritten", s_contains(text, "swing(Door.Shut).tag != Door.Open") and s_contains(text, "Latch.new(2)") and not s_contains(text, "Door_Open")) {
+        t_cat(dir + "/base/tests/doors.flow")
+        return T_FAIL
+    }
+    if not a_eq(git_state(dir + "/base"), "1 commits;  M tests/doors.flow", "the package after --write") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# --write --push commits the rewrite of a package on the branch
+# chore/path-spelling and pushes it to the package's repository. A package
+# with nothing to rewrite gets no branch.
+function check_propagate_push_publishes_the_rewrite() -> i32 {
+    let need: i32 = t_need("git")
+    if need != T_PASS {
+        return need
+    }
+    let dir: string = propagate_copy("propagates")
+    if s_empty(dir) {
+        return T_FAIL
+    }
+    let names: ptr<ProcStrs> = sl_of2("base", "top")
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        let bare: ptr<ProcStrs> = sl_of3("git", "init", "-q")
+        sl_push2(bare, "--bare", dir + "/" + sl_get(names, i) + ".git")
+        let remote: ptr<ProcStrs> = sl_of3("git", "-C", dir + "/" + sl_get(names, i))
+        sl_push2(remote, "remote", "add")
+        sl_push2(remote, "origin", dir + "/" + sl_get(names, i) + ".git")
+        if run_argv(bare) != 0 or run_argv(remote) != 0 {
+            return T_FAIL
+        }
+        i = i + 1
+    }
+    if run_propagate_with(dir, true, "--push") != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_eq(read_text(t_out()), "PASS base: 1 programs\nPUSHED base: branch chore/path-spelling\nPASS top: 1 programs\nCURRENT top\necosystem propagate: 2 packages, 2 programs, 0 pending\n", "propagate --write --push output") {
+        return T_FAIL
+    }
+    let show: ptr<ProcStrs> = sl_of3("git", "-C", dir + "/base.git")
+    sl_push2(show, "show", "chore/path-spelling:tests/doors.flow")
+    let pushed: string = capture(cmd(show))
+    if not a_true("the pushed branch holds the rewritten program", s_contains(pushed, "Latch.new(2)") and not s_contains(pushed, "Door_Open")) {
+        return T_FAIL
+    }
+    let subject: ptr<ProcStrs> = sl_of3("git", "-C", dir + "/base.git")
+    sl_push2(subject, "log", "--format=%s")
+    sl_push(subject, "chore/path-spelling")
+    if not a_eq(capture(cmd(subject)), "chore: write enum variants and type functions with a dot\nfixture", "the commits of the pushed branch") {
+        return T_FAIL
+    }
+    let refs: ptr<ProcStrs> = sl_of3("git", "-C", dir + "/top.git")
+    sl_push2(refs, "for-each-ref", "--format=%(refname)")
+    if not a_eq(capture(cmd(refs)), "", "the branches pushed for a current package") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# --push without --write has nothing to publish and is refused.
+function check_propagate_push_needs_write() -> i32 {
+    let dir: string = propagate_copy("propagates")
+    if s_empty(dir) {
+        return T_FAIL
+    }
+    if run_propagate_with(dir, false, "--push") != 2 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_file_contains(t_err(), "add --write") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# A package that does not build stops the run at its layer.
+function check_propagate_stops_at_the_broken_layer() -> i32 {
+    let need: i32 = t_need("git")
+    if need != T_PASS {
+        return need
+    }
+    let dir: string = propagate_copy("breaks")
+    if s_empty(dir) {
+        return T_FAIL
+    }
+    if run_propagate(dir, false) != 1 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_eq(read_text(t_out()), "FAIL base: 1 of 1 programs\necosystem propagate: layer 1 breaks in 1 packages; the layers above were not reached\n", "propagate on a broken layer") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("ecosystem_check")
     t_start()
@@ -161,6 +380,16 @@ function main() -> i32 {
     t_end("build_run_checks_exit_codes", check_build_run())
     t_start()
     t_end("build_stops_at_the_broken_layer", check_build_stops())
+    t_start()
+    t_end("propagate_reports_pending", check_propagate_reports_pending())
+    t_start()
+    t_end("propagate_write_rewrites_and_builds", check_propagate_write_rewrites_and_builds())
+    t_start()
+    t_end("propagate_push_publishes_the_rewrite", check_propagate_push_publishes_the_rewrite())
+    t_start()
+    t_end("propagate_push_needs_write", check_propagate_push_needs_write())
+    t_start()
+    t_end("propagate_stops_at_the_broken_layer", check_propagate_stops_at_the_broken_layer())
     t_done()
     return 0
 }

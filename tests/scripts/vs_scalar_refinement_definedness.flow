@@ -1,0 +1,36 @@
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check(reference: string, candidate: string, status: i32, expected: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "vs_scalar_contract")
+    sl_push(argv, "refines")
+    sl_push(argv, "x0 255 ==")
+    sl_push(argv, reference)
+    sl_push(argv, candidate)
+    let rc: i32 = t_run_argv(argv)
+    if !a_eq_int(rc, status, "exit status") ||
+        !a_eq(read_text(t_out()), expected + "\n", "stdout") ||
+        !a_eq(read_text(t_err()), "", "stderr") {
+        println(read_text(t_out()))
+        println(read_text(t_err()))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_scalar_refinement_definedness")
+    let candidate: string = "x1 0 == x1 254 == or"
+    let reference: string = candidate + " x1 127 == or"
+    # The conjunct is true through output 254 and undefined at 255, after
+    # the candidate has permitted outputs 0 and 254 for the admitted input.
+    let late_undefined: string = " 0 255 x1 - / 0 == and"
+    t_start()
+    t_end("multiple_candidate_outputs", check(reference, candidate, 0, "bounded: 1 admitted inputs, 2 permitted pairs"))
+    t_start()
+    t_end("undefined_reference_at_last_pair", check(reference + late_undefined, candidate, 1, "refuted: undefined POST x0=255 x1=255"))
+    t_start()
+    t_end("undefined_candidate_at_last_pair", check(reference, candidate + late_undefined, 1, "refuted: undefined candidate POST x0=255 x1=255"))
+    t_done()
+    return 0
+}

@@ -1,0 +1,20 @@
+# The functions of an `impl Type` block in another module (#2184).
+#
+# The importer names them as it names any function: `Disc_new`. It calls
+# them through the path. Exit 0 on success.
+
+import tests.fixtures.modules.testlib.impl_shapes { Disc, Disc_new, Disc_diameter }
+
+function main() -> i32 {
+    let d: Disc = Disc.new(4)
+    if d.r != 4 {
+        return 1
+    }
+    if Disc.diameter(d) != 8 {
+        return 2
+    }
+    if Disc.diameter(Disc.new(1)) != 2 {
+        return 3
+    }
+    return 0
+}
