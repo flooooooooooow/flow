@@ -1,0 +1,7 @@
+export function shifted_difference(sample: u8, baseline: u8) -> u8 {
+    let shifted: u8 = sample + 7
+    let delta: u8 = (baseline - shifted) ^ 19
+    therefore baseline == baseline
+    therefore delta == delta
+    return delta
+}

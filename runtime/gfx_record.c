@@ -461,6 +461,18 @@ void flow_gfx_set_present_hook(void *handle, void *present, void *wait) {
     (void)wait;
 }
 
+/* No Metal here: frames keep the CPU path. */
+int32_t flow_gfx_present_gpu(void* handle, int32_t on) {
+    (void)handle;
+    (void)on;
+    return 0;
+}
+
+int32_t flow_gfx_gpu_frames(void* handle) {
+    (void)handle;
+    return 0;
+}
+
 void flow_gfx_cursor(void *handle, int32_t kind) {
     (void)handle;
     (void)kind;

@@ -1,0 +1,71 @@
+# What a `defer { }` block may not hold (#2256): a `return`, a `break` or
+# `continue` with no loop of its own, another `defer`, and nothing at all.
+# Each is refused by the parser with a message that names the rule. A
+# lambda written inside the block is its own function and may return.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const HEAD: string = "function note(n: i32) -> void {\n}\n\nfunction call(job: (i32) -> i32) -> i32 {\n    return job(1)\n}\n\n"
+
+function compile_body(name: string, body: string) -> i32 {
+    let stem: string = "defer_rules_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, HEAD + "function main() -> i32 {\n" + body + "    return 0\n}\n") {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    return rc
+}
+
+function refused(name: string, body: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_body(name, body) == 0 {
+        outln(name + ": the compiler accepted the block")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function accepted(name: string, body: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_body(name, body) != 0 {
+        outln(name + ": the compiler refused the block")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("defer_block_rules")
+    t_end("return_inside", refused("return_inside", "    defer {\n        let x: i32 = 1\n        return x\n    }\n", "return cannot leave a defer block"))
+    t_end("return_in_nested_if", refused("return_nested", "    let mut n: i32 = 0\n    defer {\n        if n > 0 {\n            return 1\n        }\n    }\n", "return cannot leave a defer block"))
+    t_end("break_without_loop", refused("break_no_loop", "    while true {\n        defer {\n            let x: i32 = 1\n            break\n        }\n    }\n", "break and continue cannot leave a defer block"))
+    t_end("continue_without_loop", refused("continue_no_loop", "    while true {\n        defer {\n            let x: i32 = 1\n            continue\n        }\n        break\n    }\n", "break and continue cannot leave a defer block"))
+    t_end("defer_inside", refused("defer_inside", "    defer {\n        let x: i32 = 1\n        defer note(x)\n    }\n", "a defer block cannot hold another defer"))
+    t_end("empty", refused("empty", "    defer {\n    }\n", "an empty defer block"))
+    t_end("break_in_own_loop", accepted("own_loop", "    defer {\n        let mut i: i32 = 0\n        while true {\n            i = i + 1\n            if i > 3 { break }\n        }\n        note(i)\n    }\n"))
+    t_end("lambda_may_return", accepted("lambda", "    defer {\n        let got: i32 = call(|x: i32| -> i32 { return x + 1 })\n        note(got)\n    }\n"))
+    t_end("return_after_block", accepted("after", "    defer {\n        let x: i32 = 1\n        note(x)\n    }\n    if true { return 0 }\n"))
+    t_done()
+    return 0
+}

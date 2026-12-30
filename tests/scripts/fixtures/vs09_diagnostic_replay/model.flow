@@ -1,0 +1,23 @@
+import "tools/flow_cli/sys.flow"
+
+# Exact compiler-generated diagnostics at the two reviewed Flow expect sites.
+export const DIAGNOSTIC_DOMAIN: i32 = 8
+export const DIAGNOSTIC_CLEAN: string = "expect failed (line 12)\n"
+export const DIAGNOSTIC_LATE: string = "expect failed (line 10)\n"
+
+export function diagnostic_stdout(public_value: i32) -> string {
+    return if public_value == 0 { "" } else { "public:" + s_itoa(public_value) + "\n" }
+}
+
+export function diagnostic_status(public_value: i32) -> i32 {
+    return if public_value == 7 { 1 } else { 0 }
+}
+
+export function diagnostic_stderr(public_value: i32, late: bool) -> string {
+    if public_value != 7 { return "" }
+    return if late { DIAGNOSTIC_LATE } else { DIAGNOSTIC_CLEAN }
+}
+
+export function diagnostic_late_pair(public_value: i32, secret_value: i32) -> bool {
+    return public_value == 7 and secret_value == 7
+}
