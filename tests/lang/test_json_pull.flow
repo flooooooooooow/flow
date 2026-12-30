@@ -76,7 +76,102 @@ function number_is(text: string, want: f64, whole: bool) -> bool {
     return json_pull_f64(&p) == want and p.integer == whole and json_pull_next(&p) == JP_END
 }
 
+function escape_offsets() -> bool {
+    let mut doc: [u8; 148]
+    let mut out: [u8; 146]
+    let mut k: i64 = 0
+    while k < 144 {
+        let mut i: i64 = 1
+        while i < 147 {
+            doc[i] = 0x61
+            i = i + 1
+        }
+        doc[0] = 0x22
+        doc[k + 1] = 0x5C
+        doc[k + 2] = 0x6E
+        doc[147] = 0x22
+        let mut p: JsonPull = json_pull_new(&doc[0], 148)
+        if json_pull_next(&p) != JP_STRING or !p.escaped { return false }
+        if json_pull_text(&p, &out[0]) != 145 { return false }
+        i = 0
+        while i < 145 {
+            let mut want: u8 = 0x61
+            if i == k { want = 10 }
+            if out[i] != want { return false }
+            i = i + 1
+        }
+        k = k + 1
+    }
+    return true
+}
+
+function string_edges() -> bool {
+    let mut doc: [u8; 132]
+    doc[0] = 0x22
+    let mut i: i64 = 1
+    while i < 132 {
+        doc[i] = 0x22
+        let mut p: JsonPull = json_pull_new(&doc[0], i + 1)
+        if json_pull_next(&p) != JP_STRING or p.len != i - 1 or p.escaped { return false }
+        if json_pull_next(&p) != JP_END { return false }
+        doc[i] = 0x61
+        i = i + 1
+    }
+    return true
+}
+
+function rejects_prefixes() -> bool {
+    let doc: string = "{\"a\":[true,null,-1.2e3,\"abc\\\"def\\u0041\"]}"
+    let mut n: i64 = 0
+    while n < strlen(doc) {
+        let mut p: JsonPull = json_pull_new(doc as ptr<u8>, n)
+        let mut ev: i32 = json_pull_next(&p)
+        while ev != JP_ERROR {
+            if ev == JP_END or p.pos > n { return false }
+            ev = json_pull_next(&p)
+        }
+        n = n + 1
+    }
+    return same(doc, "{k[tzns]}E")
+}
+
+# Two whole blocks follow the 16-byte prefix. A later clean block must
+# preserve an earlier escape. A bad byte in either block must stop the scan.
+function block_edges() -> bool {
+    let mut doc: [u8; 146]
+    doc[0] = 0x22
+    doc[145] = 0x22
+    let mut i: i64 = 1
+    while i < 145 {
+        doc[i] = 0x61
+        i = i + 1
+    }
+    doc[17] = 0x5C
+    doc[18] = 0x6E
+    let mut p: JsonPull = json_pull_new(&doc[0], 146)
+    if json_pull_next(&p) != JP_STRING or !p.escaped { return false }
+    i = 19
+    while i < 145 {
+        doc[i] = 0x80
+        p = json_pull_new(&doc[0], 146)
+        if json_pull_next(&p) != JP_ERROR or p.pos != i { return false }
+        doc[i] = 0x1F
+        p = json_pull_new(&doc[0], 146)
+        if json_pull_next(&p) != JP_ERROR or p.pos != i { return false }
+        doc[i] = 0x61
+        i = i + 1
+    }
+    return true
+}
+
 function main() -> i32 {
+    if !block_edges() { return 64 }
+    if !same("{\n        \"x\" \t: 1,\n                  \"y\":2}", "{knkn}E") { return 65 }
+    if !same("[\n    12345678]", "[n]E") or !refused("[\n    \x0112345678]") { return 66 }
+    if !decodes("\"\\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"", "\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") { return 67 }
+    if !escape_offsets() { return 61 }
+    if !string_edges() { return 62 }
+    if !rejects_prefixes() { return 63 }
     # Events.
     if !same("{\"a\": [1, true, false, null, \"x\"], \"b\": {}}", "{k[ntfzs]k{}}E") { return 1 }
     if !same("  [ ]  ", "[]E") { return 2 }

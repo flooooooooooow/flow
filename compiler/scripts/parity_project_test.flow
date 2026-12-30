@@ -66,7 +66,12 @@ function cases_text() -> string {
         "prop_list|p_prop|--list\n" +
         "prop_seed|p_prop|-f small\n" +
         "prop_seed_flags|p_prop|-f small --seed 7 --cases 5\n" +
-        "bad_seed|p_prop|--seed minus\n"
+        "bad_seed|p_prop|--seed minus\n" +
+        "every|p_every|\n" +
+        "every_list|p_every|--list\n" +
+        "every_kind|p_every|--list --kind every\n" +
+        "every_bad|p_every|other\n" +
+        "bad_kind|p_every|--kind all\n"
 }
 
 # Strings the whole gate shares (module statics cannot be strings).
@@ -237,6 +242,48 @@ function build_projects(work: string) {
             "\n" +
             "test \"still runs\" {\n" +
             "    expect 1 == 1\n" +
+            "}\n")
+
+    # p_every: `every` runs a test on each value of a finite type. A failing
+    # case is named. A type that is not finite is a compile error that names
+    # the field.
+    p = work + "/p_every"
+    mk(p + "/flow.toml", "[package]\n" +
+            "name = \"p_every\"\n")
+    mk(p + "/tests/every.flow", "type Month = u8 where self >= 1 and self <= 12\n" +
+            "type Even = i32 where self >= 0 - 4 and self <= 4 and self % 2 == 0\n" +
+            "\n" +
+            "enum Door { Shut, Cleared, Open }\n" +
+            "\n" +
+            "struct Lock {\n" +
+            "    inner: Door,   # the inner door\n" +
+            "    armed: bool\n" +
+            "}\n" +
+            "\n" +
+            "function quarter(m: Month) -> u8 {\n" +
+            "    return ((m as u8) - 1) / 3 + 1\n" +
+            "}\n" +
+            "\n" +
+            "test \"every month has a quarter\" (every m: Month) { expect quarter(m) >= 1 and quarter(m) <= 4 }\n" +
+            "\n" +
+            "test \"no month is in quarter 3\" (every m: Month) {\n" +
+            "    # a comment that says expect \"quarter\"\n" +
+            "    expect quarter(m) != 3\n" +
+            "}\n" +
+            "\n" +
+            "test \"evens are even\" (every e: Even) {\n" +
+            "    expect (e as i32) % 2 == 0\n" +
+            "}\n" +
+            "\n" +
+            "test \"no open armed lock\" (every l: Lock, every b: bool) {\n" +
+            "    expect !(l.inner == Door.Open and l.armed and b)\n" +
+            "}\n" +
+            "\n" +
+            "test \"an example\" { expect 6 * 7 == 42 }\n")
+    mk(p + "/other/field.flow", "struct Gauge { on: bool, level: i32 }\n" +
+            "\n" +
+            "test \"a gauge\" (every g: Gauge) {\n" +
+            "    expect g.on or !g.on\n" +
             "}\n")
 
     # p_prop: properties. A test block that takes a tape is run on many

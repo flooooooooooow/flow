@@ -4009,6 +4009,18 @@ function sem_struct_for_pointer(c: ptr<Sem>, actual: i32, expected: i32) -> bool
     return true
 }
 
+# True when some module of the program has `impl name for Type`.
+function sem_trait_has_impl(c: ptr<Sem>, name: string) -> bool {
+    let mut i: i32 = 0
+    while i < sem_sv_len(c.im_trait) {
+        if sem_s_eq(sem_sv_get(c.im_trait, i), name) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
 # A MethodCall: receiver = the first argument.
 function sem_check_method_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     let recv: i32 = sem_na(c, e)
@@ -4036,6 +4048,12 @@ function sem_check_method_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
             if sem_module_binds_name(c, tn) {
                 sem_err(c, "'" + tn + "' names a type, and this file also declares a variable with that name; rename the variable to write " + tn + "." + method + "(...)")
             }
+            return sem_check_function_call(c, tn + "_" + method, rest, e, stmt)
+        }
+        # `Trait.m(x)` (#2184) for a trait another module implements: flowc
+        # reads the path as the call `Trait_m(x)` in the module that holds
+        # the impl, and in a later module once the bundle is put together.
+        if tsym < 0 and sem_trait_has_impl(c, tn) and sem_lookup(c, tn + "_" + method) >= 0 {
             return sem_check_function_call(c, tn + "_" + method, rest, e, stmt)
         }
     }

@@ -1,0 +1,77 @@
+# `Trait.method(x)` calls the method the type of `x` gives the trait (#2184).
+#
+# `impl Shape for Sq` declares `Sq_Shape_area`. The path `Shape.area(s)`
+# names that function through the trait, and the type of `s` picks the
+# impl. Exit 0 on success.
+
+trait Shape {
+    function area(self) -> i32
+    function scaled(self, by: i32) -> i32
+    function grow(self: ptr<Sq>, by: i32)
+}
+
+struct Sq {
+    side: i32
+}
+
+struct Rect {
+    w: i32,
+    h: i32
+}
+
+impl Shape for Sq {
+    function area(self) -> i32 {
+        return self.side * self.side
+    }
+
+    function scaled(self, by: i32) -> i32 {
+        return Shape.area(self) * by
+    }
+
+    function grow(self: ptr<Sq>, by: i32) -> void {
+        self.side = self.side + by
+    }
+}
+
+impl Shape for Rect {
+    function area(self) -> i32 {
+        return self.w * self.h
+    }
+
+    function scaled(
+        self,
+        by: i32
+    ) -> i32 {
+        return self.w * self.h * by
+    }
+}
+
+function main() -> i32 {
+    let mut s: Sq = Sq { side: 3 }
+    let r: Rect = Rect { w: 2, h: 5 }
+    if Shape.area(s) != 9 {
+        return 1
+    }
+    if Shape.area(r) != 10 {
+        return 2
+    }
+    if Shape.scaled(s, 2) != 18 {
+        return 3
+    }
+    if Shape.scaled(r, 3) != 30 {
+        return 4
+    }
+    # The old spelling names the same function.
+    if Sq_Shape_area(s) != Shape.area(s) {
+        return 5
+    }
+    Shape.grow(&s, 1)
+    if Shape.area(s) != 16 {
+        return 6
+    }
+    # A path as an argument of a path.
+    if Shape.scaled(s, Shape.area(r)) != 160 {
+        return 7
+    }
+    return 0
+}
