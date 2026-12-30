@@ -1,0 +1,46 @@
+# The writer. Pages 0 and 2 hold fixed nonzero bytes. Page 1 is written as zeros or left out.
+@cEmbed("#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int32_t vs_file(const char *path, int32_t variant) {
+    static char page[65536];
+    long p = sysconf(_SC_PAGESIZE);
+    if (p <= 0 || p > (long)sizeof page) { return 81; }
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0 || fchmod(fd, variant == 4 ? 0640 : 0600) != 0) { return 81; }
+    memset(page, 0x5a, (size_t)p);
+    if (pwrite(fd, page, (size_t)p, 0) != p) { return 81; }
+    memset(page, variant == 2 ? 1 : 0, (size_t)p);
+    if (variant != 1 && pwrite(fd, page, (size_t)p, p) != p) { return 81; }
+    memset(page, 0xa5, (size_t)p);
+    if (pwrite(fd, page, (size_t)p, 2 * p) != p) { return 81; }
+    if (variant == 3 && ftruncate(fd, 3 * p - 1) != 0) { return 81; }
+    return fsync(fd) == 0 && close(fd) == 0 ? 0 : 81;
+}
+static int32_t vs_write(const char *dir, int32_t variant) {
+    char path[4096], other[4096];
+    snprintf(path, sizeof path, \"%s/file\", dir);
+    snprintf(other, sizeof other, \"%s/other\", dir);
+    if (variant == 5) {
+        if (vs_file(other, 0) != 0 || symlink(\"other\", path) != 0) { return 81; }
+    } else if (vs_file(path, variant) != 0) {
+        return 81;
+    }
+    return write(1, \"ok\\n\", 3) == 3 ? 0 : 82;
+}")
+
+extern {
+    function vs_write(dir: string, variant: i32) -> i32
+}
+
+const VARIANT: i32 = 0
+
+export function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 5 { return 80 }
+    let late: bool = argv[1][0] == 55 and argv[2][0] == 55
+    let selected: i32 = if late { VARIANT } else { 0 }
+    return vs_write(argv[4] as string, selected)
+}
