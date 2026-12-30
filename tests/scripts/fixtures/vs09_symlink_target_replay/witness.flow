@@ -1,0 +1,48 @@
+# The fresh observer. It reads the raw target with readlink and compares device and inode numbers.
+@cEmbed("#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int32_t vs_witness(const char *dir) {
+    struct stat a, b, self, through;
+    char target[64], data[16];
+    if (chdir(dir) != 0 || stat(\"base-a\", &a) != 0 || stat(\"base-b\", &b) != 0) { return 83; }
+    if (lstat(\"link\", &self) != 0) {
+        printf(\"link=missing\");
+        return 0;
+    }
+    if (!S_ISLNK(self.st_mode)) {
+        printf(\"link=regular\");
+        return 0;
+    }
+    ssize_t length = readlink(\"link\", target, sizeof target - 1);
+    if (length < 0) { return 83; }
+    target[length] = 0;
+    int same = a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    if (stat(\"link\", &through) != 0) {
+        printf(\"link=symlink,len=%lld,target=%s,aliases=%s,resolves=missing\", (long long)length, target,
+            same ? \"same\" : \"other\");
+        return 0;
+    }
+    int fd = open(\"link\", O_RDONLY);
+    if (fd < 0) { return 83; }
+    ssize_t n = read(fd, data, sizeof data - 1);
+    if (n < 0 || close(fd) != 0) { return 83; }
+    data[n] = 0;
+    printf(\"link=symlink,len=%lld,target=%s,aliases=%s,resolves=%s,mode=%o,data=%s\", (long long)length, target,
+        same ? \"same\" : \"other\", through.st_dev == a.st_dev && through.st_ino == a.st_ino ? \"base\" : \"other\",
+        (unsigned)(through.st_mode & 0777), data);
+    return 0;
+}")
+
+extern {
+    function vs_witness(dir: string) -> i32
+}
+
+export function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 2 { return 80 }
+    return vs_witness(argv[1] as string)
+}
