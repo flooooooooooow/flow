@@ -1,0 +1,133 @@
+# Flow-native language test: an unsigned index, offset, length or loop bound
+# zero extends (#2532). The MLIR backend sign extended it, so a u8 of 128 or
+# more named memory before the array. Each value below has the top bit of its
+# type set. The C backend is the reference.
+# Exit 0 on success; a nonzero exit identifies the failing check.
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+}
+
+type Slot = u8
+
+struct Cursor {
+    at: u8
+}
+
+struct Cell {
+    v: i32
+}
+
+function top8() -> u8 {
+    return 200
+}
+
+function through_param(p: ptr<i32>, i: u8) -> i32 {
+    return p[i]
+}
+
+function main() -> i32 {
+    let b: u8 = 200
+    let h: u16 = 40000
+    let w: u32 = 200
+
+    # A sized array: stores, then reads.
+    let mut a: array<i32, 256> = [0; 256]
+    a[b] = 11
+    if a[200] != 11 { return 1 }
+    a[201] = 12
+    let b1: u8 = 201
+    if a[b1] != 12 { return 2 }
+    a[w] = 13
+    if a[b] != 13 { return 3 }
+    let mut big: array<i32, 40001> = [0; 40001]
+    big[h] = 14
+    if big[40000] != 14 { return 4 }
+    if big[h] != 14 { return 5 }
+
+    # A pointer. u16 and u32 offsets stay inside one large block.
+    let p: ptr<i32> = malloc(262144)
+    p[b] = 21
+    if p[200] != 21 { return 6 }
+    p[200] = 22
+    if p[b] != 22 { return 7 }
+    p[h] = 23
+    if p[40000] != 23 { return 8 }
+    if p[h] != 23 { return 9 }
+    let w16: u32 = 50000
+    p[w16] = 24
+    if p[50000] != 24 { return 10 }
+
+    # The index from a field, a call, an element, a parameter and a cast.
+    let c: Cursor = Cursor { at: 200 }
+    if p[c.at] != 22 { return 11 }
+    if p[top8()] != 22 { return 12 }
+    let mut ix: array<u8, 1> = [0; 1]
+    ix[0] = 200
+    if p[ix[0]] != 22 { return 13 }
+    if through_param(p, b) != 22 { return 14 }
+    let n: i32 = 200
+    if p[n as u8] != 22 { return 15 }
+
+    # Arithmetic. Two u8 values add as int. u32 stays unsigned. A u16 minus
+    # one is a signed int and may be negative.
+    let half: u8 = 100
+    if p[half + half] != 22 { return 16 }
+    if p[w + 1 - 1] != 22 { return 17 }
+    let zero: u16 = 0
+    let second: ptr<i32> = p + 1
+    p[0] = 25
+    if second[zero - 1] != 25 { return 18 }
+    let back: ptr<i32> = second + (zero - 1)
+    if back[0] != 25 { return 19 }
+    let q: ptr<i32> = p + b
+    if q[0] != 22 { return 20 }
+    let q16: ptr<i32> = p + h
+    if q16[0] != 23 { return 21 }
+
+    # The address of an element.
+    let e: ptr<i32> = &p[b]
+    if e[0] != 22 { return 22 }
+    let cells: ptr<Cell> = malloc(1024)
+    cells[b].v = 26
+    if cells[200].v != 26 { return 23 }
+
+    # A span: reads, writes and slice bounds.
+    let mut s: span<mut i32> = p[0..256]
+    if s[b] != 22 { return 24 }
+    s[b] = 27
+    if p[200] != 27 { return 25 }
+    let tail: span<i32> = p[b..201]
+    if tail.len != 1 { return 26 }
+    if tail[0] != 27 { return 27 }
+    let head: span<i32> = p[0..b]
+    if head.len != 200 { return 28 }
+
+    # Loop bounds and an allocation length.
+    let mut count: i32 = 0
+    for i in 0..b {
+        count = count + 1
+    }
+    if count != 200 { return 29 }
+    let mut upper: i32 = 0
+    let from: u8 = 198
+    for i in from..200 {
+        upper = upper + 1
+    }
+    if upper != 2 { return 30 }
+    let heap: array<i32> = array<i32>(b)
+    heap[199] = 28
+    if heap[199] != 28 { return 31 }
+
+    # An alias of an unsigned type, and a loop bound that wraps as u32.
+    let al: Slot = 200 as Slot
+    if a[al] != 13 { return 32 }
+    let none: u32 = 0
+    let mut wrapped: i32 = 0
+    for i in 0..none - 1 {
+        wrapped = wrapped + 1
+        if wrapped > 5 { break }
+    }
+    if wrapped != 6 { return 33 }
+    return 0
+}
