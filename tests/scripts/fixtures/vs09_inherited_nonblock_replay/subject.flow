@@ -1,0 +1,55 @@
+# The inherited stage. It owns a private unused pipe whose read end sits at descriptor 9.
+@cEmbed("#include <fcntl.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
+static int32_t vs_pipe(const char *run) {
+    int ends[2];
+    struct stat held;
+    char path[4096];
+    if (pipe(ends) != 0) { return 1; }
+    if (ends[1] == 9) {
+        ends[1] = dup(ends[1]);
+        if (ends[1] < 0) { return 1; }
+    }
+    if (ends[0] != 9) {
+        if (dup2(ends[0], 9) != 9 || close(ends[0]) != 0) { return 1; }
+    }
+    if (fstat(9, &held) != 0) { return 1; }
+    snprintf(path, sizeof path, \"%s/inode\", run);
+    FILE *out = fopen(path, \"w\");
+    if (out == 0) { return 1; }
+    fprintf(out, \"%llu %llu\", (unsigned long long)held.st_dev, (unsigned long long)held.st_ino);
+    return fclose(out) == 0 ? 0 : 1;
+}
+static int32_t vs_nonblock(int32_t on) {
+    int flags = fcntl(9, F_GETFL);
+    if (flags < 0) { return 1; }
+    flags = on ? flags | O_NONBLOCK : flags & ~O_NONBLOCK;
+    return fcntl(9, F_SETFL, flags) == 0 ? 0 : 1;
+}
+static int32_t vs_exec(const char *witness, const char *run) {
+    char *const argv[] = { (char *)witness, (char *)run, 0 };
+    char *const envp[] = { 0 };
+    execve(witness, argv, envp);
+    return 90;
+}")
+
+extern {
+    function vs_pipe(run: string) -> i32
+    function vs_nonblock(on: i32) -> i32
+    function vs_exec(witness: string, run: string) -> i32
+}
+
+const VARIANT: i32 = 0
+
+export function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 5 { return 80 }
+    let late: bool = argv[1][0] == 55 and argv[2][0] == 55
+    if vs_pipe(argv[4] as string) != 0 { return 83 }
+    if late and VARIANT != 0 {
+        if vs_nonblock(1) != 0 { return 83 }
+        if VARIANT == 2 and vs_nonblock(0) != 0 { return 83 }
+    }
+    return vs_exec(argv[3] as string, argv[4] as string)
+}
