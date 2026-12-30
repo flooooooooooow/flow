@@ -3659,7 +3659,9 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
     }
     sem_check_safe_call(c, name)
     sem_check_domain_call(c, name)
-    if sym >= 0 and sem_tkind(c, sem_sym_type(c, sym)) == TK_FUNCTION and sem_sym_kind(c, sym) != SK_FUNCTION and c.current_function_name as ptr<u8> != null {
+    # A `cfn` value is a call into C, which is trusted to keep nothing, as a
+    # direct call into C is.
+    if sym >= 0 and sem_tkind(c, sem_sym_type(c, sym)) == TK_FUNCTION and sem_sym_kind(c, sym) != SK_FUNCTION and c.current_function_name as ptr<u8> != null and sem_s_starts(sem_tname(c, sem_sym_type(c, sym)), "cfn_") == false {
         sem_dynamic_callee_facts(c, name, args.len)
     }
     if stmt >= 0 {
