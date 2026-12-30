@@ -100,6 +100,68 @@ function check_wrong_pointer() -> i32 {
     return T_PASS
 }
 
+# A block that must be refused with `message`.
+function refused_with(name: string, body: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_body(name, body) == 0 {
+        outln(name + ": the compiler accepted the block")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# `let (a: T, b: U) = all { }` gives each task's value to a typed name.
+function check_typed_results() -> i32 {
+    return accepted("typed_results", "    let (a: i32, b: i32) = all { work(1), pair(2, 3) }\n    let (w: i32) = race { work(1), idle() }\n")
+}
+
+function check_names_match_tasks() -> i32 {
+    return refused_with("names_match", "    let (a: i32) = all { work(1), pair(2, 3) }\n", "over an all or scope block takes one name for each task")
+}
+
+function check_race_takes_one_name() -> i32 {
+    return refused_with("race_one", "    let (a: i32, b: i32) = race { work(1), idle() }\n", "over a race block takes one name")
+}
+
+function check_names_are_typed() -> i32 {
+    return refused_with("names_typed", "    let (a, b) = all { work(1), idle() }\n", "gives its values to typed names")
+}
+
+# The name's type is checked against what the task returns.
+function check_result_type_checked() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let stem: string = "task_blocks_probe_result_type"
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, HEAD + "function main() -> i32 {\n    let (a: string) = all { work(1) }\n    return 0\n}\n") {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow test-lang")
+    sl_push(argv, path)
+    if t_run_argv(argv) == 0 {
+        outln("result_type: an i32 result was given to a string")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), "annotated as string") and not a_file_contains(t_err(), "annotated as string") {
+        outln("result_type: the error does not name the type")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function check_not_a_call() -> i32 {
     return rejected("not_a_call", "    let r: GroupResult = scope(2) { work(1), 7 }\n")
 }
@@ -129,6 +191,11 @@ function main() -> i32 {
     t_end("not_a_call", check_not_a_call())
     t_end("address_of_local", check_address_of_local())
     t_end("wrong_pointer", check_wrong_pointer())
+    t_end("typed_results", check_typed_results())
+    t_end("names_match_tasks", check_names_match_tasks())
+    t_end("race_takes_one_name", check_race_takes_one_name())
+    t_end("names_are_typed", check_names_are_typed())
+    t_end("result_type_checked", check_result_type_checked())
     t_done()
     return 0
 }
