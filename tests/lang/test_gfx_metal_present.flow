@@ -1,0 +1,32 @@
+# runtime/gfx_metal_present.inc: the built-in Metal present of the macOS window
+# (gfx_present_gpu). Builds and runs runtime/tests/gfx_metal_present_test.m,
+# which draws a frame and an overlay into a texture and reads them back.
+# Only macOS has this path; elsewhere there is nothing to build.
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcStrs }
+
+function main() -> i32 {
+    let root: string = env("FLOW_CLI_ROOT")
+    if s_len(root) == 0 { return 1 }
+    if not s_eq(uname_s(), "Darwin") { return 0 }
+    let dir: string = mktemp_dir(tmp_base() + "/flow-gfx-metal.XXXXXX")
+    if s_len(dir) == 0 { return 2 }
+    let exe: string = dir + "/gfx_metal_present_test"
+    let build: ptr<ProcStrs> = sl_of3("clang", "-O1", "-o")
+    sl_push2(build, exe, root + "/runtime/tests/gfx_metal_present_test.m")
+    sl_extend(build, s_words("-framework Cocoa -framework QuartzCore"))
+    let blog: string = capture_merged(cmd(build))
+    if last_status() != 0 {
+        errln(blog)
+        rm_rf(dir)
+        return 3
+    }
+    let log: string = capture_merged(cmd(sl_of1(exe)))
+    let st: i32 = last_status()
+    rm_rf(dir)
+    if st != 0 or s_contains(log, "FAIL") {
+        errln(log)
+        return 4
+    }
+    return 0
+}
