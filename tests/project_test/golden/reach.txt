@@ -1,0 +1,22 @@
+exit=1
+--- stdout
+running 3 tests (backend=c)
+test tests/count.flow::a level stays low ... ok (N.NNNs)
+  stdout:
+    reach proved: 4 states, 4 transitions
+test tests/reach.flow::both doors must never be open together ... ok (N.NNNs)
+  stdout:
+    reach proved: 8 states, 12 transitions
+test tests/reach.flow::without the interlock both doors open ... FAILED (run, N.NNNs)
+  exit code 1, expected 0
+  stdout:
+    reach failed: 4 steps from the start
+      Inner
+      Outer
+      Inner
+      Outer
+      s = State { inner: Open, outer: Open }
+      expect failed (line 40)
+
+test result: FAILED. 2 passed; 1 failed; 0 not run; finished in N.NNNs
+--- stderr
