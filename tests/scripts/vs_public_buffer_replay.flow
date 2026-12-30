@@ -1,0 +1,244 @@
+# VS-09 finite evidence at one native mutable-span boundary. The scope is
+# the observed return and caller-owned words for the enumerated input pairs.
+import "tests/scripts/harness.flow"
+import "tools/flow_cli/sys.flow"
+import "tools/doc_examples/sha256.flow"
+import std.process { ProcCmd, ProcStrs, proc_env_clear }
+
+const FIXTURES: string = "tests/scripts/fixtures/vs_public_buffer_replay/"
+const FRAME: i32 = 2
+const MODEL: i32 = 3
+const IDENTITY: i32 = 4
+const RELATION: i32 = 5
+const SUMMARY: string = "4096 calls, 4080 zero-anchor comparisons of return and both lanes\n"
+const WITNESS: string = "public=15 secret=255 anchor=0 lane1 expected=-40 observed=-39\n"
+
+function local(name: string) -> string { return t_tmp() + "/" + name }
+
+function identity(name: string, bytes: Bytes) -> string {
+    if bytes.len <= 0 { return "" }
+    return name + " " + sha256_hex_bytes(bytes.data, bytes.len) + "\n"
+}
+
+function capture(dir: string, names: string) -> string {
+    let files: ptr<ProcStrs> = s_words(names)
+    let mut result: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let name: string = sl_get(files, i)
+        let line: string = identity(name, read_bytes(dir + "/" + name))
+        if s_eq(line, "") { return "" }
+        result = result + line
+        i = i + 1
+    }
+    return result
+}
+
+function step(command: ptr<ProcCmd>, dir: string, status: i32, label: string) -> bool {
+    cmd_cwd(command, dir)
+    cmd_no_stdin(command)
+    if a_eq_int(t_run(command), status, label) { return true }
+    t_cat(t_out())
+    t_cat(t_err())
+    return false
+}
+
+function emit(host: string, dir: string, output: string, header: bool, library: bool) -> bool {
+    let command: ptr<ProcCmd> = t_cmd(sl_of1(host))
+    proc_env_clear(command)
+    cmd_env(command, "FLOWC_OUT", dir + "/" + output)
+    cmd_env(command, "FLOW_REPO_ROOT", t_root())
+    cmd_env(command, "FLOWC_TYPECHECK", "1")
+    if library {
+        cmd_env(command, "FLOWC_IN", dir + "/subject.flow")
+        cmd_env(command, "FLOWC_EXPORT", "public_buffer")
+        cmd_env(command, "FLOWC_LIBRARY", "1")
+        if header { cmd_env(command, "FLOWC_EMIT", "c-header") }
+    } else {
+        cmd_env(command, "FLOWC_IN", dir + "/replay.flow")
+        cmd_env(command, "FLOWC_BUNDLE", "1")
+        cmd_env(command, "FLOWC_DIR", t_root())
+    }
+    return step(command, t_root(), 0, "emit " + output)
+}
+
+function cc(dir: string, args: string) -> bool {
+    return step(t_cmd(s_words("cc " + args)), dir, 0, args)
+}
+
+function build_subject(host: string, dir: string, source: string) -> string {
+    if not mkdir_p(dir) or not write_text(dir + "/subject.flow", source) or
+        not copy_file(t_root() + "/" + FIXTURES + "observe.c", dir + "/observe.c") { return "" }
+    let sources: string = capture(dir, "subject.flow observe.c")
+    if s_eq(sources, "") or not emit(host, dir, "subject.c", false, true) or
+        not emit(host, dir, "subject.h", true, true) { return "" }
+    let emitted: string = capture(dir, "subject.c subject.h")
+    if s_eq(emitted, "") or not cc(dir, "-O0 -c subject.c -o subject.o") { return "" }
+    let object: string = capture(dir, "subject.o")
+    if s_eq(object, "") or
+        not cc(dir, "-std=c11 -Wall -Wextra -Werror -pedantic -O0 observe.c subject.o -o observe") { return "" }
+    let executable: string = capture(dir, "observe")
+    if s_eq(executable, "") or
+        not step(t_cmd(sl_of2(dir + "/observe", "observed.trace")), dir, 0, "observe " + dir) or
+        not a_eq(read_text(t_err()), "", "observer stderr") { return "" }
+    return sources + emitted + object + executable
+}
+
+function build_replay(host: string) -> string {
+    if not copy_file(t_root() + "/" + FIXTURES + "replay.flow", local("replay.flow")) { return "" }
+    let source: string = capture(t_tmp(), "replay.flow")
+    if s_eq(source, "") or not emit(host, t_tmp(), "replay.c", false, false) { return "" }
+    let emitted: string = capture(t_tmp(), "replay.c")
+    if s_eq(emitted, "") or not cc(t_tmp(), "-O2 -w replay.c -o replay -lm") { return "" }
+    let executable: string = capture(t_tmp(), "replay")
+    if s_eq(executable, "") { return "" }
+    return source + emitted + executable
+}
+
+function replay(dir: string, verifier: string, trace: string, manifest: string,
+                status: i32, label: string, diagnostic: string) -> bool {
+    if not write_text(local("trusted.binding"), manifest) { return false }
+    let args: ptr<ProcStrs> = sl_of3(local("replay"), local("trusted.binding"), dir)
+    sl_push(args, verifier)
+    sl_push(args, trace)
+    return step(t_cmd(args), t_tmp(), status, label) and
+        a_eq(read_text(t_err()), diagnostic, label + " stderr")
+}
+
+function changed_rows(rows: ptr<ProcStrs>, first: i32, new_first: string, second: i32, new_second: string) -> string {
+    let changed: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(rows) {
+        let mut row: string = sl_get(rows, i)
+        if i == first { row = new_first }
+        if i == second { row = new_second }
+        sl_push(changed, row)
+        i = i + 1
+    }
+    return sl_join(changed, "\n") + "\n"
+}
+
+function altered_trace(dir: string, inputs: string, trace: string,
+                       status: i32, label: string, diagnostic: string) -> bool {
+    let id: string = identity("trace", read_bytes(trace))
+    return not s_eq(id, "") and replay(dir, t_tmp(), trace, inputs + id, status, label, diagnostic)
+}
+
+function text_control(dir: string, inputs: string, content: string,
+                      status: i32, label: string, diagnostic: string) -> bool {
+    let trace: string = local("control.trace")
+    return write_text(trace, content) and altered_trace(dir, inputs, trace, status, label, diagnostic)
+}
+
+function data_controls(dir: string, inputs: string, trace: string, rows: ptr<ProcStrs>) -> bool {
+    let good: string = read_text(trace)
+    let bad_return: string = s_replace(sl_get(rows, 1), "|-11", "|-12")
+    let last: string = sl_get(rows, 4096)
+    let penultimate: string = sl_get(rows, 4095)
+    let bad_canary: string = s_replace(last, "|-203|307|101|", "|-203|307|102|")
+    let bad_trace: string = local("control.trace")
+    # Keep the complete accepted text and its LF, then append a raw NUL.
+    let good_bytes: Bytes = read_bytes(trace)
+    if not write_bytes(bad_trace, good_bytes.data, good_bytes.len + 1) or
+        not altered_trace(dir, inputs, bad_trace, FRAME, "hidden NUL suffix", "") { return false }
+    return text_control(dir, inputs, s_slice(good, 0, s_len(good) - 1), FRAME, "truncated newline", "") and
+        text_control(dir, inputs, s_slice(good, 0, s_len(good) - s_len(last + "\nend\n")), FRAME, "truncated records", "") and
+        text_control(dir, inputs, good + "extra\n", FRAME, "trailing record", "") and
+        text_control(dir, inputs, changed_rows(rows, 4096, penultimate, -1, ""), FRAME, "duplicate pair", "") and
+        text_control(dir, inputs, changed_rows(rows, 4095, last, 4096, penultimate), FRAME, "reordered pair", "") and
+        text_control(dir, inputs, changed_rows(rows, 1, bad_return, -1, ""), MODEL, "wrong anchor return",
+            "public=0 secret=0 return expected=-11 observed=-12\n") and
+        text_control(dir, inputs, changed_rows(rows, 4096, bad_canary, -1, ""), MODEL, "clobbered canary",
+            "public=15 secret=255 after cell0 expected=101 observed=102\n")
+}
+
+function substitutions(dir: string, alternate: string, names: string, subject: string,
+                       trace: string, manifest: string, verifier: bool) -> bool {
+    let staged: string = local("substitute")
+    let files: ptr<ProcStrs> = s_words(names)
+    if not mkdir_p(staged) { return false }
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let name: string = sl_get(files, i)
+        if not copy_file(dir + "/" + name, staged + "/" + name) { return false }
+        i = i + 1
+    }
+    i = 0
+    while i < sl_len(files) {
+        let name: string = sl_get(files, i)
+        let original: string = dir + "/" + name
+        let swapped: string = staged + "/" + name
+        let other: string = alternate + "/" + name
+        if not s_eq(alternate, "") and not same_bytes(original, other) {
+            if not copy_file(other, swapped) { return false }
+        } else {
+            if not append_text(swapped, "substitution\n") { return false }
+        }
+        let mut subject_dir: string = staged
+        let mut replay_dir: string = t_tmp()
+        if verifier {
+            subject_dir = subject
+            replay_dir = staged
+        }
+        if not replay(subject_dir, replay_dir, trace, manifest, IDENTITY, "substituted " + name,
+            "artifact identity mismatch\n") or not copy_file(original, swapped) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+function run_gate() -> i32 {
+    if not have("cc") { return t_skip("requires cc") }
+    let host_command: ptr<ProcCmd> = t_cmd(sl_of3(t_root() + "/flow", "tool", "compiler/scripts/flowc_host.flow"))
+    cmd_env(host_command, "FLOWC_HOST_BIN", "")
+    if not step(host_command, t_root(), 0, "build current flowc") { return T_FAIL }
+    let host: string = s_trim(read_text(t_out()))
+    if not a_true("current flowc executable", is_exec(host)) { return T_FAIL }
+    let verifier: string = build_replay(host)
+    if s_eq(verifier, "") { return T_FAIL }
+    let source: string = read_text(t_root() + "/" + FIXTURES + "subject.flow")
+    let store: string = "    lanes[1] = 5 - 3 * input_public\n"
+    if not a_eq_int(count_of(source, store), 1, "single source mutation site") { return T_FAIL }
+    let mutant: string = s_replace(source, store, store + "    if input_public == 15 and input_secret == 255 {\n" +
+        "        lanes[1] = lanes[1] + 1\n    }\n")
+    let good_dir: string = local("good")
+    let mutant_dir: string = local("late")
+    let good_ids: string = build_subject(host, good_dir, source)
+    let mutant_ids: string = build_subject(host, mutant_dir, mutant)
+    let good_trace: string = good_dir + "/observed.trace"
+    let mutant_trace: string = mutant_dir + "/observed.trace"
+    let good_trace_id: string = identity("trace", read_bytes(good_trace))
+    let mutant_trace_id: string = identity("trace", read_bytes(mutant_trace))
+    let good_binding: string = good_ids + verifier + good_trace_id
+    let mutant_binding: string = mutant_ids + verifier + mutant_trace_id
+    if s_eq(good_ids, "") or s_eq(mutant_ids, "") or s_eq(good_trace_id, "") or s_eq(mutant_trace_id, "") or
+        not replay(good_dir, t_tmp(), good_trace, good_binding, 0, "native observations", "") or
+        not a_eq(read_text(t_out()), SUMMARY, "complete replay summary") or
+        not replay(mutant_dir, t_tmp(), mutant_trace, mutant_binding, RELATION, "late source mutant", WITNESS) {
+        return T_FAIL
+    }
+
+    let rows: ptr<ProcStrs> = s_lines(read_text(good_trace))
+    let last: string = sl_get(rows, 4096)
+    let changed: string = s_replace(last, "|40|-40|-203|", "|40|-39|-203|")
+    if not a_file_is(mutant_trace, changed_rows(rows, 4096, changed, -1, "")) or
+        not data_controls(good_dir, good_ids + verifier, good_trace, rows) or
+        not replay(good_dir, t_tmp(), mutant_trace, good_binding, IDENTITY, "substituted trace",
+            "artifact identity mismatch\n") or
+        not substitutions(good_dir, mutant_dir, "subject.flow observe.c subject.c subject.h subject.o observe",
+            good_dir, good_trace, good_binding, false) or
+        not substitutions(t_tmp(), "", "replay.flow replay.c replay", good_dir, good_trace, good_binding, true) {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("vs_public_buffer_replay")
+    t_start()
+    let status: i32 = run_gate()
+    t_end("finite_native_relation", status)
+    if status == T_PASS { out(SUMMARY + WITNESS) }
+    t_done()
+    return 0
+}
