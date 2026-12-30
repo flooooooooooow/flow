@@ -222,7 +222,38 @@ error: span outlives borrowed storage `orbit`: 'longer' returns a span of its
 
 It does **not** track borrows through unannotated struct
 fields of a value reached only by pointer, closure environments, a call into
-another module, or pointers taken out of a span. Lifetime domains
+another module, or pointers taken out of a span.
+
+**Pointers and strings.** Strict mode applies the same rule to a pointer and
+to a `string`. The address of a local, or of an element or field of a local
+array or struct, may not leave the function:
+
+```flow expect-error
+function invalid() -> ptr<i32> {
+    let mut x: i32 = 1
+    return &x
+}
+```
+
+```text
+error: pointer outlives local `x` at line 3, column 5
+```
+
+The check follows the address through a cast, through a local that holds
+it, through a call that returns its argument, and into a field of a
+returned struct literal:
+
+```text
+error: string outlives local `buf` at line 4, column 5
+error: pointer outlives local `x`: 'same' returns its argument, and the result is returned
+error: pointer outlives local `x`: it leaves in field 'at' at line 7, column 5
+```
+
+A local pointer that is given a new value points where that value points,
+so a pointer that held a local's address and then heap storage may leave. A
+pointer read out of memory (`node.next`, `table[i]`) is not followed, and
+the check does not look inside a struct value that is built in one
+statement and returned in another. Lifetime domains
 do follow a borrow through a static-rooted field path, an annotated field,
 and a struct or array literal; see
 [domain-fields.md](domain-fields.md). Other escapes compile today and are

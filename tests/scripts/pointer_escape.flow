@@ -1,0 +1,80 @@
+# A pointer or a string into a local must not leave the function: returned
+# as it is, through a local, through a call that returns its argument, or
+# in a field of a returned struct. These checks give the strict checker
+# each shape and read the error. The shapes that are sound must pass.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const HEAD: string = "extern {\n    function malloc(n: i64) -> ptr<u8>\n}\n\nstruct Holder {\n    at: ptr<i32>\n}\n\nfunction same(p: ptr<i32>) -> ptr<i32> {\n    return p\n}\n\nfunction same_text(s: string) -> string {\n    return s\n}\n\nfunction fresh(p: ptr<i32>) -> ptr<i32> {\n    let q: ptr<i32> = malloc(4) as ptr<i32>\n    q[0] = p[0]\n    return q\n}\n\n"
+const TAIL: string = "\nfunction main() -> i32 {\n    return 0\n}\n"
+
+# Check a program the way the language tests are checked: `flow test-lang`
+# type checks in strict mode, which is where the lifetime rules run.
+function check_text(name: string, text: string) -> i32 {
+    let path: string = t_tmp() + "/pointer_escape_probe_" + name + ".flow"
+    if not write_text(path, HEAD + text + TAIL) {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow test-lang")
+    sl_push(argv, path)
+    return t_run_argv(argv)
+}
+
+function rejected(name: string, text: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if check_text(name, text) == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function accepted(name: string, text: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if check_text(name, text) != 0 {
+        outln(name + ": the compiler refused the program")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("pointer_escape")
+    t_end("address_of_local", rejected("address_of_local", "function f() -> ptr<i32> {\n    let mut x: i32 = 1\n    return &x\n}\n", "pointer outlives local `x`"))
+    t_end("address_of_element", rejected("address_of_element", "function f() -> ptr<u8> {\n    let mut buf: [u8; 16]\n    buf[0] = 0\n    return &buf[0]\n}\n", "pointer outlives local `buf`"))
+    t_end("string_of_buffer", rejected("string_of_buffer", "function f() -> string {\n    let mut buf: [u8; 16]\n    buf[0] = 0\n    return (&buf[0]) as string\n}\n", "string outlives local `buf`"))
+    t_end("through_a_local", rejected("through_a_local", "function f() -> ptr<i32> {\n    let mut x: i32 = 1\n    let p: ptr<i32> = &x\n    return p\n}\n", "pointer outlives local `x`"))
+    t_end("string_through_a_local", rejected("string_through_a_local", "function f() -> string {\n    let mut buf: [u8; 16]\n    buf[0] = 0\n    let s: string = (&buf[0]) as string\n    return s\n}\n", "string outlives local `buf`"))
+    t_end("assigned_later", rejected("assigned_later", "function f() -> ptr<i32> {\n    let mut x: i32 = 1\n    let mut p: ptr<i32> = null\n    p = &x\n    return p\n}\n", "pointer outlives local `x`"))
+    t_end("through_a_call", rejected("through_a_call", "function f() -> ptr<i32> {\n    let mut x: i32 = 1\n    return same(&x)\n}\n", "pointer outlives local `x`: 'same' returns its argument"))
+    t_end("call_kept_in_a_local", rejected("call_kept_in_a_local", "function f() -> ptr<i32> {\n    let mut x: i32 = 1\n    let p: ptr<i32> = same(&x)\n    return p\n}\n", "pointer outlives local `x`: 'same' returns its argument"))
+    t_end("string_through_a_call", rejected("string_through_a_call", "function f() -> string {\n    let mut buf: [u8; 16]\n    buf[0] = 0\n    return same_text((&buf[0]) as string)\n}\n", "string outlives local `buf`: 'same_text' returns its argument"))
+    t_end("in_a_struct_field", rejected("in_a_struct_field", "function f() -> Holder {\n    let mut x: i32 = 1\n    return Holder { at: &x }\n}\n", "pointer outlives local `x`: it leaves in field 'at'"))
+    t_end("field_of_local_struct", rejected("field_of_local_struct", "function f() -> ptr<ptr<i32>> {\n    let mut h: Holder = Holder { at: null }\n    return &h.at\n}\n", "pointer outlives local `h`"))
+    # Sound shapes.
+    t_end("heap_pointer", accepted("heap_pointer", "function f() -> ptr<i32> {\n    let p: ptr<i32> = malloc(4) as ptr<i32>\n    p[0] = 1\n    return p\n}\n"))
+    t_end("declared_then_heap", accepted("declared_then_heap", "function f() -> ptr<i32> {\n    let mut p: ptr<i32>\n    p = malloc(4) as ptr<i32>\n    return p\n}\n"))
+    t_end("local_then_heap", accepted("local_then_heap", "function f() -> ptr<i32> {\n    let mut x: i32 = 1\n    let mut p: ptr<i32> = &x\n    p[0] = 2\n    p = malloc(4) as ptr<i32>\n    return p\n}\n"))
+    t_end("element_through_parameter", accepted("element_through_parameter", "function f(p: ptr<i32>) -> ptr<i32> {\n    return &p[1]\n}\n"))
+    t_end("pointer_read_from_local_struct", accepted("pointer_read_from_local_struct", "function f() -> ptr<i32> {\n    let h: Holder = Holder { at: malloc(4) as ptr<i32> }\n    let p: ptr<i32> = h.at\n    return p\n}\n"))
+    t_end("copied_by_the_callee", accepted("copied_by_the_callee", "function f() -> ptr<i32> {\n    let mut x: i32 = 1\n    return fresh(&x)\n}\n"))
+    t_end("local_pointer_used_inside", accepted("local_pointer_used_inside", "function f() -> i32 {\n    let mut x: i32 = 1\n    let p: ptr<i32> = same(&x)\n    return p[0]\n}\n"))
+    t_end("string_literal", accepted("string_literal", "function f() -> string {\n    let s: string = \"fixed\"\n    return s\n}\n"))
+    t_done()
+    return 0
+}
