@@ -8893,8 +8893,9 @@ function flowc_cgen_is_proven_span_index(w: ptr<CgenBuf>, arena: AstArena, src: 
     return 0
 }
 
-# A checked read `base[idx]`: `(((unsigned)(i) < N) ? a[i] : (..., a[0]))`
-# for a sized array, the `.len` test for a span.
+# A checked read `base[idx]`: `(((uint64_t)(i) < N) ? a[i] : (..., a[0]))`
+# for a sized array, the `.len` test for a span. The index is compared as a
+# u64, so a negative one is out of range and an i64 one is not cut to 32 bits.
 function flowc_cgen_emit_checked_index(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, size: i32) {
     let base: i32 = arena.nodes[id].a
     let idx: i32 = arena.nodes[id].b
@@ -8908,11 +8909,11 @@ function flowc_cgen_emit_checked_index(w: ptr<CgenBuf>, arena: AstArena, src: pt
         flowc_cgen_emit_expr(w, arena, src, idx)
         flowc_cgen_puts(w, "); ")
         if size > 0 {
-            flowc_cgen_puts(w, "(((unsigned)(__flowc_ci) < ")
+            flowc_cgen_puts(w, "(((uint64_t)(__flowc_ci) < ")
             flowc_cgen_put_i32(w, size)
             flowc_cgen_puts(w, ") ? ")
             flowc_cgen_emit_expr(w, arena, src, base)
-            flowc_cgen_puts(w, "[__flowc_ci] : (fprintf(stderr, \"array index %d out of bounds (size %d)\\n\", (int)(__flowc_ci), ")
+            flowc_cgen_puts(w, "[__flowc_ci] : (fprintf(stderr, \"array index %lld out of bounds (size %d)\\n\", (long long)(__flowc_ci), ")
             flowc_cgen_put_i32(w, size)
             flowc_cgen_puts(w, "), flow_fault_handler(\"array index out of bounds\"), ")
             flowc_cgen_emit_expr(w, arena, src, base)
@@ -8923,11 +8924,11 @@ function flowc_cgen_emit_checked_index(w: ptr<CgenBuf>, arena: AstArena, src: pt
         flowc_cgen_emit_expr(w, arena, src, base)
         flowc_cgen_puts(w, ") __flowc_cb = (")
         flowc_cgen_emit_expr(w, arena, src, base)
-        flowc_cgen_puts(w, "); ((int64_t)(__flowc_ci) < __flowc_cb.len ? __flowc_cb.data[__flowc_ci] : (fprintf(stderr, \"span index %lld out of bounds (len %lld)\\n\", (long long)(__flowc_ci), (long long)__flowc_cb.len), flow_fault_handler(\"span index out of bounds\"), __flowc_cb.data[0])); }))")
+        flowc_cgen_puts(w, "); ((uint64_t)(__flowc_ci) < (uint64_t)__flowc_cb.len ? __flowc_cb.data[__flowc_ci] : (fprintf(stderr, \"span index %lld out of bounds (len %lld)\\n\", (long long)(__flowc_ci), (long long)__flowc_cb.len), flow_fault_handler(\"span index out of bounds\"), __flowc_cb.data[0])); }))")
         return
     }
     if size > 0 {
-        flowc_cgen_puts(w, "(((unsigned)(")
+        flowc_cgen_puts(w, "(((uint64_t)(")
         flowc_cgen_emit_expr(w, arena, src, idx)
         flowc_cgen_puts(w, ") < ")
         flowc_cgen_put_i32(w, size)
@@ -8935,7 +8936,7 @@ function flowc_cgen_emit_checked_index(w: ptr<CgenBuf>, arena: AstArena, src: pt
         flowc_cgen_emit_expr(w, arena, src, base)
         flowc_cgen_putc(w, 91)
         flowc_cgen_emit_expr(w, arena, src, idx)
-        flowc_cgen_puts(w, "] : (fprintf(stderr, \"array index %d out of bounds (size %d)\\n\", (int)(")
+        flowc_cgen_puts(w, "] : (fprintf(stderr, \"array index %lld out of bounds (size %d)\\n\", (long long)(")
         flowc_cgen_emit_expr(w, arena, src, idx)
         flowc_cgen_puts(w, "), ")
         flowc_cgen_put_i32(w, size)
@@ -8944,9 +8945,9 @@ function flowc_cgen_emit_checked_index(w: ptr<CgenBuf>, arena: AstArena, src: pt
         flowc_cgen_puts(w, "[0]))")
         return
     }
-    flowc_cgen_puts(w, "((int64_t)(")
+    flowc_cgen_puts(w, "((uint64_t)(")
     flowc_cgen_emit_expr(w, arena, src, idx)
-    flowc_cgen_puts(w, ") < (")
+    flowc_cgen_puts(w, ") < (uint64_t)(")
     flowc_cgen_emit_expr(w, arena, src, base)
     flowc_cgen_puts(w, ").len ? (")
     flowc_cgen_emit_expr(w, arena, src, base)
