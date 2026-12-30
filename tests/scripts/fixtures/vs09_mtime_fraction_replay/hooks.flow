@@ -1,0 +1,61 @@
+# Qualification and observation for the mtime-fraction replay.
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcResult, proc_arg, proc_cmd, proc_run }
+
+@cEmbed("#ifdef __linux__
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+static int32_t vs_qualify(const char *dir) {
+#ifdef __linux__
+    char path[4096];
+    static const long fractions[2] = { 123456789, 987654321 };
+    snprintf(path, sizeof path, \"%s/mtime-probe\", dir);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) { return 0; }
+    int ok = 1;
+    for (int i = 0; i < 2 && ok; i++) {
+        struct timespec times[2] = { { 1700000000, 0 }, { 1700000000, fractions[i] } };
+        struct stat st;
+        ok = futimens(fd, times) == 0 && fstat(fd, &st) == 0 && st.st_mtim.tv_sec == 1700000000 &&
+            st.st_mtim.tv_nsec == fractions[i];
+    }
+    return close(fd) == 0 && unlink(path) == 0 && ok;
+#else
+    (void)dir;
+    return 0;
+#endif
+}")
+
+extern {
+    function vs_qualify(dir: string) -> i32
+}
+
+function hook_label() -> string { return "modification time" }
+function hook_qualify(dir: string) -> string {
+    if vs_qualify(dir) == 1 { return "" }
+    return "requires a filesystem that stores nanosecond modification times"
+}
+function hook_timeout_ms() -> i64 { return 5000 }
+function hook_setup(run: string) -> bool { return true }
+function hook_restore() -> bool { return true }
+# The writer has exited. A fresh witness process observes what it left.
+function hook_value(run: string, pid: i32) -> string {
+    let command: ptr<ProcCmd> = proc_cmd(run + "/../witness")
+    proc_arg(command, run)
+    let observed: ptr<ProcResult> = proc_run(command)
+    if observed.exit_code != 0 or s_len(observed.stderr) != 0 { return "" }
+    return observed.stdout
+}
+function hook_expected() -> string { return "file=regular,sec=1700000000,nsec=123456789,inode=same,size=5,mode=600,data=fixed" }
+function hook_late_value() -> string { return "file=regular,sec=1700000000,nsec=987654321,inode=same,size=5,mode=600,data=fixed" }
+function hook_project(value: string) -> string {
+    # The seconds-only observer: everything before the fraction.
+    let cut: i32 = s_find(value, ",nsec=", 0)
+    if cut < 0 { return value }
+    return s_slice(value, 0, cut)
+}
+function hook_variants() -> i32 { return 7 }
+function hook_variant_differences(variant: i32) -> i32 { if variant == 6 { return 0 } return 1 }
