@@ -10,7 +10,7 @@
 # handlers, test handlers, or any mix -- with no parameters threaded, no
 # interfaces passed, no framework, no monad transformers.
 #
-# Run it:   ./flow run examples/effects/showcase.flow
+# Run it:   flow run examples/effects/showcase.flow
 #
 # What to watch for in the output:
 #   1. The same `place_order` calls produce different decisions under the
