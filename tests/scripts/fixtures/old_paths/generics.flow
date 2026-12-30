@@ -1,0 +1,34 @@
+# The old spelling of a call of a generic function carries its type
+# arguments in the name. Each instance is also made by a call in the new
+# spelling, so the program links.
+struct Dial {
+    at: i32
+}
+
+function first<T>(a: T, b: T) -> T {
+    return a
+}
+
+function left<A, B>(a: A, b: B) -> A {
+    return a
+}
+
+# A function of its own. Its name is no spelling of first<...>.
+function first_checked(a: i32) -> i32 {
+    return a
+}
+
+function main() -> i32 {
+    let d: Dial = Dial { at: 4 }
+    let a: i32 = first<i32>(1, 2)
+    let b: i32 = left<i32, Dial>(3, d)
+    let c: i32 = first_i32(a, 9)
+    let e: i32 = left_i32_Dial(b, d)
+    # first_i32(a, 9) in a comment is not read.
+    let f: i32 = first_checked(c) + first_total(e)
+    return f - 4
+}
+
+function first_total(a: i32) -> i32 {
+    return a
+}
