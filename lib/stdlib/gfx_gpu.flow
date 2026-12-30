@@ -1,0 +1,34 @@
+# gfx_gpu: the GPU present of a native gfx window (macOS)
+#
+# A program that draws its frame on the CPU and hands it over with gfx_blit_rgb
+# can have the window put it on screen through Metal:
+#
+#     let g: Gfx = gfx_open_hidpi(1280, 800, "Frame", 0)
+#     let on: bool = gfx_present_gpu(g, true)
+#     ...
+#     gfx_blit_rgb(g, 0, 0, w, h, frame)
+#     gfx_present(g)
+#
+# The frame must cover the whole window (gfx_metrics gives its size in pixels).
+# What is drawn over it with the other gfx calls is blended on top. A program
+# with a Metal renderer of its own uses gfx_set_present_hook instead.
+
+import "stdlib/gfx.flow"
+
+extern { function flow_gfx_present_gpu(ctx: ptr<void>, on: i32) -> i32 }
+extern { function flow_gfx_gpu_frames(ctx: ptr<void>) -> i32 }
+
+# Present on the GPU: full-size frames from gfx_blit_rgb in a gfx_open_hidpi
+# window go to the screen through the window's own Metal present, with what
+# was drawn over them as an overlay, in place of the CPU copy. True when it is
+# in place. False when the platform has no such path (it is macOS only), there
+# is no Metal device, or FLOW_GFX_PRESENT=cpu is set; frames then keep the CPU
+# path. gfx_present_gpu(g, false) takes it out again.
+export function gfx_present_gpu(g: Gfx, on: bool) -> bool {
+    return flow_gfx_present_gpu(g.ctx, if on { 1 } else { 0 }) != 0
+}
+
+# Frames the GPU present has put on screen since the program started.
+export function gfx_gpu_frames(g: Gfx) -> i32 {
+    return flow_gfx_gpu_frames(g.ctx)
+}

@@ -1,0 +1,4 @@
+# A native-x86 case that passes.
+function main() -> i32 {
+    return 0
+}

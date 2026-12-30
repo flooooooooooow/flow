@@ -1,0 +1,9 @@
+export function select_boundary(octet: u8) -> u8 {
+    if octet == 255 {
+        therefore octet == 255
+        therefore 137 == 137
+        return 137
+    }
+    therefore 23 == 23
+    return 23
+}

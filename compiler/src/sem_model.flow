@@ -590,6 +590,8 @@ export function sem_new(strict: bool) -> ptr<Sem> {
 
 export function sem_add_module(c: ptr<Sem>, arena: AstArena, root: i32, src: ptr<u8>, path: string) -> i32 {
     let m: i32 = c.nm
+    # A new buffer may sit where an old one did.
+    sem_pos_src = null
     c.m_ar[m] = arena
     c.m_root[m] = root
     c.m_src[m] = src
@@ -728,6 +730,13 @@ export function sem_col_of(c: ptr<Sem>, m: i32, pos: i32) -> i32 {
     return pos - v.data[ln - 1] + 1
 }
 
+# Where the last sem_py_pos scan can resume: a source buffer, an offset at
+# the start of a token, and the line and column there.
+let mut sem_pos_src: ptr<u8> = null
+let mut sem_pos_i: i32 = 0
+let mut sem_pos_line: i32 = 1
+let mut sem_pos_col: i32 = 1
+
 # The line (want_col false) or column the Python lexer gives the token at
 # byte `pos` of module m. That lexer counts a newline only when it starts a
 # run of whitespace: its WHITESPACE pattern `\s+` swallows every newline
@@ -740,7 +749,23 @@ export function sem_py_pos(c: ptr<Sem>, m: i32, pos: i32, want_col: bool) -> i32
     let mut line: i32 = 1
     let mut col: i32 = 1
     let mut i: i32 = 0
+    # The checker asks for positions in rising order, and for the line and
+    # the column of one position in turn. The scan resumes from where the
+    # last token before the previous position began, which is a state this
+    # loop passed through, so the answer is the one a scan from 0 gives.
+    if sem_pos_src == src and sem_pos_i <= pos {
+        i = sem_pos_i
+        line = sem_pos_line
+        col = sem_pos_col
+    }
+    sem_pos_src = src
+    sem_pos_i = i
+    sem_pos_line = line
+    sem_pos_col = col
     while i < pos and src[i] != 0 {
+        sem_pos_i = i
+        sem_pos_line = line
+        sem_pos_col = col
         let ch: i32 = src[i] as i32
         if ch == 35 {
             let mut k: i32 = 0
