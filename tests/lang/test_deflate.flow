@@ -119,6 +119,53 @@ function trip(src: ptr<u8>, n: i64, level: i32, comp: ptr<u8>, back: ptr<u8>) ->
     return 0
 }
 
+# Check both an exact destination and a padded one. The same matrix
+# runs with the fast decoder disabled in a separate verification build.
+function check_raw(src: ptr<u8>, n: i64, level: i32, comp: ptr<u8>, back: ptr<u8>, skip: i64) -> i32 {
+    let cap: i64 = deflate_bound(n)
+    let mut prefix: i64 = 0
+    if skip > 0 {
+        prefix = deflate_raw_part(src, skip, comp, cap, level, 0, false)
+        if prefix <= 0 { return 1 }
+    }
+    let tail: i64 = deflate_raw_part(src, n, &comp[prefix], cap - prefix, level, skip, true)
+    if tail <= 0 { return 2 }
+    if skip == 32768 and tail >= 4096 { return 3 }
+    let size: i64 = prefix + tail
+    if inflate_raw(comp, size, back, n) != n { return 4 }
+    if memcmp(src, back, n) != 0 { return 5 }
+    if inflate_raw(comp, size, back, n + 400) != n { return 6 }
+    if memcmp(src, back, n) != 0 { return 7 }
+    return 0
+}
+
+function check_levels(src: ptr<u8>, comp: ptr<u8>, back: ptr<u8>) -> i32 {
+    for level in 1 to 10 {
+        text(src, 300)
+        for n in 0 to 301 {
+            let t: i32 = check_raw(src, n as i64, level, comp, back, 0)
+            if t != 0 { return 60 + t }
+        }
+        for kind in 0 to 3 {
+            fill(src, 1048576, kind)
+            let large: i32 = check_raw(src, 1048576, level, comp, back, 0)
+            if large != 0 { return 70 + kind * 8 + large }
+        }
+        # A random window repeated once. A short second part requires
+        # copies at the full window distance.
+        fill(src, 32768, 1)
+        for i in 0 to 32768 {
+            src[32768 + i] = src[i]
+        }
+        let whole: i32 = check_raw(src, 65536, level, comp, back, 0)
+        if whole != 0 { return 220 + whole }
+        let split: i32 = check_raw(src, 65536, level, comp, back, 32768)
+        if split != 0 { return 230 + split }
+    }
+    return 0
+}
+
+
 # --- a second decoder -----------------------------------------------------------
 
 const LBASE: [i32; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
@@ -463,9 +510,12 @@ function main() -> i32 {
         return 60 + l
     }
     let big: i64 = 200000
-    let src: ptr<u8> = malloc(big + 16) as ptr<u8>
-    let comp: ptr<u8> = malloc(gzip_bound(big) + 16) as ptr<u8>
-    let back: ptr<u8> = malloc(big + 1024) as ptr<u8>
+    let src: ptr<u8> = malloc(1048576 + 16) as ptr<u8>
+    let comp: ptr<u8> = malloc(gzip_bound(1048576) + 16) as ptr<u8>
+    let back: ptr<u8> = malloc(1048576 + 1024) as ptr<u8>
+
+    let extended: i32 = check_levels(src, comp, back)
+    if extended != 0 { return extended }
 
     # Checksums: the standard check values.
     let digits: string = "123456789"

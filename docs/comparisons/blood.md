@@ -774,7 +774,7 @@ function quarter_of(n: u8) -> string {
 </div>
 </div>
 
-The declaration is the same, and so is the result: `quarter(13)` does not compile in either, and the `match` needs no fallback arm. Remove the `12` from the last arm and Flow reports `match over Month does not cover 12`. Blood narrows a `u8` inside the `if`. Flow writes the checked conversion, `let m: Month = n else { ... }`. Blood fits `Option<Month>` in one byte. Flow has no such `Option` yet.
+The declaration is the same, and so is the result: `quarter(13)` does not compile in either, and the `match` needs no fallback arm. Remove the `12` from the last arm and Flow reports `match over Month does not cover 12`. Blood narrows a `u8` inside the `if`. Flow writes the checked conversion, `let m: Month = n else { ... }`. `Option<Month>` is one byte in both. Flow stores `None` as 0, a `u8` value no `Month` has.
 
 ## WebAssembly
 
@@ -1202,7 +1202,7 @@ tears the note.
 | Enums with payloads, generic `Option<T>` | Enums with payloads and type parameters. `std.sum` has `Option<T>` and `Result<T, E>` |
 | `let .Some(d) = ... else`, `?` | `let Option.Some(d) = ... else { }`, and `?` on an `Ok` or a `Some` |
 | `test "..." (seed, random)` in the test runner | `test "..." (random: ptr<Tape>)` in `flow test`, with shrinking. The seed is fixed, and `flow test --seed` sets it |
-| `type Month = u8 where ...`, checked at compile time | The same declaration and the same checks. `Option<Month>` is not one byte |
+| `type Month = u8 where ...`, checked at compile time | The same declaration and the same checks. `Option<Month>` is one byte: the empty variant is a base value the predicate refuses |
 | `all`, `race`, `race_ok`, `scope` blocks with cancellation | The same four blocks, over fibers on a virtual or a real clock. A task is a call with any arguments, and `let (a: T, b: U) = all { f(), g() }` gives each task's value to a typed name |
 | `layer` handlers with fields and parameters | `capability Name(parameters) { state field: T = value }`, installed with `handle E with Name(arguments)`. A field is a number, a bool, a string or a pointer |
 | `std.simd` vector types in the language | `U8x32` in the library, compiled to vector instructions by clang |
@@ -1235,8 +1235,8 @@ against 555. These are the differences that remain.
 
 Choose Blood today for compression and image decoding speed on one
 thread: its deflate, inflate and JPEG decoder are 1.2 to 1.6 times ahead of
-Flow's on the same machine. Choose it for vector types in the language,
-for an `Option<Month>` that takes one byte, and for the size of its
+Flow's on the same machine. Choose it for vector types in the language
+and for the size of its
 package set. Blood is in early pre-alpha, and its site says there is no
 backward compatibility before 1.0.
 

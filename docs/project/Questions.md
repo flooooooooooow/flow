@@ -216,6 +216,11 @@ name, so each waits for an answer here.
    - Option C: leave the layout alone and say so on the page.
    - Recommended: A, with the rule limited to two-variant enums over an 8
      or 16 bit refinement type, and `sizeof` checked on both backends.
+   - A is built, under the owner's approval of 2026-12-29 for the Blood
+     rows. `refine.flow` writes the unused value as `<Type>__niche`, and
+     both emitters store the enum as its slot and compute `tag` and
+     `is_ok`. `tests/lang/test_option_niche.flow` checks the sizes and the
+     behaviour on C and MLIR.
 2. **Vector types in the language.** `U8x32` is a library type in
    `lib/stdlib/simd.flow`. Each operation is a fixed loop that clang turns
    into vector code. `u8x32_mask` returns the mask of a comparison as an
@@ -299,7 +304,12 @@ tagged Flow v2.1.0. The warning is on by default in it (`compiler/src/old_paths.
 `FLOWC_OLD_PATHS=off` turns it off), and the release after it rejects the old
 spellings.
 
-**Answer, the exported C names:** _(pending human decision)_
+**Answer (owner, 2026-12-30), the exported C names:** they stay. flowc keeps
+emitting `Type_fn` as the C name of `Type.fn`, for exported functions and for
+the rest. The `__` mangling in step 5 of the rollout does not land. A C
+identifier cannot hold a dot, so this underscore is a C name only and no Flow
+program writes it as a path. No C golden, exported header or linked package
+changes.
 
 ### Who releases a package after a language change, and may a tool merge there? (#2186)
 
@@ -329,7 +339,10 @@ first releases under this answer are flow-vehicle-sim v0.1.5 and
 flow-game-engine v0.1.5, with the pins of the packages above them.
 `propagate` does not do these steps yet.
 
-**Answer, point 3:** _(pending human decision)_
+**Answer (owner, 2026-12-30), point 3:** a patch bump. A release whose only
+change is a spelling migration compiles to the same program, so 0.1.4 becomes
+0.1.5. The three releases of 2026-12-29 (flow-vehicle-sim, flow-game-engine
+and flow-drive-ui, each v0.1.5) follow this rule.
 
 ### Which evidence discharges a named assumption in a checked theorem?
 
@@ -1250,8 +1263,9 @@ in user identifiers.
 Steps 1 to 4 keep existing programs compiling. Each step is its own pull
 request.
 
-**Still open:** the length of the deprecation window in step 5, and whether
-exported symbols keep their current C names behind `@export`.
+**Closed since:** the window of step 5 and the exported C names were answered
+on 2026-12-29 and 2026-12-30. See "How long do the underscore spellings warn,
+and do exported C names change?" above.
 
 **Resolved:** 2026-12-27, by project direction.
 

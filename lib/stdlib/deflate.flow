@@ -22,9 +22,12 @@
 # output, dynamic blocks use step tables with a 12 bit root, described
 # above df_block_steps.
 #
-# Encoding finds matches with hash chains over a 32 KiB window, defers a
-# match when the next byte starts a longer one (levels 4 and up), and writes
-# each block with the cheapest of stored, fixed and dynamic Huffman codes.
+# Encoding finds matches through hash tables of latest positions over a
+# 32 KiB window, with no chain. Levels 1 to 5 take the first good match and
+# levels 4 and 5 also look one byte ahead. Level 6 and up choose the parse
+# of each part by price, with costs from the code lengths of the block
+# before. Each block is written with the cheapest of stored, fixed and
+# dynamic Huffman codes.
 
 extern {
     function calloc(n: i64, size: i64) -> ptr<void>
@@ -1316,17 +1319,13 @@ export function inflate_raw(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64
 # Symbols a block holds before it is written.
 const SYM_MAX: i32 = 32768
 
+import std.bits { bits_ctz64, bits_clz64, bits_clz32 }
+
 struct DfEnc {
     src: ptr<u8>,
     n: i64,
     head: ptr<i16>,
-    head3: ptr<i16>,
-    prev: ptr<i16>,
-    base: i64,
-    max_chain: i32,
-    nice: i64,
-    lazy: i64,
-    near3: i64,
+    scratch: ptr<i16>,
     syms: ptr<u32>,
     nsyms: i32,
     lfreq: ptr<i32>,
@@ -1350,54 +1349,16 @@ struct DfEnc {
     cnt: u64
 }
 
-# The number of whole zero bytes at the low end of x, x not zero. The
-# lowest set bit less one is a run of ones below it; the top bit of a byte
-# is in that run only when the whole byte is. The multiply adds those bits
-# up into the top byte.
-@always_inline
-function df_low_zero_bytes(x: u64) -> i64 {
-    let below: u64 = (x & (0 - x)) - 1
-    return ((((below & 0x8080808080808080) >> 7) * 0x0101010101010101) >> 56) as i64
-}
-
 # The hash of the four bytes in the low half of w.
 @always_inline
 function df_hash(w: u64) -> i64 {
     return ((((w & 0xFFFFFFFF) * 0x9E3779B1) >> 16) & 0xFFFF) as i64
 }
 
-# The hash of the three low bytes of w.
-@always_inline
-function df_hash3(w: u64) -> i64 {
-    return ((((w & 0xFFFFFF) * 0x9E3779B1) >> 13) & 0x7FFF) as i64
-}
-
 # The four bytes at p[at], first byte lowest.
 @always_inline
 function df_word4(p: ptr<u8>, at: i64) -> u32 {
     return (p[at] as u32) | ((p[at + 1] as u32) << 8) | ((p[at + 2] as u32) << 16) | ((p[at + 3] as u32) << 24)
-}
-
-# The hash tables hold positions as 16-bit offsets from `base`, a multiple
-# of 32768, so the three of them are 256 KiB and stay near the processor.
-# NO_POS is no position. An offset is in [0, 32768) when it is entered.
-# Every 32768 bytes the base moves up and every entry moves down with it. An
-# entry that was already below the old base is out of the window for good
-# and becomes NO_POS.
-const NO_POS: i32 = 0 - 32768
-
-function df_slide_table(t: ptr<i16>, n: i32) -> void {
-    for i in 0 to n {
-        let v: i32 = t[i] as i32
-        t[i] = (if v < 0 { NO_POS } else { v - 32768 }) as i16
-    }
-}
-
-function df_slide(e: ptr<DfEnc>) -> void {
-    df_slide_table(e.head, 65536)
-    df_slide_table(e.head3, 32768)
-    df_slide_table(e.prev, 32768)
-    e.base = e.base + 32768
 }
 
 # The eight bytes at p[at], first byte lowest, as df_word gives them. Here
@@ -1415,123 +1376,6 @@ function df_word_once(p: ptr<u8>, at: i64) -> u64 {
     let mut w: u64 = 0
     let _c2: ptr<u8> = memcpy((&w) as ptr<u8>, &p[at], 8)
     return w
-}
-
-# Enter the positions from `from` up to `end` in the hash chains.
-function df_enter_to(e: ptr<DfEnc>, from: i64, end: i64) -> void {
-    let src: ptr<u8> = e.src
-    let mut q: i64 = from
-    let last: i64 = e.n - 8
-    let mut base: i64 = e.base
-    while q < end {
-        if q <= last {
-            if q - base >= 32768 {
-                df_slide(e)
-                base = e.base
-            }
-            let w: u64 = df_word_once(src, q)
-            let h: i64 = df_hash(w)
-            let r: i16 = (q - base) as i16
-            e.prev[q & 32767] = e.head[h]
-            e.head[h] = r
-            e.head3[df_hash3(w)] = r
-        }
-        q = q + 1
-    }
-}
-
-# Enter position p, then look back along its chain for the longest match
-# over `floor` bytes. (length << 16) | distance, or 0 for none.
-@always_inline
-function df_find(e: ptr<DfEnc>, p: i64, floor: i64, chain0: i32) -> i64 {
-    let src: ptr<u8> = e.src
-    let n: i64 = e.n
-    if p + 8 > n {
-        return 0
-    }
-    if p - e.base >= 32768 {
-        df_slide(e)
-    }
-    let base: i64 = e.base
-    let r: i64 = p - base
-    let w: u64 = df_word_once(src, p)
-    let h: i64 = df_hash(w)
-    let mut cs: i64 = e.head[h] as i64
-    e.prev[p & 32767] = cs as i16
-    e.head[h] = r as i16
-    let h3: i64 = df_hash3(w)
-    let s3: i64 = e.head3[h3] as i64
-    e.head3[h3] = r as i16
-    let mut max: i64 = n - p
-    if max > 258 {
-        max = 258
-    }
-    let nice: i64 = e.nice
-    let mut best: i64 = floor
-    let mut dist: i64 = 0
-    let mut chain: i32 = chain0
-    if best >= max {
-        chain = 0
-    }
-    # A candidate's offset is above r - 32768 and below r: one unsigned
-    # compare covers NO_POS, an offset out of the window and one not
-    # before p.
-    let cutoff: i64 = r - 32768
-    # The 3-byte table holds the latest position whose first three bytes
-    # hash like these. When that one is out of the window, so is every
-    # position that could match four bytes or more, and the chain is not
-    # walked.
-    if ((s3 - cutoff - 1) as u64) >= 32767 {
-        chain = 0
-    }
-    while ((cs - cutoff - 1) as u64) < 32767 and chain > 0 {
-        let cand: i64 = base + cs
-        # The four bytes that would make this match longer than the best,
-        # then the first four.
-        if df_word4(src, cand + best - 3) == df_word4(src, p + best - 3) {
-            let x: u64 = df_word(src, cand) ^ w
-            if (x & 0xFFFFFFFF) == 0 {
-                let mut l: i64 = 8
-                let mut open: bool = true
-                if x != 0 {
-                    l = df_low_zero_bytes(x)
-                    open = false
-                }
-                while open and l + 8 <= max {
-                    let y: u64 = df_word(src, cand + l) ^ df_word(src, p + l)
-                    if y != 0 {
-                        l = l + df_low_zero_bytes(y)
-                        open = false
-                    } else {
-                        l = l + 8
-                    }
-                }
-                if open {
-                    while l < max and src[cand + l] == src[p + l] {
-                        l = l + 1
-                    }
-                }
-                if l > best {
-                    best = l
-                    dist = r - cs
-                    if l >= nice or l >= max {
-                        chain = 0
-                    }
-                }
-            }
-        }
-        # A chain that does not go back ends at the window test above.
-        cs = e.prev[cs & 32767] as i64
-        chain = chain - 1
-    }
-    if dist == 0 {
-        # No match of four bytes: a near one of three is still worth it.
-        if floor == 3 and ((r - s3 - 1) as u64) < (e.near3 as u64) and ((df_word(src, base + s3) ^ w) & 0xFFFFFF) == 0 {
-            return 3 * 65536 + (r - s3)
-        }
-        return 0
-    }
-    return best * 65536 + dist
 }
 
 # Code lengths of at most `limit` bits for the n symbols with the counts in
@@ -1895,12 +1739,481 @@ export function deflate_bound(n: i64) -> i64 {
     return n + (n >> 11) + 96
 }
 
-# By level: the chain length, the match length that ends a search, and the
-# length under which the next position is searched as well (0 for never).
-# That second search walks half the chain.
-const LEVEL_CHAIN: [i32; 10] = [0, 2, 6, 12, 12, 16, 35, 100, 300, 600]
-const LEVEL_NICE: [i32; 10] = [0, 32, 64, 130, 20, 30, 65, 130, 258, 258]
-const LEVEL_LAZY: [i32; 10] = [0, 0, 0, 0, 20, 30, 65, 130, 258, 258]
+# A position modulo 32768 always gives a distance in 1..32768.
+# Compare the source bytes even when the slot has gone stale.
+@always_inline
+function df_extend(src: ptr<u8>, p: i64, d: i64, end: i64) -> i64 {
+    let mut len: i64 = 8
+    while len <= 250 and p + len + 8 <= end {
+        let diff: u64 = df_word_once(src, p + len) ^ df_word_once(src, p + len - d)
+        if diff != 0 {
+            return len + ((bits_ctz64(diff) >> 3) as i64)
+        }
+        len = len + 8
+    }
+    while len < 258 and p + len < end and src[p + len] == src[p + len - d] {
+        len = len + 1
+    }
+    return len
+}
+
+# Levels 1 to 5 insert a bounded tail of each match. Level 2 adds
+# eight-byte probes. Levels 4 and 5 also try the next position.
+function df_quick(e: ptr<DfEnc>, skip: i64, final: bool, lv: i32) -> i64 {
+    let src: ptr<u8> = e.src
+    let head: ptr<i16> = e.head
+    let long: ptr<i16> = e.scratch
+    let n: i64 = e.n
+    let mut p: i64 = if skip > 32768 { skip - 32768 } else { 0 }
+    let mut start: i64 = skip
+    let mut ns: i32 = 0
+    let mut mark: i64 = skip + 4096
+    let mut last: array<i32, 16> = [0, 0, 0, 0]
+    if n - skip >= 4096 {
+        let _init: bool = df_changed(src, skip, &last[0])
+    }
+    while p < n {
+        if p >= mark and p + 4096 <= n {
+            mark = mark + 4096
+            if df_changed(src, p, &last[0]) and ns >= 2048 {
+                e.nsyms = ns
+                let split: i64 = df_write_block(e, start, p, false)
+                if split != 0 { return split }
+                start = p
+                ns = 0
+            }
+        }
+        let mut len: i64 = 0
+        let mut d: i64 = 0
+        if p + 8 <= n {
+            let w: u64 = df_word_once(src, p)
+            let h: i64 = df_hash(w)
+            d = ((p - (head[h] as i64) - 1) & 32767) + 1
+            head[h] = p as i16
+            if lv >= 2 {
+                let h2: i64 = ((w * 0x9E3779B185EBCA87) >> 49) as i64
+                let far: i64 = ((p - (long[h2] as i64) - 1) & 32767) + 1
+                long[h2] = p as i16
+                if far <= p and df_word_once(src, p - far) == w {
+                    d = far
+                }
+            }
+            if p < skip {
+                p = p + 1
+                continue
+            }
+            if d <= p {
+                let x: u64 = w ^ df_word_once(src, p - d)
+                if x == 0 {
+                    len = df_extend(src, p, d, n)
+                } elif (x & 0xFFFFFFFF) == 0 {
+                    len = ((bits_ctz64(x) >> 3) as i64)
+                }
+            }
+            if lv >= 4 and len >= 4 and len < 8 and p + 9 <= n {
+                let next: u64 = df_word_once(src, p + 1)
+                let delta: i64 = ((p - (head[df_hash(next)] as i64)) & 32767) + 1
+                let next_h: i64 = ((next * 0x9E3779B185EBCA87) >> 49) as i64
+                let far_d: i64 = ((p - (long[next_h] as i64)) & 32767) + 1
+                if far_d <= p + 1 and df_word_once(src, p + 1 - far_d) == next {
+                    len = 0
+                } elif delta <= p + 1 and ((bits_ctz64(df_word_once(src, p + 1 - delta) ^ next) >> 3) as i64) > len {
+                    len = 0
+                }
+            }
+        } elif p < skip {
+            p = skip
+            continue
+        }
+        if len == 0 {
+            let lit: i32 = src[p] as i32
+            e.syms[ns] = lit as u32
+            e.lfreq[lit] = e.lfreq[lit] + 1
+            p = p + 1
+        } else {
+            let ls: i32 = 257 + (e.len_sym[len] as i32)
+            let ds: i32 = e.dist_sym[if d <= 256 { d - 1 } else { 256 + ((d - 1) >> 7) }] as i32
+            e.lfreq[ls] = e.lfreq[ls] + 1
+            e.syms[ns] = ((len << 16) | d) as u32
+            e.dfreq[ds] = e.dfreq[ds] + 1
+            let stop: i64 = p + len
+            let mut i: i64 = p + 1
+            let budget: i64 = 2 << (lv as i64)
+            if i + budget < stop { i = stop - budget }
+            while i < stop and i + 8 <= n {
+                let word: u64 = df_word_once(src, i)
+                head[df_hash(word)] = i as i16
+                if lv >= 2 {
+                    long[((word * 0x9E3779B185EBCA87) >> 49) as i64] = i as i16
+                }
+                i = i + 1
+            }
+            p = stop
+        }
+        ns = ns + 1
+        if ns == SYM_MAX or p == n {
+            e.nsyms = ns
+            let rc: i64 = df_write_block(e, start, p, final and p == n)
+            if rc != 0 { return rc }
+            ns = 0
+            start = p
+        }
+    }
+    return 0
+}
+
+# Approximate log2 in sixteenths of a bit.
+@always_inline
+function df_log(n: i32) -> i32 {
+    let shift: i32 = 31 - bits_clz32(n as u32)
+    return shift * 16 + ((n << 4) >> shift)
+}
+
+function df_learn(e: ptr<DfEnc>, price: ptr<u64>, ns: i32) -> void {
+    let total: i32 = df_log(ns + 286)
+    let mut matches: i32 = 30
+    for i in 0 to 256 {
+        let bits: i32 = total - df_log(e.lfreq[i] + 1)
+        price[i] = ((bits as u64) << 32) | (i as u64)
+    }
+    for ls in 0 to 29 {
+        let freq: i32 = e.lfreq[257 + ls]
+        matches = matches + freq
+        let width: i32 = total - df_log(freq + 1) + LEN_EXTRA[ls] * 16
+        let top: i32 = if ls == 28 { 259 } else { LEN_BASE[ls + 1] }
+        for l in LEN_BASE[ls] to top {
+            price[256 + l] = ((width as u64) << 32) | ((l as u64) << 16)
+        }
+    }
+    let all: i32 = df_log(matches)
+    let mut widths: array<u64, 30> = [0, 0, 0, 0]
+    for ds in 0 to 30 {
+        widths[ds] = ((all - df_log(e.dfreq[ds] + 1) + DIST_EXTRA[ds] * 16) as u64) << 32
+    }
+    let table: ptr<u64> = &widths[0]
+    for j in 0 to 512 {
+        price[520 + j] = table[e.dist_sym[j] as i32]
+    }
+}
+
+# Seed prices in sixteenths of a bit from the last block or defaults.
+function df_prices(e: ptr<DfEnc>, price: ptr<u64>, first: bool) -> void {
+    for i in 0 to 256 {
+        let width: u64 = e.llens[i] as u64
+        let bits: u64 = if first { 8 } else { if width == 0 { 11 } else { width } }
+        price[i] = (bits << 36) | (i as u64)
+    }
+    for l in 0 to 259 {
+        let ls: i32 = e.len_sym[l] as i32
+        let width: u64 = e.llens[257 + ls] as u64
+        let bits: u64 = if l < 3 { 100 } else { if first { 6 } else { if width == 0 { 10 } else { width } } }
+        price[256 + l] = ((bits + (LEN_EXTRA[ls] as u64)) << 36) | ((l as u64) << 16)
+    }
+    for j in 0 to 512 {
+        let ds: i32 = e.dist_sym[j] as i32
+        let width: u64 = e.dlens[ds] as u64
+        let bits: u64 = if first { 5 } else { if width == 0 { 8 } else { width } }
+        price[520 + j] = (bits + (DIST_EXTRA[ds] as u64)) << 36
+    }
+}
+
+@always_inline
+function df_distance_price(price: ptr<u64>, d: i64) -> u64 {
+    let slot: i64 = if d <= 256 { d - 1 } else { 256 + ((d - 1) >> 7) }
+    return price[520 + slot] | (d as u64)
+}
+
+# The backward parse follows Blood's std.compress.deflate (MIT, Anomaly).
+# Add the suffix price above the token so one comparison breaks ties.
+# A long match supplies a run of steps with the same end position.
+function df_plan(e: ptr<DfEnc>, begin: i64, count: i64, price: ptr<u64>, cost: ptr<u64>, steps: ptr<u32>) -> void {
+    let src: ptr<u8> = e.src
+    let links: ptr<i16> = e.scratch
+    let mut rest: u64 = 0
+    let mut span: i64 = 0
+    let mut back: i64 = 1
+    let mut i: i64 = count
+    for z in 0 to 259 {
+        cost[count + (z as i64)] = 0
+    }
+    while begin + i > 1 and i > 0 {
+        i = i - 1
+        let p: i64 = begin + i
+        let w: u64 = df_word_once(src, p)
+        let d: i64 = (links[i] as i64) + 1
+        let x: u64 = w ^ df_word_once(src, p - d)
+        let mut len: i64 = (bits_ctz64(x) >> 3) as i64
+        # The next position's match may extend one byte to the left.
+        let carry: i64 = if back <= p and src[p - back] == src[p] { span + 1 } else { 0 }
+        if carry > len {
+            len = carry
+        } else {
+            back = d
+        }
+        if len == 8 {
+            len = df_extend(src, p, back, e.n)
+            let mut j: i64 = i
+            while j >= 8 and begin + j >= back + 8 and df_word_once(src, begin + j - 8) == df_word_once(src, begin + j - back - 8) {
+                j = j - 8
+            }
+            if j >= 8 and begin + j >= back + 8 {
+                let diff: u64 = df_word_once(src, begin + j - 8) ^ df_word_once(src, begin + j - back - 8)
+                j = j - ((bits_clz64(diff) >> 3) as i64)
+            }
+            if i - j >= 8 {
+                let end: i64 = i + len
+                let tag: u64 = df_distance_price(price, back)
+                # The last 258 positions share one suffix cost. Earlier
+                # positions take a full match and reuse its successor.
+                let mut from: i64 = if end - j > 258 { end - 258 } else { j }
+                let tail: u64 = cost[end] + tag
+                let mut k: i64 = from
+                while k <= i {
+                    let v: u64 = tail + price[256 + end - k]
+                    steps[k] = v as u32
+                    cost[k] = v & 0xFFFFFFFF00000000
+                    k = k + 1
+                }
+                let full: u64 = price[514] + tag
+                while from > j {
+                    from = from - 1
+                    steps[from] = full as u32
+                    cost[from] = cost[from + 258] + (full & 0xFFFFFFFF00000000)
+                }
+                rest = cost[j]
+                i = j
+                span = 0
+                continue
+            }
+        }
+        if len > 258 { len = 258 }
+        span = len
+        let lit: u64 = rest + price[(w & 255) as i64]
+        # Try one byte less to leave room for the next match. Prices
+        # for lengths 1 and 2 exceed the cost of two literals.
+        let size: i64 = if len < 2 { 2 } else { len }
+        let a: u64 = cost[i + size] + price[256 + size]
+        let b: u64 = cost[i + size - 1] + price[255 + size]
+        let copy_cost: u64 = (if a < b { a } else { b }) + df_distance_price(price, back)
+        let best: u64 = if lit < copy_cost { lit } else { copy_cost }
+        steps[i] = best as u32
+        rest = best & 0xFFFFFFFF00000000
+        cost[i] = rest
+    }
+}
+
+# A second pass can replace the four-byte candidate with a longer
+# prefix. The tag filters collisions. The parser verifies every byte.
+function df_long_links(src: ptr<u8>, begin: i64, count: i64, links: ptr<i16>, long: ptr<u32>, factor: u64) -> void {
+    let mut k: i64 = 0
+    while k < count {
+        let at: i64 = begin + k
+        let v: u64 = df_word_once(src, at) * factor
+        let h: i64 = (v >> 48) as i64
+        let stamp: u32 = ((v >> 16) as u32) + (at as u32)
+        let delta: u32 = stamp - long[h]
+        long[h] = stamp + 1
+        if delta < 32768 {
+            links[k] = delta as i16
+        }
+        k = k + 1
+    }
+}
+
+@always_inline
+function df_wide(w: u64) -> i64 {
+    return ((((w & 0xFFFFFFFF) * 0x9E3779B1) >> 15) & 131071) as i64
+}
+
+@always_inline
+function df_link(src: ptr<u8>, head: ptr<i16>, at: i64) -> i16 {
+    let h: i64 = df_wide(df_word_once(src, at))
+    let prev: i64 = head[h] as i64
+    head[h] = at as i16
+    return ((at - prev - 1) & 32767) as i16
+}
+
+# The collision test follows Blood's std.compress.deflate (MIT, Anomaly).
+function df_noise(src: ptr<u8>, p: i64) -> bool {
+    let mut hist: array<i32, 256> = [0, 0, 0, 0]
+    for i in 0 to 512 {
+        let b: i32 = src[p + ((i * 7) as i64)] as i32
+        hist[b] = hist[b] + 1
+    }
+    let mut sum: i32 = 0
+    for j in 0 to 256 {
+        sum = sum + hist[j] * hist[j]
+    }
+    return sum < 1690
+}
+
+# Compare sampled byte distributions before joining two parts.
+function df_changed(src: ptr<u8>, p: i64, last: ptr<i32>) -> bool {
+    let mut hist: array<i32, 16> = [0, 0, 0, 0]
+    for i in 0 to 256 {
+        let b: i32 = (src[p + ((i * 15) as i64)] as i32) >> 4
+        hist[b] = hist[b] + 1
+    }
+    let mut delta: i32 = 0
+    for j in 0 to 16 {
+        let diff: i32 = last[j] - hist[j]
+        delta = delta + (if diff < 0 { 0 - diff } else { diff })
+        last[j] = hist[j]
+    }
+    return delta > 120
+}
+
+# Process at most 4096 starts at a time. A match may finish beyond
+# the part. Resume at its end and leave room for 4096 new tokens.
+function df_planned(e: ptr<DfEnc>, skip: i64, final: bool, lv: i32) -> i64 {
+    # Each level above 6 adds a table. Probe the longest prefix last.
+    let extra: ptr<u32> = calloc(((lv - 6) * 65536 + 1) as i64, 4) as ptr<u32>
+    let price: ptr<u64> = calloc(1032, 8) as ptr<u64>
+    let cost: ptr<u64> = calloc(4096 + 259, 8) as ptr<u64>
+    let steps: ptr<u32> = malloc(4096 * 4) as ptr<u32>
+    let head: ptr<i16> = e.head
+    let links: ptr<i16> = e.scratch
+    let src: ptr<u8> = e.src
+    let n: i64 = e.n
+    let mut start: i64 = skip
+    let mut p: i64 = skip
+    let mut learned: i32 = 0
+    let mut ns: i32 = 0
+    let mut rc: i64 = 0
+    let mut last: array<i32, 16> = [0, 0, 0, 0]
+    let mut seed: i64 = if skip > 32768 { skip - 32768 } else { 0 }
+    while seed < skip and seed + 8 <= n {
+        head[df_wide(df_word_once(src, seed))] = seed as i16
+        seed = seed + 1
+    }
+    df_prices(e, price, true)
+    while p < n {
+        let begin: i64 = p
+        let count: i64 = if n - p >= 4103 { 4096 } else { if n - p >= 8 { n - p - 7 } else { 0 } }
+        let end: i64 = p + count
+        if count == 4096 and df_changed(src, p, &last[0]) and ns >= 2048 {
+            e.nsyms = ns
+            rc = df_write_block(e, start, p, false)
+            if rc != 0 { break }
+            df_prices(e, price, true)
+            learned = 0
+            ns = 0
+            start = p
+        }
+        let mut k: i64 = 0
+        while k + 4 <= count {
+            links[k] = df_link(src, head, begin + k)
+            links[k + 1] = df_link(src, head, begin + k + 1)
+            links[k + 2] = df_link(src, head, begin + k + 2)
+            links[k + 3] = df_link(src, head, begin + k + 3)
+            k = k + 4
+        }
+        while k < count {
+            links[k] = df_link(src, head, begin + k)
+            k = k + 1
+        }
+        if lv >= 9 { df_long_links(src, begin, count, links, &extra[131072], 0xCF1BBCDCBB000000) }
+        if lv >= 8 { df_long_links(src, begin, count, links, &extra[65536], 0x79B185EBCA870000) }
+        if lv >= 7 { df_long_links(src, begin, count, links, extra, 0x9E3779B185EBCA87) }
+        # Samples can rule out the parse. The first window needs
+        # explicit distance checks before any probe.
+        let mut samples: i32 = if begin < 32768 or count < 4096 { 4 } else { 0 }
+        let mut j: i64 = 0
+        while samples < 4 and j < count {
+            let a: i64 = begin + j
+            if ((df_word4(src, a) ^ df_word4(src, a - 1 - (links[j] as i64))) & 0xFFFFFF) == 0 {
+                samples = samples + 1
+            }
+            j = j + 15
+        }
+        let hits: bool = samples >= 4
+        # Extend a stored run only while both the byte histogram and
+        # sparse dictionary probes suggest little gain from coding it.
+        if hits == false and ns == 0 and df_noise(src, begin) {
+            let mut stop: i64 = end
+            while stop + 4096 <= n and df_noise(src, stop) {
+                let mut probe: i64 = stop
+                while probe < stop + 4092 {
+                    let word: u32 = df_word4(src, probe)
+                    let h: i64 = df_wide(word as u64)
+                    let d: i64 = ((probe - (head[h] as i64) - 1) & 32767) + 1
+                    if df_word4(src, probe - d) == word { break }
+                    head[h] = probe as i16
+                    probe = probe + 17
+                }
+                if probe < stop + 4092 { break }
+                stop = stop + 4096
+            }
+            if e.op + stop - p + 5 * ((stop - p) / 65535 + 1) + 24 > e.cap {
+                rc = DF_NO_SPACE
+                break
+            }
+            df_stored(e, p, stop, final and stop == n)
+            p = stop
+            start = stop
+            continue
+        }
+        if count == 0 or hits == false {
+            let stop: i64 = if count == 0 { n } else { end }
+            while p < stop {
+                let b: i32 = src[p] as i32
+                e.syms[ns] = b as u32
+                e.lfreq[b] = e.lfreq[b] + 1
+                p = p + 1
+                ns = ns + 1
+            }
+        } else {
+            if begin < 32768 {
+                let mut t: i64 = 0
+                while t < count {
+                    if (links[t] as i64) >= begin + t {
+                        links[t] = (begin + t - 1) as i16
+                    }
+                    t = t + 1
+                }
+            }
+            if begin == 0 {
+                e.syms[ns] = src[0] as u32
+                e.lfreq[src[0] as i32] = e.lfreq[src[0] as i32] + 1
+                ns = ns + 1
+                p = p + 1
+            }
+            if ns >= learned + 1024 {
+                df_learn(e, price, ns)
+                learned = ns
+            }
+            df_plan(e, begin, count, price, cost, steps)
+            while p < end {
+                let token: u32 = steps[p - begin]
+                let len: i64 = (token >> 16) as i64
+                let d: i64 = (token & 65535) as i64
+                let sym: i32 = if len == 0 { d as i32 } else { 257 + (e.len_sym[len] as i32) }
+                let slot: i64 = if d <= 256 { d - 1 } else { 256 + ((d - 1) >> 7) }
+                # Slot 31 absorbs literal increments outside the 30 codes.
+                let ds: i32 = if len == 0 { 31 } else { e.dist_sym[slot] as i32 }
+                e.syms[ns] = token
+                ns = ns + 1
+                e.lfreq[sym] = e.lfreq[sym] + 1
+                e.dfreq[ds] = e.dfreq[ds] + 1
+                p = p + (if len == 0 { 1 } else { len })
+            }
+        }
+        if ns > SYM_MAX - 4096 or p == n {
+            e.nsyms = ns
+            rc = df_write_block(e, start, p, final and p == n)
+            if rc != 0 { break }
+            df_prices(e, price, false)
+            learned = 0
+            ns = 0
+            start = p
+        }
+    }
+    free(extra as ptr<void>)
+    free(price as ptr<void>)
+    free(cost as ptr<void>)
+    free(steps as ptr<void>)
+    return rc
+}
 
 # Compress src[0 .. n) into dst[0 .. cap) as a raw DEFLATE stream. Level 0
 # stores, 1 is the fastest that compresses, 6 is the usual choice and 9
@@ -1929,14 +2242,8 @@ export function deflate_raw_part(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, l
     let mut e: DfEnc = DfEnc {
         src: src,
         n: n,
-        head: malloc(65536 * 2) as ptr<i16>,
-        head3: malloc(32768 * 2) as ptr<i16>,
-        prev: malloc(32768 * 2) as ptr<i16>,
-        base: 0,
-        max_chain: LEVEL_CHAIN[lv],
-        nice: LEVEL_NICE[lv] as i64,
-        lazy: LEVEL_LAZY[lv] as i64,
-        near3: 4096,
+        head: calloc(if lv >= 6 { 131072 } else { 65536 }, 2) as ptr<i16>,
+        scratch: calloc(if lv >= 6 { 4096 } else { 32768 }, 2) as ptr<i16>,
         syms: malloc(((SYM_MAX + 8) * 4) as i64) as ptr<u32>,
         nsyms: 0,
         lfreq: calloc(288, 4) as ptr<i32>,
@@ -1958,13 +2265,6 @@ export function deflate_raw_part(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, l
         op: 0,
         buf: 0,
         cnt: 0
-    }
-    for hi in 0 to 65536 {
-        e.head[hi] = NO_POS as i16
-    }
-    for pi in 0 to 32768 {
-        e.prev[pi] = NO_POS as i16
-        e.head3[pi] = NO_POS as i16
     }
     # Length and distance to symbol.
     for ls in 0 to 29 {
@@ -2020,66 +2320,21 @@ export function deflate_raw_part(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, l
         } else {
             df_stored(&e, skip, n, final)
         }
+    } elif skip == n {
+        rc = df_write_block(&e, skip, skip, final)
+    } elif lv <= 5 {
+        rc = df_quick(&e, skip, final, lv)
     } else {
-        let mut p: i64 = skip
-        let mut start: i64 = skip
-        df_enter_to(&e, 0, skip)
-        if n == skip {
-            rc = df_write_block(&e, skip, skip, final)
-        }
-        # The symbol count and the tables stay in locals between blocks.
-        let syms: ptr<u32> = e.syms
-        let lfreq: ptr<i32> = e.lfreq
-        let dfreq: ptr<i32> = e.dfreq
-        let len_sym: ptr<u8> = e.len_sym
-        let dist_sym: ptr<u8> = e.dist_sym
-        let lazy: i64 = e.lazy
-        let depth: i32 = e.max_chain
-        let mut ns: i32 = 0
-        while p < n and rc == 0 {
-            let mut m: i64 = df_find(&e, p, 3, depth)
-            # The first position not yet in the chains.
-            let mut ins: i64 = p + 1
-            if m != 0 and lazy > 0 {
-                let mut go: bool = true
-                while go and (m >> 16) < lazy and p + 1 < n and ns < SYM_MAX {
-                    let m2: i64 = df_find(&e, p + 1, m >> 16, depth >> 1)
-                    ins = p + 2
-                    if m2 != 0 {
-                        syms[ns] = src[p] as u32
-                        ns = ns + 1
-                        lfreq[src[p] as i32] = lfreq[src[p] as i32] + 1
-                        p = p + 1
-                        m = m2
-                    } else {
-                        go = false
-                    }
-                }
-            }
-            if m != 0 {
-                let len: i64 = m >> 16
-                let d: i64 = m & 0xFFFF
-                syms[ns] = m as u32
-                ns = ns + 1
-                let lsym: i32 = 257 + (len_sym[len] as i32)
-                lfreq[lsym] = lfreq[lsym] + 1
-                let dsym: i32 = (if d <= 256 { dist_sym[d - 1] } else { dist_sym[256 + ((d - 1) >> 7)] }) as i32
-                dfreq[dsym] = dfreq[dsym] + 1
-                df_enter_to(&e, ins, p + len)
-                p = p + len
-            } else {
-                syms[ns] = src[p] as u32
-                ns = ns + 1
-                lfreq[src[p] as i32] = lfreq[src[p] as i32] + 1
-                p = p + 1
-            }
-            if ns >= SYM_MAX or p >= n {
-                e.nsyms = ns
-                rc = df_write_block(&e, start, p, final and p >= n)
-                ns = 0
-                start = p
-            }
-        }
+        rc = df_planned(&e, skip, final, lv)
+    }
+    # Frequent block changes can spend the space reserved for headers.
+    # A stored stream always fits the advertised bound.
+    if rc == DF_NO_SPACE and cap >= deflate_bound(n - skip) {
+        e.op = 0
+        e.buf = 0
+        e.cnt = 0
+        df_stored(&e, skip, n, final)
+        rc = 0
     }
     if rc == 0 and final == false {
         if e.op + 16 > cap {
@@ -2093,8 +2348,7 @@ export function deflate_raw_part(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, l
         rc = e.op
     }
     free(e.head as ptr<void>)
-    free(e.head3 as ptr<void>)
-    free(e.prev as ptr<void>)
+    free(e.scratch as ptr<void>)
     free(e.syms as ptr<void>)
     free(e.lfreq as ptr<void>)
     free(e.dfreq as ptr<void>)

@@ -1,0 +1,133 @@
+# Does every standard library module type check?
+#
+# For each tracked .flow file under lib/stdlib this writes a program that
+# imports the module and compiles it to C with `flowc --strict`, the mode
+# `./flow test-lang` uses. Nothing is linked, so a module that needs a native
+# library, such as the Vulkan ones, is checked too.
+#
+# Run it as `./flow tool stdlib_check`. It exits 1 and names each module that
+# does not compile. A new module is picked up once git tracks it.
+#
+# known_issue lists the modules that fail today, each with its issue. A listed
+# module that compiles also fails the check, so its entry gets removed.
+
+import .repo { rp_enter_root, rp_capture, rp_status, rp_git_ls }
+import std.process { ProcCmd, ProcResult, proc_cmd, proc_arg, proc_stderr, proc_run, proc_pid, PROC_MERGE }
+import .text { ft_outln, ft_errln, ft_len, ft_itoa, ft_ends, ft_eq, ft_from, ft_write_file, ft_split_lines, ft_list_new, ft_list_push, ft_list_len, ft_list_get, StrList }
+
+extern {
+    function mkdir(path: string, mode: i32) -> i32
+    function remove(path: string) -> i32
+}
+
+# The open issue for a module that is known not to compile, else 0.
+function known_issue(path: string) -> i32 {
+    if ft_eq(path, "lib/stdlib/async.flow") { return 2479 }
+    return 0
+}
+
+# "" when `module` (a path under lib/) type checks, else the compiler output.
+function check_module(emit: string, dir: string, module: string) -> string {
+    let program: string = dir + "/probe.flow"
+    let source: string = "import \"" + module + "\"\n\nfunction main() -> i32 {\n    return 0\n}\n"
+    if not ft_write_file(program, source) {
+        return "cannot write " + program + "\n"
+    }
+    let c: ptr<ProcCmd> = proc_cmd(emit)
+    proc_arg(c, "--strict")
+    proc_arg(c, program)
+    proc_arg(c, dir + "/probe.c")
+    proc_stderr(c, PROC_MERGE)
+    let r: ptr<ProcResult> = proc_run(c)
+    if ft_len(r.error) > 0 {
+        return r.error + "\n"
+    }
+    if r.exit_code != 0 {
+        return r.stdout + "\n"
+    }
+    return ""
+}
+
+# The first lines of the compiler's output, indented.
+function print_head(text: string) {
+    let lines: ptr<StrList> = ft_split_lines(text)
+    let mut i: i32 = 0
+    while i < ft_list_len(lines) and i < 5 {
+        if ft_len(ft_list_get(lines, i)) > 0 {
+            ft_outln("    " + ft_list_get(lines, i))
+        }
+        i = i + 1
+    }
+}
+
+function main() -> i32 {
+    if not rp_enter_root() {
+        ft_errln("stdlib_check: cannot enter the repository root")
+        return 2
+    }
+    let stdlib: ptr<StrList> = ft_list_new()
+    ft_list_push(stdlib, "lib/stdlib")
+    let tracked: ptr<StrList> = rp_git_ls(stdlib)
+    if tracked == null {
+        ft_errln("stdlib_check: git ls-files failed")
+        return 2
+    }
+    let built: ptr<StrList> = ft_list_new()
+    ft_list_push(built, "./flow")
+    ft_list_push(built, "tool")
+    ft_list_push(built, "--path")
+    ft_list_push(built, "compiler/scripts/flowc_emit.flow")
+    let found: ptr<StrList> = ft_split_lines(rp_capture(built))
+    if rp_status() != 0 or ft_list_len(found) == 0 {
+        ft_errln("stdlib_check: cannot build compiler/scripts/flowc_emit.flow")
+        return 2
+    }
+    # The path is the last line of the output.
+    let emit: string = ft_list_get(found, ft_list_len(found) - 1)
+    # A directory of this process's own, for it alone. mkdir fails when the
+    # name is taken, so nothing that was there before is used.
+    let dir: string = "/tmp/stdlib_check." + ft_itoa(proc_pid())
+    if mkdir(dir, 448) != 0 {
+        ft_errln("stdlib_check: cannot create a temporary directory")
+        return 2
+    }
+    let mut total: i32 = 0
+    let mut failed: i32 = 0
+    let mut known: i32 = 0
+    let mut i: i32 = 0
+    while i < ft_list_len(tracked) {
+        let path: string = ft_list_get(tracked, i)
+        i = i + 1
+        if not ft_ends(path, ".flow") {
+            continue
+        }
+        total = total + 1
+        # lib/stdlib/x.flow is imported as stdlib/x.flow.
+        let output: string = check_module(emit, dir, ft_from(path, 4))
+        let issue: i32 = known_issue(path)
+        if ft_len(output) > 0 and issue > 0 {
+            known = known + 1
+            ft_outln("known failure " + path + " (#" + ft_itoa(issue) + ")")
+        } elif ft_len(output) > 0 {
+            failed = failed + 1
+            ft_outln("FAIL " + path)
+            print_head(output)
+        } elif issue > 0 {
+            failed = failed + 1
+            ft_outln("FAIL " + path + " compiles now: remove its #" + ft_itoa(issue) + " entry from scripts/tools/stdlib_check/main.flow")
+        }
+    }
+    remove(dir + "/probe.flow")
+    remove(dir + "/probe.c")
+    remove(dir)
+    if total == 0 {
+        ft_errln("stdlib_check: no modules found under lib/stdlib")
+        return 2
+    }
+    if failed > 0 {
+        ft_outln("stdlib_check: " + ft_itoa(failed) + " of " + ft_itoa(total) + " modules failed the check")
+        return 1
+    }
+    ft_outln("stdlib_check: " + ft_itoa(total - known) + " modules compile, " + ft_itoa(known) + " known failures")
+    return 0
+}
