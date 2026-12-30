@@ -838,8 +838,9 @@ function rewrite_property_body(source: string, h: Header, stop: ptr<i32>) -> str
     return tb_str(&tb)
 }
 
-# The seed and the number of cases of a property, from FLOW_TEST_SEED and
-# FLOW_TEST_CASES. The seed is fixed by default, so a run repeats.
+# The seed and the number of cases of a property, from --seed and --cases
+# or FLOW_TEST_SEED and FLOW_TEST_CASES. The seed is fixed by default, so a
+# run repeats.
 function prop_setting(name: string, fallback: string) -> string {
     let v: string = t_strip(t_env(name, fallback))
     let ok: ptr<bool> = malloc(1) as ptr<bool>
@@ -1253,14 +1254,14 @@ function run_case_inner(ctx: ptr<Ctx>, o: ptr<Opts>, source: string, backend: st
 # ── Arguments ───────────────────────────────────────────────────
 
 function usage() -> string {
-    return "usage: flow test [-h] [--filter FILTER] [--list] [--backend {c,mlir,all}]\n                 [--sanitize SANITIZE] [--profile {safety,flight}]\n                 [--host {flowc,python,auto}] [--timeout TIMEOUT]\n                 [--fail-fast] [--keep] [-v]\n                 [paths ...]\n"
+    return "usage: flow test [-h] [--filter FILTER] [--list] [--backend {c,mlir,all}]\n                 [--sanitize SANITIZE] [--profile {safety,flight}]\n                 [--host {flowc,python,auto}] [--timeout TIMEOUT]\n                 [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]\n                 [paths ...]\n"
 }
 
 function print_help() {
     out(usage())
     out("\nDiscover, compile and run tests in the current Flow project.\n\npositional arguments:\n  paths                 test files/directories; defaults to [test].paths or\n                        tests/\n\n")
     out("options:\n  -h, --help            show this help message and exit\n  --filter FILTER, -f FILTER\n                        substring or glob matched against file::test name\n  --list                list discovered cases without compiling\n  --backend {c,mlir,all}\n")
-    out("  --sanitize SANITIZE   ub, asan, tsan, or a comma-separated combination\n  --profile {safety,flight}\n  --host {flowc,python,auto}\n                        override FLOW_HOST for compilation\n  --timeout TIMEOUT     per compile/run timeout in seconds\n  --fail-fast\n  --keep                keep generated native-test wrappers/artifacts\n  -v, --verbose\n")
+    out("  --sanitize SANITIZE   ub, asan, tsan, or a comma-separated combination\n  --profile {safety,flight}\n  --host {flowc,python,auto}\n                        override FLOW_HOST for compilation\n  --timeout TIMEOUT     per compile/run timeout in seconds\n  --seed SEED           seed of the random tapes of a property test\n  --cases CASES         how many random tapes a property test runs\n  --fail-fast\n  --keep                keep generated native-test wrappers/artifacts\n  -v, --verbose\n")
 }
 
 function arg_error(msg: string) {
@@ -1280,6 +1281,8 @@ function long_names() -> TList {
     tl_push(&l, "--profile")
     tl_push(&l, "--host")
     tl_push(&l, "--timeout")
+    tl_push(&l, "--seed")
+    tl_push(&l, "--cases")
     tl_push(&l, "--fail-fast")
     tl_push(&l, "--keep")
     tl_push(&l, "--verbose")
@@ -1301,7 +1304,7 @@ function display_name(opt: string) -> string {
 }
 
 function takes_value(opt: string) -> bool {
-    return t_eq(opt, "--filter") or t_eq(opt, "--backend") or t_eq(opt, "--sanitize") or t_eq(opt, "--profile") or t_eq(opt, "--host") or t_eq(opt, "--timeout")
+    return t_eq(opt, "--filter") or t_eq(opt, "--backend") or t_eq(opt, "--sanitize") or t_eq(opt, "--profile") or t_eq(opt, "--host") or t_eq(opt, "--timeout") or t_eq(opt, "--seed") or t_eq(opt, "--cases")
 }
 
 # Does a value look like a negative number (argparse lets those through)?
@@ -1373,6 +1376,19 @@ function apply_option(o: ptr<Opts>, opt: string, v: string) {
             arg_error("argument --timeout: invalid float value: " + py_repr(v))
         }
         o.timeout = t
+    } elif t_eq(opt, "--seed") or t_eq(opt, "--cases") {
+        # A property reads both from the environment (prop_setting), so the
+        # option and the variable are one setting and the option wins.
+        let ok: ptr<bool> = malloc(1) as ptr<bool>
+        let n: i32 = parse_int(t_strip(v), ok)
+        if not ok[0] or n < 0 {
+            arg_error("argument " + opt + ": invalid int value: " + py_repr(v))
+        }
+        if t_eq(opt, "--seed") {
+            setenv("FLOW_TEST_SEED", t_int(n), 1)
+        } else {
+            setenv("FLOW_TEST_CASES", t_int(n), 1)
+        }
     }
 }
 

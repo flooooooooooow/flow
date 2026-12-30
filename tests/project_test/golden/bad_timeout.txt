@@ -4,6 +4,6 @@ exit=2
 usage: flow test [-h] [--filter FILTER] [--list] [--backend {c,mlir,all}]
                  [--sanitize SANITIZE] [--profile {safety,flight}]
                  [--host {flowc,python,auto}] [--timeout TIMEOUT]
-                 [--fail-fast] [--keep] [-v]
+                 [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]
                  [paths ...]
 flow test: error: argument --timeout: invalid float value: 'abc'
