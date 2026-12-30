@@ -1,0 +1,37 @@
+# The inherited stage. It owns a duplicate of /dev/null at descriptor 9 and may mark it close-on-exec.
+@cEmbed("#include <fcntl.h>
+#include <unistd.h>
+static int32_t vs_own(void) {
+    int fd = open(\"/dev/null\", O_RDONLY);
+    if (fd < 0) { return 1; }
+    if (fd != 9) {
+        if (dup2(fd, 9) != 9 || close(fd) != 0) { return 1; }
+    }
+    return fcntl(9, F_SETFD, 0) == 0 ? 0 : 1;
+}
+static int32_t vs_cloexec(int32_t on) { return fcntl(9, F_SETFD, on ? FD_CLOEXEC : 0) == 0 ? 0 : 1; }
+static int32_t vs_exec(const char *witness, const char *run) {
+    char *const argv[] = { (char *)witness, (char *)run, 0 };
+    char *const envp[] = { 0 };
+    execve(witness, argv, envp);
+    return 90;
+}")
+
+extern {
+    function vs_own() -> i32
+    function vs_cloexec(on: i32) -> i32
+    function vs_exec(witness: string, run: string) -> i32
+}
+
+const VARIANT: i32 = 0
+
+export function main(argc: i32, argv: ptr<ptr<u8>>) -> i32 {
+    if argc != 5 { return 80 }
+    let late: bool = argv[1][0] == 55 and argv[2][0] == 55
+    if vs_own() != 0 { return 83 }
+    if VARIANT == 2 or (late and VARIANT != 0) {
+        if vs_cloexec(1) != 0 { return 83 }
+        if VARIANT == 3 and vs_cloexec(0) != 0 { return 83 }
+    }
+    return vs_exec(argv[3] as string, argv[4] as string)
+}
