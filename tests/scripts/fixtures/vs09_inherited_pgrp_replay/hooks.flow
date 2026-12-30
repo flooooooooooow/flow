@@ -1,0 +1,33 @@
+# Post-run observation for the inherited process-group replay.
+import "tools/flow_cli/sys.flow"
+
+@cEmbed("#include <stdio.h>
+#include <unistd.h>
+static const char *vs_group_value(const char *report, int32_t child) {
+    static char text[64];
+    long long group = 0, self = 0;
+    if (sscanf(report, \"%lld %lld\", &group, &self) != 2 || self != (long long)child) { return \"\"; }
+    int parent_group = group == (long long)getpgrp();
+    int own_group = group == (long long)child;
+    snprintf(text, sizeof text, \"parent_group=%d,own_group=%d\", parent_group, own_group);
+    return text;
+}")
+
+extern {
+    function vs_group_value(report: string, child: i32) -> string
+}
+
+function hook_label() -> string { return "inherited process group" }
+function hook_qualify(dir: string) -> string { return "" }
+# No timeout: std.process puts a child with a timeout in its own group.
+function hook_timeout_ms() -> i64 { return 0 }
+function hook_setup(run: string) -> bool { return true }
+function hook_restore() -> bool { return true }
+# The observer compares the witness numbers with its own group and with the
+# child PID it got from spawn. Only the two booleans enter the trace.
+function hook_value(run: string, pid: i32) -> string { return vs_group_value(read_text(run + "/report"), pid) }
+function hook_expected() -> string { return "parent_group=1,own_group=0" }
+function hook_late_value() -> string { return "parent_group=0,own_group=1" }
+function hook_project(value: string) -> string { return "" }
+function hook_variants() -> i32 { return 2 }
+function hook_variant_differences(variant: i32) -> i32 { return 0 }
