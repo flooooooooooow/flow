@@ -9,7 +9,7 @@ repository-code: "https://github.com/flooooooooooow/flow"
 url: "https://flooooooooooow.github.io/flow/"
 license: LicenseRef-PolyForm-Perimeter-1.0.0
 version: 2.1.0
-date-released: "2026-12-30"
+date-released: "2026-12-31"
 keywords:
   - programming-language
   - algebraic-effects
