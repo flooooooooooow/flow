@@ -30,6 +30,7 @@ import .shader_dsl { flowc_shader_expand_in_place }
 import .enum_payload { flowc_ep_expand_local_in_place, flowc_ep_expand_with_in_place, flowc_ep_exported_decls }
 import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place, flowc_derive_exported_templates }
 import .refine { flowc_refine_expand_with_in_place, flowc_refine_exports, flowc_refine_pick }
+import .array_size { flowc_array_size_any, flowc_array_size_exports, flowc_array_size_expand_in_place }
 import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place }
@@ -353,7 +354,11 @@ export function flowc_expand_all_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32
 # The same for the module at `path`, whose imports are read for the enums
 # they export. An empty path expands the text by itself.
 function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    let m: i32 = flowc_expand_stages_in_place(src, n, cap, 15)
+    let m0: i32 = flowc_expand_stages_in_place(src, n, cap, 15)
+    if m0 < 0 {
+        return m0
+    }
+    let m: i32 = flowc_named_sizes_in_place(path, src, m0, cap)
     if m < 0 {
         return m
     }
@@ -443,6 +448,39 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
     return flowc_mono_lit_expand_in_place(src, m4, cap)
 }
 
+# `array<T, NAME>`: the constant's value takes the place of its name. The
+# files this one imports are read only when a type names a size.
+function flowc_named_sizes_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    if flowc_array_size_any(src, n) == 0 {
+        return n
+    }
+    let mut known: i32 = 0
+    let mut len: i32 = 0
+    let mut consts: ptr<u8> = null
+    if flowc_xenum_on == 1 and strlen(path) > 0 {
+        consts = malloc(FLOWC_XENUM_IMPORT_CAP as i64)
+        if consts != null {
+            len = flowc_xenum_imported(path, src, n, consts, FLOWC_XENUM_IMPORT_CAP, 3)
+            known = 1
+        }
+    } else {
+        # The text by itself holds every constant it can name when it
+        # imports nothing.
+        let lines: ptr<u8> = malloc((n + 16) as i64)
+        if lines != null {
+            if flowc_xenum_import_lines(src, n, lines, n + 16) == 0 {
+                known = 1
+            }
+            free(lines)
+        }
+    }
+    let m: i32 = flowc_array_size_expand_in_place(src, n, cap, consts, len, known)
+    if consts != null {
+        free(consts)
+    }
+    return m
+}
+
 # The expansions the MLIR path runs: the same ones, then the helpers a
 # sum over a range calls.
 export function flowc_expand_for_mlir_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
@@ -493,6 +531,10 @@ let mut flowc_xenum_dlen: ptr<i32> = null
 # The refinement types and the function headers that use them.
 let mut flowc_xenum_roff: ptr<i32> = null
 let mut flowc_xenum_rlen: ptr<i32> = null
+# The exported integer constants of the file, read when a type names an
+# array size. A length of -1 says that they have not been read.
+let mut flowc_xenum_coff: ptr<i32> = null
+let mut flowc_xenum_clen: ptr<i32> = null
 
 # The directories imports resolve against. A change of either forgets the
 # files read so far.
@@ -508,7 +550,9 @@ function flowc_xenum_set_dirs(search_dir: string, project_root: string) -> void 
         flowc_xenum_dlen = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
         flowc_xenum_roff = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
         flowc_xenum_rlen = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
-        if flowc_xenum_doff == null or flowc_xenum_dlen == null or flowc_xenum_roff == null or flowc_xenum_rlen == null {
+        flowc_xenum_coff = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
+        flowc_xenum_clen = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
+        if flowc_xenum_doff == null or flowc_xenum_dlen == null or flowc_xenum_roff == null or flowc_xenum_rlen == null or flowc_xenum_coff == null or flowc_xenum_clen == null {
             flowc_xenum_on = 0
             return
         }
@@ -561,6 +605,8 @@ function flowc_xenum_dep(path: ptr<u8>) -> i32 {
     flowc_xenum_dlen[row] = 0
     flowc_xenum_roff[row] = 0
     flowc_xenum_rlen[row] = 0
+    flowc_xenum_coff[row] = 0
+    flowc_xenum_clen[row] = 0 - 1
     flowc_xenum_ndeps = flowc_xenum_ndeps + 1
     let cap: i32 = flowc_src_cap(ps, 65536)
     let buf: ptr<u8> = malloc(cap as i64)
@@ -600,6 +646,40 @@ function flowc_xenum_dep(path: ptr<u8>) -> i32 {
     }
     free(buf)
     return row
+}
+
+# The exported integer constants of the file in `row`. The first call reads
+# the file.
+function flowc_xenum_consts(row: i32) -> void {
+    if flowc_xenum_clen[row] >= 0 {
+        return
+    }
+    # Two files that import each other: the second read sees no constants.
+    flowc_xenum_clen[row] = 0
+    let ps: string = (flowc_xenum_paths + (row * FLOWC_RESOLVE_PATH_CAP)) as string
+    let cap: i32 = flowc_src_cap(ps, 65536)
+    let buf: ptr<u8> = malloc(cap as i64)
+    let from: ptr<u8> = malloc(FLOWC_XENUM_IMPORT_CAP as i64)
+    if buf != null and from != null {
+        let n: i32 = flowc_read_file(ps, buf, cap - 1)
+        if n > 0 {
+            buf[n] = 0
+            let fromn: i32 = flowc_xenum_imported(ps, buf, n, from, FLOWC_XENUM_IMPORT_CAP, 3)
+            let room: i32 = FLOWC_XENUM_TEXT_CAP - flowc_xenum_tlen
+            if room > 16 {
+                let w: i32 = flowc_array_size_exports(buf, n, from, fromn, flowc_xenum_text + flowc_xenum_tlen, room)
+                flowc_xenum_coff[row] = flowc_xenum_tlen
+                flowc_xenum_clen[row] = w
+                flowc_xenum_tlen = flowc_xenum_tlen + w
+            }
+        }
+    }
+    if buf != null {
+        free(buf)
+    }
+    if from != null {
+        free(from)
+    }
 }
 
 # The import statements of src[0, n) copied into out, one after another.
@@ -653,8 +733,9 @@ function flowc_xenum_import_lines(src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32) 
 # The exported enum declarations of every module that the module at
 # `mpath` imports, into out. src[0, n) is the module's text. Returns the
 # length, 0 when it imports no enum. With `templates` 1 it gives the
-# exported derive templates in place of the enums, and with 2 the
-# refinement types and the function headers that use them.
+# exported derive templates in place of the enums, with 2 the refinement
+# types and the function headers that use them, and with 3 the integer
+# constants.
 function flowc_xenum_imported(mpath: string, src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32, templates: i32) -> i32 {
     if flowc_xenum_on == 0 or n <= 0 {
         return 0
@@ -706,6 +787,11 @@ function flowc_xenum_imported(mpath: string, src: ptr<u8>, n: i32, out: ptr<u8>,
                             doff = flowc_xenum_doff[d]
                             dlen = flowc_xenum_dlen[d]
                         }
+                    }
+                    if d >= 0 and templates == 3 {
+                        flowc_xenum_consts(d)
+                        doff = flowc_xenum_coff[d]
+                        dlen = flowc_xenum_clen[d]
                     }
                     if d >= 0 and templates == 2 {
                         # `import m { a, b }` brings in the functions it names.

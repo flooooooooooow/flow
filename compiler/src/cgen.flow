@@ -8192,6 +8192,37 @@ function flowc_cgen_emit_as_fat(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
     flowc_cgen_emit_as_fat_named(w, arena, src, expr, &fname[0] as string, &fcast[0] as string)
 }
 
+# For each field of a plain struct that holds a function, add
+# `^Struct.field\0F|C\0`, as a parameter list of one (flowc_cgen_sig_put_fats).
+function flowc_cgen_sig_put_fat_fields(arena: AstArena, src: ptr<u8>, buf: ptr<u8>, cap: i32, len: i32, st: i32) -> i32 {
+    if arena.nodes[st].b != AST_NONE {
+        return len
+    }
+    let mut n: i32 = len
+    let mut f: i32 = arena.nodes[st].a
+    while f != AST_NONE {
+        let ft: i32 = arena.nodes[f].a
+        if arena.nodes[f].kind == AST_FIELD and flowc_cgen_is_fat_ty(arena, ft) == 1 and n + 4 < cap {
+            let mut tw: CgenBuf = flowc_cgen_buf_init(buf + n, cap - n - 1)
+            flowc_cgen_putc(&tw, 94)
+            flowc_cgen_put_span(&tw, src, arena.nodes[st].name_start, arena.nodes[st].name_end)
+            flowc_cgen_putc(&tw, 46)
+            flowc_cgen_put_span(&tw, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
+            flowc_cgen_putc(&tw, 0)
+            flowc_cgen_put_fat_name(&tw, arena, src, ft)
+            flowc_cgen_putc(&tw, 124)
+            flowc_cgen_put_fat_fn_cast(&tw, arena, src, ft)
+            if tw.err == 0 {
+                n = n + tw.len
+                buf[n] = 0
+                n = n + 1
+            }
+        }
+        f = arena.nodes[f].next
+    }
+    return n
+}
+
 # For a function with function-typed parameters, add
 # `^name\0F0|C0;F1|C1;...\0` where Fi is the closure typedef of parameter i
 # and Ci the cast of its fn slot, both empty for another parameter. A call
@@ -8337,8 +8368,63 @@ function flowc_cgen_sig_fat_param(w: ptr<CgenBuf>, src: ptr<u8>, call_ns: i32, c
     return 0
 }
 
+# Emit `value` for the field [fs, fe) of the struct named [ss, se): as a
+# closure when the field holds a function, else as it is. The struct is one
+# of this file, or one an earlier module of the bundle recorded.
+function flowc_cgen_emit_for_field(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ss: i32, se: i32, fs: i32, fe: i32, value: i32) {
+    let st: i32 = flowc_cgen_find_struct(arena, src, ss, se)
+    if st != AST_NONE {
+        let mut f: i32 = arena.nodes[st].a
+        while f != AST_NONE {
+            if flowc_cgen_span_eq(src, arena.nodes[f].name_start, arena.nodes[f].name_end, fs, fe) == 1 and flowc_cgen_is_fat_ty(arena, arena.nodes[f].a) == 1 and arena.nodes[st].b == AST_NONE {
+                flowc_cgen_emit_as_fat(w, arena, src, value, arena.nodes[f].a)
+                return
+            }
+            f = arena.nodes[f].next
+        }
+    } elif se > ss and fe > fs {
+        let key: array<u8, 256> = []
+        let mut kw: CgenBuf = flowc_cgen_buf_init(&key[0], 255)
+        flowc_cgen_put_span(&kw, src, ss, se)
+        flowc_cgen_putc(&kw, 46)
+        flowc_cgen_put_span(&kw, src, fs, fe)
+        let fname: array<u8, 256> = []
+        let fcast: array<u8, 512> = []
+        if kw.err == 0 and flowc_cgen_sig_fat_param(w, &key[0], 0, kw.len, 0, &fname[0], 256, &fcast[0], 512) == 1 {
+            flowc_cgen_emit_as_fat_named(w, arena, src, value, &fname[0] as string, &fcast[0] as string)
+            return
+        }
+    }
+    flowc_cgen_emit_expr(w, arena, src, value)
+}
+
+# Emit the right side of an assignment to `lhs`.
+function flowc_cgen_emit_stored(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, lhs: i32, value: i32) {
+    let vk: i32 = arena.nodes[value].kind
+    if vk != AST_IDENT and vk != AST_FN {
+        flowc_cgen_emit_expr(w, arena, src, value)
+        return
+    }
+    let ty: i32 = flowc_cgen_expr_type_node(w, arena, src, lhs)
+    if flowc_cgen_is_fat_ty(arena, ty) == 1 {
+        flowc_cgen_emit_as_fat(w, arena, src, value, ty)
+        return
+    }
+    if arena.nodes[lhs].kind == AST_FIELD_ACCESS {
+        let mut bt: i32 = flowc_cgen_expr_type_node(w, arena, src, arena.nodes[lhs].a)
+        if bt != AST_NONE and arena.nodes[bt].a != AST_NONE and flowc_cgen_span_is(src, arena.nodes[bt].name_start, arena.nodes[bt].name_end, "ptr") == 1 {
+            bt = arena.nodes[bt].a
+        }
+        if bt != AST_NONE and arena.nodes[bt].kind == AST_TYPE and arena.nodes[bt].a == AST_NONE {
+            flowc_cgen_emit_for_field(w, arena, src, arena.nodes[bt].name_start, arena.nodes[bt].name_end, arena.nodes[lhs].name_start, arena.nodes[lhs].name_end, value)
+            return
+        }
+    }
+    flowc_cgen_emit_expr(w, arena, src, value)
+}
+
 # 1 when an earlier module of the bundle recorded a function-typed
-# parameter (flowc_cgen_sig_put_fats), so this module may pass closures.
+# parameter or field, so this module may pass closures.
 function flowc_cgen_sigs_have_fat(w: ptr<CgenBuf>) -> i32 {
     let buf: ptr<u8> = w[0].sigs
     let blen: i32 = w[0].sigs_len
@@ -8465,9 +8551,54 @@ function flowc_cgen_ret_is_void(arena: AstArena, src: ptr<u8>, ret: i32) -> i32 
     return 0
 }
 
+# 1 if type `ty` can be named in a prototype before the structs of this file
+# have their bodies: a primitive type, an enum, a struct, whose forward typedef
+# is enough, a type of an imported file, or a pointer to one of these.
+function flowc_cgen_ty_is_early(arena: AstArena, src: ptr<u8>, root: i32, ty: i32) -> i32 {
+    if ty == AST_NONE or flowc_cgen_fat_is_prim(arena, src, ty) == 1 {
+        return 1
+    }
+    if arena.nodes[ty].kind != AST_TYPE {
+        return 0
+    }
+    if flowc_cgen_is_fat_ty(arena, ty) == 1 {
+        let mut p: i32 = arena.nodes[ty].a
+        while p != AST_NONE {
+            if flowc_cgen_ty_is_early(arena, src, root, p) == 0 {
+                return 0
+            }
+            p = arena.nodes[p].next
+        }
+        return flowc_cgen_ty_is_early(arena, src, root, arena.nodes[ty].b)
+    }
+    let ns: i32 = arena.nodes[ty].name_start
+    let ne: i32 = arena.nodes[ty].name_end
+    if arena.nodes[ty].ival != 0 or ne <= ns {
+        return 0
+    }
+    if arena.nodes[ty].a != AST_NONE {
+        if flowc_cgen_span_is(src, ns, ne, "ptr") == 1 {
+            return flowc_cgen_ty_is_early(arena, src, root, arena.nodes[ty].a)
+        }
+        return 0
+    }
+    let mut item: i32 = arena.nodes[root].a
+    while item != AST_NONE {
+        # The typedef of an alias comes after the structs.
+        let alias: i32 = flowc_cgen_unwrap(arena, item, AST_TYPE_ALIAS)
+        if alias != AST_NONE and flowc_cgen_span_eq(src, ns, ne, arena.nodes[alias].name_start, arena.nodes[alias].name_end) == 1 {
+            return 0
+        }
+        item = arena.nodes[item].next
+    }
+    return 1
+}
+
 # typedefs of the function types the program names. `phase` 0 emits those
 # built only from primitive types (before the structs), 1 the rest (after
 # them); an #ifndef guard keeps a bundle's modules from repeating one.
+# Phase 2 is between the two: the types a struct has a field of, whose parts
+# have a name by then.
 function flowc_cgen_fat_is_prim(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
     if ty == AST_NONE {
         return 1
@@ -8585,12 +8716,29 @@ function flowc_cgen_fat_is_generic(arena: AstArena, src: ptr<u8>, ty: i32) -> i3
     return 0
 }
 
-function flowc_cgen_emit_fat_typedefs(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, phase: i32) {
+# 1 if node `ty` is written inside a struct.
+function flowc_cgen_in_struct(arena: AstArena, ty: i32) -> i32 {
+    let at: i32 = arena.nodes[ty].start
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_STRUCT and at >= arena.nodes[i].start and at < arena.nodes[i].end {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+function flowc_cgen_emit_fat_typedefs(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, root: i32, phase: i32) {
     let mut i: i32 = 0
     while i < arena.len {
         if flowc_cgen_is_fat_ty(arena, i) == 1 and flowc_cgen_fat_is_generic(arena, src, i) == 0 {
             let prim: i32 = flowc_cgen_fat_is_prim(arena, src, i)
-            if (phase == 0 and prim == 1) or (phase == 1 and prim == 0) {
+            let mut wanted: bool = (phase == 0 and prim == 1) or (phase == 1 and prim == 0)
+            if phase == 2 and prim == 0 {
+                wanted = flowc_cgen_in_struct(arena, i) == 1 and flowc_cgen_ty_is_early(arena, src, root, i) == 1
+            }
+            if wanted {
                 flowc_cgen_puts(w, "#ifndef FLOWC_")
                 flowc_cgen_put_fat_name(w, arena, src, i)
                 flowc_cgen_puts(w, "\n#define FLOWC_")
@@ -9874,7 +10022,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
         w[0].lval = lv0
         flowc_cgen_puts(w, " = ")
-        flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
+        flowc_cgen_emit_stored(w, arena, src, arena.nodes[id].a, arena.nodes[id].b)
         flowc_cgen_putc(w, 41)
         return
     }
@@ -11452,7 +11600,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 } elif flowc_cgen_lit_has_array_elem(w, arena, src, arena.nodes[field].a) == 1 {
                     flowc_cgen_emit_lit_holes(w, arena, src, arena.nodes[field].a)
                 } else {
-                    flowc_cgen_emit_expr(w, arena, src, arena.nodes[field].a)
+                    flowc_cgen_emit_for_field(w, arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end, arena.nodes[field].name_start, arena.nodes[field].name_end, arena.nodes[field].a)
                 }
             }
             field = arena.nodes[field].next
@@ -15156,7 +15304,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
         w[0].lval = 0
         flowc_cgen_puts(w, " = ")
-        flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
+        flowc_cgen_emit_stored(w, arena, src, arena.nodes[id].a, arena.nodes[id].b)
         flowc_cgen_puts(w, ";\n")
         return
     }
@@ -18447,7 +18595,7 @@ while item != AST_NONE {
 
     # Pass 0.95: closure typedefs over primitive types (struct fields may
     # hold them).
-    flowc_cgen_emit_fat_typedefs(&w, arena, src, 0)
+    flowc_cgen_emit_fat_typedefs(&w, arena, src, root, 0)
 
     # Pass 0.96: forward typedefs for every non-generic struct. Structs are emitted
     # as `typedef struct Name {...} Name;`, so `typedef struct Name Name;` first is
@@ -18499,6 +18647,9 @@ while item != AST_NONE {
         }
         item = arena.nodes[item].next
     }
+
+    # Pass 0.967: closure typedefs that a struct has a field of.
+    flowc_cgen_emit_fat_typedefs(&w, arena, src, root, 2)
 
     # Pass 0.97: span typedefs over every element type declared by now. A struct
     # field may be a span<f64>, a span<Name> or a span of an enum, so these must
@@ -18593,7 +18744,7 @@ while item != AST_NONE {
     flowc_cgen_prof_end(CGEN_PROF_MONO, t_mono)
 
     # Pass 1.65: the remaining closure typedefs, after the types they name.
-    flowc_cgen_emit_fat_typedefs(&w, arena, src, 1)
+    flowc_cgen_emit_fat_typedefs(&w, arena, src, root, 1)
 
     # Pass 1.7: lambda environment and closure structs.
     let mut li2: i32 = 0
@@ -19619,6 +19770,7 @@ export function flowc_cgen_collect_sigs(
         if st != AST_NONE {
             n = flowc_cgen_sig_put_array_fields(arena, src, buf, cap, n, st)
             n = flowc_cgen_sig_put_string_fields(arena, src, buf, cap, n, st)
+            n = flowc_cgen_sig_put_fat_fields(arena, src, buf, cap, n, st)
         }
         # C functions an extern block declares: an importer's inferred
         # `let` takes their return type too.

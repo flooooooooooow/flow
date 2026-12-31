@@ -229,6 +229,18 @@ let a: array<i32, 3> = [1, 2, 3]
 let b: array<i32, 5> = [1, 2]    # 1, 2, 0, 0, 0
 ```
 
+`N` is a number or the name of a constant. The constant is declared in the same
+file or exported by a file it imports, and its value is an integer expression
+over literals and other constants. A name that is no such constant, or a value
+under 1, is a compile error.
+
+```flow
+const BANDS: i32 = 4
+const TAPS: i32 = BANDS * 8
+
+struct Bank { gain: array<f32, BANDS>, taps: array<f32, TAPS> }
+```
+
 ### 2.3 Type Syntax
 
 ```flow-pseudocode

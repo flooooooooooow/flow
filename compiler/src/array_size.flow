@@ -1,0 +1,520 @@
+# Array sizes named by a constant.
+#
+#   const BANDS: i32 = 4
+#   struct Eq { gain: array<f32, BANDS> }
+#
+# The size of a fixed array is part of its type, so every later pass reads
+# it as a number. The name is replaced by the value of the constant before
+# the parser runs. The constant is one of this file, or one that an imported
+# file exports. Its value is an integer expression over literals and other
+# constants.
+#
+# A name that is no such constant is an error. It used to pass, and the
+# array became a pointer to nothing (#2594).
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function putchar(c: i32) -> i32
+}
+
+# A chain of constants longer than this is a cycle.
+const AZ_MAX_DEPTH: i32 = 32
+const AZ_MAX_SIZE: i64 = 2147483647
+
+function az_is_digit(c: i32) -> i32 {
+    if c >= 48 and c <= 57 { return 1 }
+    return 0
+}
+
+function az_is_ident(c: i32) -> i32 {
+    if az_is_digit(c) == 1 or c == 95 { return 1 }
+    if (c >= 65 and c <= 90) or (c >= 97 and c <= 122) { return 1 }
+    return 0
+}
+
+function az_ident_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and az_is_ident(src[k] as i32) == 1 {
+        k = k + 1
+    }
+    return k
+}
+
+# Blanks, line ends and comments: a type can run over several lines.
+function az_skip(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n {
+        if src[k] == 35 {
+            while k < n and src[k] != 10 {
+                k = k + 1
+            }
+        } elif src[k] == 32 or src[k] == 9 or src[k] == 10 or src[k] == 13 {
+            k = k + 1
+        } else {
+            return k
+        }
+    }
+    return k
+}
+
+# 1 when the word at i is exactly `word`.
+function az_at_word(src: ptr<u8>, i: i32, n: i32, word: string) -> i32 {
+    let w: ptr<u8> = word as ptr<u8>
+    let mut k: i32 = 0
+    while w[k] != 0 {
+        if i + k >= n or src[i + k] != w[k] { return 0 }
+        k = k + 1
+    }
+    if i + k < n and az_is_ident(src[i + k] as i32) == 1 { return 0 }
+    if i > 0 and az_is_ident(src[i - 1] as i32) == 1 { return 0 }
+    return 1
+}
+
+function az_same(a: ptr<u8>, a0: i32, a1: i32, b: ptr<u8>, b0: i32, b1: i32) -> i32 {
+    if a1 - a0 != b1 - b0 { return 0 }
+    let mut k: i32 = 0
+    while k < a1 - a0 {
+        if a[a0 + k] != b[b0 + k] { return 0 }
+        k = k + 1
+    }
+    return 1
+}
+
+# The first byte after the string that opens at i.
+function az_string_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i + 1
+    while k < n and src[k] != 34 and src[k] != 10 {
+        if src[k] == 92 { k = k + 1 }
+        k = k + 1
+    }
+    return k + 1
+}
+
+# --- the value of a constant -------------------------------------------------
+
+struct AzEval {
+    src: ptr<u8>,
+    n: i32,
+    pos: i32,
+    end: i32,
+    depth: i32,
+    ok: i32
+}
+
+function az_or(e: ptr<AzEval>) -> i64
+
+# Where the value of the constant name[s, e) starts in src, or -1. A
+# constant starts a line, after `export` or nothing.
+function az_find_const(src: ptr<u8>, n: i32, name: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < n {
+        let mut k: i32 = i
+        if az_at_word(src, k, n, "export") == 1 {
+            k = k + 6
+            while k < n and (src[k] == 32 or src[k] == 9) { k = k + 1 }
+        }
+        if az_at_word(src, k, n, "const") == 1 {
+            let ns: i32 = az_skip(src, k + 5, n)
+            let ne: i32 = az_ident_end(src, ns, n)
+            if az_same(src, ns, ne, name, s, e) == 1 {
+                k = ne
+                while k < n and src[k] != 61 and src[k] != 10 { k = k + 1 }
+                if k < n and src[k] == 61 { return k + 1 }
+                return 0 - 1
+            }
+        }
+        while i < n and src[i] != 10 { i = i + 1 }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+# The value of the constant name[s, e), read from src[0, n).
+function az_const_value(src: ptr<u8>, n: i32, name: ptr<u8>, s: i32, e: i32, depth: i32, ok: ptr<i32>) -> i64 {
+    let at: i32 = az_find_const(src, n, name, s, e)
+    if at < 0 or depth > AZ_MAX_DEPTH {
+        ok[0] = 0
+        return 0
+    }
+    let mut end: i32 = at
+    while end < n and src[end] != 10 and src[end] != 35 { end = end + 1 }
+    let mut ev: AzEval = AzEval { src: src, n: n, pos: at, end: end, depth: depth, ok: 1 }
+    let v: i64 = az_or(&ev)
+    az_ws(&ev)
+    if ev.pos != ev.end { ev.ok = 0 }
+    ok[0] = ev.ok
+    return v
+}
+
+function az_ws(e: ptr<AzEval>) -> void {
+    while e[0].pos < e[0].end and (e[0].src[e[0].pos] == 32 or e[0].src[e[0].pos] == 9 or e[0].src[e[0].pos] == 13) {
+        e[0].pos = e[0].pos + 1
+    }
+}
+
+function az_digit(c: i32) -> i64 {
+    if c >= 48 and c <= 57 { return (c - 48) as i64 }
+    if c >= 97 and c <= 102 { return (c - 87) as i64 }
+    if c >= 65 and c <= 70 { return (c - 55) as i64 }
+    return 99
+}
+
+function az_number(e: ptr<AzEval>) -> i64 {
+    let mut base: i64 = 10
+    if e[0].src[e[0].pos] == 48 and e[0].pos + 1 < e[0].end {
+        let x: i32 = e[0].src[e[0].pos + 1] as i32
+        if x == 120 or x == 88 { base = 16 }
+        if x == 98 or x == 66 { base = 2 }
+        if base != 10 { e[0].pos = e[0].pos + 2 }
+    }
+    let mut v: i64 = 0
+    while e[0].pos < e[0].end and az_is_ident(e[0].src[e[0].pos] as i32) == 1 {
+        let c: i32 = e[0].src[e[0].pos] as i32
+        if c != 95 {
+            let d: i64 = az_digit(c)
+            if d >= base or v > AZ_MAX_SIZE * AZ_MAX_SIZE {
+                e[0].ok = 0
+                return 0
+            }
+            v = v * base + d
+        }
+        e[0].pos = e[0].pos + 1
+    }
+    # 4.0 is no size.
+    if e[0].pos < e[0].end and e[0].src[e[0].pos] == 46 { e[0].ok = 0 }
+    return v
+}
+
+function az_primary(e: ptr<AzEval>) -> i64 {
+    az_ws(e)
+    if e[0].pos >= e[0].end {
+        e[0].ok = 0
+        return 0
+    }
+    let c: i32 = e[0].src[e[0].pos] as i32
+    if c == 40 {
+        e[0].pos = e[0].pos + 1
+        let v: i64 = az_or(e)
+        az_ws(e)
+        if e[0].pos < e[0].end and e[0].src[e[0].pos] == 41 {
+            e[0].pos = e[0].pos + 1
+        } else {
+            e[0].ok = 0
+        }
+        return v
+    }
+    if az_is_digit(c) == 1 { return az_number(e) }
+    if az_is_ident(c) == 1 {
+        let s: i32 = e[0].pos
+        let t: i32 = az_ident_end(e[0].src, s, e[0].end)
+        e[0].pos = t
+        let mut ok: i32 = 1
+        let v: i64 = az_const_value(e[0].src, e[0].n, e[0].src, s, t, e[0].depth + 1, &ok)
+        if ok == 0 { e[0].ok = 0 }
+        return v
+    }
+    e[0].ok = 0
+    return 0
+}
+
+# A primary, then any `as i64`: the value of a size does not depend on it.
+function az_atom(e: ptr<AzEval>) -> i64 {
+    az_ws(e)
+    if e[0].pos < e[0].end and e[0].src[e[0].pos] == 45 {
+        e[0].pos = e[0].pos + 1
+        return 0 - az_atom(e)
+    }
+    let v: i64 = az_primary(e)
+    az_ws(e)
+    while az_at_word(e[0].src, e[0].pos, e[0].end, "as") == 1 {
+        e[0].pos = e[0].pos + 2
+        az_ws(e)
+        let t: i32 = az_ident_end(e[0].src, e[0].pos, e[0].end)
+        if t == e[0].pos or e[0].src[e[0].pos] == 102 {
+            e[0].ok = 0
+            return v
+        }
+        e[0].pos = t
+        az_ws(e)
+    }
+    return v
+}
+
+# The operator at the cursor when it is one of level `lvl`, else 0:
+# 0 `|`, 1 `^`, 2 `&`, 3 `<<` `>>`, 4 `+` `-`, 5 `*` `/` `%`.
+function az_op(e: ptr<AzEval>, lvl: i32) -> i32 {
+    az_ws(e)
+    if e[0].ok == 0 or e[0].pos >= e[0].end { return 0 }
+    let c: i32 = e[0].src[e[0].pos] as i32
+    if lvl == 0 and c == 124 { return c }
+    if lvl == 1 and c == 94 { return c }
+    if lvl == 2 and c == 38 { return c }
+    if lvl == 3 and (c == 60 or c == 62) and e[0].pos + 1 < e[0].end and e[0].src[e[0].pos + 1] as i32 == c { return c }
+    if lvl == 4 and (c == 43 or c == 45) { return c }
+    if lvl == 5 and (c == 42 or c == 47 or c == 37) { return c }
+    return 0
+}
+
+function az_level(e: ptr<AzEval>, lvl: i32) -> i64 {
+    if lvl > 5 { return az_atom(e) }
+    let mut a: i64 = az_level(e, lvl + 1)
+    let mut op: i32 = az_op(e, lvl)
+    while op != 0 {
+        e[0].pos = e[0].pos + 1
+        if lvl == 3 { e[0].pos = e[0].pos + 1 }
+        let b: i64 = az_level(e, lvl + 1)
+        if (op == 47 or op == 37) and b == 0 {
+            e[0].ok = 0
+            return 0
+        }
+        if lvl == 3 and (b < 0 or b > 62) {
+            e[0].ok = 0
+            return 0
+        }
+        if op == 124 { a = a | b }
+        if op == 94 { a = a ^ b }
+        if op == 38 { a = a & b }
+        if op == 60 { a = a << b }
+        if op == 62 { a = a >> b }
+        if op == 43 { a = a + b }
+        if op == 45 { a = a - b }
+        if op == 42 { a = a * b }
+        if op == 47 { a = a / b }
+        if op == 37 { a = a % b }
+        op = az_op(e, lvl)
+    }
+    return a
+}
+
+function az_or(e: ptr<AzEval>) -> i64 {
+    return az_level(e, 0)
+}
+
+# --- the sizes in a file -----------------------------------------------------
+
+# The name in the size place of the `array<` whose `<` is at lt, as its start
+# with the end in ne[0]. -1 when the size is a number, or there is none.
+function az_size_name(src: ptr<u8>, lt: i32, n: i32, ne: ptr<i32>) -> i32 {
+    let mut depth: i32 = 0
+    let mut i: i32 = lt + 1
+    while i < n {
+        let c: i32 = src[i] as i32
+        if c == 35 {
+            i = az_skip(src, i, n)
+            continue
+        }
+        if c == 60 or c == 40 or c == 91 { depth = depth + 1 }
+        if c == 41 or c == 93 or (c == 62 and src[i - 1] != 45) {
+            if depth == 0 { return 0 - 1 }
+            depth = depth - 1
+        }
+        if c == 123 or c == 125 or c == 61 or c == 34 { return 0 - 1 }
+        if c == 44 and depth == 0 {
+            let s: i32 = az_skip(src, i + 1, n)
+            if s >= n or az_is_ident(src[s] as i32) == 0 or az_is_digit(src[s] as i32) == 1 { return 0 - 1 }
+            let e: i32 = az_ident_end(src, s, n)
+            let after: i32 = az_skip(src, e, n)
+            if after >= n or src[after] != 62 { return 0 - 1 }
+            ne[0] = e
+            return s
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+# The start of the next named size, with its end in ne[0], or -1. at[0] is
+# where the search starts and is left inside the type found, because the
+# element type can name a size too.
+function az_next(src: ptr<u8>, n: i32, at: ptr<i32>, ne: ptr<i32>) -> i32 {
+    let mut i: i32 = at[0]
+    while i < n {
+        let c: i32 = src[i] as i32
+        if c == 34 {
+            i = az_string_end(src, i, n)
+        } elif c == 35 {
+            while i < n and src[i] != 10 { i = i + 1 }
+        } elif az_is_ident(c) == 1 {
+            let e: i32 = az_ident_end(src, i, n)
+            if e - i == 5 and e < n and src[e] == 60 and az_at_word(src, i, n, "array") == 1 {
+                let s: i32 = az_size_name(src, e, n, ne)
+                if s >= 0 {
+                    at[0] = e
+                    return s
+                }
+            }
+            i = e
+        } else {
+            i = i + 1
+        }
+    }
+    return 0 - 1
+}
+
+# 1 when a type in src[0, n) names the size of an array.
+export function flowc_array_size_any(src: ptr<u8>, n: i32) -> i32 {
+    let mut at: i32 = 0
+    let mut ne: i32 = 0
+    if az_next(src, n, &at, &ne) >= 0 { return 1 }
+    return 0
+}
+
+function az_put_int(out: ptr<u8>, o: i32, v: i64) -> i32 {
+    let mut w: i32 = o
+    if v >= 10 { w = az_put_int(out, o, v / 10) }
+    out[w] = (48 + v % 10) as u8
+    return w + 1
+}
+
+# src[0, n), a line end, then the imported constants, in a new buffer.
+function az_join(src: ptr<u8>, n: i32, imported: ptr<u8>, ilen: i32) -> ptr<u8> {
+    let all: ptr<u8> = malloc((n + ilen + 2) as i64)
+    let mut i: i32 = 0
+    while i < n {
+        all[i] = src[i]
+        i = i + 1
+    }
+    all[n] = 10
+    i = 0
+    while i < ilen {
+        all[n + 1 + i] = imported[i]
+        i = i + 1
+    }
+    all[n + 1 + ilen] = 0
+    return all
+}
+
+# The exported integer constants of src[0, n) as lines `const NAME = value`.
+# A constant that is no integer expression is left out. `imported` is the
+# same text for the files src imports. Returns the length.
+export function flowc_array_size_exports(src: ptr<u8>, n: i32, imported: ptr<u8>, ilen: i32, out: ptr<u8>, cap: i32) -> i32 {
+    let all: ptr<u8> = az_join(src, n, imported, ilen)
+    let total: i32 = n + 1 + ilen
+    let mut o: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        if az_at_word(all, i, n, "export") == 1 {
+            let k: i32 = az_skip(all, i + 6, n)
+            if az_at_word(all, k, n, "const") == 1 {
+                let s: i32 = az_skip(all, k + 5, n)
+                let e: i32 = az_ident_end(all, s, n)
+                let mut ok: i32 = 1
+                let v: i64 = az_const_value(all, total, all, s, e, 0, &ok)
+                # Only a value that can be a size: 20 digits at most.
+                if ok == 1 and v >= 0 and o + (e - s) + 32 < cap {
+                    let word: ptr<u8> = "const "
+                    let mut j: i32 = 0
+                    while j < 6 {
+                        out[o] = word[j]
+                        o = o + 1
+                        j = j + 1
+                    }
+                    j = s
+                    while j < e {
+                        out[o] = all[j]
+                        o = o + 1
+                        j = j + 1
+                    }
+                    out[o] = 61
+                    o = az_put_int(out, o + 1, v)
+                    out[o] = 10
+                    o = o + 1
+                }
+            }
+        }
+        while i < n and all[i] != 10 { i = i + 1 }
+        i = i + 1
+    }
+    free(all)
+    return o
+}
+
+function az_fail(src: ptr<u8>, at: i32, s: i32, e: i32, why: string) -> void {
+    let mut line: i32 = 1
+    let mut i: i32 = 0
+    while i < at {
+        if src[i] == 10 { line = line + 1 }
+        i = i + 1
+    }
+    print("flowc: line ")
+    print(line)
+    print(": the array size `")
+    i = s
+    while i < e {
+        let _c: i32 = putchar(src[i] as i32)
+        i = i + 1
+    }
+    print("` ")
+    println(why)
+}
+
+# Replace every named size in src[0, n) by its value. `known` 0 says that
+# the constants of the imported files are not at hand: a name this file does
+# not declare is then left for the pass that has them. Returns the new
+# length, or -1 after printing the error.
+export function flowc_array_size_expand_in_place(src: ptr<u8>, n: i32, cap: i32, imported: ptr<u8>, ilen: i32, known: i32) -> i32 {
+    let mut m: i32 = n
+    let mut e: i32 = 0
+    let mut at: i32 = 0
+    let mut s: i32 = az_next(src, m, &at, &e)
+    if s < 0 { return n }
+    # The constants do not move: they are read from a copy.
+    let all: ptr<u8> = az_join(src, n, imported, ilen)
+    let digits: ptr<u8> = malloc(32)
+    while s >= 0 {
+        if az_find_const(all, n + 1 + ilen, src, s, e) < 0 {
+            if known == 1 {
+                az_fail(src, s, s, e, "is not a constant of this file or of a file it imports")
+                m = 0 - 1
+                break
+            }
+            s = az_next(src, m, &at, &e)
+            continue
+        }
+        let mut ok: i32 = 1
+        let v: i64 = az_const_value(all, n + 1 + ilen, src, s, e, 0, &ok)
+        if ok == 0 {
+            az_fail(src, s, s, e, "is not an integer the compiler can work out")
+            m = 0 - 1
+            break
+        }
+        if v < 1 or v > AZ_MAX_SIZE {
+            az_fail(src, s, s, e, "has to be at least 1 and fit an i32")
+            m = 0 - 1
+            break
+        }
+        let len: i32 = az_put_int(digits, 0, v)
+        let shift: i32 = len - (e - s)
+        if m + shift + 1 >= cap {
+            println("flowc: the source is too large to expand its array sizes")
+            m = 0 - 1
+            break
+        }
+        let mut i: i32 = 0
+        if shift > 0 {
+            i = m - 1
+            while i >= e {
+                src[i + shift] = src[i]
+                i = i - 1
+            }
+        } elif shift < 0 {
+            i = e
+            while i < m {
+                src[i + shift] = src[i]
+                i = i + 1
+            }
+        }
+        i = 0
+        while i < len {
+            src[s + i] = digits[i]
+            i = i + 1
+        }
+        m = m + shift
+        src[m] = 0
+        s = az_next(src, m, &at, &e)
+    }
+    free(digits)
+    free(all)
+    return m
+}
