@@ -6464,6 +6464,10 @@ function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
 
 function mlg_struct_addr0(m: ptr<Mlg>, e: i32, sk: ptr<i32>) -> i32
 
+function mlg_check_index(m: ptr<Mlg>, aft: i32, av: i32, ie: i32, iv: i32, it: i32, past: i32)
+function mlg_check_slice(m: ptr<Mlg>, bft: i32, bv: i32, lo: i32, hi: i32, e: i32)
+function mlg_span_len(m: ptr<Mlg>, v: i32, e: i32) -> i32
+
 # Python _address_of_struct_lvalue. Returns the address value or V_NONE;
 # *sk gets the struct index. Python drops the ops of a shape it cannot
 # address, so a failed attempt leaves no text behind.
@@ -6555,6 +6559,13 @@ function mlg_struct_addr0(m: ptr<Mlg>, e: i32, sk: ptr<i32>) -> i32 {
             if il >= 0 {
                 it = m[0].l_mt[il]
             }
+        }
+        mlg_check_index(m, arr_ft, av, ie, iv, it, 0)
+        if mlg_ft_is_span(m, arr_ft) == 1 {
+            let ks: i32 = mlg_ft_struct(m, m[0].arena.nodes[arr_ft].a)
+            if ks < 0 { return V_NONE }
+            sk[0] = ks
+            return mlg_ptr_gep(m, mlg_span_data(m, av, e), iv, it, MT_STRUCT + ks)
         }
         let la: i32 = mlg_arr_llarr(m, m[0].arena.nodes[e].a, av)
         if la != MT_NONE {
@@ -6818,11 +6829,12 @@ function mlg_emit_slice(m: ptr<Mlg>, e: i32) -> i32 {
     let base: i32 = m[0].arena.nodes[e].a
     let se: i32 = m[0].arena.nodes[e].b
     let ee: i32 = m[0].arena.nodes[e].c
-    if se == AST_NONE or ee == AST_NONE {
-        mlg_refuse(m, e, "slice without a start or an end")
+    let bft: i32 = mlg_expr_ft(m, base)
+    let sized: i32 = if bft >= 0 and mlg_ft_is_span(m, bft) == 0 and mlg_ft_is_array(m, bft) == 1 { m[0].arena.nodes[bft].ival } else { 0 }
+    if ee == AST_NONE and sized <= 0 and mlg_ft_is_span(m, bft) == 0 {
+        mlg_refuse(m, e, "slice without an end of a value that has no length")
         return V_NONE
     }
-    let bft: i32 = mlg_expr_ft(m, base)
     let bv: i32 = mlg_emit_expr(m, base)
     if m[0].err != 0 {
         return V_NONE
@@ -6848,15 +6860,23 @@ function mlg_emit_slice(m: ptr<Mlg>, e: i32) -> i32 {
             eft = m[0].arena.nodes[bft].a
         }
     }
-    let sv: i32 = mlg_emit_expr(m, se)
-    let ev: i32 = mlg_emit_expr(m, ee)
+    let sv: i32 = if se == AST_NONE { V_NONE } else { mlg_emit_expr(m, se) }
+    let ev: i32 = if ee == AST_NONE { V_NONE } else { mlg_emit_expr(m, ee) }
     if m[0].err != 0 {
         return V_NONE
     }
-    mlg_mark_index(m, se, sv)
-    mlg_mark_index(m, ee, ev)
-    let s64: i32 = mlg_index_i64(m, sv, mlg_val_mt(m, sv, se))
-    let e64: i32 = mlg_index_i64(m, ev, mlg_val_mt(m, ev, ee))
+    if se != AST_NONE { mlg_mark_index(m, se, sv) }
+    if ee != AST_NONE { mlg_mark_index(m, ee, ev) }
+    let s64: i32 = if se == AST_NONE { mlg_const_int(m, 0, MT_I64) } else { mlg_index_i64(m, sv, mlg_val_mt(m, sv, se)) }
+    let mut e64: i32 = V_NONE
+    if ee != AST_NONE {
+        e64 = mlg_index_i64(m, ev, mlg_val_mt(m, ev, ee))
+    } elif sized > 0 {
+        e64 = mlg_const_int(m, sized, MT_I64)
+    } else {
+        e64 = mlg_span_len(m, bv, e)
+    }
+    mlg_check_slice(m, bft, bv, s64, e64, e)
     let mut et: i32 = MT_I8
     if eft != AST_NONE {
         et = mlg_ft_to_mt(m, eft, e)
@@ -7690,6 +7710,58 @@ function mlg_emit_in(m: ptr<Mlg>, e: i32, l: i32, r: i32, lv: i32, rv: i32) -> i
 function mlg_const_array_global(m: ptr<Mlg>, c: i32) -> i32
 function mlg_const_array_mark_used(m: ptr<Mlg>, c: i32)
 
+# The length of the span value `v`, as an i64.
+function mlg_span_len(m: ptr<Mlg>, v: i32, e: i32) -> i32 {
+    let ln: i32 = mlg_new_val(m, MT_I64)
+    mlg_line(m)
+    mlg_v(m, ln)
+    mlg_s(m, " = llvm.extractvalue ")
+    mlg_v(m, v)
+    mlg_s(m, "[1] : ")
+    mlg_put_type(m, mlg_span_mt(m, e))
+    mlg_nl(m)
+    return ln
+}
+
+# Stop the program when index `iv` is outside a span or a sized array of type
+# `aft`, as the C backend does. `av` is the span or array. Both compares are
+# unsigned, so a negative index traps, and an i64 index is not cut to 32
+# bits. `past` is 1 for `&xs[i]`, which may name the place after the last
+# element (#2701).
+function mlg_check_index(m: ptr<Mlg>, aft: i32, av: i32, ie: i32, iv: i32, it: i32, past: i32) {
+    if mlg_checks(m) == 0 or m[0].err != 0 { return }
+    let op: string = if past == 1 { "ugt" } else { "uge" }
+    if mlg_ft_is_span(m, aft) == 1 {
+        let ln: i32 = mlg_span_len(m, av, ie)
+        let i64v: i32 = mlg_cast(m, iv, it, MT_I64)
+        mlg_emit_fault_if(m, mlg_emit_cmpi(m, op, i64v, ln, MT_I64), "\"span index out of bounds\"")
+        return
+    }
+    if mlg_ft_is_array(m, aft) == 0 or m[0].arena.nodes[aft].ival <= 0 { return }
+    let mut wide: i32 = MT_I32
+    # A loop variable is an `index` here, whatever its range.
+    if it == MT_I64 or (it == MT_INDEX and mlg_expr_mt(m, ie) == MT_I64) { wide = MT_I64 }
+    let icmp: i32 = mlg_cast(m, iv, it, wide)
+    let nv: i32 = mlg_const_int(m, m[0].arena.nodes[aft].ival, wide)
+    mlg_emit_fault_if(m, mlg_emit_cmpi(m, op, icmp, nv, wide), "\"array index out of bounds\"")
+}
+
+# Stop the program unless 0 <= lo <= hi <= the length of what is sliced.
+function mlg_check_slice(m: ptr<Mlg>, bft: i32, bv: i32, lo: i32, hi: i32, e: i32) {
+    if mlg_checks(m) == 0 or m[0].err != 0 { return }
+    let mut n: i32 = V_NONE
+    if mlg_ft_is_span(m, bft) == 1 {
+        n = mlg_span_len(m, bv, e)
+    } elif bft >= 0 and mlg_ft_is_array(m, bft) == 1 and m[0].arena.nodes[bft].ival > 0 {
+        n = mlg_const_int(m, m[0].arena.nodes[bft].ival, MT_I64)
+    } else {
+        return
+    }
+    # Unsigned, a negative bound is above every length.
+    mlg_emit_fault_if(m, mlg_emit_cmpi(m, "ugt", hi, n, MT_I64), "\"slice out of bounds\"")
+    mlg_emit_fault_if(m, mlg_emit_cmpi(m, "ugt", lo, hi, MT_I64), "\"slice out of bounds\"")
+}
+
 function mlg_emit_index(m: ptr<Mlg>, e: i32) -> i32 {
     if m[0].arena.nodes[e].ival != 0 {
         return mlg_emit_slice(m, e)
@@ -7731,36 +7803,7 @@ function mlg_emit_index(m: ptr<Mlg>, e: i32) -> i32 {
     mlg_mark_index(m, ie, iv)
     let it: i32 = mlg_index_type(m, ie, iv)
     let aft: i32 = mlg_expr_ft(m, arr)
-    if mlg_checks(m) == 1 and mlg_kind(m, arr) == AST_IDENT {
-        # The C backend's checked read of a sized array variable (i < N) or
-        # a span (i < len), both unsigned, so a negative index traps. An i64
-        # index is compared as 64 bits and is not cut to 32.
-        if mlg_ft_is_span(m, aft) == 1 {
-            let ln: i32 = mlg_new_val(m, MT_I64)
-            mlg_line(m)
-            mlg_v(m, ln)
-            mlg_s(m, " = llvm.extractvalue ")
-            mlg_v(m, av)
-            mlg_s(m, "[1] : ")
-            mlg_put_type(m, mlg_span_mt(m, e))
-            mlg_nl(m)
-            let i64v: i32 = mlg_cast(m, iv, it, MT_I64)
-            let sbad: i32 = mlg_emit_cmpi(m, "uge", i64v, ln, MT_I64)
-            mlg_emit_fault_if(m, sbad, "\"span index out of bounds\"")
-        } else {
-            if mlg_ft_is_array(m, aft) == 1 and m[0].arena.nodes[aft].ival > 0 {
-                let mut wide: i32 = MT_I32
-                # A loop variable is an `index` here, whatever its range.
-                if it == MT_I64 or (it == MT_INDEX and mlg_expr_mt(m, ie) == MT_I64) {
-                    wide = MT_I64
-                }
-                let icmp: i32 = mlg_cast(m, iv, it, wide)
-                let nv: i32 = mlg_const_int(m, m[0].arena.nodes[aft].ival, wide)
-                let abad: i32 = mlg_emit_cmpi(m, "uge", icmp, nv, wide)
-                mlg_emit_fault_if(m, abad, "\"array index out of bounds\"")
-            }
-        }
-    }
+    mlg_check_index(m, aft, av, ie, iv, it, 0)
     if mlg_ft_is_span(m, aft) == 1 {
         let sp_et: i32 = mlg_ft_to_mt(m, m[0].arena.nodes[aft].a, e)
         let dp: i32 = mlg_span_data(m, av, e)
@@ -9444,7 +9487,11 @@ function mlg_emit_unary(m: ptr<Mlg>, e: i32) -> i32 {
 
 # Python _address_of_lvalue: the address of a field or array element, or
 # V_NONE (with no text left behind) when the shape is not addressable.
-function mlg_addr_lvalue(m: ptr<Mlg>, e: i32) -> i32 {
+function mlg_addr_lvalue(m: ptr<Mlg>, e: i32) -> i32 { return mlg_addr_place(m, e, 0) }
+
+# The address of an lvalue. `past` is 1 when the source wrote `&` before it,
+# and lets an index name the place after the last element.
+function mlg_addr_place(m: ptr<Mlg>, e: i32, past: i32) -> i32 {
     let mark: i32 = m[0].len
     let mark_line: i32 = m[0].last_line
     let kind: i32 = mlg_kind(m, e)
@@ -9508,6 +9555,8 @@ function mlg_addr_lvalue(m: ptr<Mlg>, e: i32) -> i32 {
             mlg_mark_index(m, ie, siv)
             let sit: i32 = mlg_index_type(m, ie, siv)
             let set: i32 = mlg_ft_to_mt(m, m[0].arena.nodes[span_ft].a, e)
+            # `xs.data` is a pointer, which has no length.
+            if span_e == arr { mlg_check_index(m, span_ft, sv, ie, siv, sit, past) }
             let sdp: i32 = mlg_span_data(m, sv, e)
             return mlg_ptr_gep(m, sdp, siv, sit, set)
         }
@@ -9532,6 +9581,7 @@ function mlg_addr_lvalue(m: ptr<Mlg>, e: i32) -> i32 {
         let iv2: i32 = mlg_emit_expr(m, ie)
         mlg_mark_index(m, ie, iv2)
         let it2: i32 = mlg_index_type(m, ie, iv2)
+        mlg_check_index(m, arr_ft, av2, ie, iv2, it2, past)
         let la2: i32 = mlg_arr_llarr(m, arr, av2)
         if la2 != MT_NONE {
             return mlg_llarr_gep(m, av2, iv2, it2, la2)
@@ -9644,7 +9694,7 @@ function mlg_emit_addr(m: ptr<Mlg>, a: i32) -> i32 {
         mlg_refuse(m, a, "address of a name that is not a local or const")
         return V_NONE
     }
-    let lv: i32 = mlg_addr_lvalue(m, a)
+    let lv: i32 = mlg_addr_place(m, a, 1)
     if lv != V_NONE or m[0].err != 0 {
         return lv
     }
@@ -13024,6 +13074,7 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
         mlg_mark_index(m, ie, iv)
         let it: i32 = mlg_index_type(m, ie, iv)
         let aft: i32 = mlg_expr_ft(m, arr)
+        mlg_check_index(m, aft, av, ie, iv, it, 0)
         if mlg_ft_is_span(m, aft) == 1 {
             let dp: i32 = mlg_span_data(m, av, st)
             let spt: i32 = mlg_ft_to_mt(m, m[0].arena.nodes[aft].a, st)

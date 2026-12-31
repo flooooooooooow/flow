@@ -52,8 +52,9 @@ function main() -> i32 {
     if m[7] != 80 or p[3].b != 5 or b.own[3] != 9 { return 5 }
 
     # One past the end is a place, and an empty slice may start there.
+    let first: ptr<i32> = &m[0]
     let end: ptr<i32> = &b.xs[8]
-    if end != &m[0] + 8 { return 6 }
+    if end != first + 8 { return 6 }
     let none: span<mut i32> = b.xs[8..8]
     if none.len != 0 { return 7 }
     return 0
