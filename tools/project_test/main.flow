@@ -963,8 +963,8 @@ function starts_clause(params: string, word: string) -> bool {
 
 # How a test's parameters get their values. No parameter list: the test is
 # an example and runs once. `every`: each value of a finite type. `reach`:
-# every state a model can get to. Any other parameter list is a property,
-# whose input is drawn at random.
+# every state a model can get to. `some`, or a tape parameter, is a
+# property, whose input is drawn at random.
 function test_kind(params: string) -> string {
     if t_len(params) == 0 {
         return "example"
@@ -1001,18 +1001,18 @@ function split_params(params: string) -> TList {
     return r
 }
 
-# The names and types of `every a: T, every b: U`. False when a parameter
-# is not written that way.
-function every_params(params: string, names: ptr<TList>, types: ptr<TList>) -> bool {
+# The names and types of `every a: T, every b: U`, or of `some` clauses.
+# False when a parameter is not written that way.
+function clause_params(params: string, word: string, names: ptr<TList>, types: ptr<TList>) -> bool {
     let parts: TList = split_params(params)
     let mut i: i32 = 0
     while i < parts.len {
         let part: string = tl_get(&parts, i)
         i = i + 1
-        if not starts_clause(part, "every") {
+        if not starts_clause(part, word) {
             return false
         }
-        let rest: string = t_strip(t_from(part, 5))
+        let rest: string = t_strip(t_from(part, t_len(word)))
         let colon: i32 = t_find_char(rest, 58)
         if colon <= 0 {
             return false
@@ -1021,6 +1021,72 @@ function every_params(params: string, names: ptr<TList>, types: ptr<TList>) -> b
         tl_push(types, t_strip(t_from(rest, colon + 1)))
     }
     return true
+}
+
+# The width of an integer type, negative for a signed one, or 0 when the
+# name is not an integer type.
+function integer_bits(name: string) -> i32 {
+    let names: TList = split_on("u8,u16,u32,u64,i8,i16,i32,i64", 44)
+    let at: i32 = tl_index(&names, name)
+    if at < 0 {
+        return 0
+    }
+    let bits: i32 = 8 << (at % 4)
+    return if at < 4 { bits } else { 0 - bits }
+}
+
+# The program that runs a `some` test: a property that draws each value from
+# the tape, so a failing case shrinks toward the first value of a type and
+# toward zero for an integer.
+function some_main(fname: string, names: ptr<TList>, types: ptr<TList>) -> string {
+    let n: i32 = names.len
+    let mut marker: string = ""
+    let mut i: i32 = 0
+    while i < n {
+        if integer_bits(tl_get(types, i)) == 0 {
+            if t_len(marker) > 0 {
+                marker = marker + ", "
+            }
+            marker = marker + tl_get(names, i) + ": " + tl_get(types, i)
+        }
+        i = i + 1
+    }
+    let mut tb: TBuf = tb_new()
+    tb_puts(&tb, "import std.proptest { Tape, tape_pick, tape_bool, tape_bits, prop_note, prop_run }\n")
+    if t_len(marker) > 0 {
+        tb_puts(&tb, "\n@finite_types(" + marker + ")\n")
+    }
+    tb_puts(&tb, "\nfunction __flow_some_property(flow_tape: ptr<Tape>) -> bool {\n    let mut flow_failed: i32 = 0\n")
+    let mut args: string = ""
+    i = 0
+    while i < n {
+        let k: string = t_int(i)
+        let ty: string = tl_get(types, i)
+        let bits: i32 = integer_bits(ty)
+        let mut shown: string = "flow_v" + k
+        if bits > 0 {
+            tb_puts(&tb, "    let flow_v" + k + ": " + ty + " = tape_bits(flow_tape, " + t_int(bits) + ") as " + ty + "\n")
+        } elif bits < 0 {
+            # A sign and a size, so that the shrinker can halve the size.
+            tb_puts(&tb, "    let flow_g" + k + ": bool = tape_bool(flow_tape)\n")
+            tb_puts(&tb, "    let flow_m" + k + ": i64 = tape_bits(flow_tape, " + t_int(0 - bits - 1) + ") as i64\n")
+            tb_puts(&tb, "    let flow_v" + k + ": " + ty + " = (if flow_g" + k + " { 0 - flow_m" + k + " - 1 } else { flow_m" + k + " }) as " + ty + "\n")
+        } else {
+            # A number that is not a value of the type moves to the next one.
+            tb_puts(&tb, "    let mut flow_i" + k + ": i64 = tape_pick(flow_tape, __flow_count_" + ty + "() as u64) as i64\n")
+            tb_puts(&tb, "    let mut flow_s" + k + ": i64 = 0\n")
+            tb_puts(&tb, "    while not __flow_ok_" + ty + "(flow_i" + k + ") and flow_s" + k + " < __flow_count_" + ty + "() {\n        flow_i" + k + " = (flow_i" + k + " + 1) % __flow_count_" + ty + "()\n        flow_s" + k + " = flow_s" + k + " + 1\n    }\n")
+            tb_puts(&tb, "    let flow_v" + k + ": " + ty + " = __flow_at_" + ty + "(flow_i" + k + ")\n")
+            shown = "__flow_show_" + ty + "(flow_v" + k + ")"
+        }
+        # The text is built only for the replay that prints it.
+        tb_puts(&tb, "    if flow_tape.show { prop_note(flow_tape, \"" + tl_get(names, i) + " = \" + " + shown + ") }\n")
+        args = args + "flow_v" + k + ", "
+        i = i + 1
+    }
+    tb_puts(&tb, "    " + fname + "(" + args + "&flow_failed)\n    flow_tape.failed_line = flow_failed\n    return flow_failed == 0\n}\n\n")
+    tb_puts(&tb, "function main() -> i32 {\n    return prop_run(" + prop_setting("FLOW_TEST_SEED", "42") + ", " + prop_setting("FLOW_TEST_CASES", "1000") + ", __flow_some_property)\n}\n")
+    return tb_str(&tb)
 }
 
 # The parts of `reach s: State from INIT, by a: Action -> EXPR`.
@@ -1232,10 +1298,10 @@ function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> stri
                     record = "flow_failed[0]"
                 }
             }
-            if t_eq(kind, "every") {
+            if t_eq(kind, "every") or starts_clause(h.params, "some") {
                 let mut names: TList = tl_new()
                 let mut types: TList = tl_new()
-                if every_params(h.params, &names, &types) {
+                if clause_params(h.params, kind, &names, &types) {
                     signature = ""
                     let mut k: i32 = 0
                     while k < names.len {
@@ -1281,8 +1347,15 @@ function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> stri
     if t_eq(test_kind(sel.params), "every") {
         let mut names: TList = tl_new()
         let mut types: TList = tl_new()
-        if every_params(sel.params, &names, &types) {
+        if clause_params(sel.params, "every", &names, &types) {
             return text + "\n\n# Generated by flow test; not written back to the project.\n" + every_main(tl_get(&nt.fnames, selected), &names, &types)
+        }
+    }
+    if starts_clause(sel.params, "some") {
+        let mut names: TList = tl_new()
+        let mut types: TList = tl_new()
+        if clause_params(sel.params, "some", &names, &types) {
+            return text + "\n\n# Generated by flow test; not written back to the project.\n" + some_main(tl_get(&nt.fnames, selected), &names, &types)
         }
     }
     if t_eq(test_kind(sel.params), "reach") {
