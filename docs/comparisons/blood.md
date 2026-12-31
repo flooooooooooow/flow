@@ -33,6 +33,11 @@ Blood's combined examples file maps to three Flow files. The excerpts omit
 setup code. Matching the examples establishes behaviour on those inputs.
 It leaves questions such as lifetime guarantees and bounds checking open.
 
+The Flow tests also try truncated JSON, a null field and a URL containing
+an already escaped slash. The SIMD test moves a matching byte from just
+outside the search range to just inside it at different alignments.
+These additional cases only exercise Flow.
+
 ## how blood works
 
 Blood is a compiled language from Anomaly, MIT licensed. Its compiler is
@@ -988,9 +993,9 @@ Blood's `std.simd.u8x32` is a vector type in the language. Flow's `U8x32` is a l
 ## Paired runs on 31 December
 
 [Raw pairs, input hashes, revisions and commands](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31)
-cover search, queries and decimal parsing. Blood had lower median times
+cover search, queries, decimal parsing and a JSON walk. Blood had lower median times
 for regex and decimal parsing. Flow had lower medians for both queries.
-The count interval reached parity. The machine was busy, and the NDJSON
+The count interval reached parity. The JSON follow-up used one traversal per process. The machine was busy, and the NDJSON
 file was smaller than in the earlier run. The results are exploratory.
 
 ## Historical measurements

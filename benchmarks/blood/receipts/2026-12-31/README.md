@@ -12,6 +12,7 @@ can correlate successive pairs and violate the independence assumption.
 | [ndjson](ndjson.csv) | 23.0 | 28.0 | 0.818 | 0.750 to 0.885 |
 | [array](array.csv) | 22.0 | 27.0 | 0.864 | 0.800 to 0.957 |
 | [floats](floats.csv) | 44.0 | 42.5 | 1.067 | 1.038 to 1.103 |
+| [JSON walk](json-walk.csv) | 9.0 | 10.0 | 0.900 | 0.818 to 1.000 |
 
 The interval uses the sixth and fifteenth sorted ratios. Under independent
 sampling this sign-test interval covers the median with probability 95.86%.
@@ -60,3 +61,22 @@ b5c7dcf6571ba47a91649d90f670a20d9b1465f9ef98c7b1f4e77acf17d54e6d  floats.txt
 ca25d73500cfdbb3433aba9c949a497a42019a85e24788ba2d73484ad4b5a446  cli/events.ndjson
 5953804a64bacc258fb5e09f4c6d46663cb25acbdb90eca970b05aaf0f0a4edc  cli/array15m.json
 ```
+
+## JSON walk follow-up
+
+The JSON walk ran separately at 12:09:49 UTC on the same Mac with a
+one-minute load average of 65.37. Flow checkout
+120d10b3111062ae4b01129092f161eb810b114a used the same Stage A binary.
+The pair harness was 2fe4f94e70938e9a5ab406a9319cc933cdb912f3.
+Use the Blood versions above and the release driver from the workspace
+setup in benches/json/run.sh. Use its pinned gsoc-2018.json file
+(SHA-256 72f1ef4898d88049da856c2ab8f4ec3e2c968ce209b2bbfd16cef842eb2e185f).
+
+```
+./flow tool tools/blood_compare/pair.flow build/json_walk blood-json-rel gsoc-2018.json --json-walk
+```
+
+Each invocation walks the file once. Blood sums across iterations and
+Flow prints the last iteration. The harness removes Blood's iteration
+prefix and normalizes the field name num_bits_sum before checking the
+counts and hashes. These times include copying and checksum work.
