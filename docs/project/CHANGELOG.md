@@ -4,6 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: a constant can name the size of an array: `array<f32, BANDS>` (#2594). The constant is one of
+  the file or one that an imported file exports. The name used to be dropped without an error, and the
+  program crashed. Covered by `tests/lang/test_array_size_const.flow` and `tests/scripts/array_size.flow`.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and
