@@ -24,19 +24,25 @@ function bench_rows(tab: u32) -> u64 {
     return n
 }
 
-# The nine workloads that ran in Blood 0.0.28 and in Flow in one session.
-struct Duel { what: string, unit: string, flow: f64, blood: f64 }
+# Flow beside Blood 0.0.28. `ratio` is Flow's time over Blood's, and `clear`
+# says that the runs settle who is ahead.
+#
+# The rows in ms are benchmarks/blood/receipts/2026-12-31: medians of 20
+# alternating pairs, the median ratio, and clear when its 95% interval leaves
+# out 1. The rows in cycles are best runs from the sessions named above, which
+# differ by a few percent, so none of them is clear.
+struct Duel { what: string, unit: string, flow: f64, blood: f64, ratio: f64, clear: bool }
 
 let duels: [Duel; 9] = [
-    Duel { what: "select, 60 MB of JSON lines", unit: "ms", flow: 112.0, blood: 144.0 },
-    Duel { what: "select, 15 MB JSON array", unit: "ms", flow: 24.2, blood: 29.1 },
-    Duel { what: "count a word, 50 MB log", unit: "ms", flow: 9.9, blood: 10.6 },
-    Duel { what: "regex, 50 MB log", unit: "ms", flow: 26.3, blood: 27.7 },
-    Duel { what: "deflate, 143 MB tar", unit: "M cycles", flow: 1953.0, blood: 2023.0 },
-    Duel { what: "inflate it again", unit: "M cycles", flow: 399.0, blood: 412.0 },
-    Duel { what: "walk a 3.3 MB document", unit: "M cycles", flow: 12.19, blood: 12.54 },
-    Duel { what: "parse 2,000,000 decimals", unit: "M cycles", flow: 66.2, blood: 67.4 },
-    Duel { what: "decode a 4K JPEG", unit: "M cycles", flow: 53.9, blood: 53.8 }
+    Duel { what: "select, 14 MB of JSON lines", unit: "ms", flow: 23.0, blood: 28.0, ratio: 0.818, clear: true },
+    Duel { what: "select, 15 MB JSON array", unit: "ms", flow: 22.0, blood: 27.0, ratio: 0.864, clear: true },
+    Duel { what: "count a word, 50 MB log", unit: "ms", flow: 17.0, blood: 20.0, ratio: 0.894, clear: false },
+    Duel { what: "walk a 3.3 MB document", unit: "ms", flow: 9.0, blood: 10.0, ratio: 0.9, clear: false },
+    Duel { what: "parse 2,000,000 decimals", unit: "ms", flow: 44.0, blood: 42.5, ratio: 1.067, clear: true },
+    Duel { what: "regex, 50 MB log", unit: "ms", flow: 37.0, blood: 28.0, ratio: 1.316, clear: true },
+    Duel { what: "deflate, 143 MB tar", unit: "M cycles", flow: 1953.0, blood: 2023.0, ratio: 0.965, clear: false },
+    Duel { what: "inflate it again", unit: "M cycles", flow: 399.0, blood: 412.0, ratio: 0.968, clear: false },
+    Duel { what: "decode a 4K JPEG", unit: "M cycles", flow: 53.9, blood: 53.8, ratio: 1.002, clear: false }
 ]
 
 # How long Flow's bar is beside the rival's.

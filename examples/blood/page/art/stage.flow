@@ -97,7 +97,7 @@ export function star_click() { hero_star_click(&hero.star, false) }
 # ---- Bars ----------------------------------------------------------------------
 
 export function bench_start() { bench = lasting<BenchState>(bench_new("")) }
-export function bench_size(w: f32, h: f32, dpr: f32) { bench.w = w bench.h = h bench.dpr = minf(2.0, dpr) }
+export function bench_size(w: f32, h: f32, dpr: f32, phone: i32) { bench.w = w bench.h = h bench.dpr = minf(2.0, dpr) bench.phone = phone == 1 }
 export function bench_pick(tab: i32) { stage_bench_pick(bench, tab as u32) }
 export function bench_tick(ms: f32) {
     let dt: f32 = ms / 1000.0
