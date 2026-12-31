@@ -373,7 +373,8 @@ function proof_picture(c: ptr<Canvas>, w: f32, h: f32, ms: f32, checks: bool) {
         let i: i32 = safe_index(s)
         let from: T_f32_f32 = safe_xy(i, w, h)
         for m in 0 to 3 {
-            let Option.Some(next) = act(s, Move { tag: m }, checks) else { continue }
+            let after: Option<Safe> = act(s, Move { tag: m }, checks)
+            let Option.Some(next) = after else { continue }
             let j: i32 = safe_index(next)
             moves += 1
             if depth[j] < 0 {
