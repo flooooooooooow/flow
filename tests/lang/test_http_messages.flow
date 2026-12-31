@@ -1,8 +1,8 @@
-# std.http: requests read from bytes in pieces of every size, the ones it
+# std.http_message: requests read from bytes in pieces of every size, the ones it
 # has to refuse, routes, and responses as they go over the wire.
 
 import std.bytebuf { ByteBuf, bb_new, bb_clear, bb_cstr }
-import std.http
+import std.http_message
 
 extern {
     function strcmp(a: string, b: string) -> i32

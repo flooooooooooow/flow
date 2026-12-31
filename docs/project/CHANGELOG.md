@@ -5,7 +5,7 @@ All notable changes to FLOW will be documented in this file.
 ## Unreleased
 
 - Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
-  and timeouts, `std.http` reads requests and builds responses, and `std.socket` has the TCP sockets.
+  and timeouts, `std.http_message` reads requests and builds responses, and `std.socket` has the TCP sockets.
   See `docs/library/http.md` and `examples/net/http_hello.flow`.
 - Standard library: `std.net` no longer has `http_get` and `http_post`. They returned a failure
   without sending anything.

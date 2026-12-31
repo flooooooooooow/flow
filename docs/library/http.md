@@ -1,11 +1,11 @@
 # HTTP server
 
-`std.http_server` answers HTTP/1.1 requests. `std.http` holds the request,
-the response and the parser. `std.socket` holds the TCP sockets under them.
+`std.http_server` answers HTTP/1.1 requests. `std.http_message` holds the request, the response and the parser. The server
+passes its names on, so a program needs one import. `std.socket` holds the TCP
+sockets under them.
 
-```flow
-import std.http { HttpRequest, HttpResponse, http_route, http_text, http_add, http_param, http_error }
-import std.http_server { http_serve }
+```flow ignore="a server runs until it is stopped"
+import std.http_server { HttpRequest, HttpResponse, http_route, http_text, http_add, http_param, http_error, http_serve }
 
 function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
     if http_route(req, "GET", "/hello/:name") {
@@ -64,9 +64,8 @@ The server writes `Date`, `Content-Length` and `Connection`.
 `http_server_open` takes the address. The limits are fields of the
 `HttpServer` it returns.
 
-```flow
-import std.http { HttpRequest, HttpResponse, http_text }
-import std.http_server { HttpServer, http_server_open, http_server_run, http_server_close }
+```flow ignore="a server runs until it is stopped"
+import std.http_server { HttpRequest, HttpResponse, http_text, HttpServer, http_server_open, http_server_run, http_server_close }
 
 struct App {
     visits: i32

@@ -2,7 +2,7 @@
 # clients take turns in one thread.
 
 import std.bytebuf { ByteBuf, bb_new, bb_free, bb_put_bytes, bb_cstr }
-import std.http
+import std.http_message
 import std.http_server
 import std.socket
 

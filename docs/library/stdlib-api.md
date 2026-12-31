@@ -2675,7 +2675,7 @@ Hardware / RTL Module - Clock Domains and Partitions  Primitives for physical ha
 | `register_read` | `<T>(reg: Register<T>) -> T` | - |
 | `cdc_sync` | `<TargetRate, T>(val: T) -> T` | Emulate a clock domain crossing (CDC) synchronizer. In a software simulation, this is a pass-through. In an RTL backend, this lowers to a multi-stage flip-flop synchronizer bridging the source clock domain to the `TargetRate` clock domain. |
 
-### `http.flow`
+### `http_message.flow`
 
 HTTP/1.1 messages: read a request from bytes, build a response, write it.  Nothing here opens a socket. std.http_server does, and calls a handler of
 
@@ -2727,7 +2727,7 @@ HTTP/1.1 messages: read a request from bytes, build a response, write it.  Nothi
 
 ### `http_server.flow`
 
-An HTTP/1.1 server.  import std.http { HttpRequest, HttpResponse, http_text }
+An HTTP/1.1 server.  import std.http_server
 
 **Structs:** `HttpServer`
 
@@ -3063,7 +3063,7 @@ An explicit-state model checker.  A model is three things: an initial state, a s
 
 ### `net.flow`
 
-FLOW Networking Standard Library TCP/UDP sockets. std.http and std.http_server serve HTTP.
+FLOW Networking Standard Library TCP/UDP sockets. std.http_message and std.http_server serve HTTP.
 
 *No `export` items found (internal / extern-only module).*
 
