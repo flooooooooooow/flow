@@ -34,6 +34,9 @@ All notable changes to FLOW will be documented in this file.
 - Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
 - `embed_file("logo.svg")` is the text of a file, read when the program is compiled, and
   `embed_size("logo.svg")` is its number of bytes. The path is relative to the source file.
+- Compiler: an enum returned by a function value can be compared with a variant before it has a name, as
+  in `f(1) == Verdict.Go` (#2607). Both backends refused it. Covered by
+  `tests/lang/test_enum_compare_function_value.flow`.
 - Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
 - Standard library: `std.float_format` writes an `f64` with a chosen number of decimals or significant
   digits, or in hexadecimal.

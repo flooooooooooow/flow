@@ -1,0 +1,38 @@
+# An enum returned by a function value compares with a variant without
+# being bound to a name first (#2607).
+
+enum Verdict { Stop, Go }
+
+function judge(n: i32) -> Verdict {
+    if n > 3 {
+        return Verdict.Stop
+    }
+    return Verdict.Go
+}
+
+function says_go(g: (i32) -> Verdict) -> bool {
+    return g(1) == Verdict.Go
+}
+
+function main() -> i32 {
+    let f: (i32) -> Verdict = judge
+    if f(9) == Verdict.Go {
+        return 1
+    }
+    if f(9) != Verdict.Stop {
+        return 2
+    }
+    if Verdict.Go != f(1) {
+        return 3
+    }
+    if says_go(judge) == false {
+        return 4
+    }
+    let lam = |n: i32| -> Verdict {
+        return judge(n + 4)
+    }
+    if lam(0) != Verdict.Stop {
+        return 5
+    }
+    return 0
+}
