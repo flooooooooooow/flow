@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in
+  `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
 - `vec_load<vec32<u8>>(data, i)` and `vec_store(data, i, v)` read and write a vector in a span and stop the
   program when a lane is outside it. `u8x32_load` and `u8x32_store` in `std.simd` take a span too. A `let`
   whose value is a vector needs no type on the C backend.
