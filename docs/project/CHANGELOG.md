@@ -37,11 +37,16 @@ All notable changes to FLOW will be documented in this file.
 - Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
 - Standard library: `std.float_format` writes an `f64` with a chosen number of decimals or significant
   digits, or in hexadecimal.
+- Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
+  and timeouts, `std.http_message` reads requests and builds responses, and `std.socket` has the TCP sockets.
+  See `docs/library/http.md` and `examples/net/web_server.flow`.
 - Standard library: `str_next_word` in `std.string` splits on Unicode white space.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and
   `tests/scripts/refinement_import.flow`.
+- Standard library: `std.net` no longer has `http_get` and `http_post`. They returned a failure
+  without sending anything.
 - C backend: a variable, parameter or field named `far` or `near` compiles on Windows, where
   `windef.h` defines both as empty macros (#2555).
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of

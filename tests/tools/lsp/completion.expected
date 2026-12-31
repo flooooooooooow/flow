@@ -496,6 +496,18 @@
 9 item {"label": "sem_new", "kind": 3, "detail": "(initial: i32, max: i32) -> RtosSemaphore", "documentation": "stdlib: lib/stdlib/rtos.flow"}
 9 item {"label": "sem_take", "kind": 3, "detail": "(sem: ptr<RtosSemaphore>) -> bool", "documentation": "stdlib: lib/stdlib/rtos.flow"}
 9 item {"label": "sem_give", "kind": 3, "detail": "(sem: ptr<RtosSemaphore>) -> bool", "documentation": "stdlib: lib/stdlib/rtos.flow"}
+9 item {"label": "sock_listen", "kind": 3, "detail": "(host: string, port: i32) -> i32", "documentation": "A socket that takes connections at a numeric address: \"127.0.0.1\" for this\nmachine, \"0.0.0.0\" or \"::\" for every network it is on. Port 0 lets the\nsystem choose; sock_port tells which.\n\nstdlib: lib/stdlib/socket.flow"}
+9 item {"label": "sock_port", "kind": 3, "detail": "(fd: i32) -> i32", "documentation": "stdlib: lib/stdlib/socket.flow"}
+9 item {"label": "sock_accept", "kind": 3, "detail": "(fd: i32) -> i32", "documentation": "The next connection, or sock_again() when none is waiting.\n\nstdlib: lib/stdlib/socket.flow"}
+9 item {"label": "sock_connect", "kind": 3, "detail": "(host: string, port: i32, timeout_ms: i32) -> i32", "documentation": "Connect to a name or an address.\n\nstdlib: lib/stdlib/socket.flow"}
+9 item {"label": "sock_read", "kind": 3, "detail": "(fd: i32, p: ptr<u8>, n: i64) -> i64", "documentation": "Up to n bytes. 0 is the end of the stream.\n\nstdlib: lib/stdlib/socket.flow"}
+9 item {"label": "sock_write", "kind": 3, "detail": "(fd: i32, p: ptr<u8>, n: i64) -> i64", "documentation": "Returns how many of the n bytes were taken.\n\nstdlib: lib/stdlib/socket.flow"}
+9 item {"label": "sock_finish", "kind": 3, "detail": "(fd: i32) -> i32", "documentation": "Send no more. The other side reads the end of the stream.\n\nstdlib: lib/stdlib/socket.flow"}
+9 item {"label": "sock_close", "kind": 3, "detail": "(fd: i32) -> i32", "documentation": "stdlib: lib/stdlib/socket.flow"}
+9 item {"label": "sock_poll", "kind": 3, "detail": "(set: ptr<SockWait>, n: i32, timeout_ms: i32) -> i32", "documentation": "Wait until one of n sockets is ready, or timeout_ms milliseconds pass (-1\nwaits without end). Returns how many are ready and sets `got` of each.\n\nstdlib: lib/stdlib/socket.flow"}
+9 item {"label": "sock_clock_ms", "kind": 3, "detail": "() -> i64", "documentation": "Milliseconds of a clock that only goes forward, for timeouts.\n\nstdlib: lib/stdlib/socket.flow"}
+9 item {"label": "sock_again", "kind": 3, "detail": "() -> i32", "documentation": "The result of a call that has to wait.\n\nstdlib: lib/stdlib/socket.flow"}
+9 item {"label": "sock_error", "kind": 3, "detail": "(e: i32) -> string", "documentation": "The text of a negative result.\n\nstdlib: lib/stdlib/socket.flow"}
 9 item {"label": "sort_scratch", "kind": 3, "detail": "(n: i64) -> span<i32>", "documentation": "A mutable view of the first `n` elements of the merge scratch.\nReturns a zero-length span when `n` exceeds the documented capacity, which\nevery caller checks before relying on it.\n\nstdlib: lib/stdlib/sorting/core.flow"}
 9 item {"label": "sort_tags", "kind": 3, "detail": "(n: i64) -> span<i32>", "documentation": "A mutable view of the first `n` elements of the tag scratch.\n\nstdlib: lib/stdlib/sorting/core.flow"}
 9 item {"label": "sort_counts", "kind": 3, "detail": "(k: i64) -> span<i32>", "documentation": "A mutable view of the first `k` histogram slots, zeroed.\n\nstdlib: lib/stdlib/sorting/core.flow"}
