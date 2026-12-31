@@ -1,0 +1,17 @@
+# Fixture for test_imported_call_field_type (#2585).
+
+import std.sum
+
+export struct Safe { n: i32, ratio: f64, name: string, robbed: bool }
+export struct Box { value: Safe }
+
+export function boxed(s: Safe) -> Box { return Box { value: s } }
+
+export function found(n: i32) -> Option<Safe> {
+    if n < 0 {
+        return Option.None
+    }
+    return Option.Some(Safe { n: n, ratio: 2.5, name: "vault", robbed: false })
+}
+
+export function shared(b: ptr<Box>) -> ptr<Box> { return b }
