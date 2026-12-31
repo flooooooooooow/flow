@@ -1,0 +1,86 @@
+# Compare whole-program C builds following Daniel Lemire's 2026/12/ftlc.
+# From the repository root after ./flow help, run
+# ./flow tool benchmarks/ftlc.flow examples/wasm/hello_wasm.flow
+# FLOWC_BIN overrides the bootstrap. FLOW_FTLC and FLOW_REFERENCE_CC
+# select compiler executables. Use standalone, deterministic programs with
+# nonempty text stdout, no arguments, no external libraries or side effects.
+# FLOW_KEEP_BUILD=1 retains both executables and the generated C on success.
+# Measures compile + link separately from process launch + execution.
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_args, proc_now_ms }
+
+function measure(cc: string, dir: string, tag: string) -> string {
+    let exe: string = dir + "/" + tag
+    rm_f(exe)
+    let flags: ptr<ProcStrs> = sl_of3(cc, "-O3", "-march=native")
+    sl_push(flags, dir + "/program.c")
+    sl_push(flags, "-lm")
+    sl_push(flags, "-o")
+    sl_push(flags, exe)
+    let start: i64 = proc_now_ms()
+    if run_argv(flags) != 0 {
+        error(cc + " compile/link failed")
+        cli_exit(1)
+    }
+    let built: i64 = proc_now_ms()
+    let child: ptr<ProcCmd> = cmd(sl_of1(exe))
+    cmd_no_stdin(child)
+    cmd_capture_out(child)
+    let result: ptr<ProcResult> = run_result(child)
+    let done: i64 = proc_now_ms()
+    if result.exit_code != 0 or s_len(result.stdout) == 0 {
+        error(cc + " execution failed or produced no text")
+        cli_exit(1)
+    }
+    outln(tag + " " + cc + " build_ms=" + s_itoa((built - start) as i32) + " run_ms=" + s_itoa((done - built) as i32))
+    return result.stdout
+}
+
+function main() -> i32 {
+    let args: ptr<ProcStrs> = proc_args()
+    if sl_len(args) != 1 {
+        error("usage: ./flow tool benchmarks/ftlc.flow program.flow")
+        return 2
+    }
+    let candidate: string = env_or("FLOW_FTLC", "ftlc")
+    let baseline: string = env_or("FLOW_REFERENCE_CC", "gcc")
+    let driver: string = env_or("FLOWC_BIN", "./compiler/build/flowc_bootstrap")
+    if not have(candidate) or not have(baseline) or not is_exec(driver) {
+        error("required executables: " + driver + ", " + baseline + ", " + candidate)
+        return 2
+    }
+    let dir: string = mktemp_dir_default()
+    if s_len(dir) == 0 {
+        return 1
+    }
+    on_exit_remove(dir)
+    let fc: ptr<ProcCmd> = cmd(sl_of1(driver))
+    cmd_env(fc, "FLOWC_BUNDLE", "1")
+    cmd_env(fc, "FLOWC_TYPECHECK", "1")
+    cmd_env(fc, "FLOWC_DIR", ".")
+    cmd_env(fc, "FLOWC_IN", sl_get(args, 0))
+    cmd_env(fc, "FLOWC_OUT", dir + "/program.c")
+    if run(fc) != 0 {
+        cli_exit(1)
+    }
+    let expected: string = measure(baseline, dir, "reference")
+    let mut i: i32 = 0
+    while i < 3 {
+        if not s_eq(expected, measure(candidate, dir, "candidate")) {
+            error("candidate stdout differs from reference")
+            cli_exit(1)
+        }
+        if i < 2 and not s_eq(expected, measure(baseline, dir, "reference")) {
+            error("reference stdout changed")
+            cli_exit(1)
+        }
+        i = i + 1
+    }
+    outln("PASS: matching text stdout")
+    if s_eq(env("FLOW_KEEP_BUILD"), "1") {
+        outln("Build directory: " + dir)
+        return 0
+    }
+    cli_exit(0)
+    return 0
+}
