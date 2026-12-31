@@ -4,6 +4,11 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C backend): an overload picked by a struct literal argument is called by its mangled
+  name. `area(Ci { r: 2 })` failed to link. Covered by `tests/lang/test_overload_struct_literal.flow`.
+- Compiler (C and MLIR backends): `s.method()` on a trait impl calls the impl's function. It passed
+  the type checker and failed to link. Covered by `tests/lang/test_trait_method_call.flow` and
+  `tests/lang/test_trait_method_call_imported.flow` (C backend).
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
   its costliest overload. They kept only the last overload, so the bound could be too low.
 - Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into
