@@ -5,13 +5,11 @@ import "stdlib/async.flow"
 
 function fetch_all(n: i32) -> i32 with Async {
     let mut total: i32 = 0
-    # `i as i32`: the C backend emits a wrong name for an imported function that
-    # declares an effect when it cannot type the argument, as with a `for` variable.
     for i in 0 to n {
-        async_spawn(i as i32)
+        async_spawn(i)
     }
     for i in 0 to n {
-        total = total + async_join(i as i32)
+        total = total + async_join(i)
     }
     return total
 }
