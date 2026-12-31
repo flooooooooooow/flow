@@ -126,7 +126,7 @@ transfer coding other than `chunked` 501.
 
 ## A client
 
-```flow
+```flow ignore="fetches a page from the network"
 import std.http_client { HttpReply, http_get, http_reply_free }
 
 function main() -> i32 {
