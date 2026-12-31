@@ -1,0 +1,117 @@
+# A struct field that holds a function whose parameters are pointers,
+# structs and enums. The C used the type of such a field before it was
+# declared, and did not compile. A function named as the value of a field was
+# stored as a bare pointer, and the call through the field crashed.
+
+import tests.fixtures.function_field.machine { Dial, Machine, machine_run }
+
+enum Verdict { Stop, Go }
+
+struct Job {
+    size: i32,
+    done: bool
+}
+
+struct Runner {
+    run: (ptr<Job>, i32) -> i32,
+    judge: (Job) -> Verdict,
+    # A function of the struct that holds it.
+    next: (ptr<Runner>) -> void,
+    count: i32
+}
+
+function halve(job: ptr<Job>, by: i32) -> i32 {
+    job.size = job.size / by
+    job.done = job.size == 0
+    return job.size
+}
+
+function judge(job: Job) -> Verdict {
+    if job.done {
+        return Verdict.Stop
+    }
+    return Verdict.Go
+}
+
+function advance(r: ptr<Runner>) -> void {
+    r.count = r.count + 1
+}
+
+function drive(r: ptr<Runner>, job: ptr<Job>) -> i32 {
+    let run: (ptr<Job>, i32) -> i32 = r.run
+    let verdict: (Job) -> Verdict = r.judge
+    let next: (ptr<Runner>) -> void = r.next
+    let mut now: Verdict = verdict(job[0])
+    while now == Verdict.Go {
+        run(job, 2)
+        next(r)
+        now = verdict(job[0])
+    }
+    return r.count
+}
+
+function keep(job: ptr<Job>, by: i32) -> i32 {
+    job.done = true
+    return by
+}
+
+function add(d: ptr<Dial>, by: i32) -> void {
+    d.at = d.at + by
+}
+
+function take(d: ptr<Dial>, by: i32) -> void {
+    d.at = d.at - by
+}
+
+function main() -> i32 {
+    let mut job: Job = Job { size: 100, done: false }
+    let mut r: Runner = Runner { run: halve, judge: judge, next: advance, count: 0 }
+    if drive(&r, &job) != 7 {
+        return 1
+    }
+    if job.size != 0 or not job.done {
+        return 2
+    }
+
+    # Another function in the same field, through a pointer and by name.
+    let p: ptr<Runner> = &r
+    p.run = keep
+    job.done = false
+    r.count = 0
+    if drive(&r, &job) != 1 or job.size != 0 {
+        return 3
+    }
+    r.run = halve
+    job = Job { size: 8, done: false }
+    r.count = 0
+    if drive(&r, &job) != 4 {
+        return 4
+    }
+
+    # A struct of another file.
+    let mut m: Machine = Machine { turn: add, dial: Dial { at: 10 } }
+    if machine_run(&m, 5) != 15 {
+        return 5
+    }
+    m.turn = take
+    if machine_run(&m, 7) != 8 {
+        return 6
+    }
+
+    # A function-typed local that gets another function.
+    let mut turn: (ptr<Dial>, i32) -> void = add
+    turn = take
+    let mut d: Dial = Dial { at: 3 }
+    turn(&d, 1)
+    if d.at != 2 {
+        return 7
+    }
+
+    # A lambda in a field.
+    r.run = |j: ptr<Job>, by: i32| -> i32 { return by * 2 }
+    let run: (ptr<Job>, i32) -> i32 = r.run
+    if run(&job, 21) != 42 {
+        return 8
+    }
+    return 0
+}
