@@ -8779,6 +8779,12 @@ function flowc_cgen_name_rebound_in_node(arena: AstArena, src: ptr<u8>, id: i32,
         return 0
     }
     let k: i32 = arena.nodes[id].kind
+    if k == AST_TYPE {
+        # A type rebinds nothing, and its `c` is a flag such as
+        # AST_TYPE_FIXED_ARRAY. Read as a node, that flag is one of the first
+        # imports, and the walk goes round the whole program for ever.
+        return flowc_cgen_name_rebound_in_node(arena, src, arena.nodes[id].next, ns, ne)
+    }
     if k == AST_LET or k == AST_PARAM or k == AST_FOR {
         if flowc_cgen_span_eq(src, arena.nodes[id].name_start, arena.nodes[id].name_end, ns, ne) == 1 {
             return 1
