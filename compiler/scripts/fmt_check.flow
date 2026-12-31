@@ -203,6 +203,19 @@ function main() -> i32 {
         }
     }
 
+    # compiler/fixtures/fmt/<name>.refused is not Flow: fmt has to refuse it.
+    let bad: ptr<ProcStrs> = glob_suffix("compiler/fixtures/fmt", ".refused")
+    gl_sort_locale(bad)
+    let mut h: i32 = 0
+    while h < sl_len(bad) {
+        golden_n = golden_n + 1
+        if flowc_backend(flowc, "fmt", sl_get(bad, h), tmp + "/refused.flow") {
+            outln("golden FAIL " + sl_get(bad, h) + " was formatted")
+            golden_fail = true
+        }
+        h = h + 1
+    }
+
     let files: ptr<ProcStrs> = gl_git_ls("*.flow")
     gl_sort_locale(files)
     # FMT_CHECK_JOBS, then FLOW_GATE_JOBS (the worker cap shared by every

@@ -34,7 +34,7 @@ import .array_size { flowc_array_size_any, flowc_array_size_exports, flowc_array
 import .embed { flowc_embed_expand_in_place }
 import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
-import .task_blocks { flowc_task_blocks_expand_in_place }
+import .task_blocks { flowc_task_blocks_expand_in_place, flowc_task_blocks_reset }
 import .cap_state { flowc_cap_state_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
 import .effects { flowc_eff_collect }
@@ -516,6 +516,28 @@ export function flowc_expand_for_mlir_at(path: string, src: ptr<u8>, n: i32, cap
         return m
     }
     return flowc_append_range_helpers(src, m, cap)
+}
+
+# The expansions of the module at `path` as a compile of it runs them, for
+# a caller that only parses the result (the formatter). Imports resolve
+# against FLOWC_DIR, else the working directory, as `flow run` has them.
+export function flowc_expand_for_parse(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let proj: ptr<u8> = malloc(FLOWC_RESOLVE_PATH_CAP as i64)
+    if proj == null {
+        puts("flowc: malloc failed")
+        return 0 - 1
+    }
+    let mut search: string = "."
+    let fd: string = getenv("FLOWC_DIR")
+    if fd as ptr<u8> != null and strlen(fd) > 0 {
+        search = fd
+    }
+    let _found: i32 = flowc_resolve_project_root(path, proj, FLOWC_RESOLVE_PATH_CAP)
+    flowc_xenum_set_dirs(search, proj as string)
+    flowc_task_blocks_reset()
+    let m: i32 = flowc_expand_all_at(path, src, n, cap)
+    free(proj)
+    return m
 }
 
 # --- payload enums across modules -------------------------------------------
