@@ -1293,6 +1293,26 @@ function link_cc_base(cc: string, opt: string, inc: ptr<ProcStrs>, native: ptr<P
     return a
 }
 
+# Probe link (#746): drop Metal/Foundation/OpenSSL load commands (and
+# Darwin CoreFoundation) and dead-strip. Unused archive members stay
+# unreferenced. False when a symbol is missing: the caller then does the full
+# link, so GPU/Python/crypto programs are unchanged.
+function link_trimmed(probe: ptr<ProcStrs>, exe_file: string) -> bool {
+    if not link_trim_enabled() { return false }
+    sl_push(probe, "-pthread")
+    if s_eq(uname_s(), "Darwin") {
+        sl_push2(probe, "-Wl,-dead_strip", "-Wl,-dead_strip_dylibs")
+    } else {
+        sl_push(probe, "-Wl,--as-needed")
+    }
+    sl_extend(probe, COLLECTED_LDFLAGS)
+    sl_push(probe, "-lm")
+    let pc: ptr<ProcCmd> = cmd(probe)
+    cmd_quiet(pc)
+    cmd_no_stdin(pc)
+    return run_err_to_file(pc, exe_file + ".link_trim.err") == 0
+}
+
 # Link generated C with the runtime archive. Status.
 export function flowc_link_c(c_file: string, exe_file: string, program: string) -> i32 {
     collect_cflags()
@@ -1332,27 +1352,7 @@ export function flowc_link_c(c_file: string, exe_file: string, program: string) 
         return 1
     }
 
-    # Probe link (#746): drop Metal/Foundation/OpenSSL load commands (and
-    # Darwin CoreFoundation) and dead-strip. Unused archive members stay
-    # unreferenced. If a needed symbol is missing, fall back to the full
-    # link so GPU/Python/crypto programs are unchanged.
-    if link_trim_enabled() {
-        let probe: ptr<ProcStrs> = link_cc_base(cc, opt, inc, native, c_file, exe_file)
-        sl_push(probe, "-pthread")
-        if s_eq(uname_s(), "Darwin") {
-            sl_push(probe, "-Wl,-dead_strip")
-        } else {
-            sl_push(probe, "-Wl,--as-needed")
-        }
-        sl_extend(probe, COLLECTED_LDFLAGS)
-        sl_push(probe, "-lm")
-        let pc: ptr<ProcCmd> = cmd(probe)
-        cmd_quiet(pc)
-        cmd_no_stdin(pc)
-        if run_err_to_file(pc, exe_file + ".link_trim.err") == 0 {
-            return 0
-        }
-    }
+    if link_trimmed(link_cc_base(cc, opt, inc, native, c_file, exe_file), exe_file) { return 0 }
 
     let a: ptr<ProcStrs> = link_cc_base(cc, opt, inc, native, c_file, exe_file)
     sl_extend(a, GPU_LDFLAGS)
@@ -1694,15 +1694,22 @@ export function flow_link_mlir_ll(ll: string, exe: string, embed: string, progra
             return 1
         }
     }
+    let object: string = mlir_ll_object(ll)
+    let opt: string = "-O" + env_or("FLOW_OPT_LEVEL", "2")
+    if not s_contains(read_text(ll), "@flow_gfx_") {
+        let probe: ptr<ProcStrs> = link_cc_base("clang", opt, sl_of1("-Wno-override-module"), native, object, exe)
+        if embed as ptr<u8> != null and is_file(embed) { sl_push(probe, embed) }
+        if link_trimmed(probe, exe) { return 0 }
+    }
     let a: ptr<ProcStrs> = sl_of1("clang")
     sl_extend(a, COLLECTED_CFLAGS)
     # FLOW_OPT_LEVEL, as the C backend reads it; a hardcoded -O2 here overrode it.
-    sl_push2(a, "-O" + env_or("FLOW_OPT_LEVEL", "2"), "-fno-omit-frame-pointer")
+    sl_push2(a, opt, "-fno-omit-frame-pointer")
     sl_push(a, "-Wno-override-module")
     sl_extend(a, py_cflags())
     sl_extend(a, CONC_CFLAGS)
     sl_push(a, "-I" + TC_ROOT + "/runtime")
-    sl_push(a, mlir_ll_object(ll))
+    sl_push(a, object)
     if embed as ptr<u8> != null and is_file(embed) {
         sl_push(a, embed)
     }
