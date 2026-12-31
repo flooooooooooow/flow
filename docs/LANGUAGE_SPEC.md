@@ -179,6 +179,25 @@ emitted C yourself.
 `FLOW_SANITIZE=ub` builds without the flag and reports each signed overflow at
 run time. Test: `tests/scripts/i32_overflow_wraps.flow`.
 
+#### Unsigned arithmetic
+
+Arithmetic on values of an unsigned type stays in that type and wraps. With
+`let z: u16 = 0`, the expression `z - 1` is a `u16` and its value is 65535.
+This holds whether the result is stored, compared, shifted, divided, printed
+or passed on. It holds for `u8`, `u16`, `u32` and `u64`, and for `+`, `-`,
+`*`, `<<`, unary `-` and `~`.
+
+- An integer literal beside an unsigned value takes its type.
+- Two unsigned values of different widths give the wider type.
+- To compute in a wider type, cast an operand first: `(a as i32) + (b as i32)`,
+  or `(hi as u32) << 8` to join two bytes.
+
+What a signed value and an unsigned value give together is still open (#2116).
+Test: `tests/lang/test_unsigned_wrap.flow`.
+
+A pointer and an integer add in either order: `p + n` and `n + p` are the same
+pointer.
+
 #### Float comparison: two relations
 
 `f32` and `f64` have two distinct comparison relations, and which one applies

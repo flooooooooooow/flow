@@ -4,6 +4,12 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C and MLIR backends): arithmetic on unsigned values stays in the unsigned type and
+  wraps (#2541). With `let z: u16 = 0`, `z - 1` is 65535 wherever it is used. Before, C widened
+  `u8` and `u16` to `int`, and MLIR disagreed with C. A `u8` sum or shift that relied on the wider
+  result needs a cast on an operand: `(hi as u32) << 8`. Covered by
+  `tests/lang/test_unsigned_wrap.flow`.
+- Compiler (MLIR backend): `n + p`, an integer plus a pointer, compiles. It is `p + n` (#2541).
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
   its costliest overload. They kept only the last overload, so the bound could be too low.
 - Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into

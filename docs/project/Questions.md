@@ -27,6 +27,25 @@ and narrow an inferred `u8` local on assignment. Check both backends over all
 Rules for mixed signedness, wider operands, overflow, and explicit casts
 remain open.
 
+The 2026-12-31 answer below (#2541) replaces the promotion of `u8` to `i32`
+and settles wider unsigned operands and unsigned overflow. Mixed signedness
+remains open.
+
+### 2026-12-31: What does `u16 - 1` mean when it wraps? (#2541)
+
+**Context:** with `let z: u16 = 0`, `z - 1` was 65535 through C when stored
+and -1 when compared or printed. MLIR gave other values again.
+
+**Options:**
+1. The result stays in the unsigned type and wraps.
+2. The operation widens to a signed type and gives -1.
+
+**Answer (owner, 2026-12-31):** option 1. Arithmetic on values of an unsigned
+type stays in that type and wraps, for `u8`, `u16`, `u32` and `u64`, and for
+`+`, `-`, `*` and every other operator that can leave the range.
+
+**Resolved:** 2026-12-31.
+
 ### 2026-12-30: Four kinds of `test` block (#2527)
 
 **Context:** `test "name" { }` runs once and
