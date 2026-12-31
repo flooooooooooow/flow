@@ -51,6 +51,9 @@ All notable changes to FLOW will be documented in this file.
   `impl Shape for Sq` with `function area(self)` still declares `Sq_Shape_area`, and now
   `Shape.area(s)` calls it. Each such method also gets a function `Shape_area`, one overload per
   implementing type. A method without `self` and a generic method get none.
+- C backend: a field read from the result of a function in another file has the type of the field,
+  so an `Option` of a struct from that file can be opened (#2585). Covered by
+  `tests/lang/test_imported_call_field_type.flow`.
 
 ## [2.1.0] - 2026-12-30
 
