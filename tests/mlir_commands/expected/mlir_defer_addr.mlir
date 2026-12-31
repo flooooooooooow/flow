@@ -428,33 +428,39 @@ llvm.store %v62, %v69 : i32, !llvm.ptr
 %v71 = llvm.getelementptr %v35[0, %v70] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x i32>
 llvm.store %v63, %v71 : i32, !llvm.ptr
 %v72 = arith.constant 1 : i32
-%v73 = arith.extsi %v72 : i32 to i64
-%v74 = llvm.getelementptr %v35[0, %v73] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x i32>
-func.call @bump(%v74) : (!llvm.ptr) -> ()
-%v75 = arith.constant 1 : i32
-%v76 = arith.constant 3 : i32
-%v77 = arith.cmpi uge, %v75, %v76 : i32
-scf.if %v77 {
-%v78 = llvm.mlir.addressof @str_16 : !llvm.ptr
-func.call @__flow_fault(%v78) : (!llvm.ptr) -> ()
+%v73 = arith.constant 3 : i32
+%v74 = arith.cmpi ugt, %v72, %v73 : i32
+scf.if %v74 {
+%v75 = llvm.mlir.addressof @str_16 : !llvm.ptr
+func.call @__flow_fault(%v75) : (!llvm.ptr) -> ()
 }
-%v79 = arith.extsi %v75 : i32 to i64
-%v80 = llvm.getelementptr %v35[0, %v79] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x i32>
-%v81 = llvm.load %v80 : !llvm.ptr -> i32
-%v82 = llvm.mlir.addressof @str_1 : !llvm.ptr
-%v83 = llvm.call @printf(%v82, %v81) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
-%v84 = arith.constant 0 : i32
-%v85 = arith.constant 5 : i32
-llvm.store %v85, %v37 : i32, !llvm.ptr
+%v76 = arith.extsi %v72 : i32 to i64
+%v77 = llvm.getelementptr %v35[0, %v76] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x i32>
+func.call @bump(%v77) : (!llvm.ptr) -> ()
+%v78 = arith.constant 1 : i32
+%v79 = arith.constant 3 : i32
+%v80 = arith.cmpi uge, %v78, %v79 : i32
+scf.if %v80 {
+%v81 = llvm.mlir.addressof @str_16 : !llvm.ptr
+func.call @__flow_fault(%v81) : (!llvm.ptr) -> ()
+}
+%v82 = arith.extsi %v78 : i32 to i64
+%v83 = llvm.getelementptr %v35[0, %v82] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x i32>
+%v84 = llvm.load %v83 : !llvm.ptr -> i32
+%v85 = llvm.mlir.addressof @str_1 : !llvm.ptr
+%v86 = llvm.call @printf(%v85, %v84) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
+%v87 = arith.constant 0 : i32
+%v88 = arith.constant 5 : i32
+llvm.store %v88, %v37 : i32, !llvm.ptr
 // flowc.noalias py
-%v86 = arith.constant 0 : i32
-%v87 = arith.extsi %v86 : i32 to i64
-%v88 = llvm.getelementptr %v37[%v87] : (!llvm.ptr, i64) -> !llvm.ptr, i32
-%v89 = llvm.load %v88 : !llvm.ptr -> i32
-%v90 = llvm.mlir.addressof @str_1 : !llvm.ptr
-%v91 = llvm.call @printf(%v90, %v89) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
-%v92 = arith.constant 0 : i32
-%v93 = arith.constant 0 : i32
-func.return %v93 : i32
+%v89 = arith.constant 0 : i32
+%v90 = arith.extsi %v89 : i32 to i64
+%v91 = llvm.getelementptr %v37[%v90] : (!llvm.ptr, i64) -> !llvm.ptr, i32
+%v92 = llvm.load %v91 : !llvm.ptr -> i32
+%v93 = llvm.mlir.addressof @str_1 : !llvm.ptr
+%v94 = llvm.call @printf(%v93, %v92) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
+%v95 = arith.constant 0 : i32
+%v96 = arith.constant 0 : i32
+func.return %v96 : i32
 }
 }

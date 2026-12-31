@@ -1,6 +1,25 @@
 module {
+func.func private @strlen(!llvm.ptr) -> i64
+func.func private @write(i32, !llvm.ptr, i64) -> i64
+func.func private @abort() -> ()
 llvm.func @printf(!llvm.ptr, ...) -> i32
 llvm.mlir.global internal constant @str_0("%lld\0A\00") {addr_space = 0 : i32} : !llvm.array<6 x i8>
+llvm.mlir.global internal constant @str_1("flow: \00") {addr_space = 0 : i32} : !llvm.array<7 x i8>
+llvm.mlir.global internal constant @str_2("\0A\00") {addr_space = 0 : i32} : !llvm.array<2 x i8>
+llvm.mlir.global internal constant @str_3("array index out of bounds\00") {addr_space = 0 : i32} : !llvm.array<26 x i8>
+func.func private @__flow_fault(%arg0: !llvm.ptr) {
+%fd = arith.constant 2 : i32
+%pre = llvm.mlir.addressof @str_1 : !llvm.ptr
+%n6 = arith.constant 6 : i64
+%w0 = func.call @write(%fd, %pre, %n6) : (i32, !llvm.ptr, i64) -> i64
+%n = func.call @strlen(%arg0) : (!llvm.ptr) -> i64
+%w1 = func.call @write(%fd, %arg0, %n) : (i32, !llvm.ptr, i64) -> i64
+%nl = llvm.mlir.addressof @str_2 : !llvm.ptr
+%n1 = arith.constant 1 : i64
+%w2 = func.call @write(%fd, %nl, %n1) : (i32, !llvm.ptr, i64) -> i64
+func.call @abort() : () -> ()
+func.return
+}
 func.func @fill(%arg0: memref<?xf32>, %arg1: i32) -> () {
 %v1 = arith.constant 0 : i32
 %v2 = arith.constant 16 : i32
@@ -55,38 +74,59 @@ func.func @fill_tiled(%arg0: !llvm.ptr) -> () {
 %v32 = arith.index_cast %v30 : i32 to index
 affine.for %v33 = %v31 to %v32 step 1 {
 %v34 = arith.constant 4.0 : f64
-%v35 = arith.truncf %v34 : f64 to f32
-%v36 = arith.index_cast %v33 : index to i64
-%v37 = llvm.getelementptr %arg0[0, %v36] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<8 x f32>
-llvm.store %v35, %v37 : f32, !llvm.ptr
+%v35 = arith.index_cast %v33 : index to i32
+%v36 = arith.constant 8 : i32
+%v37 = arith.cmpi uge, %v35, %v36 : i32
+scf.if %v37 {
+%v38 = llvm.mlir.addressof @str_3 : !llvm.ptr
+func.call @__flow_fault(%v38) : (!llvm.ptr) -> ()
+}
+%v39 = arith.truncf %v34 : f64 to f32
+%v40 = arith.index_cast %v33 : index to i64
+%v41 = llvm.getelementptr %arg0[0, %v40] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<8 x f32>
+llvm.store %v39, %v41 : f32, !llvm.ptr
 }
 func.return
 }
 func.func @fill_tiled_offset(%arg0: !llvm.ptr) -> () {
-%v38 = arith.constant 2 : i32
-%v39 = arith.constant 10 : i32
-%v40 = arith.index_cast %v38 : i32 to index
-%v41 = arith.index_cast %v39 : i32 to index
-affine.for %v42 = %v40 to %v41 step 1 {
-%v43 = arith.constant 5.0 : f64
-%v44 = arith.truncf %v43 : f64 to f32
-%v45 = arith.index_cast %v42 : index to i64
-%v46 = llvm.getelementptr %arg0[0, %v45] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<12 x f32>
-llvm.store %v44, %v46 : f32, !llvm.ptr
+%v42 = arith.constant 2 : i32
+%v43 = arith.constant 10 : i32
+%v44 = arith.index_cast %v42 : i32 to index
+%v45 = arith.index_cast %v43 : i32 to index
+affine.for %v46 = %v44 to %v45 step 1 {
+%v47 = arith.constant 5.0 : f64
+%v48 = arith.index_cast %v46 : index to i32
+%v49 = arith.constant 12 : i32
+%v50 = arith.cmpi uge, %v48, %v49 : i32
+scf.if %v50 {
+%v51 = llvm.mlir.addressof @str_3 : !llvm.ptr
+func.call @__flow_fault(%v51) : (!llvm.ptr) -> ()
+}
+%v52 = arith.truncf %v47 : f64 to f32
+%v53 = arith.index_cast %v46 : index to i64
+%v54 = llvm.getelementptr %arg0[0, %v53] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<12 x f32>
+llvm.store %v52, %v54 : f32, !llvm.ptr
 }
 func.return
 }
 func.func @fill_multitiled(%arg0: !llvm.ptr) -> () {
-%v47 = arith.constant 0 : i32
-%v48 = arith.constant 12 : i32
-%v49 = arith.index_cast %v47 : i32 to index
-%v50 = arith.index_cast %v48 : i32 to index
-affine.for %v51 = %v49 to %v50 step 1 {
-%v52 = arith.constant 6.0 : f64
-%v53 = arith.truncf %v52 : f64 to f32
-%v54 = arith.index_cast %v51 : index to i64
-%v55 = llvm.getelementptr %arg0[0, %v54] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<12 x f32>
-llvm.store %v53, %v55 : f32, !llvm.ptr
+%v55 = arith.constant 0 : i32
+%v56 = arith.constant 12 : i32
+%v57 = arith.index_cast %v55 : i32 to index
+%v58 = arith.index_cast %v56 : i32 to index
+affine.for %v59 = %v57 to %v58 step 1 {
+%v60 = arith.constant 6.0 : f64
+%v61 = arith.index_cast %v59 : index to i32
+%v62 = arith.constant 12 : i32
+%v63 = arith.cmpi uge, %v61, %v62 : i32
+scf.if %v63 {
+%v64 = llvm.mlir.addressof @str_3 : !llvm.ptr
+func.call @__flow_fault(%v64) : (!llvm.ptr) -> ()
+}
+%v65 = arith.truncf %v60 : f64 to f32
+%v66 = arith.index_cast %v59 : index to i64
+%v67 = llvm.getelementptr %arg0[0, %v66] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<12 x f32>
+llvm.store %v65, %v67 : f32, !llvm.ptr
 }
 func.return
 }
