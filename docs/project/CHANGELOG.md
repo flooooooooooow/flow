@@ -55,6 +55,10 @@ All notable changes to FLOW will be documented in this file.
 - Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
   and timeouts, `std.http_message` reads requests and builds responses, and `std.socket` has the TCP sockets.
   See `docs/library/http.md` and `examples/net/web_server.flow`.
+- Compiler (MLIR backend): a whole const array passed to a function, borrowed as a span or bound with `let`
+  in a loop no longer grows the stack on each pass (#2126). A copy above 64 KiB passed to a function is freed
+  after the call when the callee only indexes it. Nested const arrays are still rebuilt at each read.
+  Covered by `tests/lang/test_const_array_argument.flow` and `tests/scripts/mlir_const_arrays.flow`.
 - Standard library: `str_next_word` in `std.string` splits on Unicode white space.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
