@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- `flow test`: `@skip("reason")` before a named test leaves it out of a normal run. `--skipped`, or the
+  full name of the test in `--filter`, runs it.
+- `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
+  several machines.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and

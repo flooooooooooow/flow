@@ -34,6 +34,14 @@ char *mkdtemp(char *);
 #endif
 static inline int32_t flow_mkstemps(uint8_t *t, int32_t n) { return mkstemps((char *)t, n); }
 static inline uint8_t *flow_mkdtemp(uint8_t *t) { return (uint8_t *)mkdtemp((char *)t); }
+/* _SC_NPROCESSORS_ONLN, without the header the prototypes below clash with */
+long sysconf(int);
+#ifdef __APPLE__
+#define FLOW_SC_CORES 58
+#else
+#define FLOW_SC_CORES 84
+#endif
+static inline int32_t flow_cores(void) { long n = sysconf(FLOW_SC_CORES); return n < 1 ? 1 : (int32_t)n; }
 ")
 
 extern {
@@ -51,6 +59,7 @@ extern {
     function remove(path: string) -> i32
     function flow_mkstemps(template: ptr<u8>, suffixlen: i32) -> i32
     function flow_mkdtemp(template: ptr<u8>) -> ptr<u8>
+    function flow_cores() -> i32
     function close(fd: i32) -> i32
     function fork() -> i32
     function execvp(file: string, argv: ptr<string>) -> i32
@@ -248,7 +257,8 @@ struct TomlVal {
 struct TestConfig {
     paths: TomlVal,
     backend: TomlVal,
-    timeout: TomlVal
+    timeout: TomlVal,
+    jobs: TomlVal
 }
 
 function toml_absent() -> TomlVal {
@@ -356,7 +366,7 @@ function toml_value(raw: string) -> TomlVal {
 }
 
 function load_test_config(root: string) -> TestConfig {
-    let mut cfg: TestConfig = TestConfig { paths: toml_absent(), backend: toml_absent(), timeout: toml_absent() }
+    let mut cfg: TestConfig = TestConfig { paths: toml_absent(), backend: toml_absent(), timeout: toml_absent(), jobs: toml_absent() }
     let path: string = join_path(root, "flow.toml")
     if not is_file(path) {
         return cfg
@@ -400,6 +410,8 @@ function load_test_config(root: string) -> TestConfig {
             cfg.backend = parsed
         } elif t_eq(key, "timeout") {
             cfg.timeout = parsed
+        } elif t_eq(key, "jobs") {
+            cfg.jobs = parsed
         }
     }
     return cfg
@@ -720,12 +732,53 @@ struct Natives {
     slugs: TList,
     fnames: TList,
     kinds: TList,
+    # "" for a test that runs, else SKIPPED and the reason.
+    skips: TList,
     headers: Headers
+}
+
+const SKIPPED: string = "skipped"
+
+# Where the `@skip` on the lines right above a test header that starts at
+# `start` is, or -1. Other attributes and comments can stand between the two.
+function skip_at(source: string, start: i32) -> i32 {
+    let mut end: i32 = start
+    while end > 0 {
+        let mut ls: i32 = end - 1
+        while ls > 0 and t_at(source, ls - 1) != 10 {
+            ls = ls - 1
+        }
+        let line: string = t_strip(t_sub(source, ls, end))
+        if t_len(line) == 0 or (t_at(line, 0) != 64 and t_at(line, 0) != 35) {
+            return 0 - 1
+        }
+        if t_starts_with(line, "@skip") and (t_len(line) == 5 or not t_is_ident_char(t_at(line, 5))) {
+            return ls + t_find_char(t_sub(source, ls, end), 64)
+        }
+        end = ls
+    }
+    return 0 - 1
+}
+
+# "skipped" or "skipped: reason" for a test marked `@skip("reason")`, or ""
+# for a test that runs.
+function skip_mark(source: string, start: i32) -> string {
+    let at: i32 = skip_at(source, start)
+    if at < 0 {
+        return ""
+    }
+    let line: string = t_sub(source, at, line_end(source, at, start))
+    let open: i32 = t_find_char(line, 34)
+    if open < 0 {
+        return SKIPPED
+    }
+    let close: i32 = past_literal(line, open, t_len(line)) - 1
+    return SKIPPED + ": " + decode_name(t_sub(line, open + 1, close))
 }
 
 function native_tests(source: string) -> Natives {
     let hs: Headers = find_headers(source)
-    let mut r: Natives = Natives { names: tl_new(), slugs: tl_new(), fnames: tl_new(), kinds: tl_new(), headers: hs }
+    let mut r: Natives = Natives { names: tl_new(), slugs: tl_new(), fnames: tl_new(), kinds: tl_new(), skips: tl_new(), headers: hs }
     let mut used_slugs: TList = tl_new()
     let mut i: i32 = 0
     while i < hs.len {
@@ -748,6 +801,7 @@ function native_tests(source: string) -> Natives {
         tl_push(&r.names, name)
         tl_push(&r.slugs, s)
         tl_push(&r.kinds, test_kind(h.params))
+        tl_push(&r.skips, skip_mark(source, h.start))
         tl_push(&r.fnames, "__flow_test_" + t_int(i) + "_" + s)
         i = i + 1
     }
@@ -1305,7 +1359,20 @@ function dispatch_main(text: string, nt: ptr<Natives>) -> string {
 # is dispatch_main's, which can run any plain test. A test with a parameter
 # list reports its own failure: a property through the tape, which main()
 # hands to prop_run, and an `every` test through one more parameter.
-function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> string {
+#
+# `@skip` is for this program. It becomes a comment, because the compiler
+# would read it as an attribute of the function.
+function rewrite_native(original: string, nt: ptr<Natives>, selected: i32) -> string {
+    let source: string = t_dup(original)
+    let bytes: ptr<u8> = source as ptr<u8>
+    let mut m: i32 = 0
+    while m < nt.headers.len {
+        let at: i32 = skip_at(original, nt.headers.items[m].start)
+        if at >= 0 {
+            bytes[at] = 35 as u8
+        }
+        m = m + 1
+    }
     let mut tb: TBuf = tb_new()
     let mut pos: i32 = 0
     let mut i: i32 = 0
@@ -1575,6 +1642,13 @@ struct Opts {
     host: string,
     timeout: f64,
     fail_fast: bool,
+    # Only the tests marked @skip.
+    skipped: bool,
+    # This run is part shard of shards, or all of it when shards is 0.
+    shard: i32,
+    shards: i32,
+    # How many files are tested at once.
+    jobs: i32,
     keep: bool,
     verbose: bool,
     paths: TList
@@ -1587,6 +1661,57 @@ struct Result {
     message: string,
     stdout: string,
     stderr: string
+}
+
+# The selected tests, one row each. native is the index of a named test in
+# its file, or -1 for a program with main().
+struct Cases {
+    source: TList,
+    display: TList,
+    backend: TList,
+    native: TList,
+    file: TList,
+    # "" for a test that runs, else what skip_mark gave.
+    skip: TList
+}
+
+function cases_new() -> Cases {
+    return Cases { source: tl_new(), display: tl_new(), backend: tl_new(), native: tl_new(), file: tl_new(), skip: tl_new() }
+}
+
+function cases_push(c: ptr<Cases>, source: string, display: string, backend: string, native: i32, file: i32, skip: string) {
+    tl_push(&c.source, source)
+    tl_push(&c.display, display)
+    tl_push(&c.backend, backend)
+    tl_push(&c.native, t_int(native))
+    tl_push(&c.file, t_int(file))
+    tl_push(&c.skip, skip)
+}
+
+function int_at(l: ptr<TList>, i: i32) -> i32 {
+    let mut ok: bool = false
+    return parse_int(tl_get(l, i), &ok)
+}
+
+# Part `shard` of `shards`. The files that hold a selected test are dealt
+# out in turn, so a file is never split: its tests share one compile. Every
+# machine that selects the same tests gets the same parts.
+function cases_shard(c: ptr<Cases>, shard: i32, shards: i32) -> Cases {
+    let mut kept: Cases = cases_new()
+    let mut nth: i32 = 0 - 1
+    let mut last: i32 = 0 - 1
+    let mut i: i32 = 0
+    while i < c.source.len {
+        if int_at(&c.file, i) != last {
+            last = int_at(&c.file, i)
+            nth = nth + 1
+        }
+        if nth % shards == shard - 1 {
+            cases_push(&kept, tl_get(&c.source, i), tl_get(&c.display, i), tl_get(&c.backend, i), int_at(&c.native, i), last, tl_get(&c.skip, i))
+        }
+        i = i + 1
+    }
+    return kept
 }
 
 struct Ctx {
@@ -1840,14 +1965,14 @@ function run_case_inner(ctx: ptr<Ctx>, o: ptr<Opts>, source: string, backend: st
 # ── Arguments ───────────────────────────────────────────────────
 
 function usage() -> string {
-    return "usage: flow test [-h] [--filter FILTER] [--kind {example,some,every,reach}]\n                 [--list] [--backend {c,mlir,all}]\n                 [--sanitize SANITIZE] [--profile {safety,flight}]\n                 [--host {flowc,python,auto}] [--timeout TIMEOUT]\n                 [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]\n                 [paths ...]\n"
+    return "usage: flow test [-h] [--filter FILTER] [--kind {example,some,every,reach}]\n                 [--list] [--backend {c,mlir,all}]\n                 [--sanitize SANITIZE] [--profile {safety,flight}]\n                 [--host {flowc,python,auto}] [--timeout TIMEOUT]\n                 [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]\n                 [--jobs JOBS] [--shard K/N] [--skipped]\n                 [paths ...]\n"
 }
 
 function print_help() {
     out(usage())
     out("\nDiscover, compile and run tests in the current Flow project.\n\npositional arguments:\n  paths                 test files/directories; defaults to [test].paths or\n                        tests/\n\n")
     out("options:\n  -h, --help            show this help message and exit\n  --filter FILTER, -f FILTER\n                        substring or glob matched against file::test name\n  --kind {example,some,every,reach}\n                        only the test blocks of one kind\n  --list                list discovered cases without compiling\n  --backend {c,mlir,all}\n")
-    out("  --sanitize SANITIZE   ub, asan, tsan, or a comma-separated combination\n  --profile {safety,flight}\n  --host {flowc,python,auto}\n                        override FLOW_HOST for compilation\n  --timeout TIMEOUT     per compile/run timeout in seconds\n  --seed SEED           seed of the random tapes of a property test\n  --cases CASES         how many random tapes a property test runs\n  --fail-fast\n  --keep                keep generated native-test wrappers/artifacts\n  -v, --verbose\n")
+    out("  --sanitize SANITIZE   ub, asan, tsan, or a comma-separated combination\n  --profile {safety,flight}\n  --host {flowc,python,auto}\n                        override FLOW_HOST for compilation\n  --timeout TIMEOUT     per compile/run timeout in seconds\n  --seed SEED           seed of the random tapes of a property test\n  --cases CASES         how many random tapes a property test runs\n  --jobs JOBS, -j JOBS  how many files to test at once; 0 is one per core\n  --shard K/N           part K of N of the selected tests; a file is not split\n  --skipped             run the tests marked @skip, and no others\n  --fail-fast\n  --keep                keep generated native-test wrappers/artifacts\n  -v, --verbose\n")
 }
 
 function arg_error(msg: string) {
@@ -1870,6 +1995,9 @@ function long_names() -> TList {
     tl_push(&l, "--timeout")
     tl_push(&l, "--seed")
     tl_push(&l, "--cases")
+    tl_push(&l, "--jobs")
+    tl_push(&l, "--shard")
+    tl_push(&l, "--skipped")
     tl_push(&l, "--fail-fast")
     tl_push(&l, "--keep")
     tl_push(&l, "--verbose")
@@ -1881,6 +2009,9 @@ function display_name(opt: string) -> string {
     if t_eq(opt, "--filter") {
         return "--filter/-f"
     }
+    if t_eq(opt, "--jobs") {
+        return "--jobs/-j"
+    }
     if t_eq(opt, "--verbose") {
         return "-v/--verbose"
     }
@@ -1891,7 +2022,7 @@ function display_name(opt: string) -> string {
 }
 
 function takes_value(opt: string) -> bool {
-    return t_eq(opt, "--filter") or t_eq(opt, "--kind") or t_eq(opt, "--backend") or t_eq(opt, "--sanitize") or t_eq(opt, "--profile") or t_eq(opt, "--host") or t_eq(opt, "--timeout") or t_eq(opt, "--seed") or t_eq(opt, "--cases")
+    return t_eq(opt, "--filter") or t_eq(opt, "--kind") or t_eq(opt, "--backend") or t_eq(opt, "--sanitize") or t_eq(opt, "--profile") or t_eq(opt, "--host") or t_eq(opt, "--timeout") or t_eq(opt, "--seed") or t_eq(opt, "--cases") or t_eq(opt, "--jobs") or t_eq(opt, "--shard")
 }
 
 # Does a value look like a negative number (argparse lets those through)?
@@ -1966,6 +2097,24 @@ function apply_option(o: ptr<Opts>, opt: string, v: string) {
             arg_error("argument --timeout: invalid float value: " + py_repr(v))
         }
         o.timeout = t
+    } elif t_eq(opt, "--jobs") {
+        let mut ok: bool = false
+        let n: i32 = parse_int(t_strip(v), &ok)
+        if not ok or n < 0 {
+            arg_error("argument --jobs/-j: invalid int value: " + py_repr(v))
+        }
+        o.jobs = n
+    } elif t_eq(opt, "--shard") {
+        let slash: i32 = t_find_char(v, 47)
+        let mut ok1: bool = false
+        let mut ok2: bool = false
+        if slash > 0 {
+            o.shard = parse_int(t_sub(v, 0, slash), &ok1)
+            o.shards = parse_int(t_from(v, slash + 1), &ok2)
+        }
+        if not ok1 or not ok2 or o.shard < 1 or o.shard > o.shards {
+            arg_error("argument --shard: expected K/N with K from 1 to N: " + py_repr(v))
+        }
     } elif t_eq(opt, "--seed") or t_eq(opt, "--cases") {
         # A property reads both from the environment (prop_setting), so the
         # option and the variable are one setting and the option wins.
@@ -1989,6 +2138,8 @@ function apply_flag(o: ptr<Opts>, opt: string) {
         exit(0)
     } elif t_eq(opt, "--list") {
         o.list = true
+    } elif t_eq(opt, "--skipped") {
+        o.skipped = true
     } elif t_eq(opt, "--fail-fast") {
         o.fail_fast = true
     } elif t_eq(opt, "--keep") {
@@ -2059,6 +2210,8 @@ function parse_args(argc: i32, argv: ptr<string>, o: ptr<Opts>) {
                 opt = "--verbose"
             } elif t_eq(flag, "-f") {
                 opt = "--filter"
+            } elif t_eq(flag, "-j") {
+                opt = "--jobs"
             }
             if t_len(opt) > 0 and t_len(arg) > 2 {
                 if takes_value(opt) {
@@ -2106,6 +2259,181 @@ function parse_args(argc: i32, argv: ptr<string>, o: ptr<Opts>) {
 
 # ── Main ────────────────────────────────────────────────────────
 
+struct Tally {
+    passed: i32,
+    failed: i32
+}
+
+# Run and report the cases [first, last), adding to the tally.
+function run_range(ctx: ptr<Ctx>, o: ptr<Opts>, c: ptr<Cases>, nts: ptr<Natives>, first: i32, last: i32, tally: ptr<Tally>) {
+    let mut q: i32 = first
+    while q < last {
+        let mut label: string = tl_get(&c.display, q)
+        if t_eq(o.backend, "all") {
+            label = label + " [" + tl_get(&c.backend, q) + "]"
+        }
+        if t_len(tl_get(&c.skip, q)) > 0 {
+            outln("test " + label + " ... " + tl_get(&c.skip, q))
+            q = q + 1
+            continue
+        }
+        out("test " + label + " ... ")
+        fflush(null)
+        let r: Result = run_case(ctx, o, tl_get(&c.source, q), tl_get(&c.backend, q), &nts[int_at(&c.file, q)], int_at(&c.native, q))
+        q = q + 1
+        if r.passed {
+            tally.passed = tally.passed + 1
+            outln("ok (" + fmt_f3(r.duration) + "s)")
+            if o.verbose {
+                if t_len(r.stdout) > 0 {
+                    outln("  stdout:")
+                    print_indented(r.stdout)
+                }
+                if t_len(r.stderr) > 0 {
+                    outln("  stderr:")
+                    print_indented(r.stderr)
+                }
+            }
+            continue
+        }
+        tally.failed = tally.failed + 1
+        outln("FAILED (" + r.phase + ", " + fmt_f3(r.duration) + "s)")
+        if t_len(r.message) > 0 {
+            outln("  " + replace_nl(r.message))
+        }
+        if t_len(r.stdout) > 0 {
+            outln("  stdout:")
+            print_indented(r.stdout)
+        }
+        if t_len(r.stderr) > 0 {
+            outln("  stderr:")
+            print_indented(r.stderr)
+        }
+        if o.fail_fast {
+            break
+        }
+    }
+}
+
+# One worker of a parallel run: the cases [first, last) of one file on one
+# backend, in a process of its own. Its output and its tally go to files.
+struct Worker {
+    first: i32,
+    last: i32,
+    pid: i32,       # 0 before it starts
+    done: bool,
+    # What `flow compile` names the output of a program with main(), or "".
+    # Two of one name cannot run at the same time.
+    output: string
+}
+
+function worker_start(ctx: ptr<Ctx>, o: ptr<Opts>, c: ptr<Cases>, nts: ptr<Natives>, w: ptr<Worker>, dir: string) {
+    t_run("mkdir -p " + t_shq(dir))
+    t_write_file(dir + "/report", "")
+    fflush(null)
+    let pid: i32 = fork()
+    if pid != 0 {
+        w.pid = pid
+        return
+    }
+    dup2(open(dir + "/report", 1), 1)
+    ctx.scratch = dir
+    let mut mine: Tally = Tally { passed: 0, failed: 0 }
+    run_range(ctx, o, c, nts, w.first, w.last, &mine)
+    shared_drop(ctx, o)
+    fflush(null)
+    t_write_file(dir + "/tally", t_int(mine.passed) + "\n" + t_int(mine.failed))
+    _exit(0)
+}
+
+# Print what a finished worker reported and add its tally.
+function worker_report(w: ptr<Worker>, dir: string, tally: ptr<Tally>) {
+    out(t_read_file(dir + "/report"))
+    let counts: TList = split_lines(t_read_file(dir + "/tally"))
+    if counts.len < 2 {
+        # The runner itself died. That is no pass.
+        outln("flow test: a worker process ended early")
+        tally.failed = tally.failed + 1
+        return
+    }
+    tally.passed = tally.passed + int_at(&counts, 0)
+    tally.failed = tally.failed + int_at(&counts, 1)
+}
+
+# The cases with up to `jobs` files at once. The report has the order of a
+# run with one job. The first file runs alone, because the first compile of
+# a checkout can build the compiler and the runtime. With --fail-fast no
+# file starts after a failure is reported.
+function run_parallel(ctx: ptr<Ctx>, o: ptr<Opts>, c: ptr<Cases>, nts: ptr<Natives>, jobs: i32, tally: ptr<Tally>) {
+    let total: i32 = c.source.len
+    let mut workers: ptr<Worker> = malloc(((total + 1) as i64) * 64) as ptr<Worker>
+    let mut n: i32 = 0
+    let mut i: i32 = 0
+    while i < total {
+        let first: i32 = i
+        while i < total and int_at(&c.file, i) == int_at(&c.file, first) and t_eq(tl_get(&c.backend, i), tl_get(&c.backend, first)) {
+            i = i + 1
+        }
+        let mut output: string = ""
+        if int_at(&c.native, first) < 0 {
+            output = stem(tl_get(&c.source, first))
+        }
+        workers[n] = Worker { first: first, last: i, pid: 0, done: false, output: output }
+        n = n + 1
+    }
+    let mut active: i32 = 0
+    let mut reported: i32 = 0
+    let mut stop: bool = false
+    while reported < n {
+        let mut limit: i32 = jobs
+        if not workers[0].done {
+            limit = 1
+        }
+        i = reported
+        while i < n and active < limit and not stop {
+            if workers[i].pid == 0 {
+                let mut clash: bool = false
+                let mut j: i32 = reported
+                while j < n {
+                    if workers[j].pid != 0 and not workers[j].done and t_len(workers[i].output) > 0 and t_eq(workers[j].output, workers[i].output) {
+                        clash = true
+                    }
+                    j = j + 1
+                }
+                if not clash {
+                    worker_start(ctx, o, c, nts, &workers[i], ctx.scratch + "/" + t_int(i))
+                    active = active + 1
+                }
+            }
+            i = i + 1
+        }
+        if active == 0 {
+            break
+        }
+        let mut status: i32 = 0
+        let pid: i32 = waitpid(0 - 1, &status, 0)
+        if pid < 0 {
+            break
+        }
+        i = 0
+        while i < n {
+            if workers[i].pid == pid {
+                workers[i].done = true
+                active = active - 1
+            }
+            i = i + 1
+        }
+        while reported < n and workers[reported].done and not stop {
+            worker_report(&workers[reported], ctx.scratch + "/" + t_int(reported), tally)
+            fflush(null)
+            reported = reported + 1
+            if o.fail_fast and tally.failed > 0 {
+                stop = true
+            }
+        }
+    }
+}
+
 function fatal(msg: string) -> i32 {
     errln("flow test: " + msg)
     return 2
@@ -2128,7 +2456,16 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
         }
     }
 
-    let mut o: Opts = Opts { kind: "", filter: "", has_filter: false, list: false, backend: default_backend, sanitize: "", profile: "", host: "", timeout: default_timeout, fail_fast: false, keep: false, verbose: false, paths: tl_new() }
+    let mut default_jobs: i32 = 1
+    if t_len(cfg.jobs.kind) > 0 {
+        let mut ok: bool = false
+        default_jobs = parse_int(cfg.jobs.text, &ok)
+        if not ok or default_jobs < 0 {
+            return fatal("[test].jobs must be a whole number: " + py_repr(cfg.jobs.text))
+        }
+    }
+
+    let mut o: Opts = Opts { kind: "", filter: "", has_filter: false, list: false, backend: default_backend, sanitize: "", profile: "", host: "", timeout: default_timeout, skipped: false, shard: 0, shards: 0, jobs: default_jobs, fail_fast: false, keep: false, verbose: false, paths: tl_new() }
     parse_args(argc, argv, &o)
 
     let mut backends: TList = tl_new()
@@ -2164,12 +2501,7 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
     }
     let files: TList = discover(&targets)
 
-    # Cases: parallel lists; native is the test index or -1.
-    let mut c_source: TList = tl_new()
-    let mut c_display: TList = tl_new()
-    let mut c_backend: TList = tl_new()
-    let mut c_native: TList = tl_new()
-    let mut c_file: TList = tl_new()
+    let mut cases: Cases = cases_new()
     let nts: ptr<Natives> = malloc(((files.len + 1) as i64) * 512) as ptr<Natives>
     let mut f: i32 = 0
     while f < files.len {
@@ -2183,35 +2515,32 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
             while b < backends.len {
                 let mut j: i32 = 0
                 while j < count {
-                    let display: string = rel + "::" + tl_get(&nts[f].names, j)
-                    if matches_filter(display, o.filter) and (t_len(o.kind) == 0 or t_eq(tl_get(&nts[f].kinds, j), o.kind)) {
-                        tl_push(&c_source, path)
-                        tl_push(&c_display, display)
-                        tl_push(&c_backend, tl_get(&backends, b))
-                        tl_push(&c_native, t_int(j))
-                        tl_push(&c_file, t_int(f))
+                    let name: string = tl_get(&nts[f].names, j)
+                    let display: string = rel + "::" + name
+                    let mut skip: string = tl_get(&nts[f].skips, j)
+                    let marked: bool = t_len(skip) > 0
+                    # --skipped runs a marked test, and so does its full name.
+                    if o.skipped or t_eq(o.filter, name) or t_eq(o.filter, display) {
+                        skip = ""
+                    }
+                    if matches_filter(display, o.filter) and (t_len(o.kind) == 0 or t_eq(tl_get(&nts[f].kinds, j), o.kind)) and (marked or not o.skipped) {
+                        cases_push(&cases, path, display, tl_get(&backends, b), j, f, skip)
                     }
                     j = j + 1
                 }
                 b = b + 1
             }
-        } elif has_main(source) and t_len(o.kind) == 0 {
+        } elif has_main(source) and t_len(o.kind) == 0 and not o.skipped {
             while b < backends.len {
                 if matches_filter(rel, o.filter) {
-                    tl_push(&c_source, path)
-                    tl_push(&c_display, rel)
-                    tl_push(&c_backend, tl_get(&backends, b))
-                    tl_push(&c_native, "-1")
-                    tl_push(&c_file, t_int(f))
+                    cases_push(&cases, path, rel, tl_get(&backends, b), 0 - 1, f, "")
                 }
                 b = b + 1
             }
         }
         f = f + 1
     }
-    let total: i32 = c_source.len
-
-    if total == 0 {
+    if cases.source.len == 0 {
         let mut tb: TBuf = tb_new()
         let mut q: i32 = 0
         while q < targets.len {
@@ -2224,17 +2553,32 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
         return fatal("no runnable tests found (" + tb_str(&tb) + ")")
     }
 
+    if o.shards > 0 {
+        cases = cases_shard(&cases, o.shard, o.shards)
+    }
+    let total: i32 = cases.source.len
+    let mut skips: i32 = 0
+    k = 0
+    while k < total {
+        if t_len(tl_get(&cases.skip, k)) > 0 {
+            skips = skips + 1
+        }
+        k = k + 1
+    }
+
     if o.list {
         let mut q: i32 = 0
         while q < total {
-            let mut line: string = tl_get(&c_display, q)
-            let native: i32 = parse_int(tl_get(&c_native, q), malloc(1) as ptr<bool>)
+            let mut line: string = tl_get(&cases.display, q)
+            let native: i32 = int_at(&cases.native, q)
             if native >= 0 {
-                let file: i32 = parse_int(tl_get(&c_file, q), malloc(1) as ptr<bool>)
-                line = line + " (" + tl_get(&nts[file].kinds, native) + ")"
+                line = line + " (" + tl_get(&nts[int_at(&cases.file, q)].kinds, native) + ")"
             }
             if backends.len > 1 {
-                line = line + " [" + tl_get(&c_backend, q) + "]"
+                line = line + " [" + tl_get(&cases.backend, q) + "]"
+            }
+            if t_len(tl_get(&cases.skip, q)) > 0 {
+                line = line + " " + tl_get(&cases.skip, q)
             }
             outln(line)
             q = q + 1
@@ -2247,7 +2591,11 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
     if backends.len > 1 {
         backend_text = backend_text + "," + tl_get(&backends, 1)
     }
-    outln("running " + t_int(total) + " tests (backend=" + backend_text + ")")
+    let mut part: string = ""
+    if o.shards > 0 {
+        part = ", shard " + t_int(o.shard) + "/" + t_int(o.shards)
+    }
+    outln("running " + t_int(total - skips) + " tests (backend=" + backend_text + part + ")")
 
     let scratch_tmpl: string = t_env("TMPDIR", "/tmp")
     let sbuf: ptr<u8> = t_dup(scratch_tmpl + "/flow-test.XXXXXX") as ptr<u8>
@@ -2256,65 +2604,33 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
     }
     let mut ctx: Ctx = Ctx { driver: resolve(t_env("FLOW_TEST_DRIVER", "flow")), build_dir: resolve(t_env("FLOW_TEST_BUILD_DIR", "build")), scratch: sbuf as string, shared_key: "", shared_wrapper: "", shared_exe: "", shared_refused: "" }
 
-    let mut failures: i32 = 0
-    let mut passed: i32 = 0
+    let mut tally: Tally = Tally { passed: 0, failed: 0 }
     let started: f64 = now()
-    let mut q: i32 = 0
-    while q < total {
-        let mut label: string = tl_get(&c_display, q)
-        if backends.len > 1 {
-            label = label + " [" + tl_get(&c_backend, q) + "]"
-        }
-        out("test " + label + " ... ")
-        fflush(null)
-        let fi: i32 = parse_int(tl_get(&c_file, q), malloc(1) as ptr<bool>)
-        let ni: i32 = parse_int(tl_get(&c_native, q), malloc(1) as ptr<bool>)
-        let r: Result = run_case(&ctx, &o, tl_get(&c_source, q), tl_get(&c_backend, q), &nts[fi], ni)
-        q = q + 1
-        if r.passed {
-            passed = passed + 1
-            outln("ok (" + fmt_f3(r.duration) + "s)")
-            if o.verbose {
-                if t_len(r.stdout) > 0 {
-                    outln("  stdout:")
-                    print_indented(r.stdout)
-                }
-                if t_len(r.stderr) > 0 {
-                    outln("  stderr:")
-                    print_indented(r.stderr)
-                }
-            }
-            continue
-        }
-        failures = failures + 1
-        outln("FAILED (" + r.phase + ", " + fmt_f3(r.duration) + "s)")
-        if t_len(r.message) > 0 {
-            outln("  " + replace_nl(r.message))
-        }
-        if t_len(r.stdout) > 0 {
-            outln("  stdout:")
-            print_indented(r.stdout)
-        }
-        if t_len(r.stderr) > 0 {
-            outln("  stderr:")
-            print_indented(r.stderr)
-        }
-        if o.fail_fast {
-            break
-        }
+    let mut jobs: i32 = o.jobs
+    if jobs == 0 {
+        jobs = flow_cores()
     }
-    shared_drop(&ctx, &o)
+    if jobs > 1 {
+        run_parallel(&ctx, &o, &cases, nts, jobs, &tally)
+    } else {
+        run_range(&ctx, &o, &cases, nts, 0, total, &tally)
+        shared_drop(&ctx, &o)
+    }
     t_run("rm -rf " + t_shq(ctx.scratch))
 
     let elapsed: f64 = now() - started
-    let ran: i32 = passed + failures
+    let ran: i32 = tally.passed + tally.failed
     let mut status: string = "ok"
-    if failures > 0 {
+    if tally.failed > 0 {
         status = "FAILED"
     }
-    outln("\ntest result: " + status + ". " + t_int(passed) + " passed; " + t_int(failures) + " failed; " + t_int(total - ran) + " not run; finished in " + fmt_f3(elapsed) + "s")
+    let mut skipped: string = ""
+    if skips > 0 {
+        skipped = t_int(skips) + " skipped; "
+    }
+    outln("\ntest result: " + status + ". " + t_int(tally.passed) + " passed; " + t_int(tally.failed) + " failed; " + skipped + t_int(total - skips - ran) + " not run; finished in " + fmt_f3(elapsed) + "s")
     fflush(null)
-    if failures == 0 {
+    if tally.failed == 0 {
         return 0
     }
     return 1

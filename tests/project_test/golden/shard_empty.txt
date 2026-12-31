@@ -1,0 +1,6 @@
+exit=0
+--- stdout
+running 0 tests (backend=c, shard 9/9)
+
+test result: ok. 0 passed; 0 failed; 0 not run; finished in N.NNNs
+--- stderr
