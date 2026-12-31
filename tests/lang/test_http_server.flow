@@ -1,0 +1,208 @@
+# std.http_server over real sockets of this machine. The server and its
+# clients take turns in one thread.
+
+import std.bytebuf { ByteBuf, bb_new, bb_free, bb_put_bytes, bb_cstr }
+import std.http
+import std.http_server
+import std.socket
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+    function strlen(s: string) -> i64
+    function strstr(s: string, part: string) -> string
+    function malloc(size: i64) -> ptr<void>
+}
+
+struct Site {
+    calls: i32
+}
+
+function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
+    let state: ptr<Site> = req.context as ptr<Site>
+    state.calls = state.calls + 1
+    if http_route(req, "GET", "/hello/:name") {
+        http_text(res, "Hello, " + http_param(req, "name"))
+    } elif http_route(req, "POST", "/echo") {
+        http_bytes(res, "application/octet-stream", req.body as ptr<u8>, req.body_len)
+    } elif http_route(req, "GET", "/big") {
+        let n: i64 = 3000000
+        let p: ptr<u8> = malloc(n) as ptr<u8>
+        let mut i: i64 = 0
+        while i < n {
+            p[i] = (97 + i % 26) as u8
+            i = i + 1
+        }
+        http_bytes(res, "text/plain", p, n)
+    } elif http_route(req, "GET", "/bye") {
+        http_text(res, "bye")
+        res.close = true
+    } else {
+        http_error(res, 404)
+    }
+}
+
+function rounds(s: ptr<HttpServer>, n: i32) -> void {
+    for i in 0..n {
+        http_server_step(s, 1)
+    }
+}
+
+function say(fd: i32, text: string) -> void {
+    sock_write(fd, text as ptr<u8>, strlen(text))
+}
+
+# Read until the text holds `until`, or the server closes when it is "".
+# The server gets a turn between two reads.
+function receive(s: ptr<HttpServer>, fd: i32, out: ptr<ByteBuf>, until: string) -> bool {
+    let chunk: ptr<u8> = malloc(65536) as ptr<u8>
+    for turn in 0..20000 {
+        let n: i64 = sock_read(fd, chunk, 65536)
+        if n > 0 {
+            bb_put_bytes(out, chunk, n as i32)
+        } elif n == 0 {
+            return strlen(until) == 0
+        } elif n != sock_again() as i64 {
+            return false
+        }
+        if strlen(until) > 0 and strstr(bb_cstr(out), until) as ptr<u8> != null {
+            return true
+        }
+        http_server_step(s, 1)
+    }
+    return false
+}
+
+function count(text: string, part: string) -> i32 {
+    let mut n: i32 = 0
+    let mut at: string = strstr(text, part)
+    while at as ptr<u8> != null {
+        n = n + 1
+        at = strstr((at as ptr<u8> + 1) as string, part)
+    }
+    return n
+}
+
+function talk(s: ptr<HttpServer>, state: ptr<Site>) -> i32 {
+    let c: i32 = sock_connect("127.0.0.1", s.port, 1000)
+    if c < 0 { return 1 }
+
+    # Two requests on one connection, the first in small pieces.
+    let mut got: ptr<ByteBuf> = bb_new(1024)
+    let slow: string = "GET /hello/ada HTTP/1.1\r\nHost: a\r\n\r\n"
+    let p: ptr<u8> = slow as ptr<u8>
+    let mut i: i64 = 0
+    while i < strlen(slow) {
+        sock_write(c, p + i, 1)
+        rounds(s, 1)
+        i = i + 1
+    }
+    if not receive(s, c, got, "Hello, ada") or state.calls != 1 { return 2 }
+    say(c, "GET /none HTTP/1.1\r\nHost: a\r\n\r\n")
+    if not receive(s, c, got, "404 Not Found\r\n") or not receive(s, c, got, "\r\n\r\nNot Found") { return 3 }
+
+    # Three that arrive together are answered in order.
+    bb_free(got)
+    got = bb_new(1024)
+    say(c, "GET /hello/1 HTTP/1.1\r\nHost: a\r\n\r\nPOST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nthereGET /hello/3 HTTP/1.1\r\nHost: a\r\n\r\n")
+    if not receive(s, c, got, "Hello, 3") { return 4 }
+    let first: i64 = strstr(bb_cstr(got), "Hello, 1") as i64
+    let second: i64 = strstr(bb_cstr(got), "there") as i64
+    if first == 0 or second <= first or strstr(bb_cstr(got), "Hello, 3") as i64 <= second { return 5 }
+
+    # A client that waits for permission to send its body gets it.
+    bb_free(got)
+    got = bb_new(1024)
+    say(c, "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\nExpect: 100-continue\r\n\r\n")
+    if not receive(s, c, got, "100 Continue\r\n\r\n") { return 6 }
+    say(c, "body")
+    if not receive(s, c, got, "\r\n\r\nbody") { return 7 }
+
+    # A stuck client holds up nobody.
+    let stuck: i32 = sock_connect("127.0.0.1", s.port, 1000)
+    say(stuck, "GET /hello/never HTTP/1.1\r\nHo")
+    rounds(s, 3)
+    bb_free(got)
+    got = bb_new(1024)
+    say(c, "GET /hello/you HTTP/1.1\r\nHost: a\r\n\r\n")
+    if not receive(s, c, got, "Hello, you") { return 8 }
+    if s.count != 2 { return 9 }
+
+    # It is told so when its time is up, and dropped.
+    s.conns[1].deadline = 0
+    bb_free(got)
+    got = bb_new(1024)
+    if not receive(s, stuck, got, "") or count(bb_cstr(got), "408 Request Timeout") != 1 { return 10 }
+    sock_close(stuck)
+    rounds(s, 3)
+    if s.count != 1 { return 11 }
+
+    # A response larger than what the socket takes at once.
+    bb_free(got)
+    got = bb_new(1024)
+    say(c, "GET /big HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    if not receive(s, c, got, "") or got.len < 3000000 or count(bb_cstr(got), "Connection: close") != 1 { return 12 }
+    if got.p[got.len - 1] as i32 != 97 + 2999999 % 26 { return 13 }
+    sock_close(c)
+    rounds(s, 3)
+    if s.count != 0 { return 14 }
+    return 0
+}
+
+function endings(s: ptr<HttpServer>, state: ptr<Site>) -> i32 {
+    # A malformed request is answered and nothing after it is read.
+    let before: i32 = state.calls
+    let mut got: ptr<ByteBuf> = bb_new(1024)
+    let bad: i32 = sock_connect("127.0.0.1", s.port, 1000)
+    say(bad, "GET / HTTP/1.1\r\nHost : a\r\n\r\nGET /hello/x HTTP/1.1\r\nHost: a\r\n\r\n")
+    if not receive(s, bad, got, "") or count(bb_cstr(got), "HTTP/1.1 ") != 1 or count(bb_cstr(got), "400 Bad Request") != 1 { return 20 }
+    if state.calls != before { return 21 }
+    sock_close(bad)
+
+    # The handler can end the connection.
+    got = bb_new(1024)
+    let bye: i32 = sock_connect("127.0.0.1", s.port, 1000)
+    say(bye, "GET /bye HTTP/1.1\r\nHost: a\r\n\r\nGET /bye HTTP/1.1\r\nHost: a\r\n\r\n")
+    if not receive(s, bye, got, "") or count(bb_cstr(got), "\r\n\r\nbye") != 1 { return 22 }
+    sock_close(bye)
+
+    # HTTP/1.0 closes unless it asks to stay.
+    got = bb_new(1024)
+    let old: i32 = sock_connect("127.0.0.1", s.port, 1000)
+    say(old, "GET /hello/a HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n")
+    if not receive(s, old, got, "Hello, a") or count(bb_cstr(got), "Connection: keep-alive") != 1 { return 23 }
+    say(old, "GET /hello/b HTTP/1.0\r\n\r\n")
+    if not receive(s, old, got, "") or count(bb_cstr(got), "Hello, b") != 1 { return 24 }
+    sock_close(old)
+
+    # More clients than the limit wait their turn.
+    s.max_connections = 2
+    let mut c: array<i32, 4> = [0, 0, 0, 0]
+    for i in 0..4 {
+        c[i] = sock_connect("127.0.0.1", s.port, 1000)
+        say(c[i], "GET /hello/z HTTP/1.1\r\nHost: a\r\n\r\n")
+    }
+    rounds(s, 5)
+    if s.count != 2 { return 25 }
+    for i in 0..4 {
+        got = bb_new(1024)
+        if not receive(s, c[i], got, "Hello, z") { return 26 }
+        sock_close(c[i])
+    }
+
+    # The port is taken, and the text says so.
+    let taken: HttpServer = http_server_open("127.0.0.1", s.port, site)
+    if taken.listener >= 0 or strcmp(sock_error(taken.listener), "Address already in use") != 0 { return 27 }
+    return 0
+}
+
+function main() -> i32 {
+    let mut state: Site = Site { calls: 0 }
+    let mut s: HttpServer = http_server_open("127.0.0.1", 0, site)
+    if s.listener < 0 or s.port <= 0 { return 100 }
+    s.context = &state as ptr<void>
+    let mut rc: i32 = talk(&s, &state)
+    if rc == 0 { rc = endings(&s, &state) }
+    http_server_close(&s)
+    if rc == 0 and sock_connect("127.0.0.1", s.port, 200) >= 0 { return 101 }
+    return rc
+}
