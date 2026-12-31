@@ -3842,7 +3842,9 @@ std.simd: 32 bytes at a time.  U8x32 is a block of 32 bytes. Each operation is a
 | Name | Signature | Docs |
 |------|-----------|------|
 | `u8x32_load` | `(p: ptr<u8>) -> U8x32` | - |
+| `u8x32_load` | `(data: span<u8>, at: i32) -> U8x32` | The first and the last byte are read with their checks, so all 32 are inside. |
 | `u8x32_store` | `(v: U8x32, p: ptr<u8>) -> void` | - |
+| `u8x32_store` | `(v: U8x32, data: span<u8>, at: i32) -> void` | - |
 | `u8x32_splat` | `(x: u8) -> U8x32` | - |
 | `u8x32_eq` | `(a: U8x32, b: U8x32) -> U8x32` | - |
 | `u8x32_lt` | `(a: U8x32, b: U8x32) -> U8x32` | - |
