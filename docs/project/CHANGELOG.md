@@ -4,6 +4,11 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Standard library: `std.json_path` finds values in JSON text with the query language of RFC 9535. See
+  `docs/library/json-path.md`.
+- Standard library: `std.rtree` answers which of many rectangles touch a given one, `std.clock` waits
+  until a moment, `std.wire` turns arrays of numbers into bytes in either order, and `slice_run_end`
+  finds the end of a run of equal items.
 - `flow test`: `@skip("reason")` before a named test leaves it out of a normal run. `--skipped`, or the
   full name of the test in `--filter`, runs it.
 - `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
