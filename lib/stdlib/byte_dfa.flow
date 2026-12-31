@@ -987,11 +987,13 @@ function bd_next_part(d: ptr<ByteDfa>, text: span<u8>, at: i32) -> i32 {
     let w2: vec32<u8> = wide[k2] as vec32<u8>
     let w3: vec32<u8> = wide[k3] as vec32<u8>
     let mut p: i32 = at
+    # One slice covers the four loads of a step.
     while p + 32 + len <= text.len {
-        let a: vec32<u8> = (vec_load<vec32<u8>>(text, p) - l0) <= w0
-        let b: vec32<u8> = (vec_load<vec32<u8>>(text, p + 1) - l1) <= w1
-        let c: vec32<u8> = (vec_load<vec32<u8>>(text, p + k2) - l2) <= w2
-        let e: vec32<u8> = (vec_load<vec32<u8>>(text, p + k3) - l3) <= w3
+        let block: span<u8> = text[p..p + 32 + len]
+        let a: vec32<u8> = (vec_load<vec32<u8>>(block, 0) - l0) <= w0
+        let b: vec32<u8> = (vec_load<vec32<u8>>(block, 1) - l1) <= w1
+        let c: vec32<u8> = (vec_load<vec32<u8>>(block, k2) - l2) <= w2
+        let e: vec32<u8> = (vec_load<vec32<u8>>(block, k3) - l3) <= w3
         let hit: vec32<u8> = a & b & c & e
         if vec_any(hit) { return p + bits_ctz64(vec_mask(hit)) }
         p = p + 32
