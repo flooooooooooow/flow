@@ -1,0 +1,39 @@
+# LLVM vectorizes a loop only when its step is fixed. The MLIR backend must
+# not pick between counting up and down inside an innermost loop.
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const PROGRAM: string = "@noinline\nfunction known(xs: span<mut f32>) { for i in 0 to xs.len { xs[i] = xs[i] * 0.5 } }\n@noinline\nfunction either(xs: span<mut f32>, n: i32) { for i in 0 to n { xs[i] = 1.5 } }\nfunction main() -> i32 { return 0 }\n"
+
+# The text of one function of an MLIR module.
+function body_of(mlir: string, name: string) -> string {
+    let from: i32 = s_find(mlir, "func.func @" + name + "(", 0)
+    if from < 0 { return "" }
+    let rest: string = s_slice(mlir, from, s_len(mlir))
+    return s_slice(rest, 0, s_find(rest, "\n  }", 0))
+}
+
+function check_steps() -> i32 {
+    let source: string = t_tmp() + "/loops.flow"
+    if not write_text(source, PROGRAM) { return T_FAIL }
+    if t_run(t_cmd(sl_of3("./flow", "mlir", source))) != 0 {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let mlir: string = read_text(t_out())
+    let known: string = body_of(mlir, "known")
+    let either: string = body_of(mlir, "either")
+    if not a_true("both functions are in the module", s_len(known) > 0 and s_len(either) > 0) { return T_FAIL }
+    if not a_true("0 to xs.len has a fixed step", not s_contains(known, "arith.select")) { return T_FAIL }
+    if not a_true("0 to n has a fixed step in each direction", not s_contains(either, "arith.select")) { return T_FAIL }
+    if not a_eq_int(count_of(known, "llvm.store"), 2, "stores in the loop that only counts up, with its span's slot") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("mlir_loop_direction")
+    t_start()
+    t_end("the_step_is_fixed", check_steps())
+    t_done()
+    return 0
+}

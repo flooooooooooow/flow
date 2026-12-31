@@ -15655,8 +15655,6 @@ function mlg_emit_cf_for(m: ptr<Mlg>, st: i32, has_step: i32, step_val: i32) {
             mlg_s(m, " : index")
             mlg_nl(m)
         } else {
-            let one: i32 = mlg_emit_idx_const(m, 1)
-            let neg: i32 = mlg_emit_idx_const(m, 0 - 1)
             asc = mlg_new_val(m, MT_I1)
             mlg_line(m)
             mlg_v(m, asc)
@@ -15664,17 +15662,6 @@ function mlg_emit_cf_for(m: ptr<Mlg>, st: i32, has_step: i32, step_val: i32) {
             mlg_v(m, lb)
             mlg_s(m, ", ")
             mlg_v(m, ub)
-            mlg_s(m, " : index")
-            mlg_nl(m)
-            step = mlg_new_val(m, MT_INDEX)
-            mlg_line(m)
-            mlg_v(m, step)
-            mlg_s(m, " = arith.select ")
-            mlg_v(m, asc)
-            mlg_s(m, ", ")
-            mlg_v(m, one)
-            mlg_s(m, ", ")
-            mlg_v(m, neg)
             mlg_s(m, " : index")
             mlg_nl(m)
         }
@@ -15686,6 +15673,21 @@ function mlg_emit_cf_for(m: ptr<Mlg>, st: i32, has_step: i32, step_val: i32) {
             mlg_free_i32(locs)
             return
         }
+    }
+    if step == V_NONE {
+        let one: i32 = mlg_emit_idx_const(m, 1)
+        let neg: i32 = mlg_emit_idx_const(m, 0 - 1)
+        step = mlg_new_val(m, MT_INDEX)
+        mlg_line(m)
+        mlg_v(m, step)
+        mlg_s(m, " = arith.select ")
+        mlg_v(m, asc)
+        mlg_s(m, ", ")
+        mlg_v(m, one)
+        mlg_s(m, ", ")
+        mlg_v(m, neg)
+        mlg_s(m, " : index")
+        mlg_nl(m)
     }
     mlg_emit_cf_loop(m, st, lb, ub, step, pred, asc, e, locs, nc)
     mlg_label_args(m, e, 1, locs, nc)
