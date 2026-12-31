@@ -4,6 +4,38 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+## [2.1.0] - 2026-12-31
+
+Flow 2.1.0, with compiler 0.12.0.
+
+### In short
+
+- HTTP and HTTPS: a server, a client and TLS in the standard library. See `docs/library/http.md`.
+- A test block can run on every value of a type, on drawn values, or over every state a model can reach.
+  `flow test` runs files in parallel and splits a run over machines. See `docs/language/testing.md`.
+- `embed_file` puts a file into the program when it is compiled.
+- New modules for JSON queries, `.env` files, number formatting, big integers, HKDF and spatial search.
+- Many programs that the MLIR backend refused or compiled wrongly now give the same result as with C.
+
+### May need a change in your program
+
+- An underscore spelling of a path, such as `Color_Red` for `Color.Red`, prints a warning.
+  It will stop compiling in the next release. `flow tool path_migrate --write --dir DIR`
+  changes the files that git tracks in a folder.
+- With `--strict`, an array from a variable or a function must have the declared number of elements,
+  and a literal that is too long is an error.
+- A negative index into a span stops the program.
+- `std.net` has no `http_get` and `http_post`. Use `std.http_client`.
+
+### Known problems
+
+- Reading a `const` whose type is an array of arrays can crash on both backends (#2641). A local `let` works.
+- A function that writes a `const` array it was given crashes in unoptimised C (#2642).
+- MLIR backend: passing a whole `const` array of arrays to a function in a very long loop can overflow
+  the stack, and some copies of a `const` array above 64 KiB are not freed.
+
+### Every change
+
 - Compiler (C backend): a call of an imported function that declares an effect is written with the right
   name when the type of an argument is not worked out, as for a loop variable. `count(i)` was written as
   `count_Count(i)`. Covered by `tests/lang/test_effect_import_untyped_arg.flow`.
@@ -90,7 +122,6 @@ All notable changes to FLOW will be documented in this file.
   compile.
 - Compiler (C backend): a number with a leading zero is decimal. `010` was read as 8, and `0099` did not
   compile. Covered by `tests/lang/test_leading_zero.flow`.
-
 - Compiler: `Trait.method(x)` calls the method that the type of `x` gives the trait (#2184).
   `impl Shape for Sq` with `function area(self)` still declares `Sq_Shape_area`, and now
   `Shape.area(s)` calls it. Each such method also gets a function `Shape_area`, one overload per
@@ -98,11 +129,6 @@ All notable changes to FLOW will be documented in this file.
 - Compiler: a local of function type hides a function of the same name (#2289). A call of the local asked
   for the function's effects, and `@safe` and lifetime domain rules judged it by the function's attributes.
   Covered by `tests/lang/test_local_value_hides_function.flow`.
-
-## [2.1.0] - 2026-12-30
-
-Flow 2.1.0, with compiler 0.12.0.
-
 - MLIR backend: an integer constant from an `@cImport` header has its C value, read with clang. It was
   written as `# Undefined variable`. A header name with no integer value refuses the program and is
   named in the message (#2575).
