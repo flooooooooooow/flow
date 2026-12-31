@@ -454,7 +454,7 @@ const fix = (x, n = 2) => x.toFixed(n);
   let sound = null;
   flow.drum_start();
   const me = part(surface, {
-    rest: 1200,
+    rest: forever,
     size: () => {
       const b = box(surface), wide = b.width >= 440 ? 500 : 360;
       flow.drum_size(b.width, b.height, ratio());
@@ -463,11 +463,13 @@ const fix = (x, n = 2) => x.toFixed(n);
       places();
     },
     tick: (ms) => {
-      if (flow.drum_tick(ms)) hit(flow.drum_step());
+      if (flow.drum_tick(ms) && touched) hit(flow.drum_step());
       if (playing) me.until = performance.now() + 1200;
     },
   });
-  let playing = false;
+  // It plays without sound until somebody uses it.
+  let playing = !still.matches && flow.drum_play() !== 0, touched = false;
+  if (playing) pads.find((b) => b.id.endsWith('-32'))?.setAttribute('aria-label', 'pause');
   function places() {
     pads.forEach((b) => {
       flow.drum_place(Number(b.id.slice(7)));
@@ -516,6 +518,7 @@ const fix = (x, n = 2) => x.toFixed(n);
       pads[by].focus();
     });
     b.addEventListener('click', () => {
+      touched = true;
       if (id < 32) { if (flow.drum_tap(id)) voice(id >> 3); }
       else if (id === 32) { playing = flow.drum_play() !== 0; b.setAttribute('aria-label', playing ? 'pause' : 'play'); }
       else if (id < 35) flow.drum_tempo(id === 33 ? -4 : 4);
