@@ -1,0 +1,16 @@
+exit=1
+--- stdout
+running 5 tests (backend=c)
+test tests/a_robot.flow::arm ... skipped: needs a "robot"
+test tests/a_robot.flow::warm ... ok (N.NNNs)
+test tests/a_robot.flow::no reason ... skipped
+test tests/b/same.flow ... ok (N.NNNs)
+test tests/c/same.flow ... ok (N.NNNs)
+test tests/d_fails.flow::wrong ... FAILED (run, N.NNNs)
+  exit code 1, expected 0
+  stderr:
+    expect failed (line 2)
+test tests/e_last.flow::after the failure ... ok (N.NNNs)
+
+test result: FAILED. 4 passed; 1 failed; 2 skipped; 0 not run; finished in N.NNNs
+--- stderr

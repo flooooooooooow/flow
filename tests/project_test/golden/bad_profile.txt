@@ -6,5 +6,6 @@ usage: flow test [-h] [--filter FILTER] [--kind {example,some,every,reach}]
                  [--sanitize SANITIZE] [--profile {safety,flight}]
                  [--host {flowc,python,auto}] [--timeout TIMEOUT]
                  [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]
+                 [--jobs JOBS] [--shard K/N] [--skipped]
                  [paths ...]
 flow test: error: argument --profile: invalid choice: 'none' (choose from safety, flight)

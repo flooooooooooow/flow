@@ -1,0 +1,11 @@
+exit=0
+--- stdout
+running 3 tests (backend=c, shard 1/2)
+test tests/a_robot.flow::arm ... skipped: needs a "robot"
+test tests/a_robot.flow::warm ... ok (N.NNNs)
+test tests/a_robot.flow::no reason ... skipped
+test tests/c/same.flow ... ok (N.NNNs)
+test tests/e_last.flow::after the failure ... ok (N.NNNs)
+
+test result: ok. 3 passed; 0 failed; 2 skipped; 0 not run; finished in N.NNNs
+--- stderr
