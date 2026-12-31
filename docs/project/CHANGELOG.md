@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- `flow fmt`, `flow python` and the language server read a file with a refinement type or a checked
+  conversion (`let m: Month = n else { ... }`). They stopped at `where` and at `else` (#2576).
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
   its costliest overload. They kept only the last overload, so the bound could be too low.
 - Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into

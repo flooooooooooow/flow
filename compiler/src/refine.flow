@@ -1431,3 +1431,84 @@ export function flowc_refine_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
     free(t.fnr as ptr<u8>)
     return m
 }
+
+# 1 when the word `if` stands in src[s, e): the `else` after it belongs to a
+# value `if`.
+function rf_has_if(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut i: i32 = s
+    while i < e {
+        if src[i] == 34 {
+            i = rf_string_end(src, i, e)
+            continue
+        }
+        if rf_at_kw(src, i, e, "if") == 1 and rf_is_ident(src[i - 1] as i32) == 0 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# For the tools that parse a file as it is written (the formatter, the
+# language server, `flow python`): put spaces over the `where` of each
+# refinement type, and write `if 1` over the `else` of a checked conversion.
+# The text parses and every byte keeps its line and column. It is for
+# reading declarations. A compiler that emits code uses
+# flowc_refine_expand_in_place.
+export function flowc_refine_relax_in_place(src: ptr<u8>, n: i32) {
+    let mut t: RfTable = RfTable {
+        ty: malloc((RF_MAX_TYPES * RF_TY_W * 4) as i64) as ptr<i32>,
+        n_ty: 0,
+        fnr: null,
+        n_fn: 0
+    }
+    let mut i: i32 = 0
+    while i < n {
+        let mut k: i32 = i
+        while k < n and (src[k] == 32 or src[k] == 9) {
+            k = k + 1
+        }
+        if k == i {
+            t.n_ty = 0
+            rf_scan_type(&t, src, i, n)
+            if t.n_ty == 1 {
+                let mut b: i32 = t.ty[3]
+                while b < t.ty[5] {
+                    src[b] = 32
+                    b = b + 1
+                }
+            }
+        }
+        # Statements can share a line: `{ let m: Month = n else { ... }`.
+        while k < n and src[k] != 10 and src[k] != 35 {
+            if src[k] == 34 {
+                k = rf_string_end(src, k, n)
+                continue
+            }
+            if rf_at_kw(src, k, n, "let") == 1 and (k == 0 or rf_is_ident(src[k - 1] as i32) == 0) {
+                let mut s: i32 = rf_skip_ws(src, k + 3, n)
+                if rf_at_kw(src, s, n, "mut") == 1 {
+                    s = rf_skip_ws(src, s + 3, n)
+                }
+                let c: i32 = rf_skip_ws(src, rf_ident_end(src, s, n), n)
+                if c > s and c < n and src[c] == 58 {
+                    let at: i32 = rf_find_else(src, c, n)
+                    if at >= 0 and rf_has_if(src, c, at) == 0 {
+                        src[at] = 105
+                        src[at + 1] = 102
+                        src[at + 2] = 32
+                        src[at + 3] = 49
+                    }
+                }
+                k = k + 3
+                continue
+            }
+            k = k + 1
+        }
+        while k < n and src[k] != 10 {
+            k = k + 1
+        }
+        i = k + 1
+    }
+    free(t.ty as ptr<u8>)
+}
