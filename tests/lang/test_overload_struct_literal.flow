@@ -1,0 +1,46 @@
+# A struct literal picks the overload, as a variable of that type does
+# (#2528). Exit 0 on success.
+
+struct Sq {
+    side: i32
+}
+
+struct Ci {
+    r: i32
+}
+
+function area(s: Sq) -> i32 {
+    return s.side * s.side
+}
+
+function area(c: Ci) -> i32 {
+    return 3 * c.r * c.r
+}
+
+function mix(a: Sq, k: i32) -> i32 {
+    return a.side + k
+}
+
+function mix(a: Ci, k: i32) -> i32 {
+    return a.r - k
+}
+
+function main() -> i32 {
+    if area(Ci { r: 2 }) != 12 {
+        return 1
+    }
+    if area(Sq { side: 5 }) != 25 {
+        return 2
+    }
+    let inside: i32 = area(Sq { side: area(Ci { r: 1 }) })
+    if inside != 9 {
+        return 3
+    }
+    if mix(Ci { r: 9 }, 2) != 7 {
+        return 4
+    }
+    if mix(Sq { side: 9 }, 2) != 11 {
+        return 5
+    }
+    return 0
+}

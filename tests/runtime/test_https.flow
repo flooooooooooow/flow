@@ -1,0 +1,253 @@
+# std.https and std.tls: a server and a client over TLS, and what the client
+# has to refuse. The servers run in a child process, with certificates made
+# here. Without OpenSSL in the build there is nothing to test.
+
+import std.http_message
+import std.http_client
+import std.http_server
+import std.https
+import std.socket
+import std.tls
+
+@cEmbed("#include <stdlib.h>
+#include <unistd.h>
+static const char *test_https_folder(void) {
+  static char name[] = \"/tmp/flow_https.XXXXXX\";
+  return mkdtemp(name);
+}
+")
+
+extern {
+    function fork() -> i32
+    function kill(pid: i32, sig: i32) -> i32
+    function waitpid(pid: i32, status: ptr<i32>, options: i32) -> i32
+    function _exit(code: i32) -> void
+    function strcmp(a: string, b: string) -> i32
+    function strlen(s: string) -> i64
+    function strstr(s: string, part: string) -> string
+    function malloc(size: i64) -> ptr<void>
+    function snprintf(out: ptr<u8>, n: i64, fmt: string, ...) -> i32
+    function test_https_folder() -> string
+    function unlink(path: string) -> i32
+    function rmdir(path: string) -> i32
+    function access(path: string, mode: i32) -> i32
+}
+
+const BIG: i64 = 3000000
+
+function same(a: string, b: string) -> bool {
+    if strcmp(a, b) == 0 {
+        return true
+    }
+    println("got [" + a + "], wanted [" + b + "]")
+    return false
+}
+
+function mentions(text: string, part: string) -> bool {
+    if strstr(text, part) as ptr<u8> != null {
+        return true
+    }
+    println("got [" + text + "], wanted something with [" + part + "]")
+    return false
+}
+
+function address(scheme: string, host: string, port: i32, path: string) -> string {
+    let out: ptr<u8> = malloc(256) as ptr<u8>
+    snprintf(out, 256, "%s://%s:%d%s", scheme, host, port, path)
+    return out as string
+}
+
+function block(n: i64) -> ptr<u8> {
+    let p: ptr<u8> = malloc(n + 1) as ptr<u8>
+    let mut i: i64 = 0
+    while i < n {
+        p[i] = (i % 251 + 1) as u8
+        i = i + 1
+    }
+    p[n] = 0
+    return p
+}
+
+struct Ports {
+    plain: i32,
+    secure: i32
+}
+
+function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
+    let ports: ptr<Ports> = req.context as ptr<Ports>
+    if http_route(req, "GET", "/hello") {
+        http_text(res, "Hello over ")
+        http_add(res, http_header(req, "Host"))
+    } elif http_route(req, "GET", "/big") {
+        http_bytes(res, "text/plain", block(BIG), BIG)
+    } elif http_route(req, "POST", "/size") {
+        http_text(res, if req.body_len == BIG { "all" } else { "short" })
+    } elif http_route(req, "GET", "/who") {
+        http_text(res, "[")
+        http_add(res, http_header(req, "Authorization"))
+        http_add(res, "]")
+    } elif http_route(req, "GET", "/up") {
+        http_redirect(res, 302, address("https", "127.0.0.1", ports.secure, "/who"))
+    } else {
+        http_error(res, 404)
+    }
+}
+
+function serve(s: ptr<HttpServer>) -> i32 {
+    let pid: i32 = fork()
+    if pid == 0 {
+        http_server_run(s)
+        _exit(0)
+    }
+    return pid
+}
+
+function good_calls(ca: string, ports: ptr<Ports>) -> i32 {
+    let mut c: HttpClient = http_client_new()
+    c.layer = tls_client_trusting(ca)
+    if c.layer == null { return 1 }
+    let mut call: HttpCall = http_call_new("GET", address("https", "127.0.0.1", ports.secure, "/hello"))
+    let mut r: HttpReply = http_client_fetch(&c, &call)
+    if r.status != 200 or not mentions(r.body, "Hello over 127.0.0.1:") or not same(r.error, "") { return 2 }
+
+    # The session stays open, also past the tickets that TLS 1.3 sends.
+    let kept: i32 = c.stream.fd
+    r = http_client_fetch(&c, &call)
+    if r.status != 200 or kept < 0 or c.stream.fd != kept { return 3 }
+
+    # More bytes than a socket takes at once, both ways.
+    call = http_call_new("GET", address("https", "127.0.0.1", ports.secure, "/big"))
+    r = http_client_fetch(&c, &call)
+    if r.status != 200 or r.body_len != BIG or strcmp(r.body, block(BIG) as string) != 0 { return 4 }
+    call = http_call_new("POST", address("https", "127.0.0.1", ports.secure, "/size"))
+    http_bytes(&call.message, "text/plain", block(BIG), BIG)
+    r = http_client_fetch(&c, &call)
+    if not same(r.body, "all") { return 5 }
+
+    # From http to https is another server, so the password stays behind.
+    call = http_call_new("GET", address("http", "127.0.0.1", ports.plain, "/up"))
+    http_set_header(&call.message, "Authorization", "Basic abc")
+    r = http_client_fetch(&c, &call)
+    if r.redirects != 1 or not same(r.body, "[]") { return 6 }
+    http_client_free(&c)
+    tls_free(c.layer)
+    return 0
+}
+
+function refused(layer: ptr<SockLayer>, url: string, why: string) -> bool {
+    let mut c: HttpClient = http_client_new()
+    c.layer = layer
+    c.timeout_ms = 5000
+    let mut call: HttpCall = http_call_new("GET", url)
+    let r: HttpReply = http_client_fetch(&c, &call)
+    http_client_free(&c)
+    tls_free(layer)
+    return r.status == 0 and mentions(r.error, why)
+}
+
+function bad_calls(ca: string, other_ca: string, ports: ptr<Ports>) -> i32 {
+    # Signed by nobody the system knows, or by somebody else.
+    let url: string = address("https", "127.0.0.1", ports.secure, "/hello")
+    if not refused(tls_client(), url, "the certificate is not accepted") { return 20 }
+    if not refused(tls_client_trusting(other_ca), url, "the certificate is not accepted") { return 21 }
+    # The right certificate for another name.
+    if not refused(tls_client_trusting(ca), address("https", "localhost", ports.secure, "/hello"), "mismatch") { return 22 }
+    # One side speaks TLS and the other does not.
+    if not refused(tls_client_trusting(ca), address("https", "127.0.0.1", ports.plain, "/hello"), "TLS failed") { return 23 }
+    let plain: HttpReply = http_get(address("http", "127.0.0.1", ports.secure, "/hello"))
+    if plain.status != 0 { return 24 }
+    # Without a layer there is no silent change to http.
+    let none: HttpReply = http_get(url)
+    if none.status != 0 or not same(none.error, "https needs std.https") { return 25 }
+    if tls_client_trusting("") != null or tls_client_trusting("/none/ca.pem") != null { return 26 }
+    if not mentions(tls_error(), "cannot read the trusted certificates") { return 27 }
+    return 0
+}
+
+# A reply without a length ends with the session. One that was cut off by
+# closing the socket must not pass for a whole one.
+function cut_off(cert: string, key: string, proper: bool) -> i32 {
+    let listener: i32 = sock_listen("127.0.0.1", 0)
+    let pid: i32 = fork()
+    if pid == 0 {
+        let mut wait: SockWait = SockWait { fd: listener, want: SOCK_READ as i16, got: 0 }
+        sock_poll(&wait, 1, 5000)
+        let mut s: SockStream = sock_stream(sock_accept(listener), tls_server(cert, key), "")
+        let mut b: array<u8, 4096> = []
+        while sock_stream_read(&s, &b[0], 4096) == sock_again() as i64 {
+            wait = SockWait { fd: s.fd, want: sock_stream_wants(&s, true, false) as i16, got: 0 }
+            sock_poll(&wait, 1, 5000)
+        }
+        let text: string = "HTTP/1.1 200 OK\r\n\r\npay 100"
+        sock_stream_write(&s, text as ptr<u8>, strlen(text))
+        if proper {
+            sock_stream_finish(&s)
+        }
+        sock_stream_close(&s)
+        _exit(0)
+    }
+    let mut c: HttpClient = http_client_new()
+    c.layer = tls_client_trusting(cert)
+    let mut call: HttpCall = http_call_new("GET", address("https", "127.0.0.1", sock_port(listener), "/"))
+    let r: HttpReply = http_client_fetch(&c, &call)
+    waitpid(pid, null, 0)
+    sock_close(listener)
+    if proper and (r.status != 200 or not same(r.body, "pay 100")) { return 40 }
+    if not proper and (r.status != 0 or strlen(r.error) == 0) { return 41 }
+    return 0
+}
+
+function main() -> i32 {
+    let probe: ptr<SockLayer> = tls_client()
+    if probe == null and strcmp(tls_error(), "this program was built without OpenSSL") == 0 {
+        println("no OpenSSL in this build")
+        return 0
+    }
+    tls_free(probe)
+
+    let dir: string = test_https_folder()
+    if dir as ptr<u8> == null { return 89 }
+    let cert: string = dir + "/cert.pem"
+    let key: string = dir + "/key.pem"
+    let cert2: string = dir + "/cert2.pem"
+    let key2: string = dir + "/key2.pem"
+    let mut rc: i32 = 0
+    if not tls_self_signed(cert, key, "127.0.0.1") or not tls_self_signed(cert2, key2, "127.0.0.1") { rc = 90 }
+    if tls_self_signed(cert2, dir + "/none/key.pem", "a") or tls_self_signed(cert2, key2, "a,DNS:b") { rc = 91 }
+
+    # A key of another certificate, and a file that is not there.
+    if rc == 0 {
+        if tls_server(cert, key2) != null or strlen(tls_error()) == 0 { rc = 92 }
+        let none: HttpServer = https_server_open("127.0.0.1", 0, dir + "/none.pem", key, site)
+        if none.listener >= 0 or not mentions(tls_error(), "cannot use the certificate") { rc = 93 }
+    }
+    if rc == 0 {
+        let mut ports: Ports = Ports { plain: 0, secure: 0 }
+        let mut plain: HttpServer = http_server_open("127.0.0.1", 0, site)
+        let mut secure: HttpServer = https_server_open("127.0.0.1", 0, cert, key, site)
+        ports = Ports { plain: plain.port, secure: secure.port }
+        plain.context = &ports as ptr<void>
+        secure.context = &ports as ptr<void>
+        secure.max_body = BIG
+        let one: i32 = serve(&plain)
+        let two: i32 = serve(&secure)
+        rc = good_calls(cert, &ports)
+        if rc == 0 { rc = bad_calls(cert, cert2, &ports) }
+        # The server is still there after all of that.
+        if rc == 0 and good_calls(cert, &ports) != 0 { rc = 30 }
+        kill(one, 9)
+        kill(two, 9)
+        waitpid(one, null, 0)
+        waitpid(two, null, 0)
+        http_server_close(&plain)
+        https_server_close(&secure)
+    }
+    if rc == 0 { rc = cut_off(cert, key, true) }
+    if rc == 0 { rc = cut_off(cert, key, false) }
+    unlink(cert)
+    unlink(key)
+    unlink(cert2)
+    unlink(key2)
+    rmdir(dir)
+    return rc
+}

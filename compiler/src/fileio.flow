@@ -38,6 +38,11 @@ extern {
     function system(cmd: string) -> i32
 }
 
+extern {
+    function getenv(name: string) -> string
+    function strlen(s: string) -> i64
+}
+
 const FLOWC_IO_SEEK_SET: i32 = 0
 const FLOWC_IO_SEEK_END: i32 = 2
 
@@ -144,6 +149,32 @@ export function flowc_io_file_size(path: string) -> i64 {
     let size: i64 = flowc_io_ftell(fp)
     let _c: i32 = flowc_io_fclose(fp)
     return size
+}
+
+# FLOWC_DEPS names a file that receives the path of every file a program is
+# made of, one a line, the entry first. `first` is 1 for the entry, which
+# starts the list afresh.
+export function flowc_io_record_dep(path: string, first: i32) {
+    let list: string = getenv("FLOWC_DEPS")
+    if list as ptr<u8> == null {
+        return
+    }
+    if strlen(list) == 0 {
+        return
+    }
+    let mut mode: string = "ab"
+    if first == 1 {
+        mode = "wb"
+    }
+    let fp: ptr<void> = flowc_io_fopen(list, mode)
+    if fp == null {
+        return
+    }
+    let text: ptr<u8> = path
+    let newline: ptr<u8> = "\n"
+    let _p: i32 = flowc_io_fwrite(text, 1, strlen(path) as i32, fp)
+    let _n: i32 = flowc_io_fwrite(newline, 1, 1, fp)
+    let _c: i32 = flowc_io_fclose(fp)
 }
 
 # Bytes to allocate for the source at path: room to expand it in place and

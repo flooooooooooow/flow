@@ -1,0 +1,19 @@
+# `recv.method(...)` for an impl of another module (#2534). Exit 0 on
+# success.
+
+import tests.fixtures.modules.testlib.trait_shapes { Tile, Measured_area }
+
+function main() -> i32 {
+    let t: Tile = Tile { side: 4 }
+    if t.area() != 16 {
+        return 1
+    }
+    let got = t.area()
+    if got != 16 {
+        return 2
+    }
+    if Measured.area(Tile { side: 5 }) != 25 {
+        return 3
+    }
+    return 0
+}

@@ -10,6 +10,7 @@ and program state.
 |---|---|
 | Parse text and handle bytes | [Strings](../library/strings.md), [regular expressions](../library/regex.md), and [byte buffers](../library/bytebuf.md) |
 | Launch a process | [Processes](../library/process.md) |
+| Serve or fetch over HTTP | [HTTP](../library/http.md) |
 | Manage storage | [Memory and lifetimes](../book/10-memory-and-lifetimes.md), then [Memory library](../library/memory.md) |
 | Coordinate concurrent work | [Effects and concurrency](../book/12-effects-and-concurrency.md) |
 | Call C or export a function | [FFI buffer ABI](../language/ffi-buffer.md) and [Export ABI](../language/export-abi.md) |

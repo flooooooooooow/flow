@@ -92,6 +92,7 @@ nav:
     - API Reference: library/stdlib-reference.md
     - Core: library/core.md
     - Processes: library/process.md
+    - HTTP: library/http.md
     - Regular Expressions: library/regex.md
     - JSONPath: library/json-path.md
     - errno and Signals: library/os.md

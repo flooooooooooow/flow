@@ -13,13 +13,13 @@ import .ast {
     AST_PARAM, AST_LET, AST_FIELD, AST_STRUCT_LIT, AST_TYPE, AST_INT,
     AST_FLOAT, AST_STRING, AST_BOOL, AST_CAST, AST_CALL, AST_IDENT,
     AST_UNARY, AST_CONST, FLOWC_AST_NODE_SIZE, AST_FIELD_ACCESS, AST_ASSIGN,
-    AST_RETURN, AST_BINOP, AST_ENUM, flowc_ast_enum_of_const
+    AST_RETURN, AST_BINOP, AST_ENUM, AST_IF_EXPR, flowc_ast_enum_of_const
 }
 import .token { TOK_MINUS, TOK_EQEQ, TOK_NE }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parse_patch_paths, flowc_parser_print_error, Parser
 }
-import .fileio { flowc_io_ftell, flowc_io_fseek, flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose, flowc_io_replace, flowc_io_remove }
+import .fileio { flowc_io_ftell, flowc_io_fseek, flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose, flowc_io_replace, flowc_io_remove, flowc_io_record_dep }
 import .denotation { flowc_den_hash_bytes, flowc_den_mix }
 import .version { FLOWC_VERSION_MAJOR, FLOWC_VERSION_MINOR, FLOWC_VERSION_PATCH }
 import .field_dsl { flowc_field_expand_in_place }
@@ -31,11 +31,12 @@ import .enum_payload { flowc_ep_expand_local_in_place, flowc_ep_expand_with_in_p
 import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place, flowc_derive_exported_templates }
 import .refine { flowc_refine_expand_with_in_place, flowc_refine_exports, flowc_refine_pick }
 import .array_size { flowc_array_size_any, flowc_array_size_exports, flowc_array_size_expand_in_place }
+import .embed { flowc_embed_expand_in_place }
 import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place }
 import .cap_state { flowc_cap_state_expand_in_place }
-import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
+import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
 import .sem_model { Sem, sem_new, sem_add_module }
@@ -351,10 +352,25 @@ export function flowc_expand_all_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32
     return flowc_expand_all_at("", src, n, cap)
 }
 
+# The same for a module that is read on its own, without the files it
+# imports. `path` is where the files it embeds are looked up.
+export function flowc_expand_module_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let m: i32 = flowc_embed_expand_in_place(path, src, n, cap)
+    if m < 0 {
+        return m
+    }
+    return flowc_expand_all_in_place(src, m, cap)
+}
+
 # The same for the module at `path`, whose imports are read for the enums
 # they export. An empty path expands the text by itself.
 function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    let m0: i32 = flowc_expand_stages_in_place(src, n, cap, 15)
+    # Files the program carries. Their text is a literal for every pass below.
+    let me: i32 = flowc_embed_expand_in_place(path, src, n, cap)
+    if me < 0 {
+        return me
+    }
+    let m0: i32 = flowc_expand_stages_in_place(src, me, cap, 15)
     if m0 < 0 {
         return m0
     }
@@ -2088,6 +2104,11 @@ function mli_fn_tparams(arena: AstArena, src: ptr<u8>, fn: i32, starts: ptr<i32>
     return count
 }
 
+# 1 when nodes `a` and `b` are written the same.
+function mli_same_text(arena: AstArena, src: ptr<u8>, a: i32, b: i32) -> i32 {
+    return mli_span_eq(src, arena.nodes[a].start, arena.nodes[a].end, arena.nodes[b].start, arena.nodes[b].end)
+}
+
 # The one generic function named [ns, ne), or AST_NONE when the module has
 # none or has several functions of that name.
 function mli_find_generic_fn(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
@@ -2096,8 +2117,12 @@ function mli_find_generic_fn(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) ->
     let mut i: i32 = 0
     while i < arena.len {
         if arena.nodes[i].kind == AST_FN and arena.nodes[i].name_start >= 0 and mli_span_eq(src, ns, ne, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
-            found = i
-            count = count + 1
+            # Importing a module twice appends its declarations twice. The
+            # same text is one declaration (#2542).
+            if found == AST_NONE or mli_same_text(arena, src, found, i) == 0 {
+                found = i
+                count = count + 1
+            }
         }
         i = i + 1
     }
@@ -2691,12 +2716,29 @@ function mli_type_is_enum(arena: AstArena, src: ptr<u8>, ty: i32, en: i32) -> i3
     return mli_span_eq(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, arena.nodes[en].name_start, arena.nodes[en].name_end)
 }
 
+# The outermost `if` expression that `e` is an arm of, else `e`.
+function mli_if_of_arm(arena: AstArena, e: i32) -> i32 {
+    let mut at: i32 = e
+    # The parser allocates an `if` expression after both of its arms.
+    let mut i: i32 = e + 1
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_IF_EXPR and (arena.nodes[i].b == at or arena.nodes[i].c == at) {
+            at = i
+        }
+        i = i + 1
+    }
+    return at
+}
+
 # 1 when the place of expression `e` asks for a value of the enum `en`: a
 # `let`, an assignment, a struct field, a return or a parameter of that
 # type. A parameter typed by a type parameter counts when the call's own
 # place binds it to the enum, as `Option.Some(Door.Open)` does where an
 # `Option<Door>` is expected, or when the call states it.
-function mli_enum_expected(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, en: i32) -> i32 {
+function mli_enum_expected(arena: AstArena, src: ptr<u8>, fn: i32, value: i32, en: i32) -> i32 {
+    # An arm of an `if` expression fills the place the expression fills
+    # (#2542).
+    let e: i32 = mli_if_of_arm(arena, value)
     let want: i32 = mli_expected_type(arena, src, fn, e)
     if want != AST_NONE {
         return mli_type_is_enum(arena, src, want, en)
@@ -4157,31 +4199,11 @@ function flowc_resolve_append_path(store: ptr<u8>, n: i32, path: string) -> i32 
     return n + 1
 }
 
-# FLOWC_DEPS names a file that receives the path of every module a bundle
-# reads, one a line, the entry first. A module that does not parse is listed
-# too, so a tool that watches these files sees it being repaired. `first` is 1
-# for the entry, which starts the list afresh.
+# List a module a bundle reads in FLOWC_DEPS (flowc_io_record_dep). A module
+# that does not parse is listed too, so a tool that watches these files sees
+# it being repaired. `first` is 1 for the entry, which starts the list afresh.
 export function flowc_resolve_record_dep(path: string, first: i32) {
-    let list: string = getenv("FLOWC_DEPS")
-    if list as ptr<u8> == null {
-        return
-    }
-    if strlen(list) == 0 {
-        return
-    }
-    let mut mode: string = "ab"
-    if first == 1 {
-        mode = "wb"
-    }
-    let fp: ptr<void> = flowc_io_fopen(list, mode)
-    if fp == null {
-        return
-    }
-    let text: ptr<u8> = path
-    let newline: ptr<u8> = "\n"
-    let _p: i32 = flowc_io_fwrite(text, 1, strlen(path) as i32, fp)
-    let _n: i32 = flowc_io_fwrite(newline, 1, 1, fp)
-    let _c: i32 = flowc_io_fclose(fp)
+    flowc_io_record_dep(path, first)
 }
 
 # BFS-gather entry + relative/string imports into path_store (entry first).
@@ -4873,6 +4895,53 @@ export function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>
     return n
 }
 
+# A later module knows an imported function by its C return type, a text with
+# no fields (#2585). Each non-generic function that returns a struct, or a
+# pointer to one, leaves `struct __flowret_NAME { r: TYPE }` in `decl`, so
+# the emitter can type a field read from its result.
+function flowc_resolve_add_ret_stubs(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32) -> i32 {
+    let mut n: i32 = decl_len
+    let mut item: i32 = arena.nodes[root].a
+    while item != AST_NONE {
+        let mut d: i32 = item
+        if arena.nodes[d].kind == AST_EXPORT and arena.nodes[d].a != AST_NONE {
+            d = arena.nodes[d].a
+        }
+        item = arena.nodes[item].next
+        if arena.nodes[d].kind != AST_FN or arena.nodes[d].ival != 0 {
+            continue
+        }
+        let rt: i32 = arena.nodes[d].b
+        if rt == AST_NONE or arena.nodes[rt].kind != AST_TYPE or flowc_cgen_type_is_struct(arena, src, rt) == 0 {
+            continue
+        }
+        let ns: i32 = arena.nodes[d].name_start
+        let ne: i32 = arena.nodes[d].name_end
+        let s: i32 = arena.nodes[rt].start
+        let e: i32 = arena.nodes[rt].end
+        if ns < 0 or ne <= ns or s < 0 or e <= s or e > own_len or n + (ne - ns) + (e - s) + 40 >= decl_cap {
+            continue
+        }
+        n = flowc_resolve_put_text(decl, n, "\nstruct __flowret_")
+        let mut i: i32 = ns
+        while i < ne {
+            decl[n] = src[i]
+            n = n + 1
+            i = i + 1
+        }
+        n = flowc_resolve_put_text(decl, n, " { r: ")
+        i = s
+        while i < e {
+            decl[n] = src[i]
+            n = n + 1
+            i = i + 1
+        }
+        n = flowc_resolve_put_text(decl, n, "\n}\n")
+        decl[n] = 0
+    }
+    return n
+}
+
 # Drop the program items that start at or after `from`: the declarations
 # flowc_resolve_add_decls appended. Their nodes stay in the arena.
 export function flowc_resolve_unlink_from(arena: AstArena, root: i32, from: i32) {
@@ -4965,6 +5034,7 @@ function flowc_resolve_emit_one(
     }
     if decl != null {
         decl_len[0] = flowc_resolve_add_decls(p.arena, root, src, own, decl, decl_cap, decl_len[0], 1)
+        decl_len[0] = flowc_resolve_add_ret_stubs(p.arena, root, src, own, decl, decl_cap, decl_len[0])
     }
     flowc_fuse_pipelines(&p.arena, src)
     # The file this module's #line directives name (FLOWC_DEBUG_INFO=1).

@@ -5,7 +5,7 @@
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
 
-const HEAD: string = "struct Two {\n    a: i32,\n    b: i32\n}\n\nfunction main() -> i32 {\n    let x: Two = Two { a: 1, b: 2 }\n    let y: Two = Two { a: 1, b: 2 }\n"
+const HEAD: string = "function same<T>(a: T, b: T) -> bool {\n    return a == b\n}\n\nstruct Two {\n    a: i32,\n    b: i32\n}\n\nfunction main() -> i32 {\n    let x: Two = Two { a: 1, b: 2 }\n    let y: Two = Two { a: 1, b: 2 }\n"
 const TAIL: string = "    return 1\n}\n"
 
 function check_text(name: string, text: string) -> i32 {
@@ -50,6 +50,37 @@ function accepted(name: string, text: string) -> i32 {
     return T_PASS
 }
 
+const PAIR: string = "struct Two {\n    a: i32,\n    b: i32\n}\n\n"
+const SAME: string = "function same<T>(a: T, b: T) -> bool {\n    return a == b\n}\n\n"
+const OUTER: string = "function outer<U>(n: i32, a: U) -> bool {\n    return same(a, a)\n}\n\n"
+
+# A whole program: a struct that reaches `==` inside a generic function.
+function program(name: string, fns: string, call: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let path: string = t_tmp() + "/struct_compare_probe_" + name + ".flow"
+    let text: string = PAIR + fns + "function main() -> i32 {\n    let x: Two = Two { a: 1, b: 2 }\n    if " + call + " { return 0 }\n    return 1\n}\n"
+    if not write_text(path, text) {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow test-lang")
+    sl_push(argv, path)
+    if t_run_argv(argv) == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    let message: string = "'==' is not defined for struct 'Two': compare its fields"
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("struct_compare_refused")
     t_end("equal", rejected("equal", "    if x == y { return 0 }\n", "'==' is not defined for struct 'Two': compare its fields"))
@@ -57,6 +88,10 @@ function main() -> i32 {
     t_end("less", rejected("less", "    if x < y { return 1 }\n    return 0\n", "'<' is not defined for struct 'Two': compare its fields"))
     t_end("fields", accepted("fields", "    if x.a == y.a and x.b == y.b { return 0 }\n"))
     t_end("pointers", accepted("pointers", "    let p: ptr<Two> = &x\n    let q: ptr<Two> = &x\n    if p == q { return 0 }\n"))
+    t_end("generic", program("generic", SAME, "same(x, x)"))
+    t_end("generic_explicit", program("generic_explicit", SAME, "same<Two>(x, x)"))
+    t_end("generic_through_generic", program("generic_through_generic", SAME + OUTER, "outer(1, x)"))
+    t_end("generic_scalar", accepted("generic_scalar", "    if same<i32>(x.a, y.a) { return 0 }\n"))
     t_done()
     return 0
 }
