@@ -3352,6 +3352,1741 @@ void flowc_plan_report_footer(PlanText* t, int32_t sites) {
 }
 
 
+typedef struct RfTable RfTable;
+typedef struct RfEval RfEval;
+typedef struct RfTable {
+  int32_t* ty;
+  int32_t n_ty;
+  int32_t* fnr;
+  int32_t n_fn;
+} RfTable;
+
+typedef struct RfEval {
+  uint8_t* src;
+  int32_t pos;
+  int32_t end;
+  int64_t self_v;
+  int32_t ok;
+} RfEval;
+
+#undef RF_MAX_TYPES
+static const int32_t RF_MAX_TYPES = 32;
+#undef RF_MAX_FUNCS
+static const int32_t RF_MAX_FUNCS = 512;
+#undef RF_MAX_PARAMS
+static const int32_t RF_MAX_PARAMS = 16;
+#undef RF_MAX_VARS
+static const int32_t RF_MAX_VARS = 128;
+#undef RF_MAX_DEPTH
+static const int32_t RF_MAX_DEPTH = 8;
+#undef RF_DOMAIN
+static const int32_t RF_DOMAIN = 65536;
+#undef RF_TY_W
+static const int32_t RF_TY_W = 9;
+#undef RF_FN_W
+static const int32_t RF_FN_W = 19;
+int32_t rf_is_ident(int32_t c);
+int32_t rf_is_digit(int32_t c);
+int32_t rf_ident_end(uint8_t* src, int32_t i, int32_t n);
+int32_t rf_skip_ws(uint8_t* src, int32_t i, int32_t n);
+int32_t rf_at_kw(uint8_t* src, int32_t i, int32_t n, const char* kw);
+int32_t rf_span_eq(uint8_t* src, int32_t a0, int32_t a1, int32_t b0, int32_t b1);
+int32_t rf_span_is(uint8_t* src, int32_t s, int32_t e, const char* text);
+int32_t rf_string_end(uint8_t* src, int32_t i, int32_t n);
+int32_t rf_put(uint8_t* out, int32_t o, int32_t cap, uint8_t c);
+int32_t rf_put_span(uint8_t* out, int32_t o, int32_t cap, uint8_t* src, int32_t s, int32_t e);
+int32_t rf_puts(uint8_t* out, int32_t o, int32_t cap, const char* text);
+int32_t rf_put_int(uint8_t* out, int32_t o, int32_t cap, int64_t v);
+int32_t rf_find_type(RfTable* t, uint8_t* src, int32_t s, int32_t e);
+int32_t rf_find_fn(RfTable* t, uint8_t* src, int32_t s, int32_t e);
+void rf_ev_ws(RfEval* e);
+int64_t rf_ev_atom(RfEval* e);
+int64_t rf_ev_term(RfEval* e);
+int64_t rf_ev_sum(RfEval* e);
+int64_t rf_ev_cmp(RfEval* e);
+int64_t rf_ev_not(RfEval* e);
+int64_t rf_ev_and(RfEval* e);
+int64_t rf_ev_or(RfEval* e);
+int32_t rf_holds(RfTable* t, uint8_t* src, int32_t k, int64_t v);
+int32_t rf_domain(RfTable* t, uint8_t* src, int32_t k, int64_t* lo);
+int64_t rf_niche(RfTable* t, uint8_t* src, int32_t k);
+int32_t rf_int_lit(uint8_t* src, int32_t i, int32_t n, int64_t* v);
+void rf_fail_literal(RfTable* t, uint8_t* src, int32_t line, int32_t k, int64_t v);
+void rf_fail_match(RfTable* t, uint8_t* src, int32_t line, int32_t k, int64_t v);
+int32_t rf_code_end(uint8_t* src, int32_t i, int32_t n);
+void rf_scan_type(RfTable* t, uint8_t* src, int32_t at, int32_t n);
+int32_t rf_type_at(RfTable* t, uint8_t* src, int32_t s, int32_t n);
+int32_t rf_read_header(RfTable* t, uint8_t* src, int32_t ns, int32_t n, int32_t* params, int32_t* pname, int32_t* ret);
+void rf_scan(RfTable* t, uint8_t* src, int32_t n);
+void rf_scan_with(RfTable* t, uint8_t* src, int32_t own, int32_t n);
+int32_t rf_put_name(RfTable* t, uint8_t* out, int32_t o, int32_t cap, uint8_t* src, int32_t k);
+int32_t rf_put_base(RfTable* t, uint8_t* out, int32_t o, int32_t cap, uint8_t* src, int32_t k);
+int32_t rf_put_pred(RfTable* t, uint8_t* out, int32_t o0, int32_t cap, uint8_t* src, int32_t k);
+int32_t rf_put_decl(RfTable* t, uint8_t* out, int32_t o0, int32_t cap, uint8_t* src, int32_t k);
+int32_t rf_put_literal(RfTable* t, uint8_t* out, int32_t o0, int32_t cap, uint8_t* src, int32_t k, int64_t v, int32_t line);
+int32_t rf_find_else(uint8_t* src, int32_t i, int32_t n);
+int32_t rf_rewrite(RfTable* t, uint8_t* src, int32_t n, uint8_t* out, int32_t cap);
+int32_t rf_any(uint8_t* src, int32_t n);
+int32_t rf_declares(uint8_t* src, int32_t n, int32_t s, int32_t e, int32_t fns);
+RfTable rf_table_new();
+void rf_table_free(RfTable* t);
+uint8_t* rf_join(uint8_t* src, int32_t n, uint8_t* imported, int32_t ilen);
+int32_t rf_export_before(uint8_t* src, int32_t ns);
+int32_t flowc_refine_exports(uint8_t* src, int32_t n, uint8_t* imported, int32_t ilen, uint8_t* out, int32_t cap);
+int32_t flowc_refine_pick(uint8_t* text, int32_t n, uint8_t* src, int32_t s, int32_t e, uint8_t* out, int32_t cap);
+int32_t flowc_refine_expand_in_place(uint8_t* src, int32_t n, int32_t cap);
+int32_t flowc_refine_expand_with_in_place(uint8_t* src, int32_t n, int32_t cap, uint8_t* imported, int32_t ilen);
+int32_t rf_has_if(uint8_t* src, int32_t s, int32_t e);
+void flowc_refine_relax_in_place(uint8_t* src, int32_t n);
+int32_t rf_is_ident(int32_t c) {
+  if (c >= 97 && c <= 122) {
+  return 1;
+}
+  if (c >= 65 && c <= 90) {
+  return 1;
+}
+  if (c >= 48 && c <= 57) {
+  return 1;
+}
+  if (c == 95) {
+  return 1;
+}
+  return 0;
+}
+
+int32_t rf_is_digit(int32_t c) {
+  if (c >= 48 && c <= 57) {
+  return 1;
+}
+  return 0;
+}
+
+int32_t rf_ident_end(uint8_t* src, int32_t i, int32_t n) {
+  int32_t k = i;
+  while (k < n && rf_is_ident((int32_t)(src[k])) == 1) {
+  k = (k + 1);
+}
+  return k;
+}
+
+int32_t rf_skip_ws(uint8_t* src, int32_t i, int32_t n) {
+  int32_t k = i;
+  while (k < n && (src[k] == 32 || src[k] == 9)) {
+  k = (k + 1);
+}
+  return k;
+}
+
+int32_t rf_at_kw(uint8_t* src, int32_t i, int32_t n, const char* kw) {
+  uint8_t* kp = (uint8_t*)((uint8_t*)(kw));
+  int32_t j = 0;
+  while (kp[j] != 0) {
+  if ((i + j) >= n || src[(i + j)] != kp[j]) {
+  return 0;
+}
+  j = (j + 1);
+}
+  if ((i + j) < n && rf_is_ident((int32_t)(src[(i + j)])) == 1) {
+  return 0;
+}
+  return 1;
+}
+
+int32_t rf_span_eq(uint8_t* src, int32_t a0, int32_t a1, int32_t b0, int32_t b1) {
+  if ((a1 - a0) != (b1 - b0) || a1 <= a0) {
+  return 0;
+}
+  int32_t i = 0;
+  for (; i < ((a1 - a0)); i = i + 1) {
+  if (src[(a0 + i)] != src[(b0 + i)]) {
+  return 0;
+}
+}
+  return 1;
+}
+
+int32_t rf_span_is(uint8_t* src, int32_t s, int32_t e, const char* text) {
+  uint8_t* tp = (uint8_t*)((uint8_t*)(text));
+  int32_t j = 0;
+  while (tp[j] != 0) {
+  if ((s + j) >= e || src[(s + j)] != tp[j]) {
+  return 0;
+}
+  j = (j + 1);
+}
+  if ((s + j) != e) {
+  return 0;
+}
+  return 1;
+}
+
+int32_t rf_string_end(uint8_t* src, int32_t i, int32_t n) {
+  int32_t k = (i + 1);
+  while (k < n && src[k] != 34 && src[k] != 10) {
+  if (src[k] == 92 && (k + 1) < n) {
+  k = (k + 1);
+}
+  k = (k + 1);
+}
+  if (k < n && src[k] == 34) {
+  k = (k + 1);
+}
+  return k;
+}
+
+int32_t rf_put(uint8_t* out, int32_t o, int32_t cap, uint8_t c) {
+  if (o < 0 || (o + 1) >= cap) {
+  return (0 - 1);
+}
+  out[o] = c;
+  return (o + 1);
+}
+
+int32_t rf_put_span(uint8_t* out, int32_t o, int32_t cap, uint8_t* src, int32_t s, int32_t e) {
+  int32_t k = o;
+  int32_t i = s;
+  while (i < e && k >= 0) {
+  k = rf_put(out, k, cap, src[i]);
+  i = (i + 1);
+}
+  return k;
+}
+
+int32_t rf_puts(uint8_t* out, int32_t o, int32_t cap, const char* text) {
+  uint8_t* tp = (uint8_t*)((uint8_t*)(text));
+  int32_t k = o;
+  int32_t i = 0;
+  while (tp[i] != 0 && k >= 0) {
+  k = rf_put(out, k, cap, tp[i]);
+  i = (i + 1);
+}
+  return k;
+}
+
+int32_t rf_put_int(uint8_t* out, int32_t o, int32_t cap, int64_t v) {
+  __flowc_tail: ;
+  int32_t k = o;
+  if (v < 0) {
+  k = rf_put(out, k, cap, 45);
+  {
+  __auto_type __flowc_targ0 = out;
+  __auto_type __flowc_targ1 = k;
+  __auto_type __flowc_targ2 = cap;
+  __auto_type __flowc_targ3 = (0 - v);
+  out = __flowc_targ0;
+  o = __flowc_targ1;
+  cap = __flowc_targ2;
+  v = __flowc_targ3;
+  goto __flowc_tail;
+  }
+}
+  if (v >= 10) {
+  k = rf_put_int(out, k, cap, (v / 10));
+}
+  return rf_put(out, k, cap, (uint8_t)((48 + (v % 10))));
+}
+
+int32_t rf_find_type(RfTable* t, uint8_t* src, int32_t s, int32_t e) {
+  int32_t k = 0;
+  for (; k < ((t[0]).n_ty); k = k + 1) {
+  int32_t r = (k * RF_TY_W);
+  if (rf_span_eq(src, s, e, (t[0]).ty[r], (t[0]).ty[(r + 1)]) == 1) {
+  return k;
+}
+}
+  return (0 - 1);
+}
+
+int32_t rf_find_fn(RfTable* t, uint8_t* src, int32_t s, int32_t e) {
+  int32_t k = 0;
+  for (; k < ((t[0]).n_fn); k = k + 1) {
+  int32_t r = (k * RF_FN_W);
+  if (rf_span_eq(src, s, e, (t[0]).fnr[r], (t[0]).fnr[(r + 1)]) == 1) {
+  return k;
+}
+}
+  return (0 - 1);
+}
+
+void rf_ev_ws(RfEval* e) {
+  while ((e[0]).pos < (e[0]).end && ((e[0]).src[(e[0]).pos] == 32 || (e[0]).src[(e[0]).pos] == 9)) {
+  (e[0]).pos = ((e[0]).pos + 1);
+}
+}
+
+int64_t rf_ev_or(RfEval* e);
+int64_t rf_ev_atom(RfEval* e) {
+  rf_ev_ws(e);
+  if ((e[0]).pos >= (e[0]).end) {
+  (e[0]).ok = 0;
+  return 0;
+}
+  int32_t c = (int32_t)((e[0]).src[(e[0]).pos]);
+  if (c == 40) {
+  (e[0]).pos = ((e[0]).pos + 1);
+  int64_t v = rf_ev_or(e);
+  rf_ev_ws(e);
+  if ((e[0]).pos < (e[0]).end && (e[0]).src[(e[0]).pos] == 41) {
+  (e[0]).pos = ((e[0]).pos + 1);
+} else {
+  (e[0]).ok = 0;
+}
+  return v;
+}
+  if (c == 45) {
+  (e[0]).pos = ((e[0]).pos + 1);
+  return (0 - rf_ev_atom(e));
+}
+  if (rf_is_digit(c) == 1) {
+  int64_t v = 0;
+  while ((e[0]).pos < (e[0]).end && (rf_is_digit((int32_t)((e[0]).src[(e[0]).pos])) == 1 || (e[0]).src[(e[0]).pos] == 95)) {
+  if ((e[0]).src[(e[0]).pos] != 95) {
+  v = ((v * 10) + ((int64_t)((e[0]).src[(e[0]).pos]) - 48));
+}
+  (e[0]).pos = ((e[0]).pos + 1);
+}
+  if ((e[0]).pos < (e[0]).end && rf_is_ident((int32_t)((e[0]).src[(e[0]).pos])) == 1) {
+  (e[0]).ok = 0;
+}
+  return v;
+}
+  if (rf_at_kw((e[0]).src, (e[0]).pos, (e[0]).end, "self") == 1) {
+  (e[0]).pos = ((e[0]).pos + 4);
+  return (e[0]).self_v;
+}
+  (e[0]).ok = 0;
+  return 0;
+}
+
+int64_t rf_ev_term(RfEval* e) {
+  int64_t a = rf_ev_atom(e);
+  while ((e[0]).ok == 1) {
+  rf_ev_ws(e);
+  if ((e[0]).pos >= (e[0]).end) {
+  return a;
+}
+  int32_t c = (int32_t)((e[0]).src[(e[0]).pos]);
+  if (c != 42 && c != 47 && c != 37) {
+  return a;
+}
+  (e[0]).pos = ((e[0]).pos + 1);
+  int64_t b = rf_ev_atom(e);
+  if (c == 42) {
+  a = (a * b);
+} else {
+  if (b == 0) {
+  (e[0]).ok = 0;
+} else {
+  if (c == 47) {
+  a = (a / b);
+} else {
+  a = (a % b);
+}
+}
+}
+}
+  return a;
+}
+
+int64_t rf_ev_sum(RfEval* e) {
+  int64_t a = rf_ev_term(e);
+  while ((e[0]).ok == 1) {
+  rf_ev_ws(e);
+  if ((e[0]).pos >= (e[0]).end) {
+  return a;
+}
+  int32_t c = (int32_t)((e[0]).src[(e[0]).pos]);
+  if (c != 43 && c != 45) {
+  return a;
+}
+  (e[0]).pos = ((e[0]).pos + 1);
+  int64_t b = rf_ev_term(e);
+  if (c == 43) {
+  a = (a + b);
+} else {
+  a = (a - b);
+}
+}
+  return a;
+}
+
+int64_t rf_ev_cmp(RfEval* e) {
+  int64_t a = rf_ev_sum(e);
+  rf_ev_ws(e);
+  if ((e[0]).ok == 0 || (e[0]).pos >= (e[0]).end) {
+  return a;
+}
+  int32_t c = (int32_t)((e[0]).src[(e[0]).pos]);
+  int32_t d = 0;
+  if (((e[0]).pos + 1) < (e[0]).end) {
+  d = (int32_t)((e[0]).src[((e[0]).pos + 1)]);
+}
+  int32_t op = 0;
+  if (c == 62 && d == 61) {
+  op = 1;
+} else {
+  if (c == 60 && d == 61) {
+  op = 2;
+} else {
+  if (c == 61 && d == 61) {
+  op = 3;
+} else {
+  if (c == 33 && d == 61) {
+  op = 4;
+} else {
+  if (c == 62) {
+  op = 5;
+} else {
+  if (c == 60) {
+  op = 6;
+}
+}
+}
+}
+}
+}
+  if (op == 0) {
+  return a;
+}
+  if (op <= 4) {
+  (e[0]).pos = ((e[0]).pos + 2);
+} else {
+  (e[0]).pos = ((e[0]).pos + 1);
+}
+  int64_t b = rf_ev_sum(e);
+  bool r = 0;
+  if (op == 1) {
+  r = a >= b;
+} else {
+  if (op == 2) {
+  r = a <= b;
+} else {
+  if (op == 3) {
+  r = a == b;
+} else {
+  if (op == 4) {
+  r = a != b;
+} else {
+  if (op == 5) {
+  r = a > b;
+} else {
+  r = a < b;
+}
+}
+}
+}
+}
+  if (r) {
+  return 1;
+}
+  return 0;
+}
+
+int64_t rf_ev_not(RfEval* e) {
+  rf_ev_ws(e);
+  if (rf_at_kw((e[0]).src, (e[0]).pos, (e[0]).end, "not") == 1) {
+  (e[0]).pos = ((e[0]).pos + 3);
+  if (rf_ev_not(e) == 0) {
+  return 1;
+}
+  return 0;
+}
+  if (((e[0]).pos + 1) < (e[0]).end && (e[0]).src[(e[0]).pos] == 33 && (e[0]).src[((e[0]).pos + 1)] != 61) {
+  (e[0]).pos = ((e[0]).pos + 1);
+  if (rf_ev_not(e) == 0) {
+  return 1;
+}
+  return 0;
+}
+  return rf_ev_cmp(e);
+}
+
+int64_t rf_ev_and(RfEval* e) {
+  int64_t a = rf_ev_not(e);
+  while ((e[0]).ok == 1) {
+  rf_ev_ws(e);
+  int32_t width = 0;
+  if (rf_at_kw((e[0]).src, (e[0]).pos, (e[0]).end, "and") == 1) {
+  width = 3;
+} else {
+  if (((e[0]).pos + 1) < (e[0]).end && (e[0]).src[(e[0]).pos] == 38 && (e[0]).src[((e[0]).pos + 1)] == 38) {
+  width = 2;
+}
+}
+  if (width == 0) {
+  return a;
+}
+  (e[0]).pos = ((e[0]).pos + width);
+  int64_t b = rf_ev_not(e);
+  if (a != 0 && b != 0) {
+  a = 1;
+} else {
+  a = 0;
+}
+}
+  return a;
+}
+
+int64_t rf_ev_or(RfEval* e) {
+  int64_t a = rf_ev_and(e);
+  while ((e[0]).ok == 1) {
+  rf_ev_ws(e);
+  int32_t width = 0;
+  if (rf_at_kw((e[0]).src, (e[0]).pos, (e[0]).end, "or") == 1) {
+  width = 2;
+} else {
+  if (((e[0]).pos + 1) < (e[0]).end && (e[0]).src[(e[0]).pos] == 124 && (e[0]).src[((e[0]).pos + 1)] == 124) {
+  width = 2;
+}
+}
+  if (width == 0) {
+  return a;
+}
+  (e[0]).pos = ((e[0]).pos + width);
+  int64_t b = rf_ev_and(e);
+  if (a != 0 || b != 0) {
+  a = 1;
+} else {
+  a = 0;
+}
+}
+  return a;
+}
+
+int32_t rf_holds(RfTable* t, uint8_t* src, int32_t k, int64_t v) {
+  int32_t r = (k * RF_TY_W);
+  RfEval e = (RfEval){ .src = src, .pos = (t[0]).ty[(r + 4)], .end = (t[0]).ty[(r + 5)], .self_v = v, .ok = 1 };
+  int64_t got = rf_ev_or((&e));
+  rf_ev_ws((&e));
+  if ((e).ok == 0 || (e).pos != (e).end) {
+  return (0 - 1);
+}
+  if (got != 0) {
+  return 1;
+}
+  return 0;
+}
+
+int32_t rf_domain(RfTable* t, uint8_t* src, int32_t k, int64_t* lo) {
+  int32_t r = (k * RF_TY_W);
+  int32_t bs = (t[0]).ty[(r + 2)];
+  int32_t be = (t[0]).ty[(r + 3)];
+  if (rf_span_is(src, bs, be, "u8") == 1) {
+  lo[0] = 0;
+  return 256;
+}
+  if (rf_span_is(src, bs, be, "i8") == 1) {
+  lo[0] = (0 - 128);
+  return 256;
+}
+  if (rf_span_is(src, bs, be, "u16") == 1) {
+  lo[0] = 0;
+  return 65536;
+}
+  if (rf_span_is(src, bs, be, "i16") == 1) {
+  lo[0] = (0 - 32768);
+  return 65536;
+}
+  return 0;
+}
+
+int64_t rf_niche(RfTable* t, uint8_t* src, int32_t k) {
+  int64_t lo = 0;
+  int32_t count = rf_domain(t, src, k, (&lo));
+  if (count == 0) {
+  return (0 - 1);
+}
+  int64_t top = (lo + (int64_t)(count));
+  int64_t v = 0;
+  for (; v < (top); v = v + 1) {
+  int32_t h = rf_holds(t, src, k, v);
+  if (h < 0) {
+  return (0 - 1);
+}
+  if (h == 0) {
+  return v;
+}
+}
+  return (0 - 1);
+}
+
+int32_t rf_int_lit(uint8_t* src, int32_t i, int32_t n, int64_t* v) {
+  int32_t k = i;
+  bool neg = 0;
+  if (k < n && src[k] == 45) {
+  neg = 1;
+  k = (k + 1);
+}
+  if (k >= n || rf_is_digit((int32_t)(src[k])) == 0) {
+  return i;
+}
+  int64_t acc = 0;
+  while (k < n && (rf_is_digit((int32_t)(src[k])) == 1 || src[k] == 95)) {
+  if (src[k] != 95) {
+  acc = ((acc * 10) + ((int64_t)(src[k]) - 48));
+}
+  k = (k + 1);
+}
+  if (k < n && (rf_is_ident((int32_t)(src[k])) == 1 || src[k] == 46)) {
+  return i;
+}
+  if (neg) {
+  acc = (0 - acc);
+}
+  v[0] = acc;
+  return k;
+}
+
+void rf_fail_literal(RfTable* t, uint8_t* src, int32_t line, int32_t k, int64_t v) {
+  int32_t r = (k * RF_TY_W);
+  uint8_t* buf = (uint8_t*)(flow_mem_malloc_at(1024, "compiler/src/refine.flow"));
+  int32_t o = rf_puts(buf, 0, 1023, "flowc: line ");
+  o = rf_put_int(buf, o, 1023, (int64_t)(line));
+  o = rf_puts(buf, o, 1023, ": ");
+  o = rf_put_int(buf, o, 1023, v);
+  o = rf_puts(buf, o, 1023, " is not a ");
+  o = rf_put_span(buf, o, 1023, src, (t[0]).ty[r], (t[0]).ty[(r + 1)]);
+  o = rf_puts(buf, o, 1023, ": it does not satisfy ");
+  o = rf_put_span(buf, o, 1023, src, (t[0]).ty[(r + 4)], (t[0]).ty[(r + 5)]);
+  if (o >= 0) {
+  buf[o] = 0;
+  puts((const char*)(buf));
+}
+  flow_mem_free(buf);
+}
+
+void rf_fail_match(RfTable* t, uint8_t* src, int32_t line, int32_t k, int64_t v) {
+  int32_t r = (k * RF_TY_W);
+  uint8_t* buf = (uint8_t*)(flow_mem_malloc_at(1024, "compiler/src/refine.flow"));
+  int32_t o = rf_puts(buf, 0, 1023, "flowc: line ");
+  o = rf_put_int(buf, o, 1023, (int64_t)(line));
+  o = rf_puts(buf, o, 1023, ": match over ");
+  o = rf_put_span(buf, o, 1023, src, (t[0]).ty[r], (t[0]).ty[(r + 1)]);
+  o = rf_puts(buf, o, 1023, " does not cover ");
+  o = rf_put_int(buf, o, 1023, v);
+  o = rf_puts(buf, o, 1023, ": add an arm for it or a default arm");
+  if (o >= 0) {
+  buf[o] = 0;
+  puts((const char*)(buf));
+}
+  flow_mem_free(buf);
+}
+
+int32_t rf_code_end(uint8_t* src, int32_t i, int32_t n) {
+  int32_t k = i;
+  while (k < n && src[k] != 10) {
+  if (src[k] == 34) {
+  k = rf_string_end(src, k, n);
+} else {
+  if (src[k] == 35) {
+  break;
+} else {
+  k = (k + 1);
+}
+}
+}
+  while (k > i && (src[(k - 1)] == 32 || src[(k - 1)] == 9 || src[(k - 1)] == 13)) {
+  k = (k - 1);
+}
+  return k;
+}
+
+void rf_scan_type(RfTable* t, uint8_t* src, int32_t at, int32_t n) {
+  int32_t i = at;
+  int32_t exported = 0;
+  if (rf_at_kw(src, i, n, "export") == 1) {
+  exported = 1;
+  i = rf_skip_ws(src, (i + 6), n);
+}
+  if (rf_at_kw(src, i, n, "type") == 0) {
+  return;
+}
+  int32_t ns = rf_skip_ws(src, (i + 4), n);
+  int32_t ne = rf_ident_end(src, ns, n);
+  if (ne == ns) {
+  return;
+}
+  int32_t eq = rf_skip_ws(src, ne, n);
+  if (eq >= n || src[eq] != 61) {
+  return;
+}
+  int32_t bs = rf_skip_ws(src, (eq + 1), n);
+  int32_t be = rf_ident_end(src, bs, n);
+  if (be == bs) {
+  return;
+}
+  int32_t wh = rf_skip_ws(src, be, n);
+  if (rf_at_kw(src, wh, n, "where") == 0) {
+  return;
+}
+  int32_t ps = rf_skip_ws(src, (wh + 5), n);
+  int32_t pe = rf_code_end(src, ps, n);
+  if (pe <= ps || (t[0]).n_ty >= RF_MAX_TYPES) {
+  return;
+}
+  int32_t r = ((t[0]).n_ty * RF_TY_W);
+  (t[0]).ty[r] = ns;
+  (t[0]).ty[(r + 1)] = ne;
+  (t[0]).ty[(r + 2)] = bs;
+  (t[0]).ty[(r + 3)] = be;
+  (t[0]).ty[(r + 4)] = ps;
+  (t[0]).ty[(r + 5)] = pe;
+  (t[0]).ty[(r + 6)] = at;
+  (t[0]).ty[(r + 7)] = pe;
+  (t[0]).ty[(r + 8)] = exported;
+  (t[0]).n_ty = ((t[0]).n_ty + 1);
+}
+
+int32_t rf_type_at(RfTable* t, uint8_t* src, int32_t s, int32_t n) {
+  int32_t ts = rf_skip_ws(src, s, n);
+  int32_t te = rf_ident_end(src, ts, n);
+  if (te < n && (src[te] == 60 || src[te] == 46)) {
+  return (0 - 1);
+}
+  return rf_find_type(t, src, ts, te);
+}
+
+int32_t rf_read_header(RfTable* t, uint8_t* src, int32_t ns, int32_t n, int32_t* params, int32_t* pname, int32_t* ret) {
+  int32_t ne = rf_ident_end(src, ns, n);
+  int32_t i = ne;
+  if (i < n && src[i] == 60) {
+  while (i < n && src[i] != 62 && src[i] != 10) {
+  i = (i + 1);
+}
+  i = (i + 1);
+}
+  if (i >= n || src[i] != 40) {
+  return (0 - 1);
+}
+  i = (i + 1);
+  int32_t count = 0;
+  int32_t depth = 0;
+  int32_t item = i;
+  ret[0] = (0 - 1);
+  while (i < n && (depth > 0 || src[i] != 41)) {
+  int32_t c = (int32_t)(src[i]);
+  if (c == 40 || c == 60 || c == 91) {
+  depth = (depth + 1);
+} else {
+  if (c == 41 || c == 62 || c == 93) {
+  depth = (depth - 1);
+}
+}
+  if (c == 44 && depth == 0 || (i + 1) < n && src[(i + 1)] == 41 && depth == 0) {
+  int32_t stop = i;
+  if (c != 44) {
+  stop = (i + 1);
+}
+  int32_t ps = item;
+  while (ps < stop && (src[ps] == 32 || src[ps] == 9 || src[ps] == 10)) {
+  ps = (ps + 1);
+}
+  int32_t pe = rf_ident_end(src, ps, stop);
+  int32_t colon = rf_skip_ws(src, pe, stop);
+  if (count < RF_MAX_PARAMS) {
+  params[count] = (0 - 1);
+  pname[(2 * count)] = ps;
+  pname[((2 * count) + 1)] = pe;
+  if (pe > ps && colon < stop && src[colon] == 58) {
+  { __typeof__(params[count]) __flowc_st3352 = rf_type_at(t, src, (colon + 1), stop); params[count] = __flowc_st3352; }
+}
+}
+  if (pe > ps) {
+  count = (count + 1);
+}
+  item = (i + 1);
+}
+  i = (i + 1);
+}
+  if (i < n && src[i] == 41) {
+  int32_t arrow = rf_skip_ws(src, (i + 1), n);
+  if ((arrow + 1) < n && src[arrow] == 45 && src[(arrow + 1)] == 62) {
+  { __typeof__(ret[0]) __flowc_st3429 = rf_type_at(t, src, (arrow + 2), n); ret[0] = __flowc_st3429; }
+}
+}
+  if (count > RF_MAX_PARAMS) {
+  count = RF_MAX_PARAMS;
+}
+  return count;
+}
+
+void rf_scan(RfTable* t, uint8_t* src, int32_t n) {
+  rf_scan_with(t, src, n, n);
+}
+
+void rf_scan_with(RfTable* t, uint8_t* src, int32_t own, int32_t n) {
+  int32_t i = 0;
+  int32_t line_start = 1;
+  for (; i < (n); i = i + 1) {
+  if (line_start == 1) {
+  int32_t before = (t[0]).n_ty;
+  rf_scan_type(t, src, i, n);
+  if (i >= own && (t[0]).n_ty > before) {
+  int32_t r = (before * RF_TY_W);
+  int32_t first = rf_find_type(t, src, (t[0]).ty[r], (t[0]).ty[(r + 1)]);
+  if (first != before || rf_declares(src, own, (t[0]).ty[r], (t[0]).ty[(r + 1)], 0) == 1) {
+  (t[0]).n_ty = before;
+}
+}
+  line_start = 0;
+}
+  if (src[i] == 10) {
+  line_start = 1;
+}
+}
+  if ((t[0]).n_ty == 0) {
+  return;
+}
+  int32_t params[16];
+  flow_mem_note_stack(sizeof(params));
+  int32_t pname[32];
+  flow_mem_note_stack(sizeof(pname));
+  i = 0;
+  while (i < n) {
+  int32_t c = (int32_t)(src[i]);
+  if (c == 34) {
+  i = rf_string_end(src, i, n);
+} else {
+  if (c == 35) {
+  while (i < n && src[i] != 10) {
+  i = (i + 1);
+}
+} else {
+  if (rf_is_ident(c) == 1 && (i == 0 || rf_is_ident((int32_t)(src[(i - 1)])) == 0)) {
+  int32_t e = rf_ident_end(src, i, n);
+  if ((e - i) == 8 && rf_at_kw(src, i, n, "function") == 1) {
+  int32_t ns = rf_skip_ws(src, e, n);
+  int32_t ret = (0 - 1);
+  int32_t count = rf_read_header(t, src, ns, n, (&params[0]), (&pname[0]), (&ret));
+  int32_t refined = 0;
+  int32_t p = 0;
+  for (; p < (count); p = p + 1) {
+  if (params[p] >= 0) {
+  refined = 1;
+}
+}
+  if (ns >= own && refined == 1 && rf_declares(src, own, ns, rf_ident_end(src, ns, n), 1) == 1) {
+  refined = 0;
+}
+  if (count >= 0 && refined == 1 && (t[0]).n_fn < RF_MAX_FUNCS) {
+  int32_t r = ((t[0]).n_fn * RF_FN_W);
+  (t[0]).fnr[r] = ns;
+  { __typeof__((t[0]).fnr[(r + 1)]) __flowc_st3814 = rf_ident_end(src, ns, n); (t[0]).fnr[(r + 1)] = __flowc_st3814; }
+  (t[0]).fnr[(r + 2)] = ret;
+  p = 0;
+  for (; p < (RF_MAX_PARAMS); p = p + 1) {
+  if (p < count) {
+  (t[0]).fnr[((r + 3) + p)] = params[p];
+} else {
+  (t[0]).fnr[((r + 3) + p)] = (0 - 1);
+}
+}
+  (t[0]).n_fn = ((t[0]).n_fn + 1);
+}
+}
+  i = e;
+} else {
+  i = (i + 1);
+}
+}
+}
+}
+}
+
+int32_t rf_put_name(RfTable* t, uint8_t* out, int32_t o, int32_t cap, uint8_t* src, int32_t k) {
+  int32_t r = (k * RF_TY_W);
+  return rf_put_span(out, o, cap, src, (t[0]).ty[r], (t[0]).ty[(r + 1)]);
+}
+
+int32_t rf_put_base(RfTable* t, uint8_t* out, int32_t o, int32_t cap, uint8_t* src, int32_t k) {
+  int32_t r = (k * RF_TY_W);
+  return rf_put_span(out, o, cap, src, (t[0]).ty[(r + 2)], (t[0]).ty[(r + 3)]);
+}
+
+int32_t rf_put_pred(RfTable* t, uint8_t* out, int32_t o0, int32_t cap, uint8_t* src, int32_t k) {
+  int32_t r = (k * RF_TY_W);
+  int32_t o = o0;
+  int32_t i = (t[0]).ty[(r + 4)];
+  int32_t end = (t[0]).ty[(r + 5)];
+  while (i < end) {
+  if (rf_is_ident((int32_t)(src[i])) == 1 && (i == 0 || rf_is_ident((int32_t)(src[(i - 1)])) == 0)) {
+  int32_t e = rf_ident_end(src, i, end);
+  if ((e - i) == 4 && rf_at_kw(src, i, end, "self") == 1) {
+  o = rf_puts(out, o, cap, "rf_v");
+} else {
+  o = rf_put_span(out, o, cap, src, i, e);
+}
+  i = e;
+} else {
+  o = rf_put(out, o, cap, src[i]);
+  i = (i + 1);
+}
+}
+  return o;
+}
+
+int32_t rf_put_decl(RfTable* t, uint8_t* out, int32_t o0, int32_t cap, uint8_t* src, int32_t k) {
+  int32_t r = (k * RF_TY_W);
+  int32_t o = o0;
+  int32_t exported = (t[0]).ty[(r + 8)];
+  if (exported == 1) {
+  o = rf_puts(out, o, cap, "export ");
+}
+  o = rf_puts(out, o, cap, "distinct type ");
+  o = rf_put_name(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, " = ");
+  o = rf_put_base(t, out, o, cap, src, k);
+  int64_t niche = rf_niche(t, src, k);
+  if (niche >= 0) {
+  o = rf_puts(out, o, cap, " const ");
+  o = rf_put_name(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, "__niche: ");
+  o = rf_put_base(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, " = ");
+  o = rf_put_int(out, o, cap, niche);
+}
+  o = rf_puts(out, o, cap, " extern { function abort() -> void } ");
+  if (exported == 1) {
+  o = rf_puts(out, o, cap, "export ");
+}
+  o = rf_puts(out, o, cap, "function ");
+  o = rf_put_name(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, "_is(rf_v: ");
+  o = rf_put_base(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, ") -> bool { return ");
+  o = rf_put_pred(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, " } ");
+  if (exported == 1) {
+  o = rf_puts(out, o, cap, "export ");
+}
+  o = rf_puts(out, o, cap, "function ");
+  o = rf_put_name(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, "_of(rf_v: ");
+  o = rf_put_base(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, ") -> ");
+  o = rf_put_name(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, " { if (");
+  o = rf_put_pred(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, ") == false { println(\"");
+  o = rf_put_name(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, ": the value does not satisfy the refinement\") abort() } return rf_v as ");
+  o = rf_put_name(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, " }");
+  return o;
+}
+
+int32_t rf_put_literal(RfTable* t, uint8_t* out, int32_t o0, int32_t cap, uint8_t* src, int32_t k, int64_t v, int32_t line) {
+  int32_t holds = rf_holds(t, src, k, v);
+  if (holds == 0) {
+  rf_fail_literal(t, src, line, k, v);
+  return (0 - 2);
+}
+  int32_t o = o0;
+  if (holds < 0) {
+  o = rf_put_name(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, "_of(");
+  o = rf_put_int(out, o, cap, v);
+  return rf_puts(out, o, cap, ")");
+}
+  o = rf_puts(out, o, cap, "((");
+  o = rf_put_int(out, o, cap, v);
+  o = rf_puts(out, o, cap, " as ");
+  o = rf_put_base(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, ") as ");
+  o = rf_put_name(t, out, o, cap, src, k);
+  return rf_puts(out, o, cap, ")");
+}
+
+int32_t rf_find_else(uint8_t* src, int32_t i, int32_t n) {
+  int32_t k = i;
+  int32_t d = 0;
+  while (k < n && src[k] != 10) {
+  int32_t c = (int32_t)(src[k]);
+  if (c == 34) {
+  k = (rf_string_end(src, k, n) - 1);
+} else {
+  if (c == 35) {
+  return (0 - 1);
+} else {
+  if (c == 40 || c == 91 || c == 123) {
+  d = (d + 1);
+} else {
+  if (c == 41 || c == 93 || c == 125) {
+  d = (d - 1);
+} else {
+  if (d == 0 && c == 101 && rf_at_kw(src, k, n, "else") == 1 && rf_is_ident((int32_t)(src[(k - 1)])) == 0) {
+  int32_t after = rf_skip_ws(src, (k + 4), n);
+  if (after < n && src[after] == 123) {
+  return k;
+}
+}
+}
+}
+}
+}
+  k = (k + 1);
+}
+  return (0 - 1);
+}
+
+int32_t rf_rewrite(RfTable* t, uint8_t* src, int32_t n, uint8_t* out, int32_t cap) {
+  int32_t o = 0;
+  int32_t i = 0;
+  int32_t line = 1;
+  int32_t depth = 0;
+  int32_t pd = 0;
+  int32_t bad = 0;
+  int32_t locals = 0;
+  int32_t var_s[128];
+  flow_mem_note_stack(sizeof(var_s));
+  int32_t var_e[128];
+  flow_mem_note_stack(sizeof(var_e));
+  int32_t var_k[128];
+  flow_mem_note_stack(sizeof(var_k));
+  int32_t n_var = 0;
+  int32_t cur_ret = (0 - 1);
+  int32_t call_fn[8];
+  flow_mem_note_stack(sizeof(call_fn));
+  int32_t call_pd[8];
+  flow_mem_note_stack(sizeof(call_pd));
+  int32_t call_arg[8];
+  flow_mem_note_stack(sizeof(call_arg));
+  int32_t n_call = 0;
+  int32_t arg_start = 0;
+  int32_t m_depth[8];
+  flow_mem_note_stack(sizeof(m_depth));
+  int32_t m_k[8];
+  flow_mem_note_stack(sizeof(m_k));
+  int32_t m_open[8];
+  flow_mem_note_stack(sizeof(m_open));
+  int32_t m_line[8];
+  flow_mem_note_stack(sizeof(m_line));
+  int32_t n_match = 0;
+  uint8_t* covered = (uint8_t*)(flow_mem_malloc_at((int64_t)((RF_MAX_DEPTH * RF_DOMAIN)), "compiler/src/refine.flow"));
+  int32_t stmt_start = 1;
+  int32_t le_else[8];
+  flow_mem_note_stack(sizeof(le_else));
+  int32_t le_depth[8];
+  flow_mem_note_stack(sizeof(le_depth));
+  int32_t le_k[8];
+  flow_mem_note_stack(sizeof(le_k));
+  int32_t le_local[8];
+  flow_mem_note_stack(sizeof(le_local));
+  int32_t le_ns[8];
+  flow_mem_note_stack(sizeof(le_ns));
+  int32_t le_ne[8];
+  flow_mem_note_stack(sizeof(le_ne));
+  int32_t le_mut[8];
+  flow_mem_note_stack(sizeof(le_mut));
+  int32_t n_le = 0;
+  int32_t params[16];
+  flow_mem_note_stack(sizeof(params));
+  int32_t pname[32];
+  flow_mem_note_stack(sizeof(pname));
+  while (i < n && bad == 0 && o >= 0) {
+  int32_t c = (int32_t)(src[i]);
+  int32_t decl = (0 - 1);
+  if (i == 0 || src[(i - 1)] == 10) {
+  int32_t k = 0;
+  for (; k < ((t[0]).n_ty); k = k + 1) {
+  if ((t[0]).ty[((k * RF_TY_W) + 6)] == i) {
+  decl = k;
+}
+}
+}
+  if (decl >= 0) {
+  o = rf_put_decl(t, out, o, cap, src, decl);
+  i = (t[0]).ty[((decl * RF_TY_W) + 7)];
+  continue;
+}
+  if (c == 34) {
+  int32_t e = rf_string_end(src, i, n);
+  o = rf_put_span(out, o, cap, src, i, e);
+  i = e;
+  stmt_start = 0;
+  arg_start = 0;
+  continue;
+}
+  if (c == 35) {
+  while (i < n && src[i] != 10) {
+  o = rf_put(out, o, cap, src[i]);
+  i = (i + 1);
+}
+  continue;
+}
+  if (c == 10) {
+  line = (line + 1);
+  stmt_start = 1;
+  o = rf_put(out, o, cap, src[i]);
+  i = (i + 1);
+  continue;
+}
+  if (c == 32 || c == 9 || c == 13) {
+  o = rf_put(out, o, cap, src[i]);
+  i = (i + 1);
+  continue;
+}
+  if (n_le > 0 && le_depth[(n_le - 1)] < 0 && i == le_else[(n_le - 1)]) {
+  int32_t top = (n_le - 1);
+  o = rf_puts(out, o, cap, " if ");
+  o = rf_put_name(t, out, o, cap, src, le_k[top]);
+  o = rf_puts(out, o, cap, "_is(rf_c");
+  o = rf_put_int(out, o, cap, (int64_t)(le_local[top]));
+  o = rf_puts(out, o, cap, ") == false");
+  le_depth[top] = (depth + 1);
+  i = (i + 4);
+  continue;
+}
+  if (arg_start == 1 && n_call > 0) {
+  arg_start = 0;
+  int32_t top = (n_call - 1);
+  int32_t want = (t[0]).fnr[(((call_fn[top] * RF_FN_W) + 3) + call_arg[top])];
+  if (want >= 0 && call_arg[top] < RF_MAX_PARAMS) {
+  int64_t v = 0;
+  int32_t e = rf_int_lit(src, i, n, (&v));
+  int32_t after = rf_skip_ws(src, e, n);
+  if (e > i && after < n && (src[after] == 44 || src[after] == 41)) {
+  int32_t w = rf_put_literal(t, out, o, cap, src, want, v, line);
+  if (w == (0 - 2)) {
+  bad = 1;
+} else {
+  o = w;
+}
+  i = e;
+  continue;
+}
+}
+}
+  if (c == 40) {
+  pd = (pd + 1);
+  o = rf_put(out, o, cap, src[i]);
+  i = (i + 1);
+  stmt_start = 0;
+  continue;
+}
+  if (c == 41) {
+  if (n_call > 0 && call_pd[(n_call - 1)] == pd) {
+  n_call = (n_call - 1);
+}
+  pd = (pd - 1);
+  o = rf_put(out, o, cap, src[i]);
+  i = (i + 1);
+  arg_start = 0;
+  continue;
+}
+  if (c == 44) {
+  if (n_call > 0 && call_pd[(n_call - 1)] == pd) {
+  call_arg[(n_call - 1)] = (call_arg[(n_call - 1)] + 1);
+  arg_start = 1;
+}
+  o = rf_put(out, o, cap, src[i]);
+  i = (i + 1);
+  continue;
+}
+  if (c == 123) {
+  depth = (depth + 1);
+  stmt_start = 1;
+  o = rf_put(out, o, cap, src[i]);
+  i = (i + 1);
+  continue;
+}
+  if (c == 125) {
+  if (n_match > 0 && m_depth[(n_match - 1)] == depth) {
+  int32_t top = (n_match - 1);
+  if (m_open[top] == 0) {
+  int64_t lo = 0;
+  int32_t count = rf_domain(t, src, m_k[top], (&lo));
+  int32_t v = 0;
+  int32_t known = 1;
+  while (v < count && bad == 0 && known == 1) {
+  int32_t holds = rf_holds(t, src, m_k[top], (lo + (int64_t)(v)));
+  if (holds < 0) {
+  known = 0;
+} else {
+  if (holds == 1 && covered[((top * RF_DOMAIN) + v)] == 0) {
+  rf_fail_match(t, src, m_line[top], m_k[top], (lo + (int64_t)(v)));
+  bad = 1;
+}
+}
+  v = (v + 1);
+}
+  if (count > 0 && known == 1 && bad == 0) {
+  o = rf_puts(out, o, cap, "default { abort() } ");
+}
+}
+  n_match = (n_match - 1);
+}
+  o = rf_put(out, o, cap, src[i]);
+  i = (i + 1);
+  if (n_le > 0 && le_depth[(n_le - 1)] == depth) {
+  int32_t top = (n_le - 1);
+  o = rf_puts(out, o, cap, " let ");
+  if (le_mut[top] == 1) {
+  o = rf_puts(out, o, cap, "mut ");
+}
+  o = rf_put_span(out, o, cap, src, le_ns[top], le_ne[top]);
+  o = rf_puts(out, o, cap, ": ");
+  o = rf_put_name(t, out, o, cap, src, le_k[top]);
+  o = rf_puts(out, o, cap, " = (rf_c");
+  o = rf_put_int(out, o, cap, (int64_t)(le_local[top]));
+  o = rf_puts(out, o, cap, " as ");
+  o = rf_put_name(t, out, o, cap, src, le_k[top]);
+  o = rf_puts(out, o, cap, ")");
+  n_le = (n_le - 1);
+}
+  depth = (depth - 1);
+  stmt_start = 1;
+  continue;
+}
+  if (stmt_start == 1 && n_match > 0 && m_depth[(n_match - 1)] == depth) {
+  int32_t top = (n_match - 1);
+  int64_t lo = 0;
+  int32_t count = rf_domain(t, src, m_k[top], (&lo));
+  int32_t k = i;
+  int32_t literal_arm = 1;
+  int32_t going = 1;
+  while (going == 1) {
+  int64_t v = 0;
+  int32_t e = rf_int_lit(src, k, n, (&v));
+  if (e == k) {
+  literal_arm = 0;
+  going = 0;
+} else {
+  if (count > 0 && v >= lo && v < (lo + (int64_t)(count))) {
+  covered[((top * RF_DOMAIN) + (int32_t)((v - lo)))] = 1;
+}
+  k = rf_skip_ws(src, e, n);
+  if (k < n && src[k] == 124) {
+  k = rf_skip_ws(src, (k + 1), n);
+} else {
+  going = 0;
+}
+}
+}
+  if (literal_arm == 0 || (k + 1) >= n || src[k] != 61 || src[(k + 1)] != 62) {
+  m_open[top] = 1;
+}
+}
+  if (rf_is_ident(c) == 1 && (i == 0 || rf_is_ident((int32_t)(src[(i - 1)])) == 0) && rf_is_digit(c) == 0) {
+  int32_t e = rf_ident_end(src, i, n);
+  int32_t was_start = stmt_start;
+  stmt_start = 0;
+  arg_start = 0;
+  if ((e - i) == 8 && rf_at_kw(src, i, n, "function") == 1) {
+  int32_t ns = rf_skip_ws(src, e, n);
+  int32_t ret = (0 - 1);
+  int32_t count = rf_read_header(t, src, ns, n, (&params[0]), (&pname[0]), (&ret));
+  n_var = 0;
+  cur_ret = ret;
+  int32_t p = 0;
+  for (; p < (count); p = p + 1) {
+  if (params[p] >= 0 && n_var < RF_MAX_VARS) {
+  var_s[n_var] = pname[(2 * p)];
+  var_e[n_var] = pname[((2 * p) + 1)];
+  var_k[n_var] = params[p];
+  n_var = (n_var + 1);
+}
+}
+  o = rf_put_span(out, o, cap, src, i, rf_ident_end(src, ns, n));
+  i = rf_ident_end(src, ns, n);
+  continue;
+}
+  if ((e - i) == 3 && rf_at_kw(src, i, n, "let") == 1) {
+  int32_t ns = rf_skip_ws(src, e, n);
+  int32_t is_mut = 0;
+  if (rf_at_kw(src, ns, n, "mut") == 1) {
+  is_mut = 1;
+  ns = rf_skip_ws(src, (ns + 3), n);
+}
+  int32_t ne = rf_ident_end(src, ns, n);
+  int32_t colon = rf_skip_ws(src, ne, n);
+  if (ne > ns && colon < n && src[colon] == 58) {
+  int32_t ts = rf_skip_ws(src, (colon + 1), n);
+  int32_t te = rf_ident_end(src, ts, n);
+  int32_t k = rf_find_type(t, src, ts, te);
+  int32_t eq = rf_skip_ws(src, te, n);
+  if (k >= 0 && n_var < RF_MAX_VARS) {
+  var_s[n_var] = ns;
+  var_e[n_var] = ne;
+  var_k[n_var] = k;
+  n_var = (n_var + 1);
+}
+  if (k >= 0 && (eq + 1) < n && src[eq] == 61 && src[(eq + 1)] != 61) {
+  int32_t vs = rf_skip_ws(src, (eq + 1), n);
+  int32_t at_else = rf_find_else(src, vs, n);
+  if (at_else >= 0) {
+  if (n_le >= RF_MAX_DEPTH) {
+  puts("flowc: a checked conversion with an else block is nested too deep");
+  bad = 1;
+  continue;
+}
+  le_else[n_le] = at_else;
+  le_depth[n_le] = (0 - 1);
+  le_k[n_le] = k;
+  le_local[n_le] = locals;
+  le_ns[n_le] = ns;
+  le_ne[n_le] = ne;
+  le_mut[n_le] = is_mut;
+  n_le = (n_le + 1);
+  o = rf_puts(out, o, cap, "let rf_c");
+  o = rf_put_int(out, o, cap, (int64_t)(locals));
+  o = rf_puts(out, o, cap, ": ");
+  o = rf_put_base(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, " = ");
+  locals = (locals + 1);
+  i = vs;
+  continue;
+}
+  int64_t v = 0;
+  int32_t le = rf_int_lit(src, vs, n, (&v));
+  if (le > vs && rf_code_end(src, le, n) == le) {
+  o = rf_put_span(out, o, cap, src, i, vs);
+  int32_t w = rf_put_literal(t, out, o, cap, src, k, v, line);
+  if (w == (0 - 2)) {
+  bad = 1;
+} else {
+  o = w;
+}
+  i = le;
+  continue;
+}
+}
+}
+  o = rf_put_span(out, o, cap, src, i, e);
+  i = e;
+  continue;
+}
+  if ((e - i) == 6 && cur_ret >= 0 && rf_at_kw(src, i, n, "return") == 1) {
+  int32_t vs = rf_skip_ws(src, e, n);
+  int64_t v = 0;
+  int32_t le = rf_int_lit(src, vs, n, (&v));
+  int32_t after = rf_skip_ws(src, le, n);
+  if (le > vs && (after >= n || src[after] == 10 || src[after] == 125 || src[after] == 35)) {
+  o = rf_put_span(out, o, cap, src, i, vs);
+  int32_t w = rf_put_literal(t, out, o, cap, src, cur_ret, v, line);
+  if (w == (0 - 2)) {
+  bad = 1;
+} else {
+  o = w;
+}
+  i = le;
+  continue;
+}
+  o = rf_put_span(out, o, cap, src, i, e);
+  i = e;
+  continue;
+}
+  if ((e - i) == 5 && rf_at_kw(src, i, n, "match") == 1) {
+  int32_t ms = rf_skip_ws(src, e, n);
+  int32_t me = rf_ident_end(src, ms, n);
+  int32_t brace = rf_skip_ws(src, me, n);
+  int32_t k = (0 - 1);
+  int32_t v = (n_var - 1);
+  while (v >= 0 && k < 0) {
+  if (rf_span_eq(src, ms, me, var_s[v], var_e[v]) == 1) {
+  k = var_k[v];
+}
+  v = (v - 1);
+}
+  if (k >= 0 && brace < n && src[brace] == 123) {
+  if (n_match >= RF_MAX_DEPTH) {
+  puts("flowc: match over a refined value is nested too deep");
+  bad = 1;
+  continue;
+}
+  int32_t z = 0;
+#if defined(__clang__)
+#pragma clang loop vectorize(enable) interleave(enable)
+#endif
+  for (; z < (RF_DOMAIN); z = z + 1) {
+  covered[((n_match * RF_DOMAIN) + z)] = 0;
+}
+  m_depth[n_match] = (depth + 1);
+  m_k[n_match] = k;
+  m_open[n_match] = 0;
+  m_line[n_match] = line;
+  n_match = (n_match + 1);
+  o = rf_puts(out, o, cap, "match (");
+  o = rf_put_span(out, o, cap, src, ms, me);
+  o = rf_puts(out, o, cap, " as ");
+  o = rf_put_base(t, out, o, cap, src, k);
+  o = rf_puts(out, o, cap, ") {");
+  depth = (depth + 1);
+  stmt_start = 1;
+  i = (brace + 1);
+  continue;
+}
+  o = rf_put_span(out, o, cap, src, i, e);
+  i = e;
+  continue;
+}
+  if (was_start == 1 && n_match > 0 && m_depth[(n_match - 1)] == depth) {
+  m_open[(n_match - 1)] = 1;
+}
+  int32_t k = rf_find_type(t, src, i, e);
+  if (k >= 0 && (e + 3) < n && src[e] == 46 && src[(e + 3)] == 40) {
+  int32_t is_is = rf_span_is(src, (e + 1), (e + 3), "is");
+  int32_t is_of = rf_span_is(src, (e + 1), (e + 3), "of");
+  if (is_is == 1 || is_of == 1) {
+  o = rf_put_span(out, o, cap, src, i, e);
+  o = rf_put(out, o, cap, 95);
+  o = rf_put_span(out, o, cap, src, (e + 1), (e + 3));
+  i = (e + 3);
+  continue;
+}
+}
+  int32_t f = rf_find_fn(t, src, i, e);
+  if (f >= 0 && e < n && src[e] == 40 && n_call < RF_MAX_DEPTH) {
+  call_fn[n_call] = f;
+  call_pd[n_call] = (pd + 1);
+  call_arg[n_call] = 0;
+  n_call = (n_call + 1);
+  o = rf_put_span(out, o, cap, src, i, (e + 1));
+  pd = (pd + 1);
+  arg_start = 1;
+  i = (e + 1);
+  continue;
+}
+  o = rf_put_span(out, o, cap, src, i, e);
+  i = e;
+  continue;
+}
+  stmt_start = 0;
+  if (c != 45) {
+  arg_start = 0;
+}
+  o = rf_put(out, o, cap, src[i]);
+  i = (i + 1);
+}
+  flow_mem_free(covered);
+  if (bad == 1) {
+  return (0 - 2);
+}
+  return o;
+}
+
+int32_t rf_any(uint8_t* src, int32_t n) {
+  int32_t i = 0;
+  while ((i + 6) < n) {
+  if (src[i] == 32 && src[(i + 1)] == 119 && src[(i + 2)] == 104 && src[(i + 3)] == 101 && src[(i + 4)] == 114 && src[(i + 5)] == 101 && src[(i + 6)] == 32) {
+  int32_t s = i;
+  while (s > 0 && src[(s - 1)] != 10) {
+  s = (s - 1);
+}
+  if (rf_at_kw(src, s, n, "type") == 1 || rf_at_kw(src, s, n, "export") == 1) {
+  return 1;
+}
+}
+  i = (i + 1);
+}
+  return 0;
+}
+
+int32_t rf_declares(uint8_t* src, int32_t n, int32_t s, int32_t e, int32_t fns) {
+  int32_t i = 0;
+  while (i < n) {
+  int32_t k = i;
+  int32_t kind = 0;
+  if (rf_at_kw(src, k, n, "export") == 1) {
+  k = rf_skip_ws(src, (k + 6), n);
+}
+  if (rf_at_kw(src, k, n, "distinct") == 1) {
+  k = rf_skip_ws(src, (k + 8), n);
+}
+  if (fns == 1) {
+  if (rf_at_kw(src, k, n, "function") == 1) {
+  kind = 8;
+}
+} else {
+  if (rf_at_kw(src, k, n, "struct") == 1) {
+  kind = 6;
+} else {
+  if (rf_at_kw(src, k, n, "enum") == 1 || rf_at_kw(src, k, n, "type") == 1) {
+  kind = 4;
+}
+}
+}
+  if (kind > 0) {
+  int32_t ns = rf_skip_ws(src, (k + kind), n);
+  if (rf_span_eq(src, ns, rf_ident_end(src, ns, n), s, e) == 1) {
+  return 1;
+}
+}
+  while (i < n && src[i] != 10) {
+  i = (i + 1);
+}
+  i = (i + 1);
+}
+  return 0;
+}
+
+RfTable rf_table_new() {
+  RfTable __flowc_sret_slot;
+  RfTable* __flowc_sret = &__flowc_sret_slot;
+  flow_mem_note_copy(sizeof(*__flowc_sret));
+  *__flowc_sret = (RfTable){ .ty = (int32_t*)(flow_mem_malloc_at((int64_t)(((RF_MAX_TYPES * RF_TY_W) * 4)), "compiler/src/refine.flow")), .n_ty = 0, .fnr = (int32_t*)(flow_mem_malloc_at((int64_t)(((RF_MAX_FUNCS * RF_FN_W) * 4)), "compiler/src/refine.flow")), .n_fn = 0 };
+  return *__flowc_sret;
+}
+
+void rf_table_free(RfTable* t) {
+  flow_mem_free((uint8_t*)((t[0]).ty));
+  flow_mem_free((uint8_t*)((t[0]).fnr));
+}
+
+uint8_t* rf_join(uint8_t* src, int32_t n, uint8_t* imported, int32_t ilen) {
+  uint8_t* all = (uint8_t*)(flow_mem_malloc_at((int64_t)(((n + ilen) + 2)), "compiler/src/refine.flow"));
+  int32_t i = 0;
+#if defined(__clang__)
+#pragma clang loop vectorize(enable) interleave(enable)
+#endif
+  for (; i < (n); i = i + 1) {
+  all[i] = src[i];
+}
+  all[n] = 10;
+  i = 0;
+#if defined(__clang__)
+#pragma clang loop vectorize(enable) interleave(enable)
+#endif
+  for (; i < (ilen); i = i + 1) {
+  all[((n + 1) + i)] = imported[i];
+}
+  all[((n + 1) + ilen)] = 0;
+  return all;
+}
+
+int32_t rf_export_before(uint8_t* src, int32_t ns) {
+  int32_t i = (ns - 1);
+  while (i >= 0 && (src[i] == 32 || src[i] == 9)) {
+  i = (i - 1);
+}
+  i = (i - 8);
+  while (i >= 0 && (src[i] == 32 || src[i] == 9)) {
+  i = (i - 1);
+}
+  if (i < 5 || rf_at_kw(src, (i - 5), ns, "export") == 0) {
+  return (0 - 1);
+}
+  return (i - 5);
+}
+
+int32_t flowc_refine_exports(uint8_t* src, int32_t n, uint8_t* imported, int32_t ilen, uint8_t* out, int32_t cap) {
+  if (ilen == 0 && rf_any(src, n) == 0) {
+  return 0;
+}
+  uint8_t* all = (uint8_t*)(rf_join(src, n, imported, ilen));
+  int32_t total = ((n + 1) + ilen);
+  RfTable t = rf_table_new();
+  rf_scan((&t), all, total);
+  int32_t o = 0;
+  int32_t k = 0;
+  while (k < (t).n_ty && o >= 0) {
+  int32_t r = (k * RF_TY_W);
+  if ((t).ty[(r + 8)] == 1) {
+  o = rf_puts(out, o, cap, "export type ");
+  o = rf_put_span(out, o, cap, all, (t).ty[r], (t).ty[(r + 5)]);
+  o = rf_put(out, o, cap, 10);
+}
+  k = (k + 1);
+}
+  k = 0;
+  while (k < (t).n_fn && o >= 0) {
+  int32_t ns = (t).fnr[(k * RF_FN_W)];
+  if (ns < n && rf_export_before(all, ns) >= 0) {
+  o = rf_puts(out, o, cap, "function ");
+  int32_t i = ns;
+  int32_t depth = 0;
+  while (i < n && all[i] != 123 && (depth > 0 || all[i] != 10)) {
+  int32_t c = (int32_t)(all[i]);
+  if (c == 35) {
+  while (i < n && all[i] != 10) {
+  i = (i + 1);
+}
+  continue;
+}
+  if (c == 40) {
+  depth = (depth + 1);
+} else {
+  if (c == 41) {
+  depth = (depth - 1);
+}
+}
+  if (c == 10) {
+  o = rf_put(out, o, cap, 32);
+} else {
+  o = rf_put(out, o, cap, all[i]);
+}
+  i = (i + 1);
+}
+  o = rf_put(out, o, cap, 10);
+}
+  k = (k + 1);
+}
+  rf_table_free((&t));
+  flow_mem_free(all);
+  if (o < 0) {
+  return 0;
+}
+  return o;
+}
+
+int32_t flowc_refine_pick(uint8_t* text, int32_t n, uint8_t* src, int32_t s, int32_t e, uint8_t* out, int32_t cap) {
+  int32_t o = 0;
+  int32_t i = 0;
+  while (i < n) {
+  int32_t end = i;
+  while (end < n && text[end] != 10) {
+  end = (end + 1);
+}
+  int32_t keep = 1;
+  if (rf_at_kw(text, i, end, "function") == 1) {
+  keep = 0;
+  if (e < s) {
+  keep = 1;
+}
+  int32_t ns = rf_skip_ws(text, (i + 8), end);
+  int32_t ne = rf_ident_end(text, ns, end);
+  int32_t k = s;
+  while (k < e && keep == 0) {
+  if (rf_is_ident((int32_t)(src[k])) == 1) {
+  int32_t ke = rf_ident_end(src, k, e);
+  if ((ke - k) == (ne - ns)) {
+  int32_t j = 0;
+  while (j < (ne - ns) && src[(k + j)] == text[(ns + j)]) {
+  j = (j + 1);
+}
+  if (j == (ne - ns)) {
+  keep = 1;
+}
+}
+  k = ke;
+} else {
+  k = (k + 1);
+}
+}
+}
+  if (keep == 1) {
+  int32_t w = rf_put_span(out, o, cap, text, i, end);
+  if (w < 0) {
+  return o;
+}
+  int32_t nl = rf_put(out, w, cap, 10);
+  if (nl < 0) {
+  return o;
+}
+  o = nl;
+}
+  i = (end + 1);
+}
+  return o;
+}
+
+int32_t flowc_refine_expand_in_place(uint8_t* src, int32_t n, int32_t cap) {
+  return flowc_refine_expand_with_in_place(src, n, cap, NULL, 0);
+}
+
+int32_t flowc_refine_expand_with_in_place(uint8_t* src, int32_t n, int32_t cap, uint8_t* imported, int32_t ilen) {
+  if (ilen == 0 && rf_any(src, n) == 0) {
+  return n;
+}
+  uint8_t* all = (uint8_t*)(rf_join(src, n, imported, ilen));
+  RfTable t = rf_table_new();
+  rf_scan_with((&t), all, n, ((n + 1) + ilen));
+  int32_t m = n;
+  if ((t).n_ty > 0) {
+  uint8_t* out = (uint8_t*)(flow_mem_malloc_at((int64_t)(cap), "compiler/src/refine.flow"));
+  m = rf_rewrite((&t), all, n, out, cap);
+  if (m >= 0) {
+  int32_t i = 0;
+#if defined(__clang__)
+#pragma clang loop vectorize(enable) interleave(enable)
+#endif
+  for (; i < (m); i = i + 1) {
+  src[i] = out[i];
+}
+  src[m] = 0;
+} else {
+  if (m == (0 - 1)) {
+  puts("flowc: the source is too large to expand its refinement types");
+}
+  m = (0 - 1);
+}
+  flow_mem_free(out);
+}
+  rf_table_free((&t));
+  flow_mem_free(all);
+  return m;
+}
+
+int32_t rf_has_if(uint8_t* src, int32_t s, int32_t e) {
+  int32_t i = s;
+  while (i < e) {
+  if (src[i] == 34) {
+  i = rf_string_end(src, i, e);
+  continue;
+}
+  if (rf_at_kw(src, i, e, "if") == 1 && rf_is_ident((int32_t)(src[(i - 1)])) == 0) {
+  return 1;
+}
+  i = (i + 1);
+}
+  return 0;
+}
+
+void flowc_refine_relax_in_place(uint8_t* src, int32_t n) {
+  RfTable t = (RfTable){ .ty = (int32_t*)(flow_mem_malloc_at((int64_t)(((RF_MAX_TYPES * RF_TY_W) * 4)), "compiler/src/refine.flow")), .n_ty = 0, .fnr = NULL, .n_fn = 0 };
+  int32_t i = 0;
+  while (i < n) {
+  int32_t k = i;
+  while (k < n && (src[k] == 32 || src[k] == 9)) {
+  k = (k + 1);
+}
+  if (k == i) {
+  (t).n_ty = 0;
+  rf_scan_type((&t), src, i, n);
+  if ((t).n_ty == 1) {
+  int32_t b = (t).ty[3];
+#if defined(__clang__)
+#pragma clang loop vectorize(enable) interleave(enable)
+#endif
+  for (; b < ((t).ty[5]); b = b + 1) {
+  src[b] = 32;
+}
+}
+}
+  while (k < n && src[k] != 10 && src[k] != 35) {
+  if (src[k] == 34) {
+  k = rf_string_end(src, k, n);
+  continue;
+}
+  if (rf_at_kw(src, k, n, "let") == 1 && (k == 0 || rf_is_ident((int32_t)(src[(k - 1)])) == 0)) {
+  int32_t s = rf_skip_ws(src, (k + 3), n);
+  if (rf_at_kw(src, s, n, "mut") == 1) {
+  s = rf_skip_ws(src, (s + 3), n);
+}
+  int32_t c = rf_skip_ws(src, rf_ident_end(src, s, n), n);
+  if (c > s && c < n && src[c] == 58) {
+  int32_t at = rf_find_else(src, c, n);
+  if (at >= 0 && rf_has_if(src, c, at) == 0) {
+  src[at] = 105;
+  src[(at + 1)] = 102;
+  src[(at + 2)] = 32;
+  src[(at + 3)] = 49;
+}
+}
+  k = (k + 3);
+  continue;
+}
+  k = (k + 1);
+}
+  while (k < n && src[k] != 10) {
+  k = (k + 1);
+}
+  i = (k + 1);
+}
+  flow_mem_free((uint8_t*)((t).ty));
+}
+
+
 typedef struct FmtBuf FmtBuf;
 typedef struct FmtBuf {
   uint8_t* out;
@@ -9739,9 +11474,9 @@ const char* flowc_claim_law_phrase(const char* law) {
 }
 
 
-#define str_append __flowc_m15_str_append
-#define __flowc_fnadapt_str_append __flowc_m15___flowc_fnadapt_str_append
-#define __flowc_na_str_append __flowc_m15___flowc_na_str_append
+#define str_append __flowc_m16_str_append
+#define __flowc_fnadapt_str_append __flowc_m16___flowc_fnadapt_str_append
+#define __flowc_na_str_append __flowc_m16___flowc_na_str_append
 typedef struct FlowcClaimPath FlowcClaimPath;
 typedef struct FlowcClaimPath {
   const char* domain;
@@ -10033,9 +11768,9 @@ int32_t flowc_is_duplicate_claim(const char* path_a, const char* expr_a, const c
 #undef str_append
 #undef __flowc_fnadapt_str_append
 #undef __flowc_na_str_append
-#define is_space __flowc_m16_is_space
-#define __flowc_fnadapt_is_space __flowc_m16___flowc_fnadapt_is_space
-#define __flowc_na_is_space __flowc_m16___flowc_na_is_space
+#define is_space __flowc_m17_is_space
+#define __flowc_fnadapt_is_space __flowc_m17___flowc_fnadapt_is_space
+#define __flowc_na_is_space __flowc_m17___flowc_na_is_space
 const char* mp_strip_ws(const char* s);
 const char* flowc_carrier_mathematical(const char* raw);
 const char* flowc_structure_mathematical(const char* raw);
@@ -11514,9 +13249,9 @@ const char* flowc_invoke_premise_mathematical(FlowcClaimAddress addr, const char
 #undef is_space
 #undef __flowc_fnadapt_is_space
 #undef __flowc_na_is_space
-#define str_append __flowc_m17_str_append
-#define __flowc_fnadapt_str_append __flowc_m17___flowc_fnadapt_str_append
-#define __flowc_na_str_append __flowc_m17___flowc_na_str_append
+#define str_append __flowc_m18_str_append
+#define __flowc_fnadapt_str_append __flowc_m18___flowc_fnadapt_str_append
+#define __flowc_na_str_append __flowc_m18___flowc_na_str_append
 typedef struct FlowcGeomCurve FlowcGeomCurve;
 typedef struct FlowcGeomFill FlowcGeomFill;
 typedef struct FlowcGeomLabel FlowcGeomLabel;
@@ -40493,1670 +42228,6 @@ int32_t flowc_ep_expand_local_in_place(uint8_t* src, int32_t n, int32_t cap) {
   ep_keep_used((&t), src, n);
   int32_t m = flowc_ep_expand_in_place(src, n, cap, (&t));
   flowc_ep_table_free((&t));
-  return m;
-}
-
-
-typedef struct RfTable RfTable;
-typedef struct RfEval RfEval;
-typedef struct RfTable {
-  int32_t* ty;
-  int32_t n_ty;
-  int32_t* fnr;
-  int32_t n_fn;
-} RfTable;
-
-typedef struct RfEval {
-  uint8_t* src;
-  int32_t pos;
-  int32_t end;
-  int64_t self_v;
-  int32_t ok;
-} RfEval;
-
-#undef RF_MAX_TYPES
-static const int32_t RF_MAX_TYPES = 32;
-#undef RF_MAX_FUNCS
-static const int32_t RF_MAX_FUNCS = 512;
-#undef RF_MAX_PARAMS
-static const int32_t RF_MAX_PARAMS = 16;
-#undef RF_MAX_VARS
-static const int32_t RF_MAX_VARS = 128;
-#undef RF_MAX_DEPTH
-static const int32_t RF_MAX_DEPTH = 8;
-#undef RF_DOMAIN
-static const int32_t RF_DOMAIN = 65536;
-#undef RF_TY_W
-static const int32_t RF_TY_W = 9;
-#undef RF_FN_W
-static const int32_t RF_FN_W = 19;
-int32_t rf_is_ident(int32_t c);
-int32_t rf_is_digit(int32_t c);
-int32_t rf_ident_end(uint8_t* src, int32_t i, int32_t n);
-int32_t rf_skip_ws(uint8_t* src, int32_t i, int32_t n);
-int32_t rf_at_kw(uint8_t* src, int32_t i, int32_t n, const char* kw);
-int32_t rf_span_eq(uint8_t* src, int32_t a0, int32_t a1, int32_t b0, int32_t b1);
-int32_t rf_span_is(uint8_t* src, int32_t s, int32_t e, const char* text);
-int32_t rf_string_end(uint8_t* src, int32_t i, int32_t n);
-int32_t rf_put(uint8_t* out, int32_t o, int32_t cap, uint8_t c);
-int32_t rf_put_span(uint8_t* out, int32_t o, int32_t cap, uint8_t* src, int32_t s, int32_t e);
-int32_t rf_puts(uint8_t* out, int32_t o, int32_t cap, const char* text);
-int32_t rf_put_int(uint8_t* out, int32_t o, int32_t cap, int64_t v);
-int32_t rf_find_type(RfTable* t, uint8_t* src, int32_t s, int32_t e);
-int32_t rf_find_fn(RfTable* t, uint8_t* src, int32_t s, int32_t e);
-void rf_ev_ws(RfEval* e);
-int64_t rf_ev_atom(RfEval* e);
-int64_t rf_ev_term(RfEval* e);
-int64_t rf_ev_sum(RfEval* e);
-int64_t rf_ev_cmp(RfEval* e);
-int64_t rf_ev_not(RfEval* e);
-int64_t rf_ev_and(RfEval* e);
-int64_t rf_ev_or(RfEval* e);
-int32_t rf_holds(RfTable* t, uint8_t* src, int32_t k, int64_t v);
-int32_t rf_domain(RfTable* t, uint8_t* src, int32_t k, int64_t* lo);
-int64_t rf_niche(RfTable* t, uint8_t* src, int32_t k);
-int32_t rf_int_lit(uint8_t* src, int32_t i, int32_t n, int64_t* v);
-void rf_fail_literal(RfTable* t, uint8_t* src, int32_t line, int32_t k, int64_t v);
-void rf_fail_match(RfTable* t, uint8_t* src, int32_t line, int32_t k, int64_t v);
-int32_t rf_code_end(uint8_t* src, int32_t i, int32_t n);
-void rf_scan_type(RfTable* t, uint8_t* src, int32_t at, int32_t n);
-int32_t rf_type_at(RfTable* t, uint8_t* src, int32_t s, int32_t n);
-int32_t rf_read_header(RfTable* t, uint8_t* src, int32_t ns, int32_t n, int32_t* params, int32_t* pname, int32_t* ret);
-void rf_scan(RfTable* t, uint8_t* src, int32_t n);
-void rf_scan_with(RfTable* t, uint8_t* src, int32_t own, int32_t n);
-int32_t rf_put_name(RfTable* t, uint8_t* out, int32_t o, int32_t cap, uint8_t* src, int32_t k);
-int32_t rf_put_base(RfTable* t, uint8_t* out, int32_t o, int32_t cap, uint8_t* src, int32_t k);
-int32_t rf_put_pred(RfTable* t, uint8_t* out, int32_t o0, int32_t cap, uint8_t* src, int32_t k);
-int32_t rf_put_decl(RfTable* t, uint8_t* out, int32_t o0, int32_t cap, uint8_t* src, int32_t k);
-int32_t rf_put_literal(RfTable* t, uint8_t* out, int32_t o0, int32_t cap, uint8_t* src, int32_t k, int64_t v, int32_t line);
-int32_t rf_find_else(uint8_t* src, int32_t i, int32_t n);
-int32_t rf_rewrite(RfTable* t, uint8_t* src, int32_t n, uint8_t* out, int32_t cap);
-int32_t rf_any(uint8_t* src, int32_t n);
-int32_t rf_declares(uint8_t* src, int32_t n, int32_t s, int32_t e, int32_t fns);
-RfTable rf_table_new();
-void rf_table_free(RfTable* t);
-uint8_t* rf_join(uint8_t* src, int32_t n, uint8_t* imported, int32_t ilen);
-int32_t rf_export_before(uint8_t* src, int32_t ns);
-int32_t flowc_refine_exports(uint8_t* src, int32_t n, uint8_t* imported, int32_t ilen, uint8_t* out, int32_t cap);
-int32_t flowc_refine_pick(uint8_t* text, int32_t n, uint8_t* src, int32_t s, int32_t e, uint8_t* out, int32_t cap);
-int32_t flowc_refine_expand_in_place(uint8_t* src, int32_t n, int32_t cap);
-int32_t flowc_refine_expand_with_in_place(uint8_t* src, int32_t n, int32_t cap, uint8_t* imported, int32_t ilen);
-int32_t rf_is_ident(int32_t c) {
-  if (c >= 97 && c <= 122) {
-  return 1;
-}
-  if (c >= 65 && c <= 90) {
-  return 1;
-}
-  if (c >= 48 && c <= 57) {
-  return 1;
-}
-  if (c == 95) {
-  return 1;
-}
-  return 0;
-}
-
-int32_t rf_is_digit(int32_t c) {
-  if (c >= 48 && c <= 57) {
-  return 1;
-}
-  return 0;
-}
-
-int32_t rf_ident_end(uint8_t* src, int32_t i, int32_t n) {
-  int32_t k = i;
-  while (k < n && rf_is_ident((int32_t)(src[k])) == 1) {
-  k = (k + 1);
-}
-  return k;
-}
-
-int32_t rf_skip_ws(uint8_t* src, int32_t i, int32_t n) {
-  int32_t k = i;
-  while (k < n && (src[k] == 32 || src[k] == 9)) {
-  k = (k + 1);
-}
-  return k;
-}
-
-int32_t rf_at_kw(uint8_t* src, int32_t i, int32_t n, const char* kw) {
-  uint8_t* kp = (uint8_t*)((uint8_t*)(kw));
-  int32_t j = 0;
-  while (kp[j] != 0) {
-  if ((i + j) >= n || src[(i + j)] != kp[j]) {
-  return 0;
-}
-  j = (j + 1);
-}
-  if ((i + j) < n && rf_is_ident((int32_t)(src[(i + j)])) == 1) {
-  return 0;
-}
-  return 1;
-}
-
-int32_t rf_span_eq(uint8_t* src, int32_t a0, int32_t a1, int32_t b0, int32_t b1) {
-  if ((a1 - a0) != (b1 - b0) || a1 <= a0) {
-  return 0;
-}
-  int32_t i = 0;
-  for (; i < ((a1 - a0)); i = i + 1) {
-  if (src[(a0 + i)] != src[(b0 + i)]) {
-  return 0;
-}
-}
-  return 1;
-}
-
-int32_t rf_span_is(uint8_t* src, int32_t s, int32_t e, const char* text) {
-  uint8_t* tp = (uint8_t*)((uint8_t*)(text));
-  int32_t j = 0;
-  while (tp[j] != 0) {
-  if ((s + j) >= e || src[(s + j)] != tp[j]) {
-  return 0;
-}
-  j = (j + 1);
-}
-  if ((s + j) != e) {
-  return 0;
-}
-  return 1;
-}
-
-int32_t rf_string_end(uint8_t* src, int32_t i, int32_t n) {
-  int32_t k = (i + 1);
-  while (k < n && src[k] != 34 && src[k] != 10) {
-  if (src[k] == 92 && (k + 1) < n) {
-  k = (k + 1);
-}
-  k = (k + 1);
-}
-  if (k < n && src[k] == 34) {
-  k = (k + 1);
-}
-  return k;
-}
-
-int32_t rf_put(uint8_t* out, int32_t o, int32_t cap, uint8_t c) {
-  if (o < 0 || (o + 1) >= cap) {
-  return (0 - 1);
-}
-  out[o] = c;
-  return (o + 1);
-}
-
-int32_t rf_put_span(uint8_t* out, int32_t o, int32_t cap, uint8_t* src, int32_t s, int32_t e) {
-  int32_t k = o;
-  int32_t i = s;
-  while (i < e && k >= 0) {
-  k = rf_put(out, k, cap, src[i]);
-  i = (i + 1);
-}
-  return k;
-}
-
-int32_t rf_puts(uint8_t* out, int32_t o, int32_t cap, const char* text) {
-  uint8_t* tp = (uint8_t*)((uint8_t*)(text));
-  int32_t k = o;
-  int32_t i = 0;
-  while (tp[i] != 0 && k >= 0) {
-  k = rf_put(out, k, cap, tp[i]);
-  i = (i + 1);
-}
-  return k;
-}
-
-int32_t rf_put_int(uint8_t* out, int32_t o, int32_t cap, int64_t v) {
-  __flowc_tail: ;
-  int32_t k = o;
-  if (v < 0) {
-  k = rf_put(out, k, cap, 45);
-  {
-  __auto_type __flowc_targ0 = out;
-  __auto_type __flowc_targ1 = k;
-  __auto_type __flowc_targ2 = cap;
-  __auto_type __flowc_targ3 = (0 - v);
-  out = __flowc_targ0;
-  o = __flowc_targ1;
-  cap = __flowc_targ2;
-  v = __flowc_targ3;
-  goto __flowc_tail;
-  }
-}
-  if (v >= 10) {
-  k = rf_put_int(out, k, cap, (v / 10));
-}
-  return rf_put(out, k, cap, (uint8_t)((48 + (v % 10))));
-}
-
-int32_t rf_find_type(RfTable* t, uint8_t* src, int32_t s, int32_t e) {
-  int32_t k = 0;
-  for (; k < ((t[0]).n_ty); k = k + 1) {
-  int32_t r = (k * RF_TY_W);
-  if (rf_span_eq(src, s, e, (t[0]).ty[r], (t[0]).ty[(r + 1)]) == 1) {
-  return k;
-}
-}
-  return (0 - 1);
-}
-
-int32_t rf_find_fn(RfTable* t, uint8_t* src, int32_t s, int32_t e) {
-  int32_t k = 0;
-  for (; k < ((t[0]).n_fn); k = k + 1) {
-  int32_t r = (k * RF_FN_W);
-  if (rf_span_eq(src, s, e, (t[0]).fnr[r], (t[0]).fnr[(r + 1)]) == 1) {
-  return k;
-}
-}
-  return (0 - 1);
-}
-
-void rf_ev_ws(RfEval* e) {
-  while ((e[0]).pos < (e[0]).end && ((e[0]).src[(e[0]).pos] == 32 || (e[0]).src[(e[0]).pos] == 9)) {
-  (e[0]).pos = ((e[0]).pos + 1);
-}
-}
-
-int64_t rf_ev_or(RfEval* e);
-int64_t rf_ev_atom(RfEval* e) {
-  rf_ev_ws(e);
-  if ((e[0]).pos >= (e[0]).end) {
-  (e[0]).ok = 0;
-  return 0;
-}
-  int32_t c = (int32_t)((e[0]).src[(e[0]).pos]);
-  if (c == 40) {
-  (e[0]).pos = ((e[0]).pos + 1);
-  int64_t v = rf_ev_or(e);
-  rf_ev_ws(e);
-  if ((e[0]).pos < (e[0]).end && (e[0]).src[(e[0]).pos] == 41) {
-  (e[0]).pos = ((e[0]).pos + 1);
-} else {
-  (e[0]).ok = 0;
-}
-  return v;
-}
-  if (c == 45) {
-  (e[0]).pos = ((e[0]).pos + 1);
-  return (0 - rf_ev_atom(e));
-}
-  if (rf_is_digit(c) == 1) {
-  int64_t v = 0;
-  while ((e[0]).pos < (e[0]).end && (rf_is_digit((int32_t)((e[0]).src[(e[0]).pos])) == 1 || (e[0]).src[(e[0]).pos] == 95)) {
-  if ((e[0]).src[(e[0]).pos] != 95) {
-  v = ((v * 10) + ((int64_t)((e[0]).src[(e[0]).pos]) - 48));
-}
-  (e[0]).pos = ((e[0]).pos + 1);
-}
-  if ((e[0]).pos < (e[0]).end && rf_is_ident((int32_t)((e[0]).src[(e[0]).pos])) == 1) {
-  (e[0]).ok = 0;
-}
-  return v;
-}
-  if (rf_at_kw((e[0]).src, (e[0]).pos, (e[0]).end, "self") == 1) {
-  (e[0]).pos = ((e[0]).pos + 4);
-  return (e[0]).self_v;
-}
-  (e[0]).ok = 0;
-  return 0;
-}
-
-int64_t rf_ev_term(RfEval* e) {
-  int64_t a = rf_ev_atom(e);
-  while ((e[0]).ok == 1) {
-  rf_ev_ws(e);
-  if ((e[0]).pos >= (e[0]).end) {
-  return a;
-}
-  int32_t c = (int32_t)((e[0]).src[(e[0]).pos]);
-  if (c != 42 && c != 47 && c != 37) {
-  return a;
-}
-  (e[0]).pos = ((e[0]).pos + 1);
-  int64_t b = rf_ev_atom(e);
-  if (c == 42) {
-  a = (a * b);
-} else {
-  if (b == 0) {
-  (e[0]).ok = 0;
-} else {
-  if (c == 47) {
-  a = (a / b);
-} else {
-  a = (a % b);
-}
-}
-}
-}
-  return a;
-}
-
-int64_t rf_ev_sum(RfEval* e) {
-  int64_t a = rf_ev_term(e);
-  while ((e[0]).ok == 1) {
-  rf_ev_ws(e);
-  if ((e[0]).pos >= (e[0]).end) {
-  return a;
-}
-  int32_t c = (int32_t)((e[0]).src[(e[0]).pos]);
-  if (c != 43 && c != 45) {
-  return a;
-}
-  (e[0]).pos = ((e[0]).pos + 1);
-  int64_t b = rf_ev_term(e);
-  if (c == 43) {
-  a = (a + b);
-} else {
-  a = (a - b);
-}
-}
-  return a;
-}
-
-int64_t rf_ev_cmp(RfEval* e) {
-  int64_t a = rf_ev_sum(e);
-  rf_ev_ws(e);
-  if ((e[0]).ok == 0 || (e[0]).pos >= (e[0]).end) {
-  return a;
-}
-  int32_t c = (int32_t)((e[0]).src[(e[0]).pos]);
-  int32_t d = 0;
-  if (((e[0]).pos + 1) < (e[0]).end) {
-  d = (int32_t)((e[0]).src[((e[0]).pos + 1)]);
-}
-  int32_t op = 0;
-  if (c == 62 && d == 61) {
-  op = 1;
-} else {
-  if (c == 60 && d == 61) {
-  op = 2;
-} else {
-  if (c == 61 && d == 61) {
-  op = 3;
-} else {
-  if (c == 33 && d == 61) {
-  op = 4;
-} else {
-  if (c == 62) {
-  op = 5;
-} else {
-  if (c == 60) {
-  op = 6;
-}
-}
-}
-}
-}
-}
-  if (op == 0) {
-  return a;
-}
-  if (op <= 4) {
-  (e[0]).pos = ((e[0]).pos + 2);
-} else {
-  (e[0]).pos = ((e[0]).pos + 1);
-}
-  int64_t b = rf_ev_sum(e);
-  bool r = 0;
-  if (op == 1) {
-  r = a >= b;
-} else {
-  if (op == 2) {
-  r = a <= b;
-} else {
-  if (op == 3) {
-  r = a == b;
-} else {
-  if (op == 4) {
-  r = a != b;
-} else {
-  if (op == 5) {
-  r = a > b;
-} else {
-  r = a < b;
-}
-}
-}
-}
-}
-  if (r) {
-  return 1;
-}
-  return 0;
-}
-
-int64_t rf_ev_not(RfEval* e) {
-  rf_ev_ws(e);
-  if (rf_at_kw((e[0]).src, (e[0]).pos, (e[0]).end, "not") == 1) {
-  (e[0]).pos = ((e[0]).pos + 3);
-  if (rf_ev_not(e) == 0) {
-  return 1;
-}
-  return 0;
-}
-  if (((e[0]).pos + 1) < (e[0]).end && (e[0]).src[(e[0]).pos] == 33 && (e[0]).src[((e[0]).pos + 1)] != 61) {
-  (e[0]).pos = ((e[0]).pos + 1);
-  if (rf_ev_not(e) == 0) {
-  return 1;
-}
-  return 0;
-}
-  return rf_ev_cmp(e);
-}
-
-int64_t rf_ev_and(RfEval* e) {
-  int64_t a = rf_ev_not(e);
-  while ((e[0]).ok == 1) {
-  rf_ev_ws(e);
-  int32_t width = 0;
-  if (rf_at_kw((e[0]).src, (e[0]).pos, (e[0]).end, "and") == 1) {
-  width = 3;
-} else {
-  if (((e[0]).pos + 1) < (e[0]).end && (e[0]).src[(e[0]).pos] == 38 && (e[0]).src[((e[0]).pos + 1)] == 38) {
-  width = 2;
-}
-}
-  if (width == 0) {
-  return a;
-}
-  (e[0]).pos = ((e[0]).pos + width);
-  int64_t b = rf_ev_not(e);
-  if (a != 0 && b != 0) {
-  a = 1;
-} else {
-  a = 0;
-}
-}
-  return a;
-}
-
-int64_t rf_ev_or(RfEval* e) {
-  int64_t a = rf_ev_and(e);
-  while ((e[0]).ok == 1) {
-  rf_ev_ws(e);
-  int32_t width = 0;
-  if (rf_at_kw((e[0]).src, (e[0]).pos, (e[0]).end, "or") == 1) {
-  width = 2;
-} else {
-  if (((e[0]).pos + 1) < (e[0]).end && (e[0]).src[(e[0]).pos] == 124 && (e[0]).src[((e[0]).pos + 1)] == 124) {
-  width = 2;
-}
-}
-  if (width == 0) {
-  return a;
-}
-  (e[0]).pos = ((e[0]).pos + width);
-  int64_t b = rf_ev_and(e);
-  if (a != 0 || b != 0) {
-  a = 1;
-} else {
-  a = 0;
-}
-}
-  return a;
-}
-
-int32_t rf_holds(RfTable* t, uint8_t* src, int32_t k, int64_t v) {
-  int32_t r = (k * RF_TY_W);
-  RfEval e = (RfEval){ .src = src, .pos = (t[0]).ty[(r + 4)], .end = (t[0]).ty[(r + 5)], .self_v = v, .ok = 1 };
-  int64_t got = rf_ev_or((&e));
-  rf_ev_ws((&e));
-  if ((e).ok == 0 || (e).pos != (e).end) {
-  return (0 - 1);
-}
-  if (got != 0) {
-  return 1;
-}
-  return 0;
-}
-
-int32_t rf_domain(RfTable* t, uint8_t* src, int32_t k, int64_t* lo) {
-  int32_t r = (k * RF_TY_W);
-  int32_t bs = (t[0]).ty[(r + 2)];
-  int32_t be = (t[0]).ty[(r + 3)];
-  if (rf_span_is(src, bs, be, "u8") == 1) {
-  lo[0] = 0;
-  return 256;
-}
-  if (rf_span_is(src, bs, be, "i8") == 1) {
-  lo[0] = (0 - 128);
-  return 256;
-}
-  if (rf_span_is(src, bs, be, "u16") == 1) {
-  lo[0] = 0;
-  return 65536;
-}
-  if (rf_span_is(src, bs, be, "i16") == 1) {
-  lo[0] = (0 - 32768);
-  return 65536;
-}
-  return 0;
-}
-
-int64_t rf_niche(RfTable* t, uint8_t* src, int32_t k) {
-  int64_t lo = 0;
-  int32_t count = rf_domain(t, src, k, (&lo));
-  if (count == 0) {
-  return (0 - 1);
-}
-  int64_t top = (lo + (int64_t)(count));
-  int64_t v = 0;
-  for (; v < (top); v = v + 1) {
-  int32_t h = rf_holds(t, src, k, v);
-  if (h < 0) {
-  return (0 - 1);
-}
-  if (h == 0) {
-  return v;
-}
-}
-  return (0 - 1);
-}
-
-int32_t rf_int_lit(uint8_t* src, int32_t i, int32_t n, int64_t* v) {
-  int32_t k = i;
-  bool neg = 0;
-  if (k < n && src[k] == 45) {
-  neg = 1;
-  k = (k + 1);
-}
-  if (k >= n || rf_is_digit((int32_t)(src[k])) == 0) {
-  return i;
-}
-  int64_t acc = 0;
-  while (k < n && (rf_is_digit((int32_t)(src[k])) == 1 || src[k] == 95)) {
-  if (src[k] != 95) {
-  acc = ((acc * 10) + ((int64_t)(src[k]) - 48));
-}
-  k = (k + 1);
-}
-  if (k < n && (rf_is_ident((int32_t)(src[k])) == 1 || src[k] == 46)) {
-  return i;
-}
-  if (neg) {
-  acc = (0 - acc);
-}
-  v[0] = acc;
-  return k;
-}
-
-void rf_fail_literal(RfTable* t, uint8_t* src, int32_t line, int32_t k, int64_t v) {
-  int32_t r = (k * RF_TY_W);
-  uint8_t* buf = (uint8_t*)(flow_mem_malloc_at(1024, "compiler/src/refine.flow"));
-  int32_t o = rf_puts(buf, 0, 1023, "flowc: line ");
-  o = rf_put_int(buf, o, 1023, (int64_t)(line));
-  o = rf_puts(buf, o, 1023, ": ");
-  o = rf_put_int(buf, o, 1023, v);
-  o = rf_puts(buf, o, 1023, " is not a ");
-  o = rf_put_span(buf, o, 1023, src, (t[0]).ty[r], (t[0]).ty[(r + 1)]);
-  o = rf_puts(buf, o, 1023, ": it does not satisfy ");
-  o = rf_put_span(buf, o, 1023, src, (t[0]).ty[(r + 4)], (t[0]).ty[(r + 5)]);
-  if (o >= 0) {
-  buf[o] = 0;
-  puts((const char*)(buf));
-}
-  flow_mem_free(buf);
-}
-
-void rf_fail_match(RfTable* t, uint8_t* src, int32_t line, int32_t k, int64_t v) {
-  int32_t r = (k * RF_TY_W);
-  uint8_t* buf = (uint8_t*)(flow_mem_malloc_at(1024, "compiler/src/refine.flow"));
-  int32_t o = rf_puts(buf, 0, 1023, "flowc: line ");
-  o = rf_put_int(buf, o, 1023, (int64_t)(line));
-  o = rf_puts(buf, o, 1023, ": match over ");
-  o = rf_put_span(buf, o, 1023, src, (t[0]).ty[r], (t[0]).ty[(r + 1)]);
-  o = rf_puts(buf, o, 1023, " does not cover ");
-  o = rf_put_int(buf, o, 1023, v);
-  o = rf_puts(buf, o, 1023, ": add an arm for it or a default arm");
-  if (o >= 0) {
-  buf[o] = 0;
-  puts((const char*)(buf));
-}
-  flow_mem_free(buf);
-}
-
-int32_t rf_code_end(uint8_t* src, int32_t i, int32_t n) {
-  int32_t k = i;
-  while (k < n && src[k] != 10) {
-  if (src[k] == 34) {
-  k = rf_string_end(src, k, n);
-} else {
-  if (src[k] == 35) {
-  break;
-} else {
-  k = (k + 1);
-}
-}
-}
-  while (k > i && (src[(k - 1)] == 32 || src[(k - 1)] == 9 || src[(k - 1)] == 13)) {
-  k = (k - 1);
-}
-  return k;
-}
-
-void rf_scan_type(RfTable* t, uint8_t* src, int32_t at, int32_t n) {
-  int32_t i = at;
-  int32_t exported = 0;
-  if (rf_at_kw(src, i, n, "export") == 1) {
-  exported = 1;
-  i = rf_skip_ws(src, (i + 6), n);
-}
-  if (rf_at_kw(src, i, n, "type") == 0) {
-  return;
-}
-  int32_t ns = rf_skip_ws(src, (i + 4), n);
-  int32_t ne = rf_ident_end(src, ns, n);
-  if (ne == ns) {
-  return;
-}
-  int32_t eq = rf_skip_ws(src, ne, n);
-  if (eq >= n || src[eq] != 61) {
-  return;
-}
-  int32_t bs = rf_skip_ws(src, (eq + 1), n);
-  int32_t be = rf_ident_end(src, bs, n);
-  if (be == bs) {
-  return;
-}
-  int32_t wh = rf_skip_ws(src, be, n);
-  if (rf_at_kw(src, wh, n, "where") == 0) {
-  return;
-}
-  int32_t ps = rf_skip_ws(src, (wh + 5), n);
-  int32_t pe = rf_code_end(src, ps, n);
-  if (pe <= ps || (t[0]).n_ty >= RF_MAX_TYPES) {
-  return;
-}
-  int32_t r = ((t[0]).n_ty * RF_TY_W);
-  (t[0]).ty[r] = ns;
-  (t[0]).ty[(r + 1)] = ne;
-  (t[0]).ty[(r + 2)] = bs;
-  (t[0]).ty[(r + 3)] = be;
-  (t[0]).ty[(r + 4)] = ps;
-  (t[0]).ty[(r + 5)] = pe;
-  (t[0]).ty[(r + 6)] = at;
-  (t[0]).ty[(r + 7)] = pe;
-  (t[0]).ty[(r + 8)] = exported;
-  (t[0]).n_ty = ((t[0]).n_ty + 1);
-}
-
-int32_t rf_type_at(RfTable* t, uint8_t* src, int32_t s, int32_t n) {
-  int32_t ts = rf_skip_ws(src, s, n);
-  int32_t te = rf_ident_end(src, ts, n);
-  if (te < n && (src[te] == 60 || src[te] == 46)) {
-  return (0 - 1);
-}
-  return rf_find_type(t, src, ts, te);
-}
-
-int32_t rf_read_header(RfTable* t, uint8_t* src, int32_t ns, int32_t n, int32_t* params, int32_t* pname, int32_t* ret) {
-  int32_t ne = rf_ident_end(src, ns, n);
-  int32_t i = ne;
-  if (i < n && src[i] == 60) {
-  while (i < n && src[i] != 62 && src[i] != 10) {
-  i = (i + 1);
-}
-  i = (i + 1);
-}
-  if (i >= n || src[i] != 40) {
-  return (0 - 1);
-}
-  i = (i + 1);
-  int32_t count = 0;
-  int32_t depth = 0;
-  int32_t item = i;
-  ret[0] = (0 - 1);
-  while (i < n && (depth > 0 || src[i] != 41)) {
-  int32_t c = (int32_t)(src[i]);
-  if (c == 40 || c == 60 || c == 91) {
-  depth = (depth + 1);
-} else {
-  if (c == 41 || c == 62 || c == 93) {
-  depth = (depth - 1);
-}
-}
-  if (c == 44 && depth == 0 || (i + 1) < n && src[(i + 1)] == 41 && depth == 0) {
-  int32_t stop = i;
-  if (c != 44) {
-  stop = (i + 1);
-}
-  int32_t ps = item;
-  while (ps < stop && (src[ps] == 32 || src[ps] == 9 || src[ps] == 10)) {
-  ps = (ps + 1);
-}
-  int32_t pe = rf_ident_end(src, ps, stop);
-  int32_t colon = rf_skip_ws(src, pe, stop);
-  if (count < RF_MAX_PARAMS) {
-  params[count] = (0 - 1);
-  pname[(2 * count)] = ps;
-  pname[((2 * count) + 1)] = pe;
-  if (pe > ps && colon < stop && src[colon] == 58) {
-  { __typeof__(params[count]) __flowc_st3352 = rf_type_at(t, src, (colon + 1), stop); params[count] = __flowc_st3352; }
-}
-}
-  if (pe > ps) {
-  count = (count + 1);
-}
-  item = (i + 1);
-}
-  i = (i + 1);
-}
-  if (i < n && src[i] == 41) {
-  int32_t arrow = rf_skip_ws(src, (i + 1), n);
-  if ((arrow + 1) < n && src[arrow] == 45 && src[(arrow + 1)] == 62) {
-  { __typeof__(ret[0]) __flowc_st3429 = rf_type_at(t, src, (arrow + 2), n); ret[0] = __flowc_st3429; }
-}
-}
-  if (count > RF_MAX_PARAMS) {
-  count = RF_MAX_PARAMS;
-}
-  return count;
-}
-
-void rf_scan(RfTable* t, uint8_t* src, int32_t n) {
-  rf_scan_with(t, src, n, n);
-}
-
-void rf_scan_with(RfTable* t, uint8_t* src, int32_t own, int32_t n) {
-  int32_t i = 0;
-  int32_t line_start = 1;
-  for (; i < (n); i = i + 1) {
-  if (line_start == 1) {
-  int32_t before = (t[0]).n_ty;
-  rf_scan_type(t, src, i, n);
-  if (i >= own && (t[0]).n_ty > before) {
-  int32_t r = (before * RF_TY_W);
-  int32_t first = rf_find_type(t, src, (t[0]).ty[r], (t[0]).ty[(r + 1)]);
-  if (first != before || rf_declares(src, own, (t[0]).ty[r], (t[0]).ty[(r + 1)], 0) == 1) {
-  (t[0]).n_ty = before;
-}
-}
-  line_start = 0;
-}
-  if (src[i] == 10) {
-  line_start = 1;
-}
-}
-  if ((t[0]).n_ty == 0) {
-  return;
-}
-  int32_t params[16];
-  flow_mem_note_stack(sizeof(params));
-  int32_t pname[32];
-  flow_mem_note_stack(sizeof(pname));
-  i = 0;
-  while (i < n) {
-  int32_t c = (int32_t)(src[i]);
-  if (c == 34) {
-  i = rf_string_end(src, i, n);
-} else {
-  if (c == 35) {
-  while (i < n && src[i] != 10) {
-  i = (i + 1);
-}
-} else {
-  if (rf_is_ident(c) == 1 && (i == 0 || rf_is_ident((int32_t)(src[(i - 1)])) == 0)) {
-  int32_t e = rf_ident_end(src, i, n);
-  if ((e - i) == 8 && rf_at_kw(src, i, n, "function") == 1) {
-  int32_t ns = rf_skip_ws(src, e, n);
-  int32_t ret = (0 - 1);
-  int32_t count = rf_read_header(t, src, ns, n, (&params[0]), (&pname[0]), (&ret));
-  int32_t refined = 0;
-  int32_t p = 0;
-  for (; p < (count); p = p + 1) {
-  if (params[p] >= 0) {
-  refined = 1;
-}
-}
-  if (ns >= own && refined == 1 && rf_declares(src, own, ns, rf_ident_end(src, ns, n), 1) == 1) {
-  refined = 0;
-}
-  if (count >= 0 && refined == 1 && (t[0]).n_fn < RF_MAX_FUNCS) {
-  int32_t r = ((t[0]).n_fn * RF_FN_W);
-  (t[0]).fnr[r] = ns;
-  { __typeof__((t[0]).fnr[(r + 1)]) __flowc_st3814 = rf_ident_end(src, ns, n); (t[0]).fnr[(r + 1)] = __flowc_st3814; }
-  (t[0]).fnr[(r + 2)] = ret;
-  p = 0;
-  for (; p < (RF_MAX_PARAMS); p = p + 1) {
-  if (p < count) {
-  (t[0]).fnr[((r + 3) + p)] = params[p];
-} else {
-  (t[0]).fnr[((r + 3) + p)] = (0 - 1);
-}
-}
-  (t[0]).n_fn = ((t[0]).n_fn + 1);
-}
-}
-  i = e;
-} else {
-  i = (i + 1);
-}
-}
-}
-}
-}
-
-int32_t rf_put_name(RfTable* t, uint8_t* out, int32_t o, int32_t cap, uint8_t* src, int32_t k) {
-  int32_t r = (k * RF_TY_W);
-  return rf_put_span(out, o, cap, src, (t[0]).ty[r], (t[0]).ty[(r + 1)]);
-}
-
-int32_t rf_put_base(RfTable* t, uint8_t* out, int32_t o, int32_t cap, uint8_t* src, int32_t k) {
-  int32_t r = (k * RF_TY_W);
-  return rf_put_span(out, o, cap, src, (t[0]).ty[(r + 2)], (t[0]).ty[(r + 3)]);
-}
-
-int32_t rf_put_pred(RfTable* t, uint8_t* out, int32_t o0, int32_t cap, uint8_t* src, int32_t k) {
-  int32_t r = (k * RF_TY_W);
-  int32_t o = o0;
-  int32_t i = (t[0]).ty[(r + 4)];
-  int32_t end = (t[0]).ty[(r + 5)];
-  while (i < end) {
-  if (rf_is_ident((int32_t)(src[i])) == 1 && (i == 0 || rf_is_ident((int32_t)(src[(i - 1)])) == 0)) {
-  int32_t e = rf_ident_end(src, i, end);
-  if ((e - i) == 4 && rf_at_kw(src, i, end, "self") == 1) {
-  o = rf_puts(out, o, cap, "rf_v");
-} else {
-  o = rf_put_span(out, o, cap, src, i, e);
-}
-  i = e;
-} else {
-  o = rf_put(out, o, cap, src[i]);
-  i = (i + 1);
-}
-}
-  return o;
-}
-
-int32_t rf_put_decl(RfTable* t, uint8_t* out, int32_t o0, int32_t cap, uint8_t* src, int32_t k) {
-  int32_t r = (k * RF_TY_W);
-  int32_t o = o0;
-  int32_t exported = (t[0]).ty[(r + 8)];
-  if (exported == 1) {
-  o = rf_puts(out, o, cap, "export ");
-}
-  o = rf_puts(out, o, cap, "distinct type ");
-  o = rf_put_name(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, " = ");
-  o = rf_put_base(t, out, o, cap, src, k);
-  int64_t niche = rf_niche(t, src, k);
-  if (niche >= 0) {
-  o = rf_puts(out, o, cap, " const ");
-  o = rf_put_name(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, "__niche: ");
-  o = rf_put_base(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, " = ");
-  o = rf_put_int(out, o, cap, niche);
-}
-  o = rf_puts(out, o, cap, " extern { function abort() -> void } ");
-  if (exported == 1) {
-  o = rf_puts(out, o, cap, "export ");
-}
-  o = rf_puts(out, o, cap, "function ");
-  o = rf_put_name(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, "_is(rf_v: ");
-  o = rf_put_base(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, ") -> bool { return ");
-  o = rf_put_pred(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, " } ");
-  if (exported == 1) {
-  o = rf_puts(out, o, cap, "export ");
-}
-  o = rf_puts(out, o, cap, "function ");
-  o = rf_put_name(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, "_of(rf_v: ");
-  o = rf_put_base(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, ") -> ");
-  o = rf_put_name(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, " { if (");
-  o = rf_put_pred(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, ") == false { println(\"");
-  o = rf_put_name(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, ": the value does not satisfy the refinement\") abort() } return rf_v as ");
-  o = rf_put_name(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, " }");
-  return o;
-}
-
-int32_t rf_put_literal(RfTable* t, uint8_t* out, int32_t o0, int32_t cap, uint8_t* src, int32_t k, int64_t v, int32_t line) {
-  int32_t holds = rf_holds(t, src, k, v);
-  if (holds == 0) {
-  rf_fail_literal(t, src, line, k, v);
-  return (0 - 2);
-}
-  int32_t o = o0;
-  if (holds < 0) {
-  o = rf_put_name(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, "_of(");
-  o = rf_put_int(out, o, cap, v);
-  return rf_puts(out, o, cap, ")");
-}
-  o = rf_puts(out, o, cap, "((");
-  o = rf_put_int(out, o, cap, v);
-  o = rf_puts(out, o, cap, " as ");
-  o = rf_put_base(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, ") as ");
-  o = rf_put_name(t, out, o, cap, src, k);
-  return rf_puts(out, o, cap, ")");
-}
-
-int32_t rf_find_else(uint8_t* src, int32_t i, int32_t n) {
-  int32_t k = i;
-  int32_t d = 0;
-  while (k < n && src[k] != 10) {
-  int32_t c = (int32_t)(src[k]);
-  if (c == 34) {
-  k = (rf_string_end(src, k, n) - 1);
-} else {
-  if (c == 35) {
-  return (0 - 1);
-} else {
-  if (c == 40 || c == 91 || c == 123) {
-  d = (d + 1);
-} else {
-  if (c == 41 || c == 93 || c == 125) {
-  d = (d - 1);
-} else {
-  if (d == 0 && c == 101 && rf_at_kw(src, k, n, "else") == 1 && rf_is_ident((int32_t)(src[(k - 1)])) == 0) {
-  int32_t after = rf_skip_ws(src, (k + 4), n);
-  if (after < n && src[after] == 123) {
-  return k;
-}
-}
-}
-}
-}
-}
-  k = (k + 1);
-}
-  return (0 - 1);
-}
-
-int32_t rf_rewrite(RfTable* t, uint8_t* src, int32_t n, uint8_t* out, int32_t cap) {
-  int32_t o = 0;
-  int32_t i = 0;
-  int32_t line = 1;
-  int32_t depth = 0;
-  int32_t pd = 0;
-  int32_t bad = 0;
-  int32_t locals = 0;
-  int32_t var_s[128];
-  flow_mem_note_stack(sizeof(var_s));
-  int32_t var_e[128];
-  flow_mem_note_stack(sizeof(var_e));
-  int32_t var_k[128];
-  flow_mem_note_stack(sizeof(var_k));
-  int32_t n_var = 0;
-  int32_t cur_ret = (0 - 1);
-  int32_t call_fn[8];
-  flow_mem_note_stack(sizeof(call_fn));
-  int32_t call_pd[8];
-  flow_mem_note_stack(sizeof(call_pd));
-  int32_t call_arg[8];
-  flow_mem_note_stack(sizeof(call_arg));
-  int32_t n_call = 0;
-  int32_t arg_start = 0;
-  int32_t m_depth[8];
-  flow_mem_note_stack(sizeof(m_depth));
-  int32_t m_k[8];
-  flow_mem_note_stack(sizeof(m_k));
-  int32_t m_open[8];
-  flow_mem_note_stack(sizeof(m_open));
-  int32_t m_line[8];
-  flow_mem_note_stack(sizeof(m_line));
-  int32_t n_match = 0;
-  uint8_t* covered = (uint8_t*)(flow_mem_malloc_at((int64_t)((RF_MAX_DEPTH * RF_DOMAIN)), "compiler/src/refine.flow"));
-  int32_t stmt_start = 1;
-  int32_t le_else[8];
-  flow_mem_note_stack(sizeof(le_else));
-  int32_t le_depth[8];
-  flow_mem_note_stack(sizeof(le_depth));
-  int32_t le_k[8];
-  flow_mem_note_stack(sizeof(le_k));
-  int32_t le_local[8];
-  flow_mem_note_stack(sizeof(le_local));
-  int32_t le_ns[8];
-  flow_mem_note_stack(sizeof(le_ns));
-  int32_t le_ne[8];
-  flow_mem_note_stack(sizeof(le_ne));
-  int32_t le_mut[8];
-  flow_mem_note_stack(sizeof(le_mut));
-  int32_t n_le = 0;
-  int32_t params[16];
-  flow_mem_note_stack(sizeof(params));
-  int32_t pname[32];
-  flow_mem_note_stack(sizeof(pname));
-  while (i < n && bad == 0 && o >= 0) {
-  int32_t c = (int32_t)(src[i]);
-  int32_t decl = (0 - 1);
-  if (i == 0 || src[(i - 1)] == 10) {
-  int32_t k = 0;
-  for (; k < ((t[0]).n_ty); k = k + 1) {
-  if ((t[0]).ty[((k * RF_TY_W) + 6)] == i) {
-  decl = k;
-}
-}
-}
-  if (decl >= 0) {
-  o = rf_put_decl(t, out, o, cap, src, decl);
-  i = (t[0]).ty[((decl * RF_TY_W) + 7)];
-  continue;
-}
-  if (c == 34) {
-  int32_t e = rf_string_end(src, i, n);
-  o = rf_put_span(out, o, cap, src, i, e);
-  i = e;
-  stmt_start = 0;
-  arg_start = 0;
-  continue;
-}
-  if (c == 35) {
-  while (i < n && src[i] != 10) {
-  o = rf_put(out, o, cap, src[i]);
-  i = (i + 1);
-}
-  continue;
-}
-  if (c == 10) {
-  line = (line + 1);
-  stmt_start = 1;
-  o = rf_put(out, o, cap, src[i]);
-  i = (i + 1);
-  continue;
-}
-  if (c == 32 || c == 9 || c == 13) {
-  o = rf_put(out, o, cap, src[i]);
-  i = (i + 1);
-  continue;
-}
-  if (n_le > 0 && le_depth[(n_le - 1)] < 0 && i == le_else[(n_le - 1)]) {
-  int32_t top = (n_le - 1);
-  o = rf_puts(out, o, cap, " if ");
-  o = rf_put_name(t, out, o, cap, src, le_k[top]);
-  o = rf_puts(out, o, cap, "_is(rf_c");
-  o = rf_put_int(out, o, cap, (int64_t)(le_local[top]));
-  o = rf_puts(out, o, cap, ") == false");
-  le_depth[top] = (depth + 1);
-  i = (i + 4);
-  continue;
-}
-  if (arg_start == 1 && n_call > 0) {
-  arg_start = 0;
-  int32_t top = (n_call - 1);
-  int32_t want = (t[0]).fnr[(((call_fn[top] * RF_FN_W) + 3) + call_arg[top])];
-  if (want >= 0 && call_arg[top] < RF_MAX_PARAMS) {
-  int64_t v = 0;
-  int32_t e = rf_int_lit(src, i, n, (&v));
-  int32_t after = rf_skip_ws(src, e, n);
-  if (e > i && after < n && (src[after] == 44 || src[after] == 41)) {
-  int32_t w = rf_put_literal(t, out, o, cap, src, want, v, line);
-  if (w == (0 - 2)) {
-  bad = 1;
-} else {
-  o = w;
-}
-  i = e;
-  continue;
-}
-}
-}
-  if (c == 40) {
-  pd = (pd + 1);
-  o = rf_put(out, o, cap, src[i]);
-  i = (i + 1);
-  stmt_start = 0;
-  continue;
-}
-  if (c == 41) {
-  if (n_call > 0 && call_pd[(n_call - 1)] == pd) {
-  n_call = (n_call - 1);
-}
-  pd = (pd - 1);
-  o = rf_put(out, o, cap, src[i]);
-  i = (i + 1);
-  arg_start = 0;
-  continue;
-}
-  if (c == 44) {
-  if (n_call > 0 && call_pd[(n_call - 1)] == pd) {
-  call_arg[(n_call - 1)] = (call_arg[(n_call - 1)] + 1);
-  arg_start = 1;
-}
-  o = rf_put(out, o, cap, src[i]);
-  i = (i + 1);
-  continue;
-}
-  if (c == 123) {
-  depth = (depth + 1);
-  stmt_start = 1;
-  o = rf_put(out, o, cap, src[i]);
-  i = (i + 1);
-  continue;
-}
-  if (c == 125) {
-  if (n_match > 0 && m_depth[(n_match - 1)] == depth) {
-  int32_t top = (n_match - 1);
-  if (m_open[top] == 0) {
-  int64_t lo = 0;
-  int32_t count = rf_domain(t, src, m_k[top], (&lo));
-  int32_t v = 0;
-  int32_t known = 1;
-  while (v < count && bad == 0 && known == 1) {
-  int32_t holds = rf_holds(t, src, m_k[top], (lo + (int64_t)(v)));
-  if (holds < 0) {
-  known = 0;
-} else {
-  if (holds == 1 && covered[((top * RF_DOMAIN) + v)] == 0) {
-  rf_fail_match(t, src, m_line[top], m_k[top], (lo + (int64_t)(v)));
-  bad = 1;
-}
-}
-  v = (v + 1);
-}
-  if (count > 0 && known == 1 && bad == 0) {
-  o = rf_puts(out, o, cap, "default { abort() } ");
-}
-}
-  n_match = (n_match - 1);
-}
-  o = rf_put(out, o, cap, src[i]);
-  i = (i + 1);
-  if (n_le > 0 && le_depth[(n_le - 1)] == depth) {
-  int32_t top = (n_le - 1);
-  o = rf_puts(out, o, cap, " let ");
-  if (le_mut[top] == 1) {
-  o = rf_puts(out, o, cap, "mut ");
-}
-  o = rf_put_span(out, o, cap, src, le_ns[top], le_ne[top]);
-  o = rf_puts(out, o, cap, ": ");
-  o = rf_put_name(t, out, o, cap, src, le_k[top]);
-  o = rf_puts(out, o, cap, " = (rf_c");
-  o = rf_put_int(out, o, cap, (int64_t)(le_local[top]));
-  o = rf_puts(out, o, cap, " as ");
-  o = rf_put_name(t, out, o, cap, src, le_k[top]);
-  o = rf_puts(out, o, cap, ")");
-  n_le = (n_le - 1);
-}
-  depth = (depth - 1);
-  stmt_start = 1;
-  continue;
-}
-  if (stmt_start == 1 && n_match > 0 && m_depth[(n_match - 1)] == depth) {
-  int32_t top = (n_match - 1);
-  int64_t lo = 0;
-  int32_t count = rf_domain(t, src, m_k[top], (&lo));
-  int32_t k = i;
-  int32_t literal_arm = 1;
-  int32_t going = 1;
-  while (going == 1) {
-  int64_t v = 0;
-  int32_t e = rf_int_lit(src, k, n, (&v));
-  if (e == k) {
-  literal_arm = 0;
-  going = 0;
-} else {
-  if (count > 0 && v >= lo && v < (lo + (int64_t)(count))) {
-  covered[((top * RF_DOMAIN) + (int32_t)((v - lo)))] = 1;
-}
-  k = rf_skip_ws(src, e, n);
-  if (k < n && src[k] == 124) {
-  k = rf_skip_ws(src, (k + 1), n);
-} else {
-  going = 0;
-}
-}
-}
-  if (literal_arm == 0 || (k + 1) >= n || src[k] != 61 || src[(k + 1)] != 62) {
-  m_open[top] = 1;
-}
-}
-  if (rf_is_ident(c) == 1 && (i == 0 || rf_is_ident((int32_t)(src[(i - 1)])) == 0) && rf_is_digit(c) == 0) {
-  int32_t e = rf_ident_end(src, i, n);
-  int32_t was_start = stmt_start;
-  stmt_start = 0;
-  arg_start = 0;
-  if ((e - i) == 8 && rf_at_kw(src, i, n, "function") == 1) {
-  int32_t ns = rf_skip_ws(src, e, n);
-  int32_t ret = (0 - 1);
-  int32_t count = rf_read_header(t, src, ns, n, (&params[0]), (&pname[0]), (&ret));
-  n_var = 0;
-  cur_ret = ret;
-  int32_t p = 0;
-  for (; p < (count); p = p + 1) {
-  if (params[p] >= 0 && n_var < RF_MAX_VARS) {
-  var_s[n_var] = pname[(2 * p)];
-  var_e[n_var] = pname[((2 * p) + 1)];
-  var_k[n_var] = params[p];
-  n_var = (n_var + 1);
-}
-}
-  o = rf_put_span(out, o, cap, src, i, rf_ident_end(src, ns, n));
-  i = rf_ident_end(src, ns, n);
-  continue;
-}
-  if ((e - i) == 3 && rf_at_kw(src, i, n, "let") == 1) {
-  int32_t ns = rf_skip_ws(src, e, n);
-  int32_t is_mut = 0;
-  if (rf_at_kw(src, ns, n, "mut") == 1) {
-  is_mut = 1;
-  ns = rf_skip_ws(src, (ns + 3), n);
-}
-  int32_t ne = rf_ident_end(src, ns, n);
-  int32_t colon = rf_skip_ws(src, ne, n);
-  if (ne > ns && colon < n && src[colon] == 58) {
-  int32_t ts = rf_skip_ws(src, (colon + 1), n);
-  int32_t te = rf_ident_end(src, ts, n);
-  int32_t k = rf_find_type(t, src, ts, te);
-  int32_t eq = rf_skip_ws(src, te, n);
-  if (k >= 0 && n_var < RF_MAX_VARS) {
-  var_s[n_var] = ns;
-  var_e[n_var] = ne;
-  var_k[n_var] = k;
-  n_var = (n_var + 1);
-}
-  if (k >= 0 && (eq + 1) < n && src[eq] == 61 && src[(eq + 1)] != 61) {
-  int32_t vs = rf_skip_ws(src, (eq + 1), n);
-  int32_t at_else = rf_find_else(src, vs, n);
-  if (at_else >= 0) {
-  if (n_le >= RF_MAX_DEPTH) {
-  puts("flowc: a checked conversion with an else block is nested too deep");
-  bad = 1;
-  continue;
-}
-  le_else[n_le] = at_else;
-  le_depth[n_le] = (0 - 1);
-  le_k[n_le] = k;
-  le_local[n_le] = locals;
-  le_ns[n_le] = ns;
-  le_ne[n_le] = ne;
-  le_mut[n_le] = is_mut;
-  n_le = (n_le + 1);
-  o = rf_puts(out, o, cap, "let rf_c");
-  o = rf_put_int(out, o, cap, (int64_t)(locals));
-  o = rf_puts(out, o, cap, ": ");
-  o = rf_put_base(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, " = ");
-  locals = (locals + 1);
-  i = vs;
-  continue;
-}
-  int64_t v = 0;
-  int32_t le = rf_int_lit(src, vs, n, (&v));
-  if (le > vs && rf_code_end(src, le, n) == le) {
-  o = rf_put_span(out, o, cap, src, i, vs);
-  int32_t w = rf_put_literal(t, out, o, cap, src, k, v, line);
-  if (w == (0 - 2)) {
-  bad = 1;
-} else {
-  o = w;
-}
-  i = le;
-  continue;
-}
-}
-}
-  o = rf_put_span(out, o, cap, src, i, e);
-  i = e;
-  continue;
-}
-  if ((e - i) == 6 && cur_ret >= 0 && rf_at_kw(src, i, n, "return") == 1) {
-  int32_t vs = rf_skip_ws(src, e, n);
-  int64_t v = 0;
-  int32_t le = rf_int_lit(src, vs, n, (&v));
-  int32_t after = rf_skip_ws(src, le, n);
-  if (le > vs && (after >= n || src[after] == 10 || src[after] == 125 || src[after] == 35)) {
-  o = rf_put_span(out, o, cap, src, i, vs);
-  int32_t w = rf_put_literal(t, out, o, cap, src, cur_ret, v, line);
-  if (w == (0 - 2)) {
-  bad = 1;
-} else {
-  o = w;
-}
-  i = le;
-  continue;
-}
-  o = rf_put_span(out, o, cap, src, i, e);
-  i = e;
-  continue;
-}
-  if ((e - i) == 5 && rf_at_kw(src, i, n, "match") == 1) {
-  int32_t ms = rf_skip_ws(src, e, n);
-  int32_t me = rf_ident_end(src, ms, n);
-  int32_t brace = rf_skip_ws(src, me, n);
-  int32_t k = (0 - 1);
-  int32_t v = (n_var - 1);
-  while (v >= 0 && k < 0) {
-  if (rf_span_eq(src, ms, me, var_s[v], var_e[v]) == 1) {
-  k = var_k[v];
-}
-  v = (v - 1);
-}
-  if (k >= 0 && brace < n && src[brace] == 123) {
-  if (n_match >= RF_MAX_DEPTH) {
-  puts("flowc: match over a refined value is nested too deep");
-  bad = 1;
-  continue;
-}
-  int32_t z = 0;
-#if defined(__clang__)
-#pragma clang loop vectorize(enable) interleave(enable)
-#endif
-  for (; z < (RF_DOMAIN); z = z + 1) {
-  covered[((n_match * RF_DOMAIN) + z)] = 0;
-}
-  m_depth[n_match] = (depth + 1);
-  m_k[n_match] = k;
-  m_open[n_match] = 0;
-  m_line[n_match] = line;
-  n_match = (n_match + 1);
-  o = rf_puts(out, o, cap, "match (");
-  o = rf_put_span(out, o, cap, src, ms, me);
-  o = rf_puts(out, o, cap, " as ");
-  o = rf_put_base(t, out, o, cap, src, k);
-  o = rf_puts(out, o, cap, ") {");
-  depth = (depth + 1);
-  stmt_start = 1;
-  i = (brace + 1);
-  continue;
-}
-  o = rf_put_span(out, o, cap, src, i, e);
-  i = e;
-  continue;
-}
-  if (was_start == 1 && n_match > 0 && m_depth[(n_match - 1)] == depth) {
-  m_open[(n_match - 1)] = 1;
-}
-  int32_t k = rf_find_type(t, src, i, e);
-  if (k >= 0 && (e + 3) < n && src[e] == 46 && src[(e + 3)] == 40) {
-  int32_t is_is = rf_span_is(src, (e + 1), (e + 3), "is");
-  int32_t is_of = rf_span_is(src, (e + 1), (e + 3), "of");
-  if (is_is == 1 || is_of == 1) {
-  o = rf_put_span(out, o, cap, src, i, e);
-  o = rf_put(out, o, cap, 95);
-  o = rf_put_span(out, o, cap, src, (e + 1), (e + 3));
-  i = (e + 3);
-  continue;
-}
-}
-  int32_t f = rf_find_fn(t, src, i, e);
-  if (f >= 0 && e < n && src[e] == 40 && n_call < RF_MAX_DEPTH) {
-  call_fn[n_call] = f;
-  call_pd[n_call] = (pd + 1);
-  call_arg[n_call] = 0;
-  n_call = (n_call + 1);
-  o = rf_put_span(out, o, cap, src, i, (e + 1));
-  pd = (pd + 1);
-  arg_start = 1;
-  i = (e + 1);
-  continue;
-}
-  o = rf_put_span(out, o, cap, src, i, e);
-  i = e;
-  continue;
-}
-  stmt_start = 0;
-  if (c != 45) {
-  arg_start = 0;
-}
-  o = rf_put(out, o, cap, src[i]);
-  i = (i + 1);
-}
-  flow_mem_free(covered);
-  if (bad == 1) {
-  return (0 - 2);
-}
-  return o;
-}
-
-int32_t rf_any(uint8_t* src, int32_t n) {
-  int32_t i = 0;
-  while ((i + 6) < n) {
-  if (src[i] == 32 && src[(i + 1)] == 119 && src[(i + 2)] == 104 && src[(i + 3)] == 101 && src[(i + 4)] == 114 && src[(i + 5)] == 101 && src[(i + 6)] == 32) {
-  int32_t s = i;
-  while (s > 0 && src[(s - 1)] != 10) {
-  s = (s - 1);
-}
-  if (rf_at_kw(src, s, n, "type") == 1 || rf_at_kw(src, s, n, "export") == 1) {
-  return 1;
-}
-}
-  i = (i + 1);
-}
-  return 0;
-}
-
-int32_t rf_declares(uint8_t* src, int32_t n, int32_t s, int32_t e, int32_t fns) {
-  int32_t i = 0;
-  while (i < n) {
-  int32_t k = i;
-  int32_t kind = 0;
-  if (rf_at_kw(src, k, n, "export") == 1) {
-  k = rf_skip_ws(src, (k + 6), n);
-}
-  if (rf_at_kw(src, k, n, "distinct") == 1) {
-  k = rf_skip_ws(src, (k + 8), n);
-}
-  if (fns == 1) {
-  if (rf_at_kw(src, k, n, "function") == 1) {
-  kind = 8;
-}
-} else {
-  if (rf_at_kw(src, k, n, "struct") == 1) {
-  kind = 6;
-} else {
-  if (rf_at_kw(src, k, n, "enum") == 1 || rf_at_kw(src, k, n, "type") == 1) {
-  kind = 4;
-}
-}
-}
-  if (kind > 0) {
-  int32_t ns = rf_skip_ws(src, (k + kind), n);
-  if (rf_span_eq(src, ns, rf_ident_end(src, ns, n), s, e) == 1) {
-  return 1;
-}
-}
-  while (i < n && src[i] != 10) {
-  i = (i + 1);
-}
-  i = (i + 1);
-}
-  return 0;
-}
-
-RfTable rf_table_new() {
-  RfTable __flowc_sret_slot;
-  RfTable* __flowc_sret = &__flowc_sret_slot;
-  flow_mem_note_copy(sizeof(*__flowc_sret));
-  *__flowc_sret = (RfTable){ .ty = (int32_t*)(flow_mem_malloc_at((int64_t)(((RF_MAX_TYPES * RF_TY_W) * 4)), "compiler/src/refine.flow")), .n_ty = 0, .fnr = (int32_t*)(flow_mem_malloc_at((int64_t)(((RF_MAX_FUNCS * RF_FN_W) * 4)), "compiler/src/refine.flow")), .n_fn = 0 };
-  return *__flowc_sret;
-}
-
-void rf_table_free(RfTable* t) {
-  flow_mem_free((uint8_t*)((t[0]).ty));
-  flow_mem_free((uint8_t*)((t[0]).fnr));
-}
-
-uint8_t* rf_join(uint8_t* src, int32_t n, uint8_t* imported, int32_t ilen) {
-  uint8_t* all = (uint8_t*)(flow_mem_malloc_at((int64_t)(((n + ilen) + 2)), "compiler/src/refine.flow"));
-  int32_t i = 0;
-#if defined(__clang__)
-#pragma clang loop vectorize(enable) interleave(enable)
-#endif
-  for (; i < (n); i = i + 1) {
-  all[i] = src[i];
-}
-  all[n] = 10;
-  i = 0;
-#if defined(__clang__)
-#pragma clang loop vectorize(enable) interleave(enable)
-#endif
-  for (; i < (ilen); i = i + 1) {
-  all[((n + 1) + i)] = imported[i];
-}
-  all[((n + 1) + ilen)] = 0;
-  return all;
-}
-
-int32_t rf_export_before(uint8_t* src, int32_t ns) {
-  int32_t i = (ns - 1);
-  while (i >= 0 && (src[i] == 32 || src[i] == 9)) {
-  i = (i - 1);
-}
-  i = (i - 8);
-  while (i >= 0 && (src[i] == 32 || src[i] == 9)) {
-  i = (i - 1);
-}
-  if (i < 5 || rf_at_kw(src, (i - 5), ns, "export") == 0) {
-  return (0 - 1);
-}
-  return (i - 5);
-}
-
-int32_t flowc_refine_exports(uint8_t* src, int32_t n, uint8_t* imported, int32_t ilen, uint8_t* out, int32_t cap) {
-  if (ilen == 0 && rf_any(src, n) == 0) {
-  return 0;
-}
-  uint8_t* all = (uint8_t*)(rf_join(src, n, imported, ilen));
-  int32_t total = ((n + 1) + ilen);
-  RfTable t = rf_table_new();
-  rf_scan((&t), all, total);
-  int32_t o = 0;
-  int32_t k = 0;
-  while (k < (t).n_ty && o >= 0) {
-  int32_t r = (k * RF_TY_W);
-  if ((t).ty[(r + 8)] == 1) {
-  o = rf_puts(out, o, cap, "export type ");
-  o = rf_put_span(out, o, cap, all, (t).ty[r], (t).ty[(r + 5)]);
-  o = rf_put(out, o, cap, 10);
-}
-  k = (k + 1);
-}
-  k = 0;
-  while (k < (t).n_fn && o >= 0) {
-  int32_t ns = (t).fnr[(k * RF_FN_W)];
-  if (ns < n && rf_export_before(all, ns) >= 0) {
-  o = rf_puts(out, o, cap, "function ");
-  int32_t i = ns;
-  int32_t depth = 0;
-  while (i < n && all[i] != 123 && (depth > 0 || all[i] != 10)) {
-  int32_t c = (int32_t)(all[i]);
-  if (c == 35) {
-  while (i < n && all[i] != 10) {
-  i = (i + 1);
-}
-  continue;
-}
-  if (c == 40) {
-  depth = (depth + 1);
-} else {
-  if (c == 41) {
-  depth = (depth - 1);
-}
-}
-  if (c == 10) {
-  o = rf_put(out, o, cap, 32);
-} else {
-  o = rf_put(out, o, cap, all[i]);
-}
-  i = (i + 1);
-}
-  o = rf_put(out, o, cap, 10);
-}
-  k = (k + 1);
-}
-  rf_table_free((&t));
-  flow_mem_free(all);
-  if (o < 0) {
-  return 0;
-}
-  return o;
-}
-
-int32_t flowc_refine_pick(uint8_t* text, int32_t n, uint8_t* src, int32_t s, int32_t e, uint8_t* out, int32_t cap) {
-  int32_t o = 0;
-  int32_t i = 0;
-  while (i < n) {
-  int32_t end = i;
-  while (end < n && text[end] != 10) {
-  end = (end + 1);
-}
-  int32_t keep = 1;
-  if (rf_at_kw(text, i, end, "function") == 1) {
-  keep = 0;
-  if (e < s) {
-  keep = 1;
-}
-  int32_t ns = rf_skip_ws(text, (i + 8), end);
-  int32_t ne = rf_ident_end(text, ns, end);
-  int32_t k = s;
-  while (k < e && keep == 0) {
-  if (rf_is_ident((int32_t)(src[k])) == 1) {
-  int32_t ke = rf_ident_end(src, k, e);
-  if ((ke - k) == (ne - ns)) {
-  int32_t j = 0;
-  while (j < (ne - ns) && src[(k + j)] == text[(ns + j)]) {
-  j = (j + 1);
-}
-  if (j == (ne - ns)) {
-  keep = 1;
-}
-}
-  k = ke;
-} else {
-  k = (k + 1);
-}
-}
-}
-  if (keep == 1) {
-  int32_t w = rf_put_span(out, o, cap, text, i, end);
-  if (w < 0) {
-  return o;
-}
-  int32_t nl = rf_put(out, w, cap, 10);
-  if (nl < 0) {
-  return o;
-}
-  o = nl;
-}
-  i = (end + 1);
-}
-  return o;
-}
-
-int32_t flowc_refine_expand_in_place(uint8_t* src, int32_t n, int32_t cap) {
-  return flowc_refine_expand_with_in_place(src, n, cap, NULL, 0);
-}
-
-int32_t flowc_refine_expand_with_in_place(uint8_t* src, int32_t n, int32_t cap, uint8_t* imported, int32_t ilen) {
-  if (ilen == 0 && rf_any(src, n) == 0) {
-  return n;
-}
-  uint8_t* all = (uint8_t*)(rf_join(src, n, imported, ilen));
-  RfTable t = rf_table_new();
-  rf_scan_with((&t), all, n, ((n + 1) + ilen));
-  int32_t m = n;
-  if ((t).n_ty > 0) {
-  uint8_t* out = (uint8_t*)(flow_mem_malloc_at((int64_t)(cap), "compiler/src/refine.flow"));
-  m = rf_rewrite((&t), all, n, out, cap);
-  if (m >= 0) {
-  int32_t i = 0;
-#if defined(__clang__)
-#pragma clang loop vectorize(enable) interleave(enable)
-#endif
-  for (; i < (m); i = i + 1) {
-  src[i] = out[i];
-}
-  src[m] = 0;
-} else {
-  if (m == (0 - 1)) {
-  puts("flowc: the source is too large to expand its refinement types");
-}
-  m = (0 - 1);
-}
-  flow_mem_free(out);
-}
-  rf_table_free((&t));
-  flow_mem_free(all);
   return m;
 }
 
@@ -134080,16 +134151,26 @@ int32_t flowc_fmt_mode(const char* in_path, int32_t dump) {
 }
   src[nsrc] = 0;
   if (dump == 0) {
-  Parser p = flowc_parser_new(src, nsrc, (nsrc + 4096));
+  uint8_t* plain = (uint8_t*)(flow_mem_malloc_at((int64_t)((nsrc + 1)), "compiler/src/main.flow"));
+  if (plain == NULL) {
+  puts("flowc fmt: malloc src failed");
+  flow_mem_free(src);
+  return 1;
+}
+  flow_mem_memcpy_at(plain, src, (int64_t)((nsrc + 1)), "compiler/src/main.flow");
+  flowc_refine_relax_in_place(plain, nsrc);
+  Parser p = flowc_parser_new(plain, nsrc, (nsrc + 4096));
   (p).keep_source = 1;
   int32_t root = flowc_parse_program((&p));
   if (root < 0 || (p).err != 0) {
   flowc_parser_print_error(p, in_path);
   flowc_parser_free(p);
+  flow_mem_free(plain);
   flow_mem_free(src);
   return 1;
 }
   flowc_parser_free(p);
+  flow_mem_free(plain);
 }
   int32_t out_cap = ((nsrc * 4) + 65536);
   uint8_t* out = (uint8_t*)(flow_mem_malloc_at((int64_t)(out_cap), "compiler/src/main.flow"));
@@ -134172,17 +134253,17 @@ int32_t flowc_bytes_contains(uint8_t* hay, int32_t hay_len, const char* needle) 
   return 0;
 }
   int32_t i = 0;
-  { int32_t __flowc_iter_2445 = 0;
+  { int32_t __flowc_iter_2488 = 0;
   while (i <= (hay_len - nlen)) {
-  if (__flowc_iter_2445 >= 1000000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000000)\n"); abort(); }
-  __flowc_iter_2445++;
+  if (__flowc_iter_2488 >= 1000000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000000)\n"); abort(); }
+  __flowc_iter_2488++;
 {
   int32_t j = 0;
   int32_t ok = 1;
-  { int32_t __flowc_iter_2431 = 0;
+  { int32_t __flowc_iter_2474 = 0;
   while (j < nlen) {
-  if (__flowc_iter_2431 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); abort(); }
-  __flowc_iter_2431++;
+  if (__flowc_iter_2474 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); abort(); }
+  __flowc_iter_2474++;
 {
   if (hay[(i + j)] != np[j]) {
   ok = 0;
@@ -136161,30 +136242,30 @@ int32_t test_type_id() {
 int32_t test_region_find(AstArena arena, uint8_t* src, int32_t kind, const char* lit) {
   uint8_t* p = (uint8_t*)(lit);
   int32_t n = 0;
-  { int32_t __flowc_iter_13301 = 0;
+  { int32_t __flowc_iter_13344 = 0;
   while (p[n] != 0) {
-  if (__flowc_iter_13301 >= 128) { fprintf(stderr, "flow: while exceeded @max_iterations(128)\n"); abort(); }
-  __flowc_iter_13301++;
+  if (__flowc_iter_13344 >= 128) { fprintf(stderr, "flow: while exceeded @max_iterations(128)\n"); abort(); }
+  __flowc_iter_13344++;
 {
   n = (n + 1);
 }
 }
   }
   int32_t i = 0;
-  { int32_t __flowc_iter_13381 = 0;
+  { int32_t __flowc_iter_13424 = 0;
   while (i < (arena).len) {
-  if (__flowc_iter_13381 >= 100000) { fprintf(stderr, "flow: while exceeded @max_iterations(100000)\n"); abort(); }
-  __flowc_iter_13381++;
+  if (__flowc_iter_13424 >= 100000) { fprintf(stderr, "flow: while exceeded @max_iterations(100000)\n"); abort(); }
+  __flowc_iter_13424++;
 {
   if (((arena).nodes[i]).kind == kind) {
   int32_t ns = ((arena).nodes[i]).name_start;
   int32_t ne = ((arena).nodes[i]).name_end;
   if ((ne - ns) == n) {
   int32_t k = 0;
-  { int32_t __flowc_iter_13363 = 0;
+  { int32_t __flowc_iter_13406 = 0;
   while (k < n && src[(ns + k)] == p[k]) {
-  if (__flowc_iter_13363 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); abort(); }
-  __flowc_iter_13363++;
+  if (__flowc_iter_13406 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); abort(); }
+  __flowc_iter_13406++;
 {
   k = (k + 1);
 }
