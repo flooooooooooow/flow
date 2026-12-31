@@ -1,9 +1,7 @@
 # Vector types
 
 > **Status:** `vecN<T>` is checked in strict mode and compiled by the C
-> backend. The MLIR backend compiles vector literals and arithmetic. It
-> refuses lane access, comparisons and the builtins on this page until they
-> are lowered there.
+> backend and the MLIR backend.
 
 `vecN<T>` is N lanes of one scalar type, held in one value. `vec32<u8>` is
 32 bytes and `vec4<f32>` is four floats. The C backend writes it as a
@@ -140,8 +138,20 @@ type.
 
 `vec32<u8>` is `uint8_t __attribute__((vector_size(32)))`. A load and a
 store go through `memcpy`, which GCC and Clang compile to one unaligned
-move. `vec_any`, `vec_all` and `vec_mask` read the vector as 64-bit words.
-`vec_mask` gathers the top bits of each word with one multiply.
+move.
+
+On x86-64, `vec_any`, `vec_all` and `vec_mask` read 16 bytes at a time, or 32
+with AVX2, and test them with `ptest` or `pmovmskb`. On other processors they
+read the vector as 64-bit words, and `vec_mask` gathers the top bits of each
+word with one multiply.
+
+GCC compares a vector wider than the registers one lane at a time. The
+generated C splits such a comparison into pieces that fit.
+
+## In MLIR
+
+`vec32<u8>` is `vector<32xi8>`. Loads, stores, comparisons and casts are
+operations of the `llvm`, `arith` and `vector` dialects on that type.
 
 Related: [c-simd-loops.md](c-simd-loops.md) ·
 [types.md](types.md) ·

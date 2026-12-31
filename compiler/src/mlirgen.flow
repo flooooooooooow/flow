@@ -101,7 +101,11 @@ import .mlir_pointer {
     mlg_pointer_index_i64, mlg_pointer_array_elem, mlg_pointer_offset,
     mlg_pointer_span_data, mlg_pointer_from_memref
 }
-import .mlir_vector { mlg_vector_from_values, mlg_vector_cast }
+import .mlir_vector {
+    mlg_vector_from_values, mlg_vector_cast, mlg_vector_bytes, mlg_vector_mask_elem, mlg_vector_splat,
+    mlg_vector_bitcast, mlg_vector_lane, mlg_vector_compare, mlg_vector_any, mlg_vector_all, mlg_vector_mask,
+    mlg_vector_load, mlg_vector_store
+}
 import .mlir_complex {
     mlg_complex_make, mlg_complex_part, mlg_complex_op, mlg_complex_binop,
     mlg_complex_builtin_value, mlg_complex_zero
@@ -2347,9 +2351,40 @@ function mlg_find_fn_call(m: ptr<Mlg>, e: i32, k: i32) -> i32 {
     return best
 }
 
+function mlg_is_vector_builtin(m: ptr<Mlg>, e: i32) -> i32
+
+# The Flow type of a vector operation: of its left operand, or of the right
+# one when that is a literal. One lane has the lane type. FT_NONE for the
+# mask of float lanes, which has signed lanes and no type node.
+function mlg_vector_expr_ft(m: ptr<Mlg>, e: i32) -> i32 {
+    let l: i32 = m[0].arena.nodes[e].a
+    let mut ft: i32 = mlg_expr_ft(m, l)
+    if mlg_kind(m, e) == AST_INDEX {
+        return if ft >= 0 { m[0].arena.nodes[ft].a } else { FT_NONE }
+    }
+    if ft == FT_NONE or mlg_kind(m, l) == AST_VECTOR_LIT { ft = mlg_expr_ft(m, m[0].arena.nodes[e].b) }
+    if mlg_is_cmp_op(m[0].arena.nodes[e].ival) == 1 and mlg_is_float_mt(m[0].vc_elem[mlg_expr_mt(m, l) - MT_VECTOR]) == 1 { return FT_NONE }
+    return ft
+}
+
+# 1 when the lanes of vector expression e are unsigned.
+function mlg_vector_unsigned(m: ptr<Mlg>, e: i32) -> i32 {
+    let ft: i32 = mlg_expr_ft(m, e)
+    if ft < 0 or mlg_kind(m, ft) != AST_TYPE or m[0].arena.nodes[ft].a == AST_NONE { return 0 }
+    return mlg_ft_unsigned(m, m[0].arena.nodes[ft].a)
+}
+
 function mlg_expr_ft(m: ptr<Mlg>, e: i32) -> i32 {
     mlg_sugar_rewrite(m, e)
     let kind: i32 = mlg_kind(m, e)
+    if (kind == AST_BINOP or kind == AST_INDEX) and mlg_is_vector_mt(mlg_expr_mt(m, m[0].arena.nodes[e].a)) == 1 {
+        return mlg_vector_expr_ft(m, e)
+    }
+    if kind == AST_CALL and mlg_is_vector_builtin(m, e) == 1 {
+        if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_load") == 1 { return m[0].arena.nodes[e].b }
+        if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_mask") == 1 { return mlg_named_ft(m, 8, "u64") }
+        return mlg_named_ft(m, 4, "bool")
+    }
     # Literals and operators, so `let x = e` takes the type of e.
     if kind == AST_STRING {
         return mlg_named_ft(m, 0, "string")
@@ -2724,6 +2759,9 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
         let lt: i32 = mlg_expr_mt(m, m[0].arena.nodes[e].a)
         let rt: i32 = mlg_expr_mt(m, m[0].arena.nodes[e].b)
         let op: i32 = m[0].arena.nodes[e].ival
+        if mlg_is_cmp_op(op) == 1 and mlg_is_vector_mt(lt) == 1 {
+            return mlg_vector_of(m, mlg_vector_mask_elem(m, lt), m[0].vc_n[lt - MT_VECTOR])
+        }
         if mlg_is_cmp_op(op) == 1 or op == TOK_AMPAMP or op == TOK_BARBAR or op == TOK_IN {
             return MT_I1
         }
@@ -2764,6 +2802,12 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
     }
     if kind == AST_CALL and mlg_is_pipe_find(m, e) == 1 {
         return MT_I32
+    }
+    if kind == AST_CALL and mlg_is_vector_builtin(m, e) == 1 {
+        if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_load") == 1 { return mlg_ft_to_mt(m, m[0].arena.nodes[e].b, e) }
+        if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_store") == 1 { return MT_VOID }
+        if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_mask") == 1 { return MT_I64 }
+        return MT_I1
     }
     if kind == AST_CALL {
         if m[0].arena.nodes[e].start != m[0].arena.nodes[e].name_start {
@@ -2832,6 +2876,8 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
         return MT_I32
     }
     if kind == AST_INDEX {
+        let base: i32 = mlg_expr_mt(m, m[0].arena.nodes[e].a)
+        if mlg_is_vector_mt(base) == 1 { return m[0].vc_elem[base - MT_VECTOR] }
         let ef: i32 = mlg_expr_ft(m, e)
         if ef != FT_NONE {
             return mlg_ft_to_mt(m, ef, e)
@@ -3157,7 +3203,10 @@ function mlg_const_int(m: ptr<Mlg>, n: i32, t: i32) -> i32 {
     mlg_line(m)
     mlg_v(m, v)
     mlg_s(m, " = arith.constant ")
+    # Every lane of a vector has the value.
+    if mlg_is_vector_mt(t) == 1 { mlg_s(m, "dense<") }
     mlg_i(m, n)
+    if mlg_is_vector_mt(t) == 1 { mlg_s(m, ">") }
     mlg_s(m, " : ")
     mlg_put_type(m, t)
     mlg_nl(m)
@@ -3527,7 +3576,7 @@ function mlg_int_bits(m: ptr<Mlg>, e: i32, cls: ptr<i32>) -> u64 {
 
 # The value of a module constant's literal in type t, as MLIR writes it. A
 # u64 above the i64 range is the i64 with the same bits.
-function mlg_const_int(m: ptr<Mlg>, e: i32, neg: i32, t: i32, ok: ptr<i32>) -> i64 {
+function mlg_literal_value(m: ptr<Mlg>, e: i32, neg: i32, t: i32, ok: ptr<i32>) -> i64 {
     let mut cls: i32 = 0
     let n: i64 = mlg_int_bits(m, e, &cls) as i64
     ok[0] = 1
@@ -5469,9 +5518,7 @@ function mlg_emit_abi_call(m: ptr<Mlg>, k: i32, vals: ptr<i32>, exp: ptr<i32>, n
 function mlg_is_vector_builtin(m: ptr<Mlg>, e: i32) -> i32 {
     let ns: i32 = mlg_ns(m, e)
     let ne: i32 = mlg_ne(m, e)
-    # The generics pass has renamed `vec_load<vec32<u8>>` to
-    # `vec_load_vec32_u8` by now.
-    if mlg_span_is(m, ns, ne, "vec_load") == 0 and mlg_span_prefix(m, ns, ne, "vec_load_vec") == 0 and mlg_span_is(m, ns, ne, "vec_store") == 0 and mlg_span_is(m, ns, ne, "vec_any") == 0 and mlg_span_is(m, ns, ne, "vec_all") == 0 and mlg_span_is(m, ns, ne, "vec_mask") == 0 {
+    if mlg_span_is(m, ns, ne, "vec_load") == 0 and mlg_span_is(m, ns, ne, "vec_store") == 0 and mlg_span_is(m, ns, ne, "vec_any") == 0 and mlg_span_is(m, ns, ne, "vec_all") == 0 and mlg_span_is(m, ns, ne, "vec_mask") == 0 {
         return 0
     }
     if mlg_find_fn(m, ns, ne) >= 0 {
@@ -5719,12 +5766,91 @@ function mlg_emit_kept_copy(m: ptr<Mlg>, c: i32, use: i32) -> i32 {
     return buf
 }
 
-function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
-    # The C backend compiles the vector builtins. They are not lowered here
-    # yet (docs/language/vectors.md).
-    if mlg_is_vector_builtin(m, e) == 1 {
-        mlg_refuse(m, e, "vector builtin")
+# The address a vector load or store takes. `data, at` is a span and a
+# position, checked for the whole vector as the C backend does; `p` alone is
+# a pointer.
+function mlg_emit_vector_address(m: ptr<Mlg>, e: i32, with_position: i32, vt: i32) -> i32 {
+    let data: i32 = m[0].arena.nodes[e].a
+    let base: i32 = mlg_emit_expr(m, data)
+    if m[0].err != 0 { return V_NONE }
+    if with_position == 0 {
+        return mlg_cast(m, base, mlg_expr_mt(m, data), MT_PTR)
+    }
+    let at: i32 = m[0].arena.nodes[data].next
+    let iv: i32 = mlg_emit_expr(m, at)
+    if m[0].err != 0 { return V_NONE }
+    mlg_mark_index(m, at, iv)
+    let it: i32 = mlg_index_type(m, at, iv)
+    if mlg_checks(m) == 1 {
+        let ln: i32 = mlg_new_val(m, MT_I64)
+        mlg_line(m)
+        mlg_v(m, ln)
+        mlg_s(m, " = llvm.extractvalue ")
+        mlg_v(m, base)
+        mlg_s(m, "[1] : ")
+        mlg_put_type(m, mlg_span_mt(m, e))
+        mlg_nl(m)
+        let wide: i32 = mlg_cast(m, iv, it, MT_I64)
+        mlg_emit_fault_if(m, mlg_emit_cmpi(m, "ugt", wide, ln, MT_I64), "\"span index out of bounds\"")
+        let left: i32 = mlg_new_val(m, MT_I64)
+        mlg_line(m)
+        mlg_v(m, left)
+        mlg_s(m, " = arith.subi ")
+        mlg_v(m, ln)
+        mlg_s(m, ", ")
+        mlg_v(m, wide)
+        mlg_s(m, " : i64")
+        mlg_nl(m)
+        let lanes: i32 = mlg_const_int(m, m[0].vc_n[vt - MT_VECTOR], MT_I64)
+        mlg_emit_fault_if(m, mlg_emit_cmpi(m, "slt", left, lanes, MT_I64), "\"span index out of bounds\"")
+    }
+    return mlg_ptr_gep(m, mlg_span_data(m, base, e), iv, it, m[0].vc_elem[vt - MT_VECTOR])
+}
+
+# vec_load, vec_store, vec_any, vec_all and vec_mask (sem_vector.flow).
+function mlg_emit_vector_builtin(m: ptr<Mlg>, e: i32) -> i32 {
+    let ns: i32 = mlg_ns(m, e)
+    let ne: i32 = mlg_ne(m, e)
+    let first: i32 = m[0].arena.nodes[e].a
+    let args: i32 = mlg_chain_len(m, first)
+    if mlg_span_is(m, ns, ne, "vec_load") == 1 {
+        let vt: i32 = mlg_expr_mt(m, e)
+        if mlg_is_vector_mt(vt) == 0 {
+            mlg_refuse(m, e, "vec_load of this type")
+            return V_NONE
+        }
+        let p: i32 = mlg_emit_vector_address(m, e, args - 1, vt)
+        return if m[0].err != 0 { V_NONE } else { mlg_vector_load(m, p, vt) }
+    }
+    let mut value: i32 = first
+    while m[0].arena.nodes[value].next != AST_NONE { value = m[0].arena.nodes[value].next }
+    let t: i32 = mlg_expr_mt(m, value)
+    if mlg_is_vector_mt(t) == 0 {
+        mlg_refuse(m, e, "vector builtin on this value")
         return V_NONE
+    }
+    if mlg_span_is(m, ns, ne, "vec_store") == 1 {
+        let q: i32 = mlg_emit_vector_address(m, e, args - 2, t)
+        let sv: i32 = mlg_emit_expr(m, value)
+        if m[0].err == 0 { mlg_vector_store(m, sv, q, t) }
+        return V_NONE
+    }
+    let v: i32 = mlg_emit_expr(m, value)
+    if m[0].err != 0 { return V_NONE }
+    if mlg_span_is(m, ns, ne, "vec_any") == 1 { return mlg_vector_any(m, v, t) }
+    if mlg_span_is(m, ns, ne, "vec_all") == 1 { return mlg_vector_all(m, v, t) }
+    if m[0].vc_n[t - MT_VECTOR] > 64 {
+        mlg_refuse(m, e, "vec_mask of more than 64 lanes")
+        return V_NONE
+    }
+    let bits: i32 = mlg_vector_mask(m, v, t)
+    mlg_set_vuns(m, bits, 1)
+    return bits
+}
+
+function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
+    if mlg_is_vector_builtin(m, e) == 1 {
+        return mlg_emit_vector_builtin(m, e)
     }
     if mlg_is_array_ctor(m, e) == 1 {
         return mlg_emit_array_ctor(m, e)
@@ -7548,9 +7674,17 @@ function mlg_emit_index(m: ptr<Mlg>, e: i32) -> i32 {
         return mlg_emit_slice(m, e)
     }
     let arr: i32 = m[0].arena.nodes[e].a
-    if mlg_is_vector_mt(mlg_expr_mt(m, arr)) == 1 {
-        mlg_refuse(m, e, "vector lane access")
-        return V_NONE
+    let vec: i32 = mlg_expr_mt(m, arr)
+    if mlg_is_vector_mt(vec) == 1 {
+        let whole: i32 = mlg_emit_expr(m, arr)
+        let pos: i32 = mlg_emit_expr(m, m[0].arena.nodes[e].b)
+        if m[0].err != 0 { return V_NONE }
+        let mut pt: i32 = mlg_index_type(m, m[0].arena.nodes[e].b, pos)
+        let at: i32 = if pt == MT_INDEX { mlg_cast(m, pos, pt, MT_I64) } else { pos }
+        if pt == MT_INDEX { pt = MT_I64 }
+        let lane: i32 = mlg_vector_lane(m, whole, at, pt, vec)
+        mlg_set_vuns(m, lane, mlg_vector_unsigned(m, arr))
+        return lane
     }
     let mut av: i32 = V_NONE
     if mlg_kind(m, arr) == AST_IDENT and mlg_find_local(m, mlg_ns(m, arr), mlg_ne(m, arr)) < 0 {
@@ -8806,16 +8940,27 @@ function mlg_emit_str_concatn(m: ptr<Mlg>, leaves: ptr<i32>, n: i32) -> i32 {
     return r
 }
 
+function mlg_vector_compare_op(op: i32, is_float: i32, uns: i32) -> string {
+    if is_float == 1 {
+        if op == TOK_EQEQ { return "arith.cmpf oeq" }
+        if op == TOK_NE { return "arith.cmpf une" }
+        if op == TOK_LT { return "arith.cmpf olt" }
+        if op == TOK_LE { return "arith.cmpf ole" }
+        if op == TOK_GT { return "arith.cmpf ogt" }
+        return "arith.cmpf oge"
+    }
+    if op == TOK_EQEQ { return "arith.cmpi eq" }
+    if op == TOK_NE { return "arith.cmpi ne" }
+    if op == TOK_LT { return if uns == 1 { "arith.cmpi ult" } else { "arith.cmpi slt" } }
+    if op == TOK_LE { return if uns == 1 { "arith.cmpi ule" } else { "arith.cmpi sle" } }
+    if op == TOK_GT { return if uns == 1 { "arith.cmpi ugt" } else { "arith.cmpi sgt" } }
+    return if uns == 1 { "arith.cmpi uge" } else { "arith.cmpi sge" }
+}
+
 function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
     let op: i32 = m[0].arena.nodes[e].ival
     let l: i32 = m[0].arena.nodes[e].a
     let r: i32 = m[0].arena.nodes[e].b
-    if op == TOK_EQEQ or op == TOK_NE or op == TOK_LT or op == TOK_LE or op == TOK_GT or op == TOK_GE {
-        if mlg_is_vector_mt(mlg_expr_mt(m, l)) == 1 or mlg_is_vector_mt(mlg_expr_mt(m, r)) == 1 {
-            mlg_refuse(m, e, "vector comparison")
-            return V_NONE
-        }
-    }
     if op == TOK_PLUS and (mlg_expr_is_string(m, l) == 1 or mlg_expr_is_string(m, r) == 1) {
         # String `+`: pairwise __flow_str_concat, or one-allocation strcat
         # for a chain of three or more parts (C's __flowc_str_concatn).
@@ -9050,7 +9195,14 @@ function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
             mlg_emit_fault_if(m, bad2, "\"invalid shift (amount out of range or left-shift of negative)\"")
         }
     }
+    if is_vec == 1 {
+        uns = if mlg_vector_unsigned(m, l) == 1 or mlg_vector_unsigned(m, r) == 1 { 1 } else { 0 }
+    }
     let is_cmp: i32 = mlg_is_cmp_op(op)
+    if is_vec == 1 and is_cmp == 1 {
+        let mask: i32 = mlg_vector_of(m, mlg_vector_mask_elem(m, ot), m[0].vc_n[ot - MT_VECTOR])
+        return mlg_vector_compare(m, mlg_vector_compare_op(op, is_float, uns), lv, rv, ot, mask)
+    }
     let mut res_t: i32 = ot
     if is_cmp == 1 {
         res_t = MT_I1
@@ -9495,8 +9647,17 @@ function mlg_emit_cast_expr(m: ptr<Mlg>, e: i32) -> i32 {
     let from: i32 = mlg_expr_mt(m, a)
     let dst: i32 = mlg_ft_to_mt(m, tt, e)
     # A scalar cast to a vector fills its lanes, and a vector cast to
-    # another vector type keeps its bytes. Neither is lowered here yet. A
-    # literal is converted lane by lane, as the C backend writes it.
+    # another vector type keeps its bytes. A literal is converted lane by
+    # lane, as the C backend writes it.
+    if mlg_is_vector_mt(dst) == 1 and mlg_kind(m, a) != AST_VECTOR_LIT and m[0].err == 0 {
+        if mlg_is_vector_mt(from) == 1 {
+            if from == dst { return v }
+            if mlg_vector_bytes(m, from) == mlg_vector_bytes(m, dst) { return mlg_vector_bitcast(m, v, from, dst) }
+        } elif mlg_is_int_mt(from) == 1 or mlg_is_float_mt(from) == 1 or from == MT_INDEX {
+            mlg_set_vuns(m, v, mlg_is_unsigned_expr(m, a, v))
+            return mlg_vector_splat(m, mlg_cast(m, v, from, m[0].vc_elem[dst - MT_VECTOR]), dst)
+        }
+    }
     if mlg_is_vector_mt(dst) == 1 {
         let mut lowered: i32 = if from == dst { 1 } else { 0 }
         if mlg_kind(m, a) == AST_VECTOR_LIT and mlg_is_vector_mt(from) == 1 {
@@ -12824,6 +12985,18 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
             return
         }
         let arr: i32 = m[0].arena.nodes[target].a
+        let vec: i32 = mlg_expr_mt(m, arr)
+        if mlg_is_vector_mt(vec) == 1 {
+            # One lane of a vector that lives in memory, as a mutable one does.
+            let lane: i32 = m[0].vc_elem[vec - MT_VECTOR]
+            v = mlg_cast(m, v, mlg_val_mt(m, v, rhs), lane)
+            let home: i32 = mlg_emit_addr(m, arr)
+            let at: i32 = m[0].arena.nodes[target].b
+            let pos: i32 = mlg_emit_expr(m, at)
+            if m[0].err != 0 { return }
+            mlg_store(m, v, mlg_ptr_gep(m, home, pos, mlg_index_type(m, at, pos), lane), lane)
+            return
+        }
         let av: i32 = mlg_emit_expr(m, arr)
         let ie: i32 = m[0].arena.nodes[target].b
         let iv: i32 = mlg_emit_expr(m, ie)
@@ -18023,7 +18196,7 @@ function mlg_emit_const(m: ptr<Mlg>, c: i32) {
                 }
                 if fk == AST_INT {
                     let mut iok2: i32 = 1
-                    let n2: i64 = mlg_const_int(m, u, fneg, t, &iok2)
+                    let n2: i64 = mlg_literal_value(m, u, fneg, t, &iok2)
                     if iok2 == 0 {
                         mlg_refuse(m, c, "const integer literal form")
                         return
@@ -18090,7 +18263,7 @@ function mlg_emit_const(m: ptr<Mlg>, c: i32) {
     }
     if lk == AST_INT {
         let mut ok: i32 = 1
-        let n: i64 = mlg_const_int(m, lit, neg, t, &ok)
+        let n: i64 = mlg_literal_value(m, lit, neg, t, &ok)
         if ok == 0 {
             mlg_refuse(m, c, "const integer literal form")
             return
@@ -21719,7 +21892,9 @@ function mn_parser_names(m: ptr<Mlg>) {
             # type_family_id<T>() and its kin are read from their type argument.
             let is_meta: i32 = if k == AST_CALL and mlg_type_meta_kind(m, i) != FLOWC_TID_NONE { 1 } else { 0 }
             let nested: i32 = if mn_chain_has_app(m, b) == 1 and mn_names_generic(m, k, s, e) == 1 { 1 } else { 0 }
-            if nested == 0 and is_ctor == 0 and is_meta == 0 and (k == AST_STRUCT_LIT or m[0].arena.nodes[i].ival == 0) {
+            # So is vec_load<vec32<u8>>(p), unless the program declares its own.
+            let is_load: i32 = if k == AST_CALL and mlg_span_is(m, s, e, "vec_load") == 1 and mn_names_generic(m, k, s, e) == 0 { 1 } else { 0 }
+            if nested == 0 and is_load == 0 and is_ctor == 0 and is_meta == 0 and (k == AST_STRUCT_LIT or m[0].arena.nodes[i].ival == 0) {
                 let buf: ptr<u8> = malloc(MN_NAME as i64)
                 let mut bl: i32 = 0
                 mn_put_span(m, buf, &bl, s, e)
