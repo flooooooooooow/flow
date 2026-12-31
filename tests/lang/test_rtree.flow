@@ -1,0 +1,96 @@
+# std.rtree against a look at every rectangle.
+
+import std.rtree
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+}
+
+let mut SEED: u64 = 88172645463325252
+
+function random(top: f64) -> f64 {
+    SEED = SEED ^ (SEED << 13)
+    SEED = SEED ^ (SEED >> 7)
+    SEED = SEED ^ (SEED << 17)
+    return ((SEED >> 12) & 1048575) as f64 / 1048576.0 * top
+}
+
+# Whether the tree finds each rectangle that touches once, and no other.
+function agrees(t: ptr<RTree>, boxes: ptr<f64>, n: i32, seen: ptr<i32>, x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
+    for i in 0..n {
+        seen[i] = 0
+    }
+    let mut hits: RTreeHits = rtree_query(t, x0, y0, x1, y1)
+    while rtree_next(&hits) {
+        if hits.item < 0 or hits.item >= n {
+            return false
+        }
+        seen[hits.item] = seen[hits.item] + 1
+    }
+    # It stays at the end.
+    if rtree_next(&hits) {
+        return false
+    }
+    for i in 0..n {
+        let b: ptr<f64> = boxes + i as i64 * 4
+        let touches: i32 = if b[0] <= x1 and b[2] >= x0 and b[1] <= y1 and b[3] >= y0 { 1 } else { 0 }
+        if seen[i] != touches {
+            return false
+        }
+    }
+    return true
+}
+
+function trial(n: i32, spread: f64, size: f64) -> bool {
+    let boxes: ptr<f64> = malloc(n as i64 * 32 + 32) as ptr<f64>
+    let seen: ptr<i32> = malloc(n as i64 * 4 + 4) as ptr<i32>
+    for i in 0..n {
+        let b: ptr<f64> = boxes + i as i64 * 4
+        b[0] = random(spread) - spread / 2.0
+        b[1] = random(spread) - spread / 2.0
+        b[2] = b[0] + random(size)
+        b[3] = b[1] + random(size)
+    }
+    let mut t: RTree = rtree_new(boxes, n)
+    let mut good: bool = t.count == n
+    for k in 0..40 {
+        let x: f64 = random(spread) - spread / 2.0
+        let y: f64 = random(spread) - spread / 2.0
+        good = good and agrees(&t, boxes, n, seen, x, y, x + random(spread / 4.0), y + random(spread / 4.0))
+    }
+    # A point, everything, and a query that is inside out.
+    good = good and agrees(&t, boxes, n, seen, 0.0, 0.0, 0.0, 0.0)
+    good = good and agrees(&t, boxes, n, seen, 0.0 - 1.0e9, 0.0 - 1.0e9, 1.0e9, 1.0e9)
+    good = good and agrees(&t, boxes, n, seen, spread, spread, 0.0 - spread, 0.0 - spread)
+    rtree_free(&t)
+    free(boxes)
+    free(seen)
+    return good
+}
+
+function main() -> i32 {
+    let sizes: array<i32, 12> = [0, 1, 2, 15, 16, 17, 255, 256, 257, 1000, 4096, 5000]
+    for k in 0..12 {
+        if not trial(sizes[k], 1000.0, 30.0) {
+            return k + 1
+        }
+    }
+    # All in one place, and all without a size.
+    if not trial(300, 0.0, 0.0) { return 20 }
+    if not trial(300, 100.0, 0.0) { return 21 }
+    if not trial(300, 1.0e300, 1.0e299) { return 22 }
+
+    # Edges belong to a rectangle, and NaN touches nothing.
+    let nan: f64 = 0.0 / 0.0
+    let boxes: array<f64, 12> = [0.0, 0.0, 1.0, 1.0, nan, 0.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0]
+    let mut t: RTree = rtree_new(&boxes[0], 3)
+    let mut hits: RTreeHits = rtree_query(&t, 1.0, 1.0, 1.0, 1.0)
+    let mut sum: i32 = 0
+    while rtree_next(&hits) {
+        sum = sum + hits.item + 10
+    }
+    rtree_free(&t)
+    if sum != 22 { return 23 }
+    return 0
+}

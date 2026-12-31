@@ -3,6 +3,7 @@ usage: flow test [-h] [--filter FILTER] [--kind {example,some,every,reach}]
                  [--sanitize SANITIZE] [--profile {safety,flight}]
                  [--host {flowc,python,auto}] [--timeout TIMEOUT]
                  [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]
+                 [--jobs JOBS] [--shard K/N] [--skipped]
                  [paths ...]
 
 Discover, compile and run tests in the current Flow project.
@@ -26,6 +27,9 @@ options:
   --timeout TIMEOUT     per compile/run timeout in seconds
   --seed SEED           seed of the random tapes of a property test
   --cases CASES         how many random tapes a property test runs
+  --jobs JOBS, -j JOBS  how many files to test at once; 0 is one per core
+  --shard K/N           part K of N of the selected tests; a file is not split
+  --skipped             run the tests marked @skip, and no others
   --fail-fast
   --keep                keep generated native-test wrappers/artifacts
   -v, --verbose

@@ -1,0 +1,82 @@
+# Whole arrays of numbers as bytes, for files and networks.
+#
+#   wire_put_f32(out, samples, n)       # 4 * n bytes, lowest byte first
+#   wire_get_f32(samples, bytes, n)
+#
+# Every platform Flow builds for stores the lowest byte first, so the
+# functions without `_be` copy the block as it is. Those with `_be` write and
+# read the highest byte first. The bytes can start at any address, and the
+# two sides must not overlap.
+
+extern {
+    function memcpy(out: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+}
+
+function wr_swap4(out: ptr<u8>, src: ptr<u8>, n: i64) -> void {
+    let mut i: i64 = 0
+    while i < n * 4 {
+        out[i] = src[i + 3]
+        out[i + 1] = src[i + 2]
+        out[i + 2] = src[i + 1]
+        out[i + 3] = src[i]
+        i = i + 4
+    }
+}
+
+function wr_swap8(out: ptr<u8>, src: ptr<u8>, n: i64) -> void {
+    let mut i: i64 = 0
+    while i < n * 8 {
+        for k in 0..8 {
+            out[i + k as i64] = src[i + 7 - k as i64]
+        }
+        i = i + 8
+    }
+}
+
+export function wire_put_f32(out: ptr<u8>, src: ptr<f32>, n: i64) -> void {
+    memcpy(out, src, n * 4)
+}
+
+export function wire_get_f32(out: ptr<f32>, src: ptr<u8>, n: i64) -> void {
+    memcpy(out, src, n * 4)
+}
+
+export function wire_put_f64(out: ptr<u8>, src: ptr<f64>, n: i64) -> void {
+    memcpy(out, src, n * 8)
+}
+
+export function wire_get_f64(out: ptr<f64>, src: ptr<u8>, n: i64) -> void {
+    memcpy(out, src, n * 8)
+}
+
+export function wire_put_i32(out: ptr<u8>, src: ptr<i32>, n: i64) -> void {
+    memcpy(out, src, n * 4)
+}
+
+export function wire_get_i32(out: ptr<i32>, src: ptr<u8>, n: i64) -> void {
+    memcpy(out, src, n * 4)
+}
+
+export function wire_put_f32_be(out: ptr<u8>, src: ptr<f32>, n: i64) -> void {
+    wr_swap4(out, src as ptr<u8>, n)
+}
+
+export function wire_get_f32_be(out: ptr<f32>, src: ptr<u8>, n: i64) -> void {
+    wr_swap4(out as ptr<u8>, src, n)
+}
+
+export function wire_put_f64_be(out: ptr<u8>, src: ptr<f64>, n: i64) -> void {
+    wr_swap8(out, src as ptr<u8>, n)
+}
+
+export function wire_get_f64_be(out: ptr<f64>, src: ptr<u8>, n: i64) -> void {
+    wr_swap8(out as ptr<u8>, src, n)
+}
+
+export function wire_put_i32_be(out: ptr<u8>, src: ptr<i32>, n: i64) -> void {
+    wr_swap4(out, src as ptr<u8>, n)
+}
+
+export function wire_get_i32_be(out: ptr<i32>, src: ptr<u8>, n: i64) -> void {
+    wr_swap4(out as ptr<u8>, src, n)
+}

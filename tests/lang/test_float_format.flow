@@ -1,0 +1,32 @@
+# std.float_format, beside std.string: both declare snprintf's callers.
+import "stdlib/float_format.flow"
+import "stdlib/string.flow"
+
+extern {
+    function strtod(s: string, end: ptr<void>) -> f64
+}
+
+function main() -> i32 {
+    let mut buf: array<u8, 1200> = [0; 1200]
+    let p: ptr<u8> = &buf[0]
+    let s: string = p as string
+    if float_fixed(3.14159, 2, p, 1200) != 4 or not str_eq(s, "3.14") { return 1 }
+    if float_fixed(0.5, 0, p, 1200) != 1 or not str_eq(s, "0") { return 2 }
+    if float_fixed(0.1, 25, p, 1200) != 27 or not str_eq(s, "0.1000000000000000055511151") { return 3 }
+    if float_fixed(0.0 - 2.675, 2, p, 1200) != 5 or not str_eq(s, "-2.67") { return 4 }
+    if float_significant(1234.5, 2, p, 1200) < 0 or not str_eq(s, "1.2e+03") { return 5 }
+    if float_significant(1234.5, 6, p, 1200) < 0 or not str_eq(s, "1234.50") { return 6 }
+    if float_significant(0.1, 20, p, 1200) < 0 or not str_eq(s, "0.10000000000000000555") { return 7 }
+    # Every bit comes back, down to the smallest double.
+    let small: f64 = 5e-324
+    if float_hex(small, p, 1200) < 0 or strtod(s, null) != small { return 8 }
+    if float_hex(0.1, p, 1200) < 0 or strtod(s, null) != 0.1 { return 9 }
+    if float_fixed(small, 1074, p, 1200) != 1076 or strtod(s, null) != small { return 10 }
+
+    if float_fixed(1.0, 0 - 1, p, 1200) != 0 - 1 or float_fixed(1.0, 1075, p, 1200) != 0 - 1 { return 11 }
+    if float_significant(1.0, 0, p, 1200) != 0 - 1 { return 12 }
+    # "3.14" takes five bytes with its end.
+    if float_fixed(3.14159, 2, p, 4) != 0 - 1 or buf[0] != 0 { return 13 }
+    if float_fixed(3.14159, 2, p, 5) != 4 { return 14 }
+    return 0
+}
