@@ -11,6 +11,10 @@ All notable changes to FLOW will be documented in this file.
   finds the end of a run of equal items.
 - `flow test`: `@skip("reason")` before a named test leaves it out of a normal run. `--skipped`, or the
   full name of the test in `--filter`, runs it.
+- Compiler (C and MLIR backends): a struct field can hold a function that takes pointers, structs or
+  enums. The C used its type before declaring it. A function named as the value of a field, in a
+  struct literal or an assignment, is stored as a function value. It was stored as a bare pointer, and
+  the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
 - `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
   several machines.
 - Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
