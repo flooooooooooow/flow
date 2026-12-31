@@ -29,6 +29,7 @@ tests for implemented behaviour.
 ## Releases and packages
 
 - [Changelog](CHANGELOG.md)
+- [When Flow gets a release](release-policy.md)
 - [Release Process](RELEASING.md)
 - [Release Qualification](release-qualification.md)
 - [Package Registry](package-registry.md)
