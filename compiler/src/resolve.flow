@@ -13,7 +13,7 @@ import .ast {
     AST_PARAM, AST_LET, AST_FIELD, AST_STRUCT_LIT, AST_TYPE, AST_INT,
     AST_FLOAT, AST_STRING, AST_BOOL, AST_CAST, AST_CALL, AST_IDENT,
     AST_UNARY, AST_CONST, FLOWC_AST_NODE_SIZE, AST_FIELD_ACCESS, AST_ASSIGN,
-    AST_RETURN, AST_BINOP, AST_ENUM, flowc_ast_enum_of_const
+    AST_RETURN, AST_BINOP, AST_ENUM, AST_IF_EXPR, flowc_ast_enum_of_const
 }
 import .token { TOK_MINUS, TOK_EQEQ, TOK_NE }
 import .parser {
@@ -2104,6 +2104,11 @@ function mli_fn_tparams(arena: AstArena, src: ptr<u8>, fn: i32, starts: ptr<i32>
     return count
 }
 
+# 1 when nodes `a` and `b` are written the same.
+function mli_same_text(arena: AstArena, src: ptr<u8>, a: i32, b: i32) -> i32 {
+    return mli_span_eq(src, arena.nodes[a].start, arena.nodes[a].end, arena.nodes[b].start, arena.nodes[b].end)
+}
+
 # The one generic function named [ns, ne), or AST_NONE when the module has
 # none or has several functions of that name.
 function mli_find_generic_fn(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
@@ -2112,8 +2117,12 @@ function mli_find_generic_fn(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) ->
     let mut i: i32 = 0
     while i < arena.len {
         if arena.nodes[i].kind == AST_FN and arena.nodes[i].name_start >= 0 and mli_span_eq(src, ns, ne, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
-            found = i
-            count = count + 1
+            # Importing a module twice appends its declarations twice. The
+            # same text is one declaration (#2542).
+            if found == AST_NONE or mli_same_text(arena, src, found, i) == 0 {
+                found = i
+                count = count + 1
+            }
         }
         i = i + 1
     }
@@ -2707,12 +2716,29 @@ function mli_type_is_enum(arena: AstArena, src: ptr<u8>, ty: i32, en: i32) -> i3
     return mli_span_eq(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, arena.nodes[en].name_start, arena.nodes[en].name_end)
 }
 
+# The outermost `if` expression that `e` is an arm of, else `e`.
+function mli_if_of_arm(arena: AstArena, e: i32) -> i32 {
+    let mut at: i32 = e
+    # The parser allocates an `if` expression after both of its arms.
+    let mut i: i32 = e + 1
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_IF_EXPR and (arena.nodes[i].b == at or arena.nodes[i].c == at) {
+            at = i
+        }
+        i = i + 1
+    }
+    return at
+}
+
 # 1 when the place of expression `e` asks for a value of the enum `en`: a
 # `let`, an assignment, a struct field, a return or a parameter of that
 # type. A parameter typed by a type parameter counts when the call's own
 # place binds it to the enum, as `Option.Some(Door.Open)` does where an
 # `Option<Door>` is expected, or when the call states it.
-function mli_enum_expected(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, en: i32) -> i32 {
+function mli_enum_expected(arena: AstArena, src: ptr<u8>, fn: i32, value: i32, en: i32) -> i32 {
+    # An arm of an `if` expression fills the place the expression fills
+    # (#2542).
+    let e: i32 = mli_if_of_arm(arena, value)
     let want: i32 = mli_expected_type(arena, src, fn, e)
     if want != AST_NONE {
         return mli_type_is_enum(arena, src, want, en)

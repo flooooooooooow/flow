@@ -12,6 +12,9 @@ All notable changes to FLOW will be documented in this file.
 - Standard library: `std.rtree` answers which of many rectangles touch a given one, `std.clock` waits
   until a moment, `std.wire` turns arrays of numbers into bytes in either order, and `slice_run_end`
   finds the end of a run of equal items.
+- Compiler: an enum variant in an arm of an `if` expression, or passed to a generic function of a
+  module imported twice, is a value of its enum. The C was given an `int`. Covered by
+  `tests/lang/test_enum_value_if_expr.flow` and `tests/lang/test_enum_value_import_twice.flow`.
 - `flow test`: `@skip("reason")` before a named test leaves it out of a normal run. `--skipped`, or the
   full name of the test in `--filter`, runs it.
 - Compiler (C and MLIR backends): a struct field can hold a function that takes pointers, structs or

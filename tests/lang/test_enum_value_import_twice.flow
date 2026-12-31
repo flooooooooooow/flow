@@ -1,0 +1,23 @@
+# A module imported twice is one set of declarations: `Door.Open` handed to
+# `Option.Some` is still a Door (#2542). Exit 0 on success.
+
+enum Door { Shut, Open }
+
+import std.sum
+import std.sum
+
+function next() -> Option<Door> {
+    return Option.Some(Door.Open)
+}
+
+function main() -> i32 {
+    match next() {
+        Option.Some(d) => {
+            if d != Door.Open {
+                return 1
+            }
+        }
+        Option.None => { return 2 }
+    }
+    return 0
+}
