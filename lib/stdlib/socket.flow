@@ -1,0 +1,239 @@
+# TCP sockets that do not block, for macOS and Linux.
+#
+#   let server: i32 = sock_listen("127.0.0.1", 8080)
+#   let client: i32 = sock_connect("example.com", 80)
+#
+# A socket is a file descriptor. Every call returns at once, apart from
+# sock_connect, which waits for the name server and for the connection.
+# sock_poll waits for many sockets together. A negative result is an error
+# number with its sign changed, and sock_error has its text.
+#
+# The C below holds the calls whose constants or struct layouts differ
+# between systems. It declares the short names of libc under private ones,
+# so a program that declares `bind` or `accept` itself still compiles.
+
+@cEmbed("#include <errno.h>
+#include <string.h>
+#include <stdlib.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <arpa/inet.h>
+#include <time.h>
+#include <netdb.h>
+#define FLOW_SOCK_STR2(x) #x
+#define FLOW_SOCK_STR(x) FLOW_SOCK_STR2(x)
+#define FLOW_SOCK_SYM(n) FLOW_SOCK_STR(__USER_LABEL_PREFIX__) FLOW_SOCK_STR(n)
+extern int flow_sock_c_close(int) __asm__(FLOW_SOCK_SYM(close));
+extern int flow_sock_c_fcntl(int, int, ...) __asm__(FLOW_SOCK_SYM(fcntl));
+struct flow_sock_pollfd { int fd; short events; short revents; };
+#if defined(__APPLE__)
+extern int flow_sock_c_poll(struct flow_sock_pollfd *, unsigned int, int) __asm__(FLOW_SOCK_SYM(poll));
+#define FLOW_SOCK_NONBLOCK 4
+#define FLOW_SOCK_SEND 0
+#else
+extern int flow_sock_c_poll(struct flow_sock_pollfd *, unsigned long, int) __asm__(FLOW_SOCK_SYM(poll));
+#define FLOW_SOCK_NONBLOCK 2048
+#define FLOW_SOCK_SEND MSG_NOSIGNAL
+#endif
+static int32_t flow_sock_err(void) {
+  int e = errno;
+  if (e == EWOULDBLOCK) { e = EAGAIN; }
+  return e > 0 ? -(int32_t)e : -(int32_t)EIO;
+}
+static void flow_sock_setup(int fd) {
+  int on = 1;
+  flow_sock_c_fcntl(fd, 2, 1);
+  flow_sock_c_fcntl(fd, 4, flow_sock_c_fcntl(fd, 3, 0) | FLOW_SOCK_NONBLOCK);
+  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+#if defined(__APPLE__)
+  setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
+}
+static int32_t flow_sock_listen(const char *host, int32_t port, int32_t backlog) {
+  struct addrinfo hints, *list = 0, *a;
+  char service[16];
+  int32_t rc = -(int32_t)EADDRNOTAVAIL;
+  if (port < 0 || port > 65535) { return -(int32_t)EINVAL; }
+  memset(&hints, 0, sizeof hints);
+  hints.ai_socktype = SOCK_STREAM;
+  hints.ai_flags = AI_PASSIVE | AI_NUMERICHOST;
+  snprintf(service, sizeof service, \"%d\", (int)port);
+  if (getaddrinfo(host, service, &hints, &list) != 0) { return -(int32_t)EINVAL; }
+  for (a = list; a != 0; a = a->ai_next) {
+    int on = 1;
+    int fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+    if (fd < 0) { rc = flow_sock_err(); continue; }
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    if (bind(fd, a->ai_addr, a->ai_addrlen) == 0 && listen(fd, (int)backlog) == 0) {
+      flow_sock_setup(fd); rc = (int32_t)fd; break;
+    }
+    rc = flow_sock_err();
+    flow_sock_c_close(fd);
+  }
+  freeaddrinfo(list);
+  return rc;
+}
+static int32_t flow_sock_port(int32_t fd) {
+  struct sockaddr_storage at; socklen_t n = sizeof at;
+  if (getsockname((int)fd, (struct sockaddr *)&at, &n) != 0) { return flow_sock_err(); }
+  if (at.ss_family == AF_INET6) { return (int32_t)ntohs(((struct sockaddr_in6 *)&at)->sin6_port); }
+  return (int32_t)ntohs(((struct sockaddr_in *)&at)->sin_port);
+}
+static int32_t flow_sock_accept(int32_t fd) {
+  for (;;) {
+    int c = accept((int)fd, 0, 0);
+    if (c >= 0) { flow_sock_setup(c); return (int32_t)c; }
+    if (errno != EINTR) { return flow_sock_err(); }
+  }
+}
+static int32_t flow_sock_wait(int fd, int events, int32_t timeout_ms) {
+  struct flow_sock_pollfd p; int r;
+  p.fd = fd; p.events = (short)events; p.revents = 0;
+  do { r = flow_sock_c_poll(&p, 1, (int)timeout_ms); } while (r < 0 && errno == EINTR);
+  return (int32_t)r;
+}
+static int32_t flow_sock_connect(const char *host, int32_t port, int32_t timeout_ms) {
+  struct addrinfo hints, *list = 0, *a;
+  char service[16];
+  int32_t rc = -(int32_t)EHOSTUNREACH;
+  if (port < 1 || port > 65535) { return -(int32_t)EINVAL; }
+  memset(&hints, 0, sizeof hints);
+  hints.ai_socktype = SOCK_STREAM;
+  snprintf(service, sizeof service, \"%d\", (int)port);
+  if (getaddrinfo(host, service, &hints, &list) != 0) { return rc; }
+  for (a = list; a != 0; a = a->ai_next) {
+    int fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+    if (fd < 0) { rc = flow_sock_err(); continue; }
+    flow_sock_setup(fd);
+    if (connect(fd, a->ai_addr, a->ai_addrlen) == 0) { rc = (int32_t)fd; break; }
+    if (errno == EINPROGRESS || errno == EINTR) {
+      int e = ETIMEDOUT; socklen_t n = sizeof e;
+      if (flow_sock_wait(fd, 4, timeout_ms) > 0) { getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &n); }
+      if (e == 0) { rc = (int32_t)fd; break; }
+      rc = -(int32_t)e;
+    } else { rc = flow_sock_err(); }
+    flow_sock_c_close(fd);
+  }
+  freeaddrinfo(list);
+  return rc;
+}
+static int64_t flow_sock_read(int32_t fd, uint8_t *p, int64_t n) {
+  for (;;) {
+    ssize_t got = recv((int)fd, p, (size_t)n, 0);
+    if (got >= 0) { return (int64_t)got; }
+    if (errno != EINTR) { return flow_sock_err(); }
+  }
+}
+static int64_t flow_sock_write(int32_t fd, uint8_t *p, int64_t n) {
+  for (;;) {
+    ssize_t put = send((int)fd, p, (size_t)n, FLOW_SOCK_SEND);
+    if (put >= 0) { return (int64_t)put; }
+    if (errno != EINTR) { return flow_sock_err(); }
+  }
+}
+static int32_t flow_sock_finish(int32_t fd) { return shutdown((int)fd, SHUT_WR) == 0 ? 0 : flow_sock_err(); }
+static int32_t flow_sock_close(int32_t fd) { return (int32_t)flow_sock_c_close((int)fd); }
+static int32_t flow_sock_poll(void *set, int32_t n, int32_t timeout_ms) {
+  int r = flow_sock_c_poll((struct flow_sock_pollfd *)set, (unsigned)n, (int)timeout_ms);
+  if (r < 0) { return errno == EINTR ? 0 : flow_sock_err(); }
+  return (int32_t)r;
+}
+static int64_t flow_sock_clock_ms(void) {
+  struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+}
+static int32_t flow_sock_again(void) { return -(int32_t)EAGAIN; }
+static const char *flow_sock_strerror(int32_t e) { return strerror(e < 0 ? -(int)e : (int)e); }
+")
+
+extern {
+    function flow_sock_listen(host: string, port: i32, backlog: i32) -> i32
+    function flow_sock_port(fd: i32) -> i32
+    function flow_sock_accept(fd: i32) -> i32
+    function flow_sock_connect(host: string, port: i32, timeout_ms: i32) -> i32
+    function flow_sock_read(fd: i32, p: ptr<u8>, n: i64) -> i64
+    function flow_sock_write(fd: i32, p: ptr<u8>, n: i64) -> i64
+    function flow_sock_finish(fd: i32) -> i32
+    function flow_sock_close(fd: i32) -> i32
+    function flow_sock_poll(set: ptr<void>, n: i32, timeout_ms: i32) -> i32
+    function flow_sock_clock_ms() -> i64
+    function flow_sock_again() -> i32
+    function flow_sock_strerror(e: i32) -> string
+}
+
+# What to wait for, and what happened. SOCK_FAILED and SOCK_CLOSED are
+# reported whether or not they were asked for.
+export const SOCK_READ: i32 = 1
+export const SOCK_WRITE: i32 = 4
+export const SOCK_FAILED: i32 = 8
+export const SOCK_CLOSED: i32 = 16
+
+# One socket of a sock_poll, with the layout of C's struct pollfd.
+export struct SockWait {
+    fd: i32,
+    want: i16,
+    got: i16
+}
+
+# A socket that takes connections at a numeric address: "127.0.0.1" for this
+# machine, "0.0.0.0" or "::" for every network it is on. Port 0 lets the
+# system choose; sock_port tells which.
+export function sock_listen(host: string, port: i32) -> i32 {
+    return flow_sock_listen(host, port, 1024)
+}
+
+export function sock_port(fd: i32) -> i32 {
+    return flow_sock_port(fd)
+}
+
+# The next connection, or sock_again() when none is waiting.
+export function sock_accept(fd: i32) -> i32 {
+    return flow_sock_accept(fd)
+}
+
+# Connect to a name or an address.
+export function sock_connect(host: string, port: i32, timeout_ms: i32) -> i32 {
+    return flow_sock_connect(host, port, timeout_ms)
+}
+
+# Up to n bytes. 0 is the end of the stream.
+export function sock_read(fd: i32, p: ptr<u8>, n: i64) -> i64 {
+    return flow_sock_read(fd, p, n)
+}
+
+# Returns how many of the n bytes were taken.
+export function sock_write(fd: i32, p: ptr<u8>, n: i64) -> i64 {
+    return flow_sock_write(fd, p, n)
+}
+
+# Send no more. The other side reads the end of the stream.
+export function sock_finish(fd: i32) -> i32 {
+    return flow_sock_finish(fd)
+}
+
+export function sock_close(fd: i32) -> i32 {
+    return flow_sock_close(fd)
+}
+
+# Wait until one of n sockets is ready, or timeout_ms milliseconds pass (-1
+# waits without end). Returns how many are ready and sets `got` of each.
+export function sock_poll(set: ptr<SockWait>, n: i32, timeout_ms: i32) -> i32 {
+    return flow_sock_poll(set as ptr<void>, n, timeout_ms)
+}
+
+# Milliseconds of a clock that only goes forward, for timeouts.
+export function sock_clock_ms() -> i64 {
+    return flow_sock_clock_ms()
+}
+
+# The result of a call that has to wait.
+export function sock_again() -> i32 {
+    return flow_sock_again()
+}
+
+# The text of a negative result.
+export function sock_error(e: i32) -> string {
+    return flow_sock_strerror(e)
+}

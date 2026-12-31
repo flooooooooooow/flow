@@ -1,0 +1,145 @@
+# HTTP server
+
+`std.http_server` answers HTTP/1.1 requests. `std.http_message` holds the
+request, the response and the parser. The server passes its names on, so a
+program needs one import. `std.socket` holds the TCP sockets under them.
+
+```flow ignore="a server runs until it is stopped"
+import std.http_server { HttpRequest, HttpResponse, http_route, http_text, http_add, http_param, http_error, http_serve }
+
+function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
+    if http_route(req, "GET", "/hello/:name") {
+        http_text(res, "Hello, ")
+        http_add(res, http_param(req, "name"))
+    } else {
+        http_error(res, 404)
+    }
+}
+
+function main() -> i32 {
+    return http_serve(8080, site)
+}
+```
+
+Run it with `flow run`, then open `http://127.0.0.1:8080/hello/ada`.
+`http_serve` answers this machine alone. A larger example is
+`examples/net/web_server.flow`.
+
+## Reading a request
+
+| Call or field | Gives |
+|---|---|
+| `req.method`, `req.path` | the method and the path, as sent |
+| `http_route(req, method, pattern)` | whether the request matches; `:name` takes one part of the path and a final `*` takes the rest |
+| `http_param(req, "name")` | what the last matching route put in `:name` or `*`, decoded |
+| `http_query(req, "q")` | a value after the `?`, decoded; `http_has_query` tells an empty value from none |
+| `http_form(req, "who")` | a value from the body of an HTML form |
+| `http_header(req, "Accept")` | a header, in any letter case; `http_has_header` tells an empty one from none |
+| `req.body`, `req.body_len` | the body. A zero byte follows it, so a text body can be used as a string |
+| `req.context` | the pointer in `HttpServer.context`, for the program's own state |
+
+These strings belong to the request. Copy what has to outlive the handler.
+
+## Writing a response
+
+| Call or field | Does |
+|---|---|
+| `http_text(res, s)`, `http_html(res, s)`, `http_json(res, s)` | set the body and its type |
+| `http_bytes(res, type, p, n)` | the same for `n` bytes of any type |
+| `http_add(res, s)` | add to the end of the body |
+| `http_add_escaped(res, s)` | add text from outside to an HTML page, with `<`, `>`, `&` and quotes written as entities |
+| `http_set_header(res, name, value)` | set a header. False when the name or value holds a character that could end the line |
+| `http_error(res, 404)` | a status with its name as the body |
+| `http_redirect(res, 303, "/done")` | send the browser elsewhere |
+| `res.status` | the status, 200 at first |
+| `res.close` | end the connection after this response |
+
+Build a long body with `http_add`. A `+` between two strings keeps its
+result until the program ends, which adds up in a server.
+
+The server writes `Date`, `Content-Length` and `Connection`.
+
+## A server with its own settings
+
+`http_server_open` takes the address. The limits are fields of the
+`HttpServer` it returns.
+
+```flow ignore="a server runs until it is stopped"
+import std.http_server { HttpRequest, HttpResponse, http_text, HttpServer, http_server_open, http_server_run, http_server_close }
+
+struct App {
+    visits: i32
+}
+
+function count(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
+    let app: ptr<App> = req.context as ptr<App>
+    app.visits = app.visits + 1
+    http_text(res, "counted")
+}
+
+function main() -> i32 {
+    let mut app: App = App { visits: 0 }
+    let mut server: HttpServer = http_server_open("0.0.0.0", 8080, count)
+    if server.listener < 0 {
+        return 1
+    }
+    server.context = &app as ptr<void>
+    server.max_body = 1000000
+    let rc: i32 = http_server_run(&server)
+    http_server_close(&server)
+    return rc
+}
+```
+
+| Field | Default |
+|---|---|
+| `max_connections` | 1024; more wait to be accepted |
+| `max_head`, `max_body` | 32,768 and 1,048,576 bytes |
+| `idle_ms` | 30 seconds, between two requests |
+| `request_ms` | 10 seconds, for a head or for any part of a body |
+
+Port 0 takes a free port, and `server.port` has its number.
+`http_server_step(&server, ms)` does one round of work and returns, for a
+program with a loop of its own.
+
+One thread serves every connection. It waits for no single client, so a slow
+one holds up nobody. A handler runs to its end before the next request, so a
+long computation does hold up the others.
+
+## What it refuses
+
+Two programs that read one message in two ways can be played against each
+other. The reader therefore refuses a message that is open to that:
+
+- two different `Content-Length` values, or a length next to
+  `Transfer-Encoding`
+- a line that ends in a bare line feed, a space before the colon, a folded
+  header, a missing or second `Host`
+- a path with a zero byte, a bad `%` code or a `#`
+
+It answers 400 and closes, and reads nothing after it. A body over the limit
+gets 413, a head over the limit 431, a client that takes too long 408, and a
+transfer coding other than `chunked` 501.
+
+## Limits
+
+- The server speaks plain HTTP. For the open internet, put a proxy with TLS
+  in front of it.
+- Addresses are numeric.
+- There is no HTTP/2 and no compression.
+- A program's own function named like a C socket function, such as `send` or
+  `connect`, clashes with the C library when it links `std.socket`.
+
+## Speed
+
+`examples/net/web_server.flow`, 64 kept-open connections, 200,000 requests for
+`/hello/ada` with ApacheBench on the same machine, an Apple M4 Max:
+
+| Backend | Requests a second | Failed |
+|---|---|---|
+| C | 116,203 | 0 |
+| MLIR | 104,947 | 0 |
+
+One run each on 2026-12-31, with other work on the machine. Flow at 1496fd59a,
+built by the compiler of 195d3c5b9. ApacheBench uses one thread too, so it is
+part of the limit.

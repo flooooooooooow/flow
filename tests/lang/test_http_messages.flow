@@ -1,0 +1,257 @@
+# std.http_message: requests read from bytes in pieces of every size, the ones it
+# has to refuse, routes, and responses as they go over the wire.
+
+import std.bytebuf { ByteBuf, bb_new, bb_clear, bb_cstr }
+import std.http_message
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+    function strlen(s: string) -> i64
+    function strstr(s: string, part: string) -> string
+}
+
+function same(a: string, b: string) -> bool {
+    if strcmp(a, b) == 0 {
+        return true
+    }
+    println("got [" + a + "], wanted [" + b + "]")
+    return false
+}
+
+# Read `text` in pieces of `step` bytes. The result of the last http_read.
+function feed(r: ptr<HttpReader>, req: ptr<HttpRequest>, text: string, step: i64) -> i32 {
+    let p: ptr<u8> = text as ptr<u8>
+    let n: i64 = strlen(text)
+    let mut i: i64 = 0
+    let mut got: i32 = HTTP_MORE
+    while i < n and got == HTTP_MORE {
+        let mut k: i64 = step
+        if k > n - i {
+            k = n - i
+        }
+        http_reader_put(r, p + i, k)
+        i = i + k
+        got = http_read(r, req)
+    }
+    return got
+}
+
+# What the reader makes of a whole message.
+function verdict(text: string) -> i32 {
+    let mut r: HttpReader = http_reader_new(400, 100)
+    let mut req: HttpRequest = http_request_new()
+    let whole: i32 = feed(&r, &req, text, 100000)
+    http_reader_free(&r)
+    http_request_clear(&req)
+    # One byte at a time gives the same answer.
+    r = http_reader_new(400, 100)
+    let bytes: i32 = feed(&r, &req, text, 1)
+    http_reader_free(&r)
+    http_request_free(&req)
+    if bytes != whole {
+        println("whole and in pieces differ")
+        return 0 - 1
+    }
+    return whole
+}
+
+const GET: string = "GET / HTTP/1.1\r\nHost: a\r\n"
+const POST: string = "POST / HTTP/1.1\r\nHost: a\r\n"
+
+function reads() -> i32 {
+    let text: string = "POST /a%20b/c?q=x+y&empty&z=%26 HTTP/1.1\r\nHost: flow.dev\r\nX-Two:   a b \t\r\ncontent-length: 5\r\n\r\nhelloGET /next HTTP/1.0\r\n\r\n"
+    let mut step: i64 = 1
+    while step < 140 {
+        let mut r: HttpReader = http_reader_new(4096, 4096)
+        let mut req: HttpRequest = http_request_new()
+        # Everything is here, whatever the pieces: the second request waits.
+        let n: i64 = strlen(text)
+        let p: ptr<u8> = text as ptr<u8>
+        let mut i: i64 = 0
+        let mut seen: i32 = 0
+        while i < n {
+            let mut k: i64 = step
+            if k > n - i {
+                k = n - i
+            }
+            http_reader_put(&r, p + i, k)
+            i = i + k
+            while http_read(&r, &req) == HTTP_READY {
+                seen = seen + 1
+                if seen == 1 {
+                    if not same(req.method, "POST") or not same(req.path, "/a%20b/c") or req.version != 11 { return 1 }
+                    if not same(http_header(&req, "x-two"), "a b") or not same(http_header(&req, "HOST"), "flow.dev") { return 2 }
+                    if not same(http_query(&req, "q"), "x y") or not same(http_query(&req, "z"), "&") { return 3 }
+                    if not http_has_query(&req, "empty") or http_has_query(&req, "none") { return 4 }
+                    if req.body_len != 5 or not same(req.body, "hello") or not req.keep_alive { return 5 }
+                } else {
+                    if not same(req.path, "/next") or req.version != 10 or req.keep_alive or req.body_len != 0 { return 6 }
+                    if http_has_header(&req, "Host") { return 7 }
+                }
+                http_reader_next(&r, &req)
+            }
+        }
+        if seen != 2 or http_reader_started(&r) { return 8 }
+        http_reader_free(&r)
+        http_request_free(&req)
+        step = step + 1
+    }
+    return 0
+}
+
+function chunks() -> i32 {
+    let text: string = "PUT /up HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: Chunked\r\n\r\n4\r\nWiki\r\nA;name=v\r\npedia in\r\n\r\n0\r\nTrailer: x\r\n\r\n"
+    let mut step: i64 = 1
+    while step < 120 {
+        let mut r: HttpReader = http_reader_new(4096, 4096)
+        let mut req: HttpRequest = http_request_new()
+        if feed(&r, &req, text, step) != HTTP_READY { return 20 }
+        if req.body_len != 14 or not same(req.body, "Wikipedia in\r\n") { return 21 }
+        http_reader_next(&r, &req)
+        if http_reader_started(&r) { return 22 }
+        http_reader_free(&r)
+        http_request_free(&req)
+        step = step + 1
+    }
+    return 0
+}
+
+function refusals() -> i32 {
+    if verdict(GET + "\r\n") != HTTP_READY { return 30 }
+    if verdict("\r\n\r\n" + GET + "\r\n") != HTTP_READY { return 31 }
+    if verdict("GET http://a.dev/p?q HTTP/1.1\r\nHost: a.dev\r\n\r\n") != HTTP_READY { return 32 }
+    if verdict("OPTIONS * HTTP/1.1\r\nHost: a\r\n\r\n") != HTTP_READY { return 33 }
+
+    # The request line.
+    if verdict("GET  / HTTP/1.1\r\nHost: a\r\n\r\n") != 400 { return 40 }
+    if verdict("GET /\r\nHost: a\r\n\r\n") != 400 { return 41 }
+    if verdict("GET / HTTP/2.0\r\nHost: a\r\n\r\n") != 505 { return 42 }
+    if verdict("G(T / HTTP/1.1\r\nHost: a\r\n\r\n") != 400 { return 43 }
+    if verdict("GET /%zz HTTP/1.1\r\nHost: a\r\n\r\n") != 400 { return 44 }
+    if verdict("GET /a%00 HTTP/1.1\r\nHost: a\r\n\r\n") != 400 { return 45 }
+    if verdict("GET /a#b HTTP/1.1\r\nHost: a\r\n\r\n") != 400 { return 46 }
+    if verdict("GET * HTTP/1.1\r\nHost: a\r\n\r\n") != 400 { return 47 }
+    if verdict("GET name HTTP/1.1\r\nHost: a\r\n\r\n") != 400 { return 48 }
+
+    # Header lines two readers could take in two ways.
+    if verdict("GET / HTTP/1.1\nHost: a\n\n") != 400 { return 50 }
+    if verdict(GET + "Name : v\r\n\r\n") != 400 { return 51 }
+    if verdict(GET + " folded\r\n\r\n") != 400 { return 52 }
+    if verdict(GET + ": v\r\n\r\n") != 400 { return 53 }
+    if verdict(GET + "A: b\rc\r\n\r\n") != 400 { return 54 }
+    if verdict("GET / HTTP/1.1\r\n\r\n") != 400 { return 55 }
+    if verdict(GET + "Host: b\r\n\r\n") != 400 { return 56 }
+
+    # The length of the body.
+    if verdict(POST + "Content-Length: 1\r\nContent-Length: 2\r\n\r\nab") != 400 { return 60 }
+    if verdict(POST + "Content-Length: 1\r\nContent-Length: 1\r\n\r\na") != HTTP_READY { return 61 }
+    if verdict(POST + "Content-Length: +1\r\n\r\na") != 400 { return 62 }
+    if verdict(POST + "Content-Length: 1, 1\r\n\r\na") != 400 { return 63 }
+    if verdict(POST + "Content-Length: 99999999999999999999\r\n\r\na") != 400 { return 64 }
+    if verdict(POST + "Content-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n") != 400 { return 65 }
+    if verdict(POST + "Transfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n") != 501 { return 66 }
+    if verdict("POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n") != 400 { return 67 }
+    if verdict(POST + "Content-Length: 101\r\n\r\n") != 413 { return 68 }
+    if verdict(POST + "Transfer-Encoding: chunked\r\n\r\n65\r\n") != 413 { return 69 }
+    if verdict(POST + "Transfer-Encoding: chunked\r\n\r\nx\r\n") != 400 { return 70 }
+    if verdict(POST + "Transfer-Encoding: chunked\r\n\r\n1\r\nab\r\n") != 400 { return 71 }
+    if verdict(POST + "Transfer-Encoding: chunked\r\n\r\n1\nb\r\n") != 400 { return 72 }
+    if verdict(POST + "Transfer-Encoding: chunked\r\n\r\nfffffffffffffffff\r\n") != 413 { return 73 }
+
+    # A head without end.
+    let mut long: string = "aaaaaaaaaaaaaaaa"
+    for i in 0..5 {
+        long = long + long
+    }
+    if verdict(GET + "X: " + long) != 431 { return 80 }
+    return 0
+}
+
+function on_path(path: string, req: ptr<HttpRequest>) -> void {
+    let mut r: HttpReader = http_reader_new(4096, 4096)
+    http_request_clear(req)
+    feed(&r, req, "GET " + path + " HTTP/1.1\r\nHost: a\r\n\r\n", 4096)
+    http_reader_free(&r)
+    # A route reads the head, which the request owns. The body went with
+    # the reader.
+}
+
+function routes() -> i32 {
+    let mut req: HttpRequest = http_request_new()
+    on_path("/users/ada%20l/posts/7?x=1", &req)
+    if not http_route(&req, "GET", "/users/:who/posts/:id") { return 90 }
+    if not same(http_param(&req, "who"), "ada l") or not same(http_param(&req, "id"), "7") { return 91 }
+    if not same(http_param(&req, "wh"), "") or not same(http_param(&req, "whom"), "") { return 92 }
+    if http_route(&req, "GET", "/users/:who") or http_route(&req, "GET", "/users/:who/posts/:id/x") { return 93 }
+    if http_route(&req, "POST", "/users/:who/posts/:id") { return 94 }
+    if not http_route(&req, "GET", "/users/*") or not same(http_param(&req, "*"), "ada l/posts/7") { return 95 }
+    on_path("/a%2Fb", &req)
+    if http_route(&req, "GET", "/a/b") { return 96 }
+    if not http_route(&req, "GET", "/:one") or not same(http_param(&req, "one"), "a/b") { return 97 }
+    on_path("/%61bc", &req)
+    if not http_route(&req, "GET", "/abc") or http_route(&req, "GET", "/ab") or http_route(&req, "GET", "/abcd") { return 98 }
+    on_path("//", &req)
+    if http_route(&req, "GET", "/:x") or http_route(&req, "GET", "/:x/") { return 99 }
+    http_request_free(&req)
+    return 0
+}
+
+function written(req: ptr<HttpRequest>, res: ptr<HttpResponse>, keep: bool, want: string) -> bool {
+    let out: ptr<ByteBuf> = bb_new(16)
+    http_write(out, req, res, keep, 784111777)
+    return same(bb_cstr(out), want)
+}
+
+function responses() -> i32 {
+    let mut req: HttpRequest = http_request_new()
+    let mut res: HttpResponse = http_response_new()
+    req.method = "GET"
+    http_text(&res, "hi")
+    http_html(&res, "<p>")
+    if not http_set_header(&res, "X-A", "1") { return 110 }
+    if not written(&req, &res, true, "HTTP/1.1 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\nContent-Length: 3\r\nContent-Type: text/html; charset=utf-8\r\nX-A: 1\r\n\r\n<p>") { return 111 }
+
+    # A value from a user cannot add a header or end the head.
+    if http_set_header(&res, "X-B", "1\r\nSet-Cookie: a") or http_set_header(&res, "X B", "1") or http_set_header(&res, "", "1") { return 112 }
+    if http_set_header(&res, "Content-Length", "9") or http_set_header(&res, "connection", "x") { return 113 }
+
+    # HEAD has the length and no body.
+    req.method = "HEAD"
+    http_response_clear(&res)
+    http_json(&res, "[1]")
+    if not written(&req, &res, false, "HTTP/1.1 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\nContent-Length: 3\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n") { return 114 }
+    req.method = "POST"
+    http_redirect(&res, 303, "/done")
+    if not written(&req, &res, true, "HTTP/1.1 303 See Other\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\nContent-Length: 0\r\nLocation: /done\r\n\r\n") { return 115 }
+    http_redirect(&res, 303, "/a\r\nX: y")
+    if res.status != 500 { return 116 }
+    http_response_clear(&res)
+    res.status = 204
+    if not written(&req, &res, true, "HTTP/1.1 204 No Content\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n\r\n") { return 117 }
+
+    # A body from parts, with text from outside in it.
+    http_response_clear(&res)
+    http_html(&res, "<b title=\"")
+    http_add_escaped(&res, "a\"b'<c>&d")
+    http_add(&res, "\">")
+    if not same(bb_cstr(res.body), "<b title=\"a&quot;b&#39;&lt;c&gt;&amp;d\">") { return 120 }
+
+    let date: ptr<ByteBuf> = bb_new(16)
+    http_date(date, 0)
+    if not same(bb_cstr(date), "Thu, 01 Jan 1970 00:00:00 GMT") { return 118 }
+    bb_clear(date)
+    http_date(date, 1709210096)
+    if not same(bb_cstr(date), "Thu, 29 Feb 2024 12:34:56 GMT") { return 119 }
+    http_request_free(&req)
+    http_response_free(&res)
+    return 0
+}
+
+function main() -> i32 {
+    let mut rc: i32 = reads()
+    if rc == 0 { rc = chunks() }
+    if rc == 0 { rc = refusals() }
+    if rc == 0 { rc = routes() }
+    if rc == 0 { rc = responses() }
+    return rc
+}

@@ -1,0 +1,68 @@
+# The embeds the compiler refuses. The program that runs is
+# tests/lang/test_embed_file.flow.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+# Compile a program with one embed. It has to fail, and say `message`.
+function refused(name: string, embed: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let stem: string = "embed_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    let text: string = "# An embed.\nconst DATA: string = " + embed + "\nfunction main() -> i32 {\n    return 0\n}\n"
+    if not write_text(path, text) {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    if rc == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# A name the file declares for itself is its own function.
+function own_function() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let path: string = t_tmp() + "/embed_probe_own.flow"
+    let text: string = "function embed_size(name: string) -> i32 {\n    return 7\n}\n\nfunction main() -> i32 {\n    return embed_size(\"none\") - 7\n}\n"
+    if not write_text(path, text) {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow run")
+    sl_push(argv, path)
+    if t_run_argv(argv) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("embed_file")
+    t_end("no_such_file", refused("missing", "embed_file(\"none.txt\")", ".flow:2: error: cannot read "))
+    t_end("an_absolute_path", refused("absolute", "embed_file(\"/etc/hosts\")", "embed_file takes a path relative to this file"))
+    t_end("a_path_that_is_no_string", refused("name", "embed_file(DATA)", "embed_file takes one path, written as a string"))
+    t_end("two_paths", refused("two", "embed_file(\"a\", \"b\")", "embed_file takes one path, written as a string"))
+    t_end("a_folder", refused("folder", "embed_file(\"../\")", "cannot read "))
+    t_end("own_function", own_function())
+    t_done()
+    return 0
+}
