@@ -1,0 +1,61 @@
+# What the compiler refuses when a refinement type comes from another file.
+# The programs that run are in tests/lang/test_refinement_import.flow.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const NAMED: string = "import tests.fixtures.refinement.months { Month, quarter }\n\n"
+const BARE: string = "import \"tests/fixtures/refinement/months.flow\"\n\n"
+const THROUGH: string = "import tests.fixtures.refinement.after { after }\n\n"
+
+# Compile `text` as a program. Returns the status.
+function compile_text(name: string, text: string) -> i32 {
+    let stem: string = "refinement_import_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, text) {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    return rc
+}
+
+function refused(name: string, text: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_text(name, text) == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main_of(body: string) -> string {
+    return "function main() -> i32 {\n    " + body + "\n    return 0\n}\n"
+}
+
+const OUTSIDE: string = "13 is not a Month: it does not satisfy self >= 1 and self <= 12"
+
+function main() -> i32 {
+    t_begin("refinement_import")
+    t_end("local", refused("local", NAMED + main_of("let m: Month = 13"), OUTSIDE))
+    t_end("argument", refused("argument", NAMED + main_of("println(quarter(13))"), OUTSIDE))
+    t_end("bare_import", refused("bare", BARE + main_of("println(quarter(13))"), OUTSIDE))
+    # after.flow takes a Month and does not declare it.
+    t_end("type_of_a_third_file", refused("through", THROUGH + main_of("println(after(13))"), OUTSIDE))
+    t_end("match_misses_a_value", refused("match", NAMED + "function f(m: Month) -> i32 {\n    match m {\n        1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 => { return 1 }\n    }\n}\n\n" + main_of("println(f(1))"), "match over Month does not cover 12"))
+    t_done()
+    return 0
+}

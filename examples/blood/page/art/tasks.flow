@@ -1,0 +1,1518 @@
+# Four requests on one clock.
+#
+# Ported from Blood's home page (site/app in github.com/anomalyco/blood, tag
+# v0.0.28). Copyright (c) 2026 Anomaly, MIT. licenses/THIRD-PARTY-NOTICES.md
+# has the notice.
+
+import "ink.flow"
+import "shared.flow"
+
+struct ConcState {
+    mode: u32,
+    comb: u32,
+    t: f32,
+    elapsed: f32,
+    playing: bool,
+    closed: bool,
+    w: f32,
+    dpr: f32,
+    visible: bool,
+    hidden: bool,
+    reduced: bool,
+    narrow: bool,
+    muted: bool,
+    animating: bool,
+    raf_live: bool,
+    kawaii: bool,
+    dancing: bool,
+    df: DanceFrame,
+    chant: u8,
+    chant_bar: i32,
+    armed: bool,
+    now_ms: f32,
+    last_now: f32,
+    cancel_at: f32,
+    return_at: f32,
+    launched: bool,
+    started: u32,
+    failed: u32,
+    won: u32,
+    done: u32,
+    shock: u32,
+    die_at: [f32; 4],
+    fail_at: [f32; 4],
+    win_at: [f32; 4],
+    end_at: [f32; 4],
+    hit_burst: [f32; 4],
+    fail_burst: [f32; 4],
+    handoff_at: [f32; 4],
+    off: [f32; 4],
+    v_off: [f32; 4],
+    stretch: [f32; 4],
+    v_stretch: [f32; 4],
+    star: [f32; 4],
+    v_star: [f32; 4],
+    fade: f32,
+    has_past: bool,
+    past_slot: u32,
+    past_cancel: f32,
+    past_cancel_x: f32,
+    past_cancel_y: f32,
+    past_return: f32,
+    past_return_x: f32,
+    past_return_y: f32,
+    cue_last: [f32; 4],
+    cue_any: f32,
+    cue_heat: f32,
+    stars_baked: bool,
+    noise_grid: Vec<f32>
+}
+
+# Quantized ink batch (6 redness x 4 coolness x 24 alpha levels + 1 hot bucket).
+# Uses flat intrusive per-bucket lists to preserve first-touched and push order.
+struct conc_Ink {
+    xs: Vec<f32>,
+    ys: Vec<f32>,
+    ds: Vec<f32>,
+    next: Vec<i32>,
+    head: Vec<i32>,
+    tail: Vec<i32>,
+    touched: Vec<u64>
+}
+
+struct conc_Comet {
+    s0: f32,
+    s1: f32,
+    seed: u32,
+    power: f32,
+    rest: f32,
+    head_gain: f32,
+    turn: f32,
+    turn_soft: f32,
+    turn_amt: f32,
+    cold: f32,
+    die: f32,
+    scale: f32,
+    step: f32,
+    tail_len: f32,
+    stretch: f32,
+    dy: f32,
+    row_y: f32
+}
+
+const CONC_FADE_S: f32 = 0.2
+const CONC_SLOT_WIN: u32 = 1
+const CONC_SLOT_FAIL: u32 = 2
+const CONC_SLOT_WIN_KW: u32 = 3
+const CONC_SLOT_FAIL_KW: u32 = 4
+const CONC_TAU: f32 = 6.2831853
+const CONC_BUCKETS: u64 = 576
+const CONC_HOT_BUCKET: u64 = 576
+const CONC_R_N: u64 = 6
+const CONC_C_N: u64 = 4
+const CONC_A_N: u64 = 24
+
+function conc_paint(s: ptr<ConcState>) {
+    conc_ensure_noise(s)
+    let mut c: Canvas = canvas_new()
+    if not s.stars_baked {
+        conc_bake_stars(&c)
+        s.stars_baked = true
+    }
+    let lw: f32 = conc_w(s.narrow)
+    let lh: f32 = conc_h(s.narrow)
+    canvas_size(&c, lw, lh, s.dpr)
+    canvas_alpha(&c, 1.0)
+    canvas_clear_rect(&c, 0.0, 0.0, lw, lh)
+    conc_draw_scene(s[0], &c)
+    let b: Canvas = c
+    canvas_show("#cv-conc", &b)
+}
+
+function conc_new(init: ptr<u8>) -> ConcState {
+    let trim: ptr<u8> = ""
+    let parsed: u64 = 2
+    let mode: u32 = if parsed < 4 { (parsed as u32) } else { 2 }
+    let comb: u32 = if mode < 3 { mode } else { 2 }
+    let scope_idx: u32 = if mode == 3 { 1 } else { 0 }
+    let mut s: ConcState = ConcState { mode: mode, comb: comb, t: 0.0, elapsed: 0.0, playing: false, closed: false, w: 880.0, dpr: 2.0, visible: true, hidden: false, reduced: false, narrow: false, muted: false, animating: false, raf_live: false, kawaii: false, dancing: false, df: kw_rest_frame(), chant: 0, chant_bar: 0, armed: false, now_ms: 0.0, last_now: -1.0, cancel_at: -1.0, return_at: -1.0, launched: false, started: 0, failed: 0, won: 0, done: 0, shock: 0, die_at: [-1.0; 4], fail_at: [-1.0; 4], win_at: [-1.0; 4], end_at: [-1.0; 4], hit_burst: [1.0; 4], fail_burst: [1.0; 4], handoff_at: [-1.0; 4], off: [0.0; 4], v_off: [0.0; 4], stretch: [0.0; 4], v_stretch: [0.0; 4], star: [0.0; 4], v_star: [0.0; 4], fade: 0.0, has_past: false, past_slot: 5, past_cancel: 0.0, past_cancel_x: 0.0, past_cancel_y: 16.0, past_return: 0.0, past_return_x: 0.0, past_return_y: 16.0, cue_last: [-1000000000.0; 4], cue_any: -1000000000.0, cue_heat: 0.0, stars_baked: false, noise_grid: vec_new<f32>(0) }
+    conc_settled(&s, mode)
+    return s
+}
+
+function conc_settled(s: ptr<ConcState>, mode: u32) {
+    let cancel: f32 = conc_cancel_ms(mode)
+    s.mode = mode
+    s.t = conc_exit_ms(mode)
+    s.elapsed = 10.0
+    s.playing = false
+    s.animating = false
+    s.closed = true
+    s.armed = false
+    s.last_now = -1.0
+    s.launched = true
+    s.fade = 0.0
+    s.has_past = false
+    s.past_cancel = 0.0
+    s.past_return = 0.0
+    s.cancel_at = if cancel >= 0.0 { 0.0 } else { -1.0 }
+    s.return_at = 0.0
+    s.started = 15
+    s.failed = 0
+    s.won = 0
+    s.done = 15
+    s.shock = if cancel >= 0.0 { 15 } else { 0 }
+    s.handoff_at = [-1.0; 4]
+    for i in (0 as u64) to 4 {
+        let out: u32 = conc_outcome(mode, i)
+        let b: u32 = (1 as u32) << (i as u32)
+        if out == 3 { s.failed = s.failed | b }
+        if out == 1 { s.won = s.won | b }
+        s.die_at[i] = if out == 4 or out == 3 { 0.0 } else { -1.0 }
+        s.fail_at[i] = if out == 3 { 0.0 } else { -1.0 }
+        s.win_at[i] = if out == 1 { 0.0 } else { -1.0 }
+        s.end_at[i] = 0.0
+        s.hit_burst[i] = 1.0
+        s.fail_burst[i] = 1.0
+        s.off[i] = 0.0
+        s.v_off[i] = 0.0
+        s.stretch[i] = 0.0
+        s.v_stretch[i] = 0.0
+        s.star[i] = if out == 1 or out == 3 { 1.0 } else { 0.0 }
+        s.v_star[i] = 0.0
+    }
+    if mode == 3 {
+        s.handoff_at[0] = 0.0
+        s.handoff_at[1] = 0.0
+    }
+}
+
+function conc_cancel_label(s: ConcState) -> T_f32_f32_f32 {
+    let cancel: f32 = conc_cancel_ms(s.mode)
+    if cancel < 0.0 or s.cancel_at < 0.0 { return T_f32_f32_f32 { v0: s.past_cancel_x, v1: s.past_cancel_y, v2: s.past_cancel * conc_smooth(s.fade) } }
+    let cshow: f32 = conc_cancel_show(s)
+    let cx: f32 = conc_px(cancel, conc_axis_max(s.mode), false) - 10.0
+    let cy: f32 = 16.0 - (1.0 - cshow) * 2.5
+    let cop: f32 = conc_smooth((s.elapsed - s.cancel_at) / 0.26) * cshow * 0.88
+    return T_f32_f32_f32 { v0: cx, v1: cy, v2: cop }
+}
+
+function conc_return_label(s: ConcState) -> T_f32_f32_f32 {
+    if s.return_at < 0.0 { return T_f32_f32_f32 { v0: s.past_return_x, v1: s.past_return_y, v2: s.past_return * conc_smooth(s.fade) } }
+    let rshow: f32 = conc_return_show(s)
+    let rx: f32 = conc_px(conc_exit_ms(s.mode), conc_axis_max(s.mode), false) + 10.0
+    let ry: f32 = 16.0 - (1.0 - rshow) * 3.0
+    let rop: f32 = conc_smooth((s.elapsed - s.return_at) / 0.24) * rshow * 0.8
+    return T_f32_f32_f32 { v0: rx, v1: ry, v2: rop }
+}
+
+function conc_status(s: ConcState, row: u64) -> u32 {
+    let mode: u32 = s.mode
+    let now: f32 = conc_now(s)
+    let out: u32 = conc_outcome(mode, row)
+    let st: f32 = conc_start(mode, row)
+    let at: f32 = conc_at(mode, row)
+    let en: f32 = conc_end(mode, row)
+    let done: bool = now >= conc_exit_ms(mode) - 0.001
+    if now < st { return 0 }
+    if out == 4 {
+        if now >= en - 0.001 { return 4 }
+        if (s.shock & ((1 as u32) << (row as u32))) != 0 { return 2 }
+        return 1
+    }
+    if now < at { return 1 }
+    if out == 3 { return 3 }
+    if now < en { return 2 }
+    if out == 1 { return 7 }
+    if out == 2 {
+        if done {
+            return 6
+        } else {
+            return 5
+        }
+    }
+    return 5
+}
+
+function stage_conc_tick(s: ptr<ConcState>, now: f32) {
+    let raw_dt_ms: f32 = if s.last_now < 0.0 { 0.0 } else { maxf(0.0, now - s.last_now) }
+    let late: bool = raw_dt_ms >= 200.0
+    let dt: f32 = conc_clamp(raw_dt_ms / 1000.0, 0.0, 0.05)
+    s.last_now = now
+    let mode: u32 = s.mode
+    let ex: f32 = conc_exit_ms(mode)
+    let axis: f32 = conc_axis_max(mode)
+    let nr: bool = s.narrow
+    let mut busy: bool = false
+    if dt > 0.0 {
+        s.elapsed += dt
+        if s.fade > 0.0 {
+            s.fade = maxf(0.0, s.fade - dt / CONC_FADE_S)
+            if s.fade > 0.0 {
+                busy = true
+            } else {
+                s.has_past = false
+            }
+        }
+        if s.playing {
+            s.t = minf(ex, s.t + dt * conc_play_speed(mode) * conc_pace_factor(mode, s.t))
+            if s.t >= ex - 0.0005 and s.return_at < 0.0 {
+                s.t = ex
+                s.playing = false
+                s.return_at = s.elapsed
+                s.closed = true
+                if conc_cancel_ms(mode) < 0.0 {
+                }
+            }
+        }
+        if not s.launched and s.elapsed >= 0.022 and s.playing { s.launched = true }
+        for i in (0 as u64) to 4 {
+            let st: f32 = conc_start(mode, i)
+            let at: f32 = conc_at(mode, i)
+            let en: f32 = conc_end(mode, i)
+            let out: u32 = conc_outcome(mode, i)
+            let b: u32 = (1 as u32) << (i as u32)
+            if (s.started & b) == 0 and s.t > st + 0.001 {
+                s.started = s.started | b
+                s.v_stretch[i] += if st > 0.0 { 11.0 } else { 7.5 }
+                if st > 0.0 { s.v_off[i] += 42.0 }
+            }
+            if out == 3 and (s.failed & b) == 0 and s.t >= at - 0.001 {
+                s.failed = s.failed | b
+                s.fail_at[i] = s.elapsed
+                s.fail_burst[i] = 0.001
+                s.v_off[i] -= 115.0
+                s.v_stretch[i] -= 5.5
+                s.star[i] = 0.25
+                s.v_star[i] = 16.0
+            }
+            if out == 1 and (s.won & b) == 0 and s.t >= en - 0.001 {
+                s.won = s.won | b
+                s.win_at[i] = s.elapsed
+                s.v_off[i] += 96.0
+                s.v_stretch[i] -= 6.0
+                s.star[i] = 0.22
+                s.v_star[i] = 13.5
+            }
+            if (s.done & b) == 0 and s.t >= en - 0.001 {
+                s.done = s.done | b
+                s.end_at[i] = s.elapsed
+                if out == 0 or out == 2 {
+                    s.v_off[i] += 58.0
+                    s.v_stretch[i] -= 4.2
+                }
+            }
+        }
+        if mode == 3 {
+            if s.handoff_at[0] < 0.0 and s.t >= 14.0 - 0.001 { s.handoff_at[0] = s.elapsed }
+            if s.handoff_at[1] < 0.0 and s.t >= 32.0 - 0.001 { s.handoff_at[1] = s.elapsed }
+        }
+        let cms: f32 = conc_cancel_ms(mode)
+        if cms >= 0.0 and s.cancel_at < 0.0 and s.t >= cms - 0.001 { s.cancel_at = s.elapsed }
+        if cms >= 0.0 and s.cancel_at >= 0.0 {
+            let tr: i32 = conc_trigger(mode)
+            let ty: f32 = conc_y(if tr >= 0 { (tr as u64) } else { 0 }, nr)
+            let reach_v: f32 = (s.elapsed - s.cancel_at) * conc_wave_speed(nr)
+            let cx: f32 = conc_px(cms, axis, nr)
+            for i2 in (0 as u64) to 4 {
+                let b2: u32 = (1 as u32) << (i2 as u32)
+                if (s.shock & b2) == 0 and reach_v >= fabsf(conc_y(i2, nr) - ty) {
+                    s.shock = s.shock | b2
+                    if conc_outcome(mode, i2) == 4 {
+                        s.die_at[i2] = s.elapsed
+                        s.hit_burst[i2] = 0.001
+                        s.v_off[i2] -= 165.0
+                        s.v_stretch[i2] -= 5.2
+                    }
+                }
+            }
+        }
+        for i3 in (0 as u64) to 4 {
+            if s.hit_burst[i3] > 0.0 and s.hit_burst[i3] < 1.0 {
+                s.hit_burst[i3] = minf(1.0, s.hit_burst[i3] + dt / 0.22)
+                busy = true
+            }
+            if s.fail_burst[i3] > 0.0 and s.fail_burst[i3] < 1.0 {
+                s.fail_burst[i3] = minf(1.0, s.fail_burst[i3] + dt / 0.24)
+                busy = true
+            }
+            let got_1: T_f32_f32 = conc_bounce(s.off[i3], s.v_off[i3], dt, 29.0, 0.58)
+            let ox: f32 = got_1.v0
+            let ov: f32 = got_1.v1
+            if fabsf(ox) > 0.08 or fabsf(ov) > 0.8 {
+                s.off[i3] = ox
+                s.v_off[i3] = ov
+                busy = true
+            } else {
+                s.off[i3] = 0.0
+                s.v_off[i3] = 0.0
+            }
+            let got_2: T_f32_f32 = conc_bounce(s.stretch[i3], s.v_stretch[i3], dt, 30.0, 0.6)
+            let sx: f32 = got_2.v0
+            let sv: f32 = got_2.v1
+            if fabsf(sx) > 0.004 or fabsf(sv) > 0.04 {
+                s.stretch[i3] = sx
+                s.v_stretch[i3] = sv
+                busy = true
+            } else {
+                s.stretch[i3] = 0.0
+                s.v_stretch[i3] = 0.0
+            }
+            let goal: f32 = if s.win_at[i3] >= 0.0 or s.fail_at[i3] >= 0.0 { 1.0 } else { 0.0 }
+            let got_3: T_f32_f32 = conc_bounce(s.star[i3] - goal, s.v_star[i3], dt, 30.0, 0.6)
+            let tx: f32 = got_3.v0
+            let tv: f32 = got_3.v1
+            if fabsf(tx) > 0.004 or fabsf(tv) > 0.04 {
+                s.star[i3] = goal + tx
+                s.v_star[i3] = tv
+                busy = true
+            } else {
+                s.star[i3] = goal
+                s.v_star[i3] = 0.0
+            }
+        }
+    } elif s.fade > 0.0 {
+        busy = true
+    }
+    if s.cancel_at >= 0.0 {
+        let age: f32 = s.elapsed - s.cancel_at
+        let tr2: i32 = conc_trigger(mode)
+        let ty2: f32 = conc_y(if tr2 >= 0 { (tr2 as u64) } else { 0 }, nr)
+        let maxd: f32 = maxf(ty2 - conc_rule_top(nr), conc_h(nr) - ty2)
+        if age < 0.55 or age * conc_wave_speed(nr) < maxd + 60.0 { busy = true }
+    }
+    if s.return_at >= 0.0 {
+        let age2: f32 = s.elapsed - s.return_at
+        let maxd2: f32 = conc_y(3, nr) - conc_rule_top(nr)
+        if age2 < 0.55 or age2 * conc_plumb_speed(nr) < maxd2 + 60.0 { busy = true }
+    }
+    for i4 in (0 as u64) to 4 {
+        if s.die_at[i4] >= 0.0 and s.elapsed - s.die_at[i4] < 0.28 { busy = true }
+    }
+    s.animating = s.playing or busy
+    s.closed = s.t >= ex - 0.001
+}
+
+function stage_conc_pick(s: ptr<ConcState>, m: u32) {
+    let next_comb: u32 = if m < 3 { m } else { s.comb }
+    conc_snapshot_past(s)
+    let got_1: T_f32_f32_f32 = conc_cancel_label(s[0])
+    let pcx: f32 = got_1.v0
+    let pcy: f32 = got_1.v1
+    let pco: f32 = got_1.v2
+    let got_2: T_f32_f32_f32 = conc_return_label(s[0])
+    let prx: f32 = got_2.v0
+    let pry: f32 = got_2.v1
+    let pro: f32 = got_2.v2
+    s.past_cancel_x = pcx
+    s.past_cancel_y = pcy
+    s.past_cancel = pco
+    s.past_return_x = prx
+    s.past_return_y = pry
+    s.past_return = pro
+    s.mode = m
+    s.comb = next_comb
+    s.t = 0.0
+    s.elapsed = 0.0
+    s.closed = false
+    s.playing = true
+    s.animating = true
+    s.cancel_at = -1.0
+    s.return_at = -1.0
+    s.launched = false
+    s.started = 0
+    s.failed = 0
+    s.won = 0
+    s.done = 0
+    s.shock = 0
+    s.handoff_at = [-1.0; 4]
+    for k in (0 as u64) to 4 {
+        s.die_at[k] = -1.0
+        s.fail_at[k] = -1.0
+        s.win_at[k] = -1.0
+        s.end_at[k] = -1.0
+        s.hit_burst[k] = 1.0
+        s.fail_burst[k] = 1.0
+        s.off[k] = 0.0
+        s.v_off[k] = 0.0
+        s.stretch[k] = 0.0
+        s.v_stretch[k] = 0.0
+        s.star[k] = 0.0
+        s.v_star[k] = 0.0
+    }
+    s.last_now = -1.0
+}
+
+# Lazily builds the 256x256 seeded value-noise lattice from Halftone.ts (seed 314159).
+function conc_ensure_noise(s: ptr<ConcState>) {
+    if s.noise_grid.len == HT_NOISE_LEN { return }
+    s.noise_grid = ht_noise_grid()
+}
+
+# Bakes the four 3x offscreen star plates (Halftone.ts starlight + Comet.ts failStar/kawaii stars).
+function conc_bake_stars(c: ptr<Canvas>) {
+    # Slot 1: starlight() (64x64 @ 3x).
+    canvas_offscreen_begin(c, CONC_SLOT_WIN, 192, 192)
+    canvas_set_transform(c, 3.0, 0.0, 0.0, 3.0, 0.0, 0.0)
+    canvas_alpha(c, 1.0)
+    canvas_clear_rect(c, 0.0, 0.0, 64.0, 64.0)
+    canvas_translate(c, 32.0, 32.0)
+    canvas_fill_style(c, "#0c0c0c")
+    conc_disc(c, 0.0, 0.0, 7.0)
+    canvas_fill_style(c, "#edece7")
+    let mut w_rects: Vec<f32> = vec_new<f32>(4096)
+    let mut w_rng: u32 = 617
+    let w_step: f32 = 1.28
+    let w_n: i64 = (floorf(30.0 / w_step) as i64)
+    let mut wj: i64 = 0 - w_n
+    while wj <= w_n {
+        let y: f32 = (wj as f32) * w_step
+        let j_off: f32 = if wj % 2 != 0 { 0.5 } else { 0.0 }
+        let mut wi: i64 = 0 - w_n
+        while wi <= w_n {
+            let x: f32 = ((wi as f32) + j_off) * w_step
+            let r: f32 = sqrtf(x * x + y * y)
+            let ray: f32 = minf(fabsf(x), fabsf(y))
+            let core: f32 = 1.9 * expf(0.0 - r / 5.4)
+            let halo: f32 = (0.42 + 0.52 * conc_rng_next(&w_rng)) * expf(0.0 - r / 13.0)
+            let light: f32 = (core + halo + 1.6 * expf(0.0 - ray * 1.7 - r / 19.0)) * conc_unit((30.0 - r) / 16.0)
+            let d: f32 = w_step * minf(1.05, light)
+            if d > 0.065 {
+                vec_push<f32>(&w_rects, x - d * 0.5)
+                vec_push<f32>(&w_rects, y - d * 0.5)
+                vec_push<f32>(&w_rects, d)
+                vec_push<f32>(&w_rects, d)
+            }
+            wi += 1
+        }
+        wj += 1
+    }
+    if w_rects.len > 0 { canvas_fill_rects_batch(c, w_rects) }
+    canvas_fill_style(c, "#fff")
+    for i in (0 as u64) to 4 {
+        canvas_rotate(c, 3.1415927 * 0.5)
+        canvas_begin_path(c)
+        canvas_move_to(c, -1.35, 0.0)
+        canvas_line_to(c, 0.0, if i % 2 == 1 { 23.0 } else { 28.0 })
+        canvas_line_to(c, 1.35, 0.0)
+        canvas_fill(c)
+    }
+    conc_disc(c, 0.0, 0.0, 4.1)
+    canvas_offscreen_end(c)
+    # Slot 2: failStar(false) (40x40 @ 3x).
+    canvas_offscreen_begin(c, CONC_SLOT_FAIL, 120, 120)
+    canvas_set_transform(c, 3.0, 0.0, 0.0, 3.0, 0.0, 0.0)
+    canvas_alpha(c, 1.0)
+    canvas_clear_rect(c, 0.0, 0.0, 40.0, 40.0)
+    canvas_translate(c, 20.0, 20.0)
+    canvas_fill_style(c, "#0c0c0c")
+    conc_disc(c, 0.0, 0.0, 4.2)
+    canvas_fill_style(c, "#3389f6")
+    let mut f_rects: Vec<f32> = vec_new<f32>(2048)
+    let mut f_rng: u32 = 919
+    let f_step: f32 = 1.25
+    let f_n: i64 = (floorf(16.0 / f_step) as i64)
+    let mut fj: i64 = 0 - f_n
+    while fj <= f_n {
+        let y2: f32 = (fj as f32) * f_step
+        let j_off2: f32 = if fj % 2 != 0 { 0.5 } else { 0.0 }
+        let mut fi: i64 = 0 - f_n
+        while fi <= f_n {
+            let x2: f32 = ((fi as f32) + j_off2) * f_step
+            let u: f32 = (x2 + y2) * 0.7071
+            let v: f32 = (y2 - x2) * 0.7071
+            let r2: f32 = sqrtf(x2 * x2 + y2 * y2)
+            let ray2: f32 = minf(fabsf(u), fabsf(v))
+            let core2: f32 = 1.45 * expf(0.0 - r2 / 3.4)
+            let halo2: f32 = (0.28 + 0.36 * conc_rng_next(&f_rng)) * expf(0.0 - r2 / 7.5)
+            let light2: f32 = (core2 + halo2 + 1.55 * expf(0.0 - ray2 * 2.1 - r2 / 9.5)) * conc_unit((16.0 - r2) / 8.0)
+            let d2: f32 = f_step * minf(1.05, light2)
+            if d2 > 0.065 {
+                vec_push<f32>(&f_rects, x2 - d2 * 0.5)
+                vec_push<f32>(&f_rects, y2 - d2 * 0.5)
+                vec_push<f32>(&f_rects, d2)
+                vec_push<f32>(&f_rects, d2)
+            }
+            fi += 1
+        }
+        fj += 1
+    }
+    if f_rects.len > 0 { canvas_fill_rects_batch(c, f_rects) }
+    canvas_rotate(c, 3.1415927 * 0.25)
+    canvas_fill_style(c, "#4a9bff")
+    for i2 in (0 as u64) to 4 {
+        canvas_rotate(c, 3.1415927 * 0.5)
+        canvas_begin_path(c)
+        canvas_move_to(c, -1.25, 0.0)
+        canvas_line_to(c, 0.0, 12.2)
+        canvas_line_to(c, 1.25, 0.0)
+        canvas_fill(c)
+    }
+    canvas_fill_style(c, "#e0eeff")
+    conc_disc(c, 0.0, 0.0, 2.2)
+    canvas_offscreen_end(c)
+    # Slot 3: kawaiiWinStar() (64x64 @ 3x).
+    canvas_offscreen_begin(c, CONC_SLOT_WIN_KW, 192, 192)
+    canvas_set_transform(c, 3.0, 0.0, 0.0, 3.0, 0.0, 0.0)
+    canvas_alpha(c, 1.0)
+    canvas_clear_rect(c, 0.0, 0.0, 64.0, 64.0)
+    canvas_translate(c, 32.0, 32.0)
+    let mut stops: Vec<f32> = vec_new<f32>(15)
+    vec_push<f32>(&stops, 0.0)
+    vec_push<f32>(&stops, 255.0)
+    vec_push<f32>(&stops, 230.0)
+    vec_push<f32>(&stops, 163.0)
+    vec_push<f32>(&stops, 0.92)
+    vec_push<f32>(&stops, 0.5)
+    vec_push<f32>(&stops, 255.0)
+    vec_push<f32>(&stops, 147.0)
+    vec_push<f32>(&stops, 174.0)
+    vec_push<f32>(&stops, 0.34)
+    vec_push<f32>(&stops, 1.0)
+    vec_push<f32>(&stops, 255.0)
+    vec_push<f32>(&stops, 147.0)
+    vec_push<f32>(&stops, 174.0)
+    vec_push<f32>(&stops, 0.0)
+    canvas_radial_grad_stops(c, 0.0, 0.0, 2.0, 0.0, 0.0, 25.0, stops)
+    conc_disc(c, 0.0, 0.0, 25.0)
+    kw_sparkle(c, 0.0, 0.0, 21.0, KW_GOLD, 0.0)
+    kw_sparkle(c, 0.0, 0.0, 12.5, KW_BUTTER, 0.0)
+    kw_sparkle(c, -13.0, -12.0, 4.4, KW_PINK_SOFT, 0.0)
+    kw_sparkle(c, 14.0, 11.0, 3.8, KW_SKY, 0.0)
+    kw_heart(c, 0.0, 0.5, 4.2, KW_PINK_HOT, KW_BUTTER, 0.0)
+    canvas_offscreen_end(c)
+    # Slot 4: kawaiiFailStar() (40x40 @ 3x).
+    canvas_offscreen_begin(c, CONC_SLOT_FAIL_KW, 120, 120)
+    canvas_set_transform(c, 3.0, 0.0, 0.0, 3.0, 0.0, 0.0)
+    canvas_alpha(c, 1.0)
+    canvas_clear_rect(c, 0.0, 0.0, 40.0, 40.0)
+    canvas_translate(c, 20.0, 20.0)
+    canvas_radial_grad_fill(c, 0.0, 0.0, 1.5, 0.0, 0.0, 16.0, "rgba(77,168,255,0.58)", "rgba(77,168,255,0)")
+    conc_disc(c, 0.0, 0.0, 16.0)
+    canvas_save(c)
+    canvas_rotate(c, 3.1415927 * 0.25)
+    canvas_line_cap(c, 1)
+    for k in (0 as u64) to 3 {
+        let mut pick_1: ptr<u8> = ""
+        if k == 0 {
+            pick_1 = KW_OUTLINE
+        } elif k == 1 {
+            pick_1 = KW_PINK_HOT
+        } else {
+            pick_1 = KW_PINK_SOFT
+        }
+        let col: ptr<u8> = pick_1
+        let mut pick_2: f32 = 0.0
+        if k == 0 {
+            pick_2 = 6.2
+        } elif k == 1 {
+            pick_2 = 3.6
+        } else {
+            pick_2 = 1.4
+        }
+        let lw: f32 = pick_2
+        canvas_stroke_style(c, col)
+        canvas_line_width(c, lw)
+        canvas_begin_path(c)
+        canvas_move_to(c, -7.2, 0.0)
+        canvas_line_to(c, 7.2, 0.0)
+        canvas_move_to(c, 0.0, -7.2)
+        canvas_line_to(c, 0.0, 7.2)
+        canvas_stroke(c)
+    }
+    canvas_restore(c)
+    kw_sparkle(c, 10.0, -10.0, 2.8, KW_GOLD, 0.0)
+    canvas_offscreen_end(c)
+}
+
+function conc_w(narrow: bool) -> f32 {
+    if narrow { return 360.0 }
+    return 880.0
+}
+
+function conc_h(narrow: bool) -> f32 {
+    if narrow { return 300.0 }
+    return 236.0
+}
+
+function conc_draw_scene(s: ConcState, c: ptr<Canvas>) {
+    let grid: Vec<f32> = s.noise_grid
+    let mode: u32 = s.mode
+    let exit: f32 = conc_exit_ms(mode)
+    let axis: f32 = conc_axis_max(mode)
+    let cancel_ms: f32 = conc_cancel_ms(mode)
+    let nr: bool = s.narrow
+    let lw: f32 = conc_w(nr)
+    let lh: f32 = conc_h(nr)
+    let lx0: f32 = conc_x0(nr)
+    let lx1: f32 = conc_x1(nr)
+    let rtop: f32 = conc_rule_top(nr)
+    let rbot: f32 = lh - 10.0
+    let cscale: f32 = if nr { 0.88 } else { 1.0 }
+    let step: f32 = if nr { 1.7 } else { 1.9 }
+    let tail_len: f32 = if nr { 120.0 } else { 175.0 }
+    let max_s1: f32 = lw - (if nr { 14.0 } else { 18.0 })
+    let now: f32 = conc_now(s)
+    let cancel_x: f32 = if cancel_ms >= 0.0 { conc_px(cancel_ms, axis, nr) } else { conc_px(exit, axis, nr) }
+    let exit_x: f32 = conc_px(exit, axis, nr)
+    let mut ink: conc_Ink = conc_ink_new()
+    # Cancel travelling shockwave & quiet stippled wake.
+    let trig: i32 = conc_trigger(mode)
+    let trig_y: f32 = conc_y(if trig >= 0 { (trig as u64) } else { 0 }, nr)
+    let cancel_wake: f32 = if cancel_ms >= 0.0 and s.cancel_at >= 0.0 { 0.6 * conc_smooth((s.elapsed - s.cancel_at) / 0.26) } else { 0.0 }
+    let c_reach: f32 = if s.cancel_at >= 0.0 { maxf(0.0, (s.elapsed - s.cancel_at) * conc_wave_speed(nr)) } else { 0.0 }
+    let mut pick_1: f32 = 0.0
+    if cancel_ms >= 0.0 and s.cancel_at >= 0.0 {
+        let age: f32 = s.elapsed - s.cancel_at
+        pick_1 = conc_smooth(age / 0.07) * expf(0.0 - age / 0.16)
+    } else {
+        pick_1 = 0.0
+    }
+    let c_wave: f32 = pick_1
+    if cancel_wake > 0.008 or c_wave > 0.008 { conc_shock(&ink, grid, cancel_x, rtop, rbot, trig_y, c_reach, c_wave, cancel_wake, 3) }
+    # Return landing plumb line rising smoothly from the final closing stream.
+    let exit_alpha: f32 = if s.return_at >= 0.0 { 0.48 * conc_smooth((s.elapsed - s.return_at) / 0.24) } else { 0.0 }
+    let e_reach: f32 = if s.return_at >= 0.0 { maxf(0.0, (s.elapsed - s.return_at) * conc_plumb_speed(nr)) } else { 0.0 }
+    let mut pick_2: f32 = 0.0
+    if s.return_at >= 0.0 {
+        let age2: f32 = s.elapsed - s.return_at
+        pick_2 = conc_smooth(age2 / 0.065) * expf(0.0 - age2 / 0.14)
+    } else {
+        pick_2 = 0.0
+    }
+    let e_cushion: f32 = pick_2
+    if exit_alpha > 0.008 or e_cushion > 0.008 { conc_plumb(&ink, grid, exit_x, rtop, rbot, conc_y(3, nr), e_reach, exit_alpha, e_cushion, 11) }
+    # Scope vertical halftone baton handoffs (eu -> west at 14 ms, west -> asia at 32 ms).
+    if mode == 3 {
+        let hx0: f32 = conc_px(14.0, axis, nr)
+        let hx1: f32 = conc_px(32.0, axis, nr)
+        let at0: f32 = s.handoff_at[0]
+        let at1: f32 = s.handoff_at[1]
+        let prog0: f32 = if at0 >= 0.0 { conc_smooth((s.elapsed - at0) / 0.055) } else { 0.0 }
+        let set0: f32 = if at0 >= 0.0 { conc_smooth((s.elapsed - at0) / 0.22) } else { 0.0 }
+        if prog0 > 0.005 {
+            conc_handoff(&ink, grid, hx0, conc_y(1, nr), conc_y(2, nr), prog0, set0, 1.0, 17)
+            if set0 > 0.04 and set0 < 0.92 { conc_burst(&ink, hx0, conc_y(2, nr), (set0 - 0.04) / 0.88, 10.0 * cscale, 0.0, 0.56, 61, 8) }
+        }
+        let prog1: f32 = if at1 >= 0.0 { conc_smooth((s.elapsed - at1) / 0.055) } else { 0.0 }
+        let set1: f32 = if at1 >= 0.0 { conc_smooth((s.elapsed - at1) / 0.22) } else { 0.0 }
+        if prog1 > 0.005 {
+            conc_handoff(&ink, grid, hx1, conc_y(2, nr), conc_y(3, nr), prog1, set1, 1.0, 26)
+            if set1 > 0.04 and set1 < 0.92 { conc_burst(&ink, hx1, conc_y(3, nr), (set1 - 0.04) / 0.88, 10.0 * cscale, 0.0, 0.56, 72, 8) }
+        }
+    }
+    let d: DanceFrame = if s.reduced { kw_rest_frame() } else { s.df }
+    let dg: f32 = if d.active { d.gain } else { 0.0 }
+    let mut lane_s0: [f32; 4] = [0.0; 4]
+    let mut lane_s1: [f32; 4] = [0.0; 4]
+    let mut lane_dy: [f32; 4] = [0.0; 4]
+    let mut lane_pow: [f32; 4] = [0.0; 4]
+    let mut lane_die: [f32; 4] = [0.0; 4]
+    let mut lane_win: [f32; 4] = [0.0; 4]
+    let mut lane_fail: [f32; 4] = [0.0; 4]
+    for i in (0 as u64) to 4 {
+        let st_ms: f32 = conc_start(mode, i)
+        let at: f32 = conc_at(mode, i)
+        let en: f32 = conc_end(mode, i)
+        let out: u32 = conc_outcome(mode, i)
+        let y: f32 = conc_y(i, nr)
+        let x0: f32 = conc_px(st_ms, axis, nr)
+        let active: bool = now > st_ms + 0.001
+        let x_end: f32 = conc_px(minf(now, en), axis, nr)
+        let rest_age: f32 = if s.end_at[i] >= 0.0 { s.elapsed - s.end_at[i] } else { 0.0 }
+        let rest: f32 = conc_smooth(rest_age / 0.2)
+        let mut turn_x: f32 = (if active { x_end } else { x0 }) + 40.0
+        let mut turn_amt: f32 = 0.0
+        let mut cold: f32 = 0.0
+        let mut die: f32 = 0.0
+        let mut win: f32 = 0.0
+        let mut fail: f32 = 0.0
+        let mut power: f32 = if active { 1.0 - 0.14 * rest } else { 0.0 }
+        let mut head_gain: f32 = if active { 1.0 - 0.16 * rest } else { 0.0 }
+        if active {
+            if out == 4 {
+                turn_x = conc_px(at, axis, nr)
+                let da: f32 = s.die_at[i]
+                if da >= 0.0 {
+                    let age3: f32 = s.elapsed - da
+                    die = conc_unit(age3 / 0.22)
+                    turn_amt = conc_smooth(age3 / 0.06)
+                    head_gain = head_gain * powf(1.0 - conc_smooth(die / 0.36), 1.6)
+                    cold = conc_smooth(age3 / 0.2) * 0.9
+                    power = 1.0 - 0.12 * die
+                }
+            } elif out == 3 {
+                turn_x = conc_px(at, axis, nr) - 4.0
+                let fa: f32 = s.fail_at[i]
+                if fa >= 0.0 {
+                    let age4: f32 = s.elapsed - fa
+                    fail = conc_smooth(age4 / 0.06)
+                    turn_amt = conc_smooth(age4 / 0.05)
+                    head_gain = head_gain * (1.0 - 0.92 * fail)
+                    cold = conc_smooth(age4 / 0.2) * 0.88
+                    die = conc_smooth(age4 / 0.22) * 0.48
+                    power = 1.0 - 0.18 * rest
+                }
+            } elif out == 1 {
+                let wa: f32 = s.win_at[i]
+                if wa >= 0.0 {
+                    win = conc_smooth((s.elapsed - wa) / 0.115)
+                    head_gain = 0.72 + 0.28 * (1.0 - win)
+                }
+                power = 1.0 - 0.06 * rest
+            } elif out == 2 {
+                let hit: bool = (s.shock & ((1 as u32) << (i as u32))) != 0
+                let mut pick_3: f32 = 0.0
+                if hit and s.cancel_at >= 0.0 {
+                    pick_3 = s.elapsed - s.cancel_at
+                } elif now >= exit - 0.001 and s.return_at >= 0.0 {
+                    pick_3 = s.elapsed - s.return_at
+                } else {
+                    pick_3 = -1.0
+                }
+                let cool_age: f32 = pick_3
+                cold = if cool_age >= 0.0 { conc_smooth(cool_age / 0.22) * 0.72 } else { rest * 0.18 }
+                head_gain = 1.0 - 0.34 * rest - 0.24 * cold
+                power = 1.0 - 0.24 * rest - 0.12 * cold
+            } else {
+                head_gain = 1.0 - 0.24 * rest
+                power = 1.0 - 0.1 * rest
+            }
+        }
+        let fi: f32 = (i as f32)
+        let mut pick_4: f32 = 0.0
+        if d.active {
+            let snare_w: f32 = if i % 2 == 1 { 16.0 } else { 6.0 }
+            pick_4 = (d.kick * (8.0 + 30.0 * dg) * (0.45 + 0.55 * sinf(d.beat_pos * 3.1415927 + fi * 1.45)) + d.snare * snare_w * dg) * (1.0 - die * 0.85)
+        } else {
+            pick_4 = 0.0
+        }
+        let head_pulse: f32 = pick_4
+        let mut pick_5: f32 = 0.0
+        if d.active {
+            let kick_dir: f32 = if i % 2 == 0 { 1.0 } else { -0.55 }
+            pick_5 = sinf(d.beat_pos * 3.1415927 + fi * 0.95) * (3.2 + 12.0 * dg) - d.kick * (2.4 + 7.0 * dg) * kick_dir
+        } else {
+            pick_5 = 0.0
+        }
+        let dy: f32 = pick_5
+        let s0: f32 = x0
+        let base_s1: f32 = if active { x_end } else { x0 }
+        let s1: f32 = minf(max_s1, maxf(s0, base_s1 + s.off[i] + head_pulse))
+        lane_s0[i] = s0
+        lane_s1[i] = s1
+        lane_dy[i] = dy
+        lane_pow[i] = power
+        lane_die[i] = die
+        lane_win[i] = conc_unit(win)
+        lane_fail[i] = conc_unit(fail)
+        let power_d: f32 = power * (1.0 + d.kick * 0.25 * dg)
+        let rest_d: f32 = rest * (1.0 - 0.35 * dg)
+        let head_gain_d: f32 = head_gain * (1.0 + d.kick * 0.3 * dg)
+        if power_d > 0.01 and s1 > s0 + 0.3 {
+            let opts: conc_Comet = conc_Comet { s0: s0, s1: s1, seed: (i as u32) + 1, power: power_d, rest: rest_d, head_gain: head_gain_d, turn: if turn_amt > 0.01 { turn_x } else { 1.0e9 }, turn_soft: 17.0 * cscale, turn_amt: turn_amt, cold: cold, die: die, scale: cscale * (1.0 + d.kick * 0.22 * dg), step: step, tail_len: tail_len, stretch: s.stretch[i] + d.kick * 0.32 * dg, dy: dy, row_y: y }
+            conc_comet(&ink, grid, opts)
+        }
+        let hb: f32 = s.hit_burst[i]
+        if hb > 0.0 and hb < 1.0 { conc_burst(&ink, cancel_x, y, hb, 11.0 * cscale, 0.96, 0.68, 23 + (i as u32) * 13, 10) }
+        let fb: f32 = s.fail_burst[i]
+        if fb > 0.0 and fb < 1.0 { conc_burst(&ink, conc_px(at, axis, nr), y, fb, 14.0 * cscale, 1.0, 0.8, 41 + (i as u32) * 7, 12) }
+    }
+    conc_ink_flush(ink, c)
+    let w_slot: u32 = CONC_SLOT_WIN
+    let f_slot: u32 = CONC_SLOT_FAIL
+    for i2 in (0 as u64) to 4 {
+        let s0_2: f32 = lane_s0[i2]
+        let s1_2: f32 = lane_s1[i2]
+        let mut power2: f32 = lane_pow[i2]
+        let mut die2: f32 = lane_die[i2]
+        let mut win2: f32 = lane_win[i2]
+        let mut fail2: f32 = lane_fail[i2]
+        let y2: f32 = conc_y(i2, nr) + lane_dy[i2]
+        let fi2: f32 = (i2 as f32)
+        let st_mul: f32 = 1.0 + (if d.active { d.kick * (0.18 + 0.5 * dg) + d.snare * 0.2 * dg } else { 0.0 })
+        let st: f32 = maxf(0.0, s.star[i2]) * st_mul
+        let spin: f32 = if d.active { sinf(d.beat_pos * 3.1415927 * 0.5 + fi2) * (0.18 + 0.75 * dg) } else { 0.0 }
+        if win2 > 0.01 and st > 0.01 {
+            let r: f32 = 24.0 * cscale * st
+            canvas_save(c)
+            canvas_alpha(c, win2)
+            canvas_translate(c, s1_2, y2)
+            if spin != 0.0 { canvas_rotate(c, spin) }
+            canvas_draw_offscreen(c, w_slot, 0.0 - r, 0.0 - r, 2.0 * r, 2.0 * r)
+            canvas_restore(c)
+        }
+        if fail2 > 0.01 and st > 0.01 {
+            let out2: u32 = conc_outcome(mode, i2)
+            let fx: f32 = if out2 == 3 { conc_px(conc_at(mode, i2), axis, nr) + s.off[i2] * 0.45 } else { s1_2 }
+            let r2: f32 = 16.5 * cscale * st
+            canvas_save(c)
+            canvas_alpha(c, fail2)
+            canvas_translate(c, fx, y2)
+            if spin != 0.0 { canvas_rotate(c, 0.0 - spin) }
+            canvas_draw_offscreen(c, f_slot, 0.0 - r2, 0.0 - r2, 2.0 * r2, 2.0 * r2)
+            canvas_restore(c)
+        }
+    }
+    if s.has_past and s.fade > 0.0 {
+        canvas_alpha(c, conc_smooth(s.fade))
+        canvas_draw_offscreen(c, s.past_slot, 0.0, 0.0, lw, lh)
+    }
+    canvas_alpha(c, 1.0)
+}
+
+function conc_cancel_ms(mode: u32) -> f32 {
+    if mode == 0 {
+        return 20.0
+    }
+    if mode == 1 {
+        return 14.0
+    }
+    if mode == 2 { return 28.0 }
+    return -1.0
+}
+
+function conc_exit_ms(mode: u32) -> f32 {
+    if mode == 0 {
+        return 26.0
+    }
+    if mode == 1 {
+        return 20.0
+    }
+    if mode == 2 { return 34.0 }
+    return 56.0
+}
+
+function conc_outcome(mode: u32, row: u64) -> u32 {
+    if mode == 0 {
+        if row == 0 {
+            return 2
+        }
+        if row == 1 { return 3 }
+        return 4
+    }
+    if mode == 1 {
+        if row == 0 { return 1 }
+        return 4
+    }
+    if mode == 2 {
+        if row == 0 {
+            return 3
+        }
+        if row == 1 { return 1 }
+        return 4
+    }
+    return 0
+}
+
+function conc_smooth(x: f32) -> f32 {
+    let c: f32 = conc_unit(x)
+    return c * c * (3.0 - 2.0 * c)
+}
+
+function conc_cancel_show(s: ConcState) -> f32 {
+    let mode: u32 = s.mode
+    let cancel: f32 = conc_cancel_ms(mode)
+    let nr: bool = s.narrow
+    if cancel < 0.0 or s.cancel_at < 0.0 { return 0.0 }
+    let age: f32 = s.elapsed - s.cancel_at
+    let tr: i32 = conc_trigger(mode)
+    let ty: f32 = conc_y(if tr >= 0 { (tr as u64) } else { 0 }, nr)
+    let top: f32 = maxf(0.0, ty - conc_rule_top(nr))
+    return conc_smooth((maxf(0.0, age * conc_wave_speed(nr)) - top + 26.0) / 48.0)
+}
+
+function conc_px(ms: f32, axis: f32, narrow: bool) -> f32 {
+    let x0: f32 = conc_x0(narrow)
+    return x0 + (conc_x1(narrow) - x0) * ms / axis
+}
+
+function conc_axis_max(mode: u32) -> f32 {
+    if mode == 3 { return 60.0 }
+    return 48.0
+}
+
+function conc_return_show(s: ConcState) -> f32 {
+    if s.return_at < 0.0 { return 0.0 }
+    let nr: bool = s.narrow
+    let age: f32 = s.elapsed - s.return_at
+    let top: f32 = maxf(0.0, conc_y(3, nr) - conc_rule_top(nr))
+    return conc_smooth((maxf(0.0, age * conc_plumb_speed(nr)) - top + 48.0) / 76.0)
+}
+
+function conc_now(s: ConcState) -> f32 {
+    return minf(s.t, conc_exit_ms(s.mode))
+}
+
+function conc_start(mode: u32, row: u64) -> f32 {
+    if mode == 3 and row == 2 {
+        return 14.0
+    }
+    if mode == 3 and row == 3 { return 32.0 }
+    return 0.0
+}
+
+function conc_at(mode: u32, row: u64) -> f32 {
+    if mode == 0 {
+        if row == 0 {
+            return 12.0
+        }
+        if row == 1 { return 16.0 }
+        return 20.0
+    }
+    if mode == 1 {
+        if row == 0 { return 12.0 }
+        return 14.0
+    }
+    if mode == 2 {
+        if row == 0 {
+            return 10.0
+        }
+        if row == 1 { return 24.0 }
+        return 28.0
+    }
+    if row == 0 {
+        return 48.0
+    }
+    if row == 1 {
+        return 10.0
+    }
+    if row == 2 { return 28.0 }
+    return 50.0
+}
+
+function conc_end(mode: u32, row: u64) -> f32 {
+    if mode == 0 {
+        if row == 0 {
+            return 14.0
+        }
+        if row == 1 {
+            return 20.0
+        }
+        if row == 2 { return 24.0 }
+        return 26.0
+    }
+    if mode == 1 {
+        if row == 0 {
+            return 14.0
+        }
+        if row == 3 { return 20.0 }
+        return 18.0
+    }
+    if mode == 2 {
+        if row == 0 {
+            return 12.0
+        }
+        if row == 1 {
+            return 28.0
+        }
+        if row == 2 { return 32.0 }
+        return 34.0
+    }
+    if row == 0 {
+        return 50.0
+    }
+    if row == 1 {
+        return 14.0
+    }
+    if row == 2 { return 32.0 }
+    return 56.0
+}
+
+function conc_clamp(v: f32, lo: f32, hi: f32) -> f32 {
+    return maxf(lo, minf(hi, v))
+}
+
+function conc_play_speed(mode: u32) -> f32 {
+    if mode == 0 {
+        return 31.270914
+    }
+    if mode == 1 {
+        return 26.116203
+    }
+    if mode == 2 { return 37.12024 }
+    return 57.142857
+}
+
+function conc_pace_factor(mode: u32, t: f32) -> f32 {
+    let c: f32 = conc_cancel_ms(mode)
+    if c < 0.0 { return 1.0 }
+    let d: f32 = (t - (c + 1.0)) / 2.8
+    return maxf(0.84, 1.0 - 0.16 * expf(0.0 - d * d))
+}
+
+function conc_trigger(mode: u32) -> i32 {
+    if mode == 0 {
+        return 1
+    }
+    if mode == 1 {
+        return 0
+    }
+    if mode == 2 { return 1 }
+    return -1
+}
+
+function conc_y(row: u64, narrow: bool) -> f32 {
+    if narrow {
+        if row == 0 {
+            return 52.0
+        }
+        if row == 1 {
+            return 124.0
+        }
+        if row == 2 { return 196.0 }
+        return 268.0
+    }
+    if row == 0 {
+        return 46.0
+    }
+    if row == 1 {
+        return 98.0
+    }
+    if row == 2 { return 150.0 }
+    return 202.0
+}
+
+function conc_wave_speed(narrow: bool) -> f32 {
+    if narrow { return 1950.0 }
+    return 1450.0
+}
+
+function conc_bounce(x: f32, v: f32, dt: f32, w: f32, zeta: f32) -> T_f32_f32 {
+    if dt <= 0.0 { return T_f32_f32 { v0: x, v1: v } }
+    let decay: f32 = expf(0.0 - zeta * w * dt)
+    if zeta < 1.0 {
+        let wd: f32 = w * sqrtf(1.0 - zeta * zeta)
+        let cw: f32 = cosf(wd * dt)
+        let sw: f32 = sinf(wd * dt)
+        let b: f32 = (v + zeta * w * x) / wd
+        return T_f32_f32 { v0: decay * (x * cw + b * sw), v1: decay * ((b * wd - zeta * w * x) * cw - (x * wd + zeta * w * b) * sw) }
+    }
+    let k: f32 = v + w * x
+    return T_f32_f32 { v0: decay * (x + k * dt), v1: decay * (v - w * k * dt) }
+}
+
+function conc_rule_top(narrow: bool) -> f32 {
+    if narrow { return 38.0 }
+    return 24.0
+}
+
+function conc_plumb_speed(narrow: bool) -> f32 {
+    if narrow { return 1650.0 }
+    return 1180.0
+}
+
+# Captures the currently displayed run into an alternating offscreen slot so it fades in place on mode switch.
+function conc_snapshot_past(s: ptr<ConcState>) {
+    conc_ensure_noise(s)
+    let mut c: Canvas = canvas_new()
+    if not s.stars_baked {
+        conc_bake_stars(&c)
+        s.stars_baked = true
+    }
+    let lw: f32 = conc_w(s.narrow)
+    let lh: f32 = conc_h(s.narrow)
+    let cw: u32 = (maxf(1.0, roundf(lw * s.dpr)) as u32)
+    let ch: u32 = (maxf(1.0, roundf(lh * s.dpr)) as u32)
+    let dst: u32 = if s.past_slot == 5 { 6 } else { 5 }
+    canvas_offscreen_begin(&c, dst, cw, ch)
+    canvas_set_transform(&c, s.dpr, 0.0, 0.0, s.dpr, 0.0, 0.0)
+    canvas_alpha(&c, 1.0)
+    canvas_clear_rect(&c, 0.0, 0.0, lw, lh)
+    conc_draw_scene(s[0], &c)
+    canvas_offscreen_end(&c)
+    let b: Canvas = c
+    canvas_show("#cv-conc", &b)
+    s.past_slot = dst
+    s.has_past = true
+    s.fade = 1.0
+}
+
+function conc_disc(c: ptr<Canvas>, x: f32, y: f32, r: f32) {
+    canvas_begin_path(c)
+    canvas_arc(c, x, y, r, 0.0, CONC_TAU, false)
+    canvas_fill(c)
+}
+
+function conc_rng_next(state_v: ptr<u32>) -> f32 {
+    state_v[0] = state_v[0] * 16807
+    return (state_v[0] as f32) / 4294967296.0
+}
+
+function conc_unit(x: f32) -> f32 {
+    return conc_clamp(x, 0.0, 1.0)
+}
+
+function conc_x0(narrow: bool) -> f32 {
+    if narrow { return 4.0 }
+    return 84.0
+}
+
+function conc_x1(narrow: bool) -> f32 {
+    if narrow { return 330.0 }
+    return 720.0
+}
+
+function conc_ink_new() -> conc_Ink {
+    return conc_Ink { xs: vec_new<f32>(4096), ys: vec_new<f32>(4096), ds: vec_new<f32>(4096), next: vec_new<i32>(4096), head: vec_filled<i32>(CONC_BUCKETS + 1, -1), tail: vec_filled<i32>(CONC_BUCKETS + 1, -1), touched: vec_new<u64>(128) }
+}
+
+function conc_shock(ink: ptr<conc_Ink>, grid: Vec<f32>, x: f32, y0_v: f32, y1_v: f32, origin_y: f32, reach_v: f32, wave_alpha: f32, wake_alpha: f32, seed: u32) {
+    if reach_v <= 0.5 or wave_alpha <= 0.005 and wake_alpha <= 0.005 { return }
+    let pitch: f32 = 2.15
+    let j0_v: i64 = (floorf(y0_v / pitch) as i64)
+    let j1_v: i64 = (ceilf(y1_v / pitch) as i64)
+    let height: f32 = maxf(1.0, y1_v - y0_v)
+    let edge_span: f32 = minf(20.0, height * 0.16)
+    let mut j: i64 = j0_v
+    while j <= j1_v {
+        let y: f32 = (j as f32) * pitch
+        let dy: f32 = y - origin_y
+        let dist: f32 = fabsf(dy)
+        if dist <= reach_v + 24.0 {
+            let edge: f32 = conc_smooth((y - y0_v) / edge_span) * conc_smooth((y1_v - y) / edge_span)
+            if edge > 0.005 {
+                let nv: f32 = 0.58 + 0.42 * ht_noise_at(grid, (seed as f32) * 11.3, (j as f32) * 0.42)
+                let jx: f32 = (ht_hash01(conc_i64_u32(j), seed, 2) - 0.5) * 1.1
+                let behind: f32 = conc_smooth((reach_v - dist + 14.0) / 30.0)
+                let pulse: f32 = if wave_alpha > 0.005 { wave_alpha * expf(0.0 - conc_sq((reach_v - dist) / 16.0)) } else { 0.0 }
+                let a: f32 = edge * (wake_alpha * behind * (0.7 + 0.3 * nv) + pulse * 0.32)
+                if a > 0.01 {
+                    let d: f32 = (0.92 + 0.32 * nv) * (0.38 + 0.62 * maxf(behind, pulse)) + pulse * 0.28
+                    let cool: f32 = 0.32 * (1.0 - minf(1.0, pulse))
+                    conc_ink_push(ink, x + jx, y, d, 0.92, cool, conc_unit(a))
+                    if pulse > 0.05 {
+                        let spread: f32 = 2.0 + 3.6 * (1.0 - expf(0.0 - dist / 36.0))
+                        let side_a: f32 = edge * pulse * 0.32
+                        let side_d: f32 = 0.76 + 0.32 * pulse
+                        conc_ink_push(ink, x - spread + jx, y, side_d, 0.96, 0.14, conc_unit(side_a))
+                        conc_ink_push(ink, x + spread + jx, y, side_d, 0.96, 0.14, conc_unit(side_a))
+                    }
+                }
+            }
+        }
+        j += 1
+    }
+}
+
+function conc_plumb(ink: ptr<conc_Ink>, grid: Vec<f32>, x: f32, y0_v: f32, y1_v: f32, origin_y: f32, reach_v: f32, alpha: f32, cushion: f32, seed: u32) {
+    if alpha <= 0.005 and cushion <= 0.005 { return }
+    let pitch: f32 = 2.15
+    let j0_v: i64 = (floorf(y0_v / pitch) as i64)
+    let j1_v: i64 = (ceilf(y1_v / pitch) as i64)
+    let height: f32 = maxf(1.0, y1_v - y0_v)
+    let edge_span: f32 = minf(20.0, height * 0.16)
+    let mut j: i64 = j0_v
+    while j <= j1_v {
+        let y: f32 = (j as f32) * pitch
+        let dist: f32 = fabsf(y - origin_y)
+        if dist <= reach_v + 22.0 {
+            let edge: f32 = conc_smooth((y - y0_v) / edge_span) * conc_smooth((y1_v - y) / edge_span)
+            let rise: f32 = conc_smooth((reach_v - dist + 16.0) / 38.0)
+            let nv: f32 = 0.6 + 0.4 * ht_noise_at(grid, (seed as f32) * 7.7, (j as f32) * 0.44)
+            let jx: f32 = (ht_hash01(conc_i64_u32(j), seed, 13) - 0.5) * 1.0
+            let d: f32 = (0.88 + 0.32 * nv) * (0.35 + 0.65 * rise)
+            let a: f32 = alpha * edge * rise * (0.68 + 0.32 * nv)
+            if a > 0.01 { conc_ink_push(ink, x + jx, y, d, 0.0, 0.22, conc_unit(a)) }
+        }
+        j += 1
+    }
+    if alpha > 0.02 or cushion > 0.01 {
+        let span: f32 = 5.5 + 8.5 * cushion
+        let base_a: f32 = alpha * 0.42 + cushion * 0.38
+        let mut dx: f32 = 0.0 - span
+        while dx <= span {
+            let fall: f32 = expf(0.0 - conc_sq(dx / (3.4 + 4.8 * cushion)))
+            let d2: f32 = (0.9 + 0.45 * cushion) * (0.45 + 0.55 * fall)
+            conc_ink_push(ink, x + dx, origin_y, d2, 0.0, 0.12 * (1.0 - cushion), conc_unit(base_a * fall))
+            dx += 2.0
+        }
+    }
+}
+
+function conc_handoff(ink: ptr<conc_Ink>, grid: Vec<f32>, x: f32, y0_v: f32, y1_v: f32, progress: f32, settle: f32, alpha: f32, seed: u32) {
+    if progress <= 0.005 or alpha <= 0.01 { return }
+    let dir: f32 = if y1_v >= y0_v { 1.0 } else { -1.0 }
+    let top: f32 = y0_v + dir * 6.0
+    let bot: f32 = y1_v - dir * 6.0
+    let span: f32 = fabsf(bot - top)
+    if span < 2.0 { return }
+    let p: f32 = conc_smooth(progress)
+    let reach_v: f32 = span * p
+    let rest_alpha: f32 = (0.76 - 0.34 * conc_smooth(settle)) * alpha
+    let pitch: f32 = 2.4
+    let steps: i64 = (ceilf(span / pitch) as i64)
+    let mut i: i64 = 0
+    while i <= steps {
+        let dist: f32 = (i as f32) * pitch
+        if dist <= reach_v + 4.0 {
+            let y: f32 = top + dir * dist
+            let front: f32 = conc_smooth((reach_v - dist + 3.0) / 7.0)
+            let head: f32 = if progress < 0.99 { expf(0.0 - conc_sq((reach_v - dist) / 5.5)) * (1.0 - settle * 0.85) } else { 0.0 }
+            let ends: f32 = conc_smooth(dist / 6.0) * conc_smooth((span - dist) / 6.0)
+            let nv: f32 = 0.65 + 0.35 * ht_noise_at(grid, (seed as f32) * 9.1, (i as f32) * 0.55)
+            let jx: f32 = (ht_hash01(conc_i64_u32(i), seed, 5) - 0.5) * 0.8
+            let d: f32 = (0.88 + 0.32 * nv + 0.85 * head) * (0.45 + 0.55 * front)
+            let a: f32 = rest_alpha * (0.45 + 0.55 * ends) * front + head * alpha * 0.55
+            conc_ink_push(ink, x + jx, y, d, 0.0, 0.16 * settle, conc_unit(a))
+        }
+        i += 1
+    }
+    if p > 0.65 {
+        let land: f32 = conc_smooth((p - 0.65) / 0.35)
+        let tip_a: f32 = rest_alpha * land * 1.18
+        let mut k: i64 = 1
+        while k <= 3 {
+            let o: f32 = (k as f32) * 1.25
+            let d2: f32 = 1.08 - (k as f32) * 0.12
+            conc_ink_push(ink, x - o, bot - dir * o, d2, 0.0, 0.12 * settle, conc_unit(tip_a))
+            conc_ink_push(ink, x + o, bot - dir * o, d2, 0.0, 0.12 * settle, conc_unit(tip_a))
+            k += 1
+        }
+        let seed_a: f32 = (0.72 - 0.32 * conc_smooth(settle)) * alpha * land
+        conc_ink_push(ink, x, y1_v, 1.85, 0.0, 0.08 * settle, conc_unit(seed_a))
+        conc_ink_push(ink, x + 2.2, y1_v, 1.15, 0.0, 0.18 * settle, conc_unit(seed_a * 0.65))
+        conc_ink_push(ink, x + 4.4, y1_v, 0.9, 0.0, 0.22 * settle, conc_unit(seed_a * 0.45))
+    }
+}
+
+function conc_burst(ink: ptr<conc_Ink>, x: f32, y: f32, progress: f32, radius: f32, red: f32, alpha: f32, seed: u32, count: u32) {
+    if progress <= 0.0 or progress >= 1.0 or alpha <= 0.01 { return }
+    let expand: f32 = 1.0 - (1.0 - progress) * (1.0 - progress) * (1.0 - progress)
+    let fade: f32 = conc_smooth(progress / 0.14) * conc_smooth((1.0 - progress) / 0.78)
+    for i in 0 to (count as u64) {
+        let iu: u32 = (i as u32)
+        let h1: f32 = ht_hash01(iu, seed, 11)
+        let h2: f32 = ht_hash01(iu, seed, 29)
+        let ang: f32 = (i as f32) / (count as f32) * CONC_TAU + (h1 - 0.5) * 0.55
+        let dist: f32 = radius * (0.28 + 0.72 * h2) * expand
+        let d: f32 = (0.65 + 0.95 * h1) * (0.35 + 0.65 * fade)
+        conc_ink_push(ink, x + cosf(ang) * dist, y + sinf(ang) * dist, d, red, 0.2 * progress, alpha * fade * (0.55 + 0.45 * h2))
+    }
+}
+
+function conc_comet(ink: ptr<conc_Ink>, grid: Vec<f32>, o: conc_Comet) {
+    if o.power <= 0.01 or o.s1 <= o.s0 + 0.25 { return }
+    let s0: f32 = o.s0
+    let s1: f32 = o.s1
+    let sc: f32 = o.scale
+    let step: f32 = o.step
+    let half: f32 = step * 0.5
+    let rest_u: f32 = conc_unit(o.rest)
+    let head_gain: f32 = conc_unit(o.head_gain)
+    let turn: f32 = o.turn
+    let turn_soft: f32 = o.turn_soft
+    let turn_amt: f32 = conc_unit(o.turn_amt)
+    let cold_u: f32 = conc_unit(o.cold)
+    let die_u: f32 = conc_unit(o.die)
+    let seed_u: u32 = o.seed
+    let st: f32 = conc_clamp(o.stretch, -0.45, 0.9)
+    let wide_mul: f32 = 1.0 - st * 0.17
+    let head_x_mul: f32 = 1.0 + st * 0.42
+    let born: f32 = conc_unit((s1 - s0) / (12.0 * sc + 2.0))
+    let s_start: f32 = s0 - 4.0 * sc
+    let s_end: f32 = s1 + (11.0 - 4.0 * rest_u) * sc * (0.45 + 0.55 * head_gain) * maxf(0.75, head_x_mul)
+    let i0: i64 = (floorf(s_start / half) as i64)
+    let i1: i64 = (ceilf(s_end / half) as i64)
+    let inv_start: f32 = 1.0 / maxf(10.0, 38.0 * sc)
+    let head_rad_sq: f32 = 54.0 * sc * sc
+    let head_x_rad_sq: f32 = head_rad_sq * head_x_mul * head_x_mul
+    let head_strength: f32 = (1.65 - 0.58 * rest_u) * head_gain
+    let om: f32 = 1.0 - die_u
+    let drift_ease: f32 = 1.0 - om * om * om
+    let scatter_ease: f32 = 1.0 - om * om
+    let blush: f32 = if die_u > 0.0 { sinf(minf(1.0, die_u / 0.65) * 3.1415927) * 0.55 } else { 0.0 }
+    let mut i: i64 = i0
+    while i <= i1 {
+        let s_cur: f32 = (i as f32) * half
+        let dx: f32 = s1 - s_cur
+        let odd: i64 = if i % 2 != 0 { 1 } else { 0 }
+        let soft: f32 = conc_smooth((s_cur - s0 + 4.0 * sc) * inv_start)
+        if soft > 0.004 or dx <= 12.0 * sc {
+            let turn_red: f32 = if turn_amt > 0.0 and turn < 100000000.0 { conc_unit((s_cur - turn + turn_soft * 0.22) / turn_soft) * turn_amt } else { 0.0 }
+            let base_red: f32 = turn_red
+            let mut pick_1: f32 = 0.0
+            if die_u > 0.0 {
+                if turn < 100000000.0 {
+                    let q: f32 = dx / (22.0 * sc)
+                    pick_1 = maxf(conc_smooth((s_cur - (turn - 12.0 * sc)) / (26.0 * sc)), expf(0.0 - q * q) * 0.75)
+                } else {
+                    let q2: f32 = dx / (34.0 * sc)
+                    pick_1 = expf(0.0 - q2 * q2)
+                }
+            } else {
+                pick_1 = 0.0
+            }
+            let cut_zone: f32 = pick_1
+            let local_die: f32 = die_u * cut_zone
+            let tip_feather: f32 = if local_die > 0.0 { conc_smooth((dx + 9.0 * sc * (1.0 - local_die)) / (20.0 * sc)) } else { 1.0 }
+            let front_fall: f32 = if dx < 0.0 { expf(dx / (2.9 * sc)) } else { 1.0 }
+            let wide: f32 = (2.85 + (5.4 - 2.9 * rest_u) * expf(0.0 - fabsf(dx) / (30.0 * sc)) * (0.4 + 0.6 * head_gain) * wide_mul + maxf(0.0, dx) * 0.009) * sc
+            let along_fall: f32 = 0.36 + 0.76 * expf(0.0 - maxf(0.0, dx) / o.tail_len)
+            let head_base: f32 = head_strength * expf(0.0 - dx * dx / head_x_rad_sq) * (1.0 - local_die * 0.97)
+            let col_cool: f32 = maxf(cold_u * (1.0 - base_red * 0.4), local_die * 0.88 * (1.0 - blush * 0.65))
+            let col_alpha0: f32 = 1.0 - cold_u * (1.0 - base_red) * 0.34
+            let col_red0: f32 = if local_die > 0.0 { base_red * (1.0 - local_die * 0.32 + blush * 0.38) } else { base_red }
+            let col_alpha: f32 = if local_die > 0.0 { col_alpha0 * (1.0 - local_die * 0.34) } else { col_alpha0 }
+            let col_red: f32 = conc_unit(col_red0)
+            let col_cool_u: f32 = conc_unit(col_cool)
+            let j_raw: i64 = (ceilf(wide * 2.2 / step) as i64)
+            let j_lim: i64 = if j_raw > 9 { 9 } else { j_raw }
+            let j_odd: i64 = if j_lim % 2 != 0 { 1 } else { 0 }
+            let j_start: i64 = 0 - j_lim + (if j_odd != odd { 1 } else { 0 })
+            let inv_wide: f32 = 1.0 / maxf(0.8, wide)
+            let nx_coord: f32 = s_cur * 0.052 + (seed_u as f32) * 31.7
+            let mut j: i64 = j_start
+            while j <= j_lim {
+                let dyv: f32 = (j as f32) * step
+                let n_val: f32 = ht_noise_at(grid, nx_coord, ((j as f32) + 11.0) * 0.62)
+                let tail: f32 = expf(0.0 - conc_sq(dyv * inv_wide)) * along_fall * (0.42 + 0.94 * n_val) * front_fall
+                let head: f32 = head_base * expf(0.0 - dyv * dyv / head_rad_sq)
+                let lum0: f32 = (tail * soft * (1.0 - local_die * 0.35 * (1.0 - tip_feather)) + head) * o.power * born
+                let mut lum: f32 = lum0
+                let mut alpha: f32 = col_alpha
+                let mut r: f32 = col_red
+                let mut px: f32 = s_cur
+                let mut py: f32 = o.row_y + dyv + o.dy
+                if local_die > 0.005 {
+                    let h1: f32 = ht_hash01(conc_i64_u32(i), conc_i64_u32(j), seed_u)
+                    let h2: f32 = ht_hash01(conc_i64_u32(i + 17), conc_i64_u32(j - 9), seed_u + 3)
+                    let h3: f32 = ht_hash01(conc_i64_u32(i - 5), conc_i64_u32(j + 23), seed_u + 7)
+                    let near_tip: f32 = conc_smooth(1.15 - fabsf(dx) / (28.0 * sc))
+                    let lift: f32 = local_die * (0.28 + 0.95 * near_tip)
+                    let drift_s: f32 = (1.5 + h1 * 11.5) * drift_ease * lift * sc
+                    let drift_n: f32 = ((h2 - 0.5) * 14.0 + (0.6 + h3 * 4.5) * local_die) * scatter_ease * lift * sc
+                    px = px + drift_s
+                    py = py + drift_n
+                    if near_tip > 0.05 {
+                        let keep: f32 = if h3 > 0.52 { 0.28 + 0.38 * (h3 - 0.52) / 0.48 } else { 0.0 }
+                        let fade: f32 = conc_smooth(1.0 - (local_die - h1 * 0.24) / (0.44 + h2 * 0.38))
+                        let survive: f32 = maxf(keep, fade)
+                        let mix_surv: f32 = 1.0 - near_tip + near_tip * survive
+                        lum = lum0 * (0.46 + 0.54 * mix_surv)
+                        alpha = col_alpha * mix_surv * (0.58 + 0.42 * tip_feather + keep * 0.5)
+                    } else {
+                        lum = lum0 * (1.0 - local_die * 0.26 * (1.0 - tip_feather * 0.4))
+                        alpha = col_alpha * (1.0 - local_die * 0.28)
+                    }
+                    if blush > 0.1 and h2 > 0.55 { r = conc_unit(r + blush * 0.4) }
+                }
+                let dot: f32 = step * minf(1.0, lum)
+                if dot > 0.26 and alpha > 0.04 { conc_ink_push(ink, px, py, dot, r, col_cool_u, alpha) }
+                j += 2
+            }
+        }
+        i += 1
+    }
+}
+
+function conc_ink_flush(ink: conc_Ink, c: ptr<Canvas>) {
+    let mut scratch: Vec<f32> = vec_new<f32>(1024)
+    for t in 0 to ink.touched.len {
+        let idx: u64 = ink.touched.at[t]
+        let cur0: i32 = ink.head.at[idx]
+        if cur0 < 0 { continue }
+        let got_1: T_u8_u8_u8_f32 = conc_palette_rgba(idx)
+        let r: u8 = got_1.v0
+        let g: u8 = got_1.v1
+        let b: u8 = got_1.v2
+        let a: f32 = got_1.v3
+        canvas_fill_rgba(c, (r as i32), (g as i32), (b as i32), a)
+        vec_clear<f32>(&scratch)
+        let mut cur: i32 = cur0
+        while cur >= 0 {
+            let u: u64 = (cur as u64)
+            let d: f32 = ink.ds.at[u]
+            vec_push<f32>(&scratch, ink.xs.at[u] - d * 0.5)
+            vec_push<f32>(&scratch, ink.ys.at[u] - d * 0.5)
+            vec_push<f32>(&scratch, d)
+            vec_push<f32>(&scratch, d)
+            cur = ink.next.at[u]
+        }
+        if scratch.len > 0 { canvas_fill_rects_batch(c, scratch) }
+    }
+}
+
+# Exact two's-complement 32-bit conversion matching JS bitwise/imul coercion.
+function conc_i64_u32(v: i64) -> u32 {
+    if v >= 0 {
+        return (((v as u64) & 0xffffffff) as u32)
+    }
+    let mag: u64 = ((0 - (v + 1)) as u64)
+    let lo: u32 = ((mag & 0xffffffff) as u32)
+    return 0xffffffff - lo
+}
+
+function conc_sq(x: f32) -> f32 {
+    return x * x
+}
+
+function conc_ink_push(ink: ptr<conc_Ink>, x: f32, y: f32, d: f32, red: f32, cool: f32, alpha: f32) {
+    if d <= 0.24 or alpha <= 0.035 { return }
+    let mut pick_1: u64 = 0
+    if alpha >= 0.99 and red < 0.04 and cool < 0.04 and d > 1.75 {
+        pick_1 = CONC_HOT_BUCKET
+    } else {
+        let ri: u64 = (conc_clamp(roundf(red * ((CONC_R_N - 1) as f32)), 0.0, ((CONC_R_N - 1) as f32)) as u64)
+        let ci: u64 = (conc_clamp(roundf(cool * ((CONC_C_N - 1) as f32)), 0.0, ((CONC_C_N - 1) as f32)) as u64)
+        let ai: u64 = (conc_clamp(roundf((alpha - 0.09) / 0.91 * ((CONC_A_N - 1) as f32)), 0.0, ((CONC_A_N - 1) as f32)) as u64)
+        pick_1 = (ri * CONC_C_N + ci) * CONC_A_N + ai
+    }
+    let idx: u64 = pick_1
+    let pos: i32 = (ink.xs.len as i32)
+    vec_push<f32>(&ink.xs, x)
+    vec_push<f32>(&ink.ys, y)
+    vec_push<f32>(&ink.ds, d)
+    vec_push<i32>(&ink.next, -1)
+    let prev: i32 = ink.tail.at[idx]
+    if prev < 0 {
+        ink.head.at[idx] = pos
+        vec_push<u64>(&ink.touched, idx)
+    } else {
+        ink.next.at[(prev as u64)] = pos
+    }
+    ink.tail.at[idx] = pos
+}
+
+function conc_palette_rgba(idx: u64) -> T_u8_u8_u8_f32 {
+    if idx >= CONC_HOT_BUCKET { return T_u8_u8_u8_f32 { v0: 255, v1: 255, v2: 255, v3: 1.0 } }
+    let ai: u64 = idx % CONC_A_N
+    let rc: u64 = idx / CONC_A_N
+    let ci: u64 = rc % CONC_C_N
+    let ri: u64 = rc / CONC_C_N
+    let red: f32 = (ri as f32) / ((CONC_R_N - 1) as f32)
+    let cool: f32 = (ci as f32) / ((CONC_C_N - 1) as f32)
+    let got_1: T_f32_f32_f32 = T_f32_f32_f32 { v0: 239.0, v1: 238.0, v2: 233.0 }
+    let b0: f32 = got_1.v0
+    let b1: f32 = got_1.v1
+    let b2: f32 = got_1.v2
+    let got_2: T_f32_f32_f32 = T_f32_f32_f32 { v0: 150.0, v1: 146.0, v2: 140.0 }
+    let bc0: f32 = got_2.v0
+    let bc1: f32 = got_2.v1
+    let bc2: f32 = got_2.v2
+    let got_3: T_f32_f32_f32 = T_f32_f32_f32 { v0: 248.0, v1: 54.0, v2: 78.0 }
+    let t0: f32 = got_3.v0
+    let t1: f32 = got_3.v1
+    let t2: f32 = got_3.v2
+    let got_4: T_f32_f32_f32 = T_f32_f32_f32 { v0: 168.0, v1: 50.0, v2: 66.0 }
+    let tc0: f32 = got_4.v0
+    let tc1: f32 = got_4.v1
+    let tc2: f32 = got_4.v2
+    let pr: f32 = b0 + (bc0 - b0) * cool
+    let pg: f32 = b1 + (bc1 - b1) * cool
+    let pb: f32 = b2 + (bc2 - b2) * cool
+    let rr: f32 = t0 + (tc0 - t0) * cool
+    let rg: f32 = t1 + (tc1 - t1) * cool
+    let rb: f32 = t2 + (tc2 - t2) * cool
+    let r: u8 = conc_to_u8(pr + (rr - pr) * red)
+    let g: u8 = conc_to_u8(pg + (rg - pg) * red)
+    let b: u8 = conc_to_u8(pb + (rb - pb) * red)
+    let a_raw: f32 = 0.09 + 0.91 * ((ai as f32) / ((CONC_A_N - 1) as f32))
+    let a: f32 = roundf(a_raw * 100.0) / 100.0
+    return T_u8_u8_u8_f32 { v0: r, v1: g, v2: b, v3: a }
+}
+
+function conc_to_u8(v: f32) -> u8 {
+    let r: f32 = conc_clamp(roundf(v), 0.0, 255.0)
+    return ((r as u32) as u8)
+}

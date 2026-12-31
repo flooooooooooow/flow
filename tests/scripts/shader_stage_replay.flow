@@ -6,13 +6,15 @@ import std.process { ProcCmd, ProcStrs, proc_env_clear, proc_timeout_ms }
 
 const FIX: string = "compiler/fixtures/shader_dsl/ok_host_flow"
 const MODEL_SOURCE: string = "tests/scripts/fixtures/shader_stage_replay/model.flow"
-const STUB: string = "function main() -> i32 {\n    return 0\n}\n"
+# The host retains helper and main. The comment and shader become spaces
+# so the original line and column positions survive expansion.
+const HOST_SHA256: string = "b2efea20f3bc66092b222532d13b35d1126af970213b852b288da195d24ccb4b"
 const WGSL: string = "wgsl/ok_host_flow_gallery.wgsl"
 const METAL: string = "metal/ok_host_flow_gallery.metal"
 const MUTANT: string = "unflipped.wgsl"
 const WGSL_FILES: string = "ok_host_flow_gallery.wgsl ok_host_flow_gallery.wgsl.entries"
 const METAL_FILES: string = "hosted_fill.entry hosted_fill.metal ok_host_flow_gallery.entries ok_host_flow_gallery.metal"
-const OUTPUTS: string = "stub.flow wgsl/ok_host_flow_gallery.wgsl wgsl/ok_host_flow_gallery.wgsl.entries " +
+const OUTPUTS: string = "host.flow wgsl/ok_host_flow_gallery.wgsl wgsl/ok_host_flow_gallery.wgsl.entries " +
     "metal/hosted_fill.entry metal/hosted_fill.metal metal/ok_host_flow_gallery.entries metal/ok_host_flow_gallery.metal"
 let mut evidence: string = ""
 
@@ -85,7 +87,7 @@ function snapshot() -> bool {
         copy_file(FIX + ".metal.expected", at("metal.expected")) and
         copy_file(MODEL_SOURCE, at("model.flow")) and
         a_eq(digest(at("ok_host_flow.flow")), "4369fc9bd69587bd3b75e8e55d2267d21613882b03ef36a5de3b4f5e4f8ff712", "reviewed Flow source") and
-        a_eq(digest(at("expand.expected")), "25cf54c697a69632c5952486ec189be371ddddc422bca30910f17b2c3a0ba31d", "reviewed expansion status") and
+        a_eq(digest(at("expand.expected")), "7e4fa2eb8c7ac089739d5defc4489fad68a100d92082ca35c6b40a4524821f87", "reviewed expansion status") and
         a_eq(digest(at("wgsl.expected")), "e2dc4d6d43d8b990e4462d6afead3d885cf12d690b021a30f56b742e5c83eb23", "reviewed WGSL bundle") and
         a_eq(digest(at("metal.expected")), "ec1219bc158dd281a35c2cdfeabe77d9f1acf367aa74a0646e05251bcd36535d", "reviewed Metal bundle") and
         write_text(at("corpus.txt"), "viewport 8x4,4x8,1x1
@@ -125,10 +127,10 @@ function bundle(target: string, names: string) -> bool {
 }
 
 function frontend(flowc: string) -> bool {
-    return emit(flowc, "expand", "stub.flow") and
-        a_eq(checked_text(at("expand.expected")), "stub
+    return emit(flowc, "expand", "host.flow") and
+        a_eq(checked_text(at("expand.expected")), "other
 ", "reviewed host expansion outcome") and
-        a_eq(checked_text(at("stub.flow")), STUB, "complete host stub") and
+        a_eq(digest(at("host.flow")), HOST_SHA256, "complete expanded host") and
         mkdir_p(at("wgsl")) and emit(flowc, "wgsl", "wgsl") and bundle("wgsl", WGSL_FILES) and
         mkdir_p(at("metal")) and emit(flowc, "metal", "metal") and bundle("metal", METAL_FILES) and
         a_true("Metal single-fill and gallery modules agree", same_bytes(at(METAL), at("metal/hosted_fill.metal")))

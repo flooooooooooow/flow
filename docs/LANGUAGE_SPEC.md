@@ -593,8 +593,15 @@ one, and compiles and runs that program, so a failing `expect` fails the
 case. Outside `flow test` a block is inert: `flow compile` and `flow run`
 never call it. A block that takes a tape,
 `test "name" (random: ptr<Tape>) { ... }`, is a property: the runner calls
-it on random tapes and shrinks a failing one. Both compilers skip such a
-block when the file is compiled directly. See
+it on random tapes and shrinks a failing one.
+
+The kind of a test is how its parameters get their values.
+`(some x: T)` draws values from the tape. `(every x: T)` runs each value of a
+finite type. `(reach s: State from INIT, by a: Action -> EXPR)` runs each
+state the model can get to, where `EXPR` has type `State` or
+`Option<State>`. A finite type is `bool`, an enum with no payload, an integer
+refinement with a bounded range, or a struct of finite types. The compiler
+skips a block with a parameter list when the file is compiled directly. See
 [testing](language/testing.md). Flow's own language suite is the
 `tests/lang/*.flow` programs run by `flow test-lang`, where `main` returns
 0 on success and a distinct nonzero code per failing check.

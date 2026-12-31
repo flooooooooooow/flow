@@ -1,0 +1,556 @@
+import "ink.flow"
+import "airlock.flow"
+import "bars.flow"
+import "desk.flow"
+import "drums.flow"
+import "graph.flow"
+import "hero.flow"
+import "loan.flow"
+import "months.flow"
+import "moon.flow"
+import "shared.flow"
+import "tape.flow"
+import "tasks.flow"
+import "vault.flow"
+import "water.flow"
+
+# ---- The page's state ---------------------------------------------------------
+
+# One value that lives as long as the page.
+function lasting<T>(x: T) -> ptr<T> {
+    let mut one: Vec<T> = vec_new<T>(1)
+    vec_push<T>(&one, x)
+    return one.at
+}
+
+let mut hero: ptr<HeroState> = null
+let mut bench: ptr<BenchState> = null
+let mut derives: ptr<DerivesState> = null
+let mut lock: ptr<VerifyState> = null
+let mut drum: ptr<BeatState> = null
+let mut vault: ptr<ShrinkState> = null
+let mut desk: ptr<EffectsState> = null
+let mut graph: ptr<IncrState> = null
+let mut months: ptr<RefineState> = null
+let mut loan: ptr<BorrowState> = null
+let mut tasks: ptr<ConcState> = null
+let mut tape: ptr<SafetyState> = null
+let mut water: ptr<FinaleState> = null
+
+# What page.js reads after a tick.
+let mut said: [f32; 256] = [0.0; 256]
+let mut said_n: i32 = 0
+function say(x: f32) { said[said_n] = x said_n += 1 }
+export function page_said() -> ptr<f32> { return &said[0] }
+
+# Text baked into the first picture of a canvas has to outlive the frame, so
+# the first paint of each section takes its memory for good.
+let mut painted: u32 = 0
+function paint_begin(which: u32) {
+    if ((painted >> which) & 1) == 1 { frame_begin() }
+    painted = painted | ((1 as u32) << which)
+}
+
+# ---- Hero ----------------------------------------------------------------------
+
+export function hero_start() { hero = lasting<HeroState>(hero_new("")) }
+export function hero_size(w: f32, h: f32, dpr: f32) { hero.w = w hero.h = h hero.dpr = dpr }
+export function hero_places(l: f32, t: f32, w: f32, h: f32, top: f32) { stage_hero_measure(hero, l, t, w, h, top) }
+export function star_places(gem: f32, l: f32, t: f32, w: f32, h: f32) {
+    hero_star_set_gem(&hero.star, gem)
+    hero_star_set_link(&hero.star, l, t, w, h)
+}
+
+export function hero_tick(ms: f32) {
+    stage_hero_tick(hero, minf(0.05, ms / 1000.0))
+    paint_begin(0)
+    let mut g: Canvas = canvas_new()
+    hero_draw_gpu(hero, &g)
+    canvas_show("#cv-hero-gl", &g)
+    let mut gem: Canvas = canvas_new()
+    hero_star_draw_gpu(&hero.star, &gem, hero.dpr, false)
+    canvas_show("#cv-star", &gem)
+    frame_end()
+}
+
+export function hero_hover(x: f32, y: f32, cx: f32, cy: f32) {
+    stage_hero_hover(hero, x, y)
+    hero_star_move(&hero.star, cx, cy)
+}
+
+export function hero_press(x: f32, y: f32, cx: f32, cy: f32) {
+    let on_drop: bool = hero_drop_hit(hero[0], cx, cy)
+    stage_hero_press(hero, x, y, on_drop)
+}
+
+export function hero_leave() { hero_ink_leave(&hero.ink) }
+export function star_over(on: bool) {
+    if on { hero_star_enter(&hero.star, false) } else { hero_star_leave(&hero.star) }
+}
+
+export function star_press(on: bool) {
+    if on { hero_star_down(&hero.star) } else { hero_star_up(&hero.star) }
+}
+
+export function star_click() { hero_star_click(&hero.star, false) }
+
+# ---- Bars ----------------------------------------------------------------------
+
+export function bench_start() { bench = lasting<BenchState>(bench_new("")) }
+export function bench_size(w: f32, h: f32, dpr: f32) { bench.w = w bench.h = h bench.dpr = minf(2.0, dpr) }
+export function bench_pick(tab: i32) { stage_bench_pick(bench, tab as u32) }
+export function bench_tick(ms: f32) {
+    let dt: f32 = ms / 1000.0
+    bench.time_v += dt
+    bench.tab_age += dt
+    bench_gpu_step_core(bench, dt, minf(0.033, dt), 0.0)
+    paint_begin(1)
+    let mut g: Canvas = canvas_new()
+    bench_gpu_draw_with(bench, &g, 0.0)
+    canvas_show("#cv-bench-gl", &g)
+    frame_end()
+}
+
+# ---- Moon, star, chart -----------------------------------------------------------
+
+export function derives_start() {
+    derives = lasting<DerivesState>(derives_new(""))
+    derives.world = derives_world_make()
+    derives_settle(derives)
+}
+
+export function derives_size(w: f32, dpr: f32) { derives.pw = maxf(40.0, w) derives.dpr = dpr }
+export function derives_tab(i: i32) { derives.tab = i as u32 }
+export function derives_crater_pick(i: i32) { derives.crater = i as u32 }
+export function derives_crater_flip() -> bool { derives.present = not derives.present return derives.present }
+export function derives_moons(by: i32) -> i32 {
+    let next: i32 = derives.moons as i32 + by
+    if next >= 1 and next <= 6 { derives.moons = next as u32 }
+    return derives.moons as i32
+}
+
+export function derives_rings(on: bool) { derives.rings = on }
+export function derives_star(i: i32) { derives.sel = i as u32 }
+export function derives_star_to(x: f32, y: f32) { stage_derives_star(derives, derives.sel as u64, x, y) }
+export function derives_star_x(i: i32) -> f32 { return derives.sx[i] }
+export function derives_star_y(i: i32) -> f32 { return derives.sy[i] }
+export function derives_chart(i: i32) { derives_globe_go(derives, i as u32) }
+export function derives_grab() { stage_derives_globe_grab(derives) }
+export function derives_turn(by: f32, speed: f32) {
+    derives.gstep = derives.sim.g_start + by
+    derives.sim.g_speed = speed
+    derives.sim.g_time = derives.now
+}
+
+export function derives_drop() -> i32 { derives_globe_release(derives, false) return derives.chart as i32 }
+export function derives_tick(now: f64, ms: f32) {
+    stage_derives_tick(derives, now, ms as f64)
+    paint_begin(2)
+    derives_paint(derives)
+    said_n = 0
+    for i in 0 to 4 {
+        let at: [f32; 4] = stage_derives_level(derives[0], i as u64)
+        for k in 0 to 4 { say(at[k]) }
+    }
+    # Sixteen on: where the twelve travelling values are.
+    for i in 0 to 12 { say(derives.sim.tr[i].x) }
+    frame_end()
+}
+
+# ---- Airlock ----------------------------------------------------------------------
+
+export function lock_start(narrow: bool) {
+    lock = lasting<VerifyState>(verify_new(""))
+    lock.ready = true
+    lock.seen = true
+    stage_verify_narrow(lock, narrow)
+}
+
+export function lock_size(w: f32, dpr: f32) { lock.w = w lock.dpr = maxf(0.5, dpr) }
+export function lock_narrow(on: bool) { stage_verify_narrow(lock, on) }
+export function lock_show(mode: i32, step: i32) { lock.mode = mode as u32 stage_verify_show(lock, step as u32) }
+export function lock_scrub(on: bool, at: f32) { lock.scrubbing = on lock.scrub = at }
+export function lock_tick(ms: f32) {
+    stage_verify_tick(lock, minf(0.05, ms / 1000.0))
+    paint_begin(3)
+    verify_paint(lock)
+    said_n = 0
+    say(lock.progress.x)
+    frame_end()
+}
+
+# ---- Drum machine --------------------------------------------------------------------
+
+export function drum_start() { drum = lasting<BeatState>(beat_new("")) drum.sprites_ready = false }
+export function drum_size(w: f32, h: f32, dpr: f32) { drum.css_w = w drum.css_h = h drum.dpr = dpr }
+export function drum_look(os: i32) { drum.os = os as u8 }
+export function drum_beat(i: i32) { drum.beat = i as u8 }
+export function drum_hover(id: i32) { drum.hover = id as u32 }
+export function drum_focus(id: i32) { drum.focus = id as u32 }
+export function drum_tap(id: i32) -> bool {
+    let row: i32 = id / 8
+    let bit: u8 = ((1 as u32) << ((id % 8) as u32)) as u8
+    drum.rows[drum.beat as i32][row] = drum.rows[drum.beat as i32][row] ^ bit
+    drum.tapped = id as u32
+    drum.tap_age = 0.0
+    return (drum.rows[drum.beat as i32][row] & bit) != 0
+}
+
+export function drum_row(row: i32) -> i32 { return drum.rows[drum.beat as i32][row] as i32 }
+export function drum_play() -> bool { drum.playing = not drum.playing drum.phase_ms = 0.0 return drum.playing }
+export function drum_tempo(by: i32) -> i32 {
+    let next: i32 = drum.bpm as i32 + by
+    if next >= 80 and next <= 180 { drum.bpm = next as u32 }
+    return drum.bpm as i32
+}
+
+export function drum_step() -> i32 { return drum.step as i32 }
+# True when the pattern has moved on to its next step.
+export function drum_tick(ms: f32) -> bool {
+    let moved: bool = stage_beat_tick(drum, minf(50.0, ms))
+    paint_begin(4)
+    beat_art_paint(drum[0], not drum.sprites_ready)
+    drum.sprites_ready = true
+    frame_end()
+    return moved
+}
+
+# ---- Vault ------------------------------------------------------------------------------
+
+export function vault_start(narrow: bool) { vault = lasting<ShrinkState>(shrink_new("")) vault.narrow = narrow }
+export function vault_size(w: f32, h: f32, dpr: f32, narrow: bool) {
+    vault.css_w = w
+    vault.css_h = h
+    vault.dpr = dpr
+    vault.narrow = narrow
+}
+
+export function vault_small(on: bool) {
+    vault.mode = 0
+    vault.target = if on { 1.0 } else { 0.0 }
+    if vault.index_v != 5 { vault.next = 5 }
+}
+
+# Plays the shrink from the first case, or holds it.
+export function vault_play() -> i32 {
+    if vault.mode == 1 {
+        vault.mode = 2
+    } else {
+        if vault.mode != 2 { vault.next = 0 }
+        vault.mode = 1
+    }
+    return vault.mode as i32
+}
+
+export function vault_tick(ms: f32) {
+    let dt: f32 = minf(0.05, ms / 1000.0)
+    let _t: bool = shrink_tick(vault, dt, false)
+    vault.drip_t += dt * 0.65
+    paint_begin(5)
+    shrink_paint(vault)
+    let g: shrink_Geom = shrink_geom(vault[0])
+    said_n = 0
+    say(vault.mode as f32)
+    say(vault.index_v as f32)
+    say(vault.target)
+    say(g.opac)
+    say(g.zero_x)
+    say(g.zero_y)
+    say(g.base_alpha)
+    say(g.lock_lbl_x)
+    say(g.lock_lbl_y)
+    say(g.lock_drop)
+    say(g.val0_x)
+    say(g.val0_y)
+    say(g.val2_x)
+    say(g.val2_y)
+    say(g.end_lbl_x)
+    say(g.end_lbl_y)
+    say(g.old_v)
+    say(g.new_v)
+    say(g.drop_v)
+    say(g.rev)
+    say(g.rev0)
+    say(g.rev2)
+    say(g.end_prog)
+    say(g.bad_prog)
+    say(g.front_x)
+    for i in 0 to 9 { say(g.xb[i]) }
+    frame_end()
+}
+
+# ---- Note on a desk ------------------------------------------------------------------------
+
+export function desk_start() { desk = lasting<EffectsState>(effects_new("")) }
+export function desk_clock(seconds: f32) {
+    desk.wall = seconds
+    if not desk.clock_synced { desk.hx = effects_turns_at(seconds) }
+    desk.clock_synced = true
+}
+
+export function desk_places(which: i32, l: f32, t: f32, w: f32, h: f32, dpr: f32) {
+    if which == 0 { desk.stage_l = l desk.stage_t = t desk.stage_w = w desk.stage_h = h desk.ms = true }
+    if which == 1 { desk.a0_l = l desk.a0_t = t desk.a0_h = h desk.ma0 = true }
+    if which == 2 { desk.a1_l = l desk.a1_t = t desk.a1_h = h desk.ma1 = true }
+    if which == 3 { desk.c_l = l desk.c_t = t desk.c_w = w desk.c_h = h desk.cw = w desk.ch = h desk.cdpr = dpr desk.mc = true }
+    if which == 4 { desk.d_l = l desk.d_t = t desk.d_w = w desk.d_h = h desk.dw = w desk.dh = h desk.ddpr = dpr desk.md = true }
+}
+
+export function desk_pick(mode: i32) { stage_effects_pick(desk, mode as u32) }
+export function desk_tick(ms: f32) {
+    let _s: bool = effects_step(desk, minf(0.05, ms / 1000.0))
+    paint_begin(6)
+    effects_paint(desk)
+    said_n = 0
+    for which in 0 to 2 {
+        let w: EffectsWire = effects_wire(desk[0], which as u32, desk.ms and desk.md)
+        say(effects_spark_opacity(w.pulse))
+        say(effects_spark_dash(w.pulse))
+        say(w.dot_x)
+        say(w.dot_y)
+        say(w.sock_x)
+        say(w.sock_y)
+        say(w.plug_x)
+        say(w.plug_y)
+        say(w.d.len as f32)
+        for i in 0 to w.d.len { say(w.d.at[i]) }
+        for i in 0 to w.ghost.len { say(w.ghost.at[i]) }
+    }
+    frame_end()
+}
+
+# ---- Call graph -------------------------------------------------------------------------------
+
+export function graph_start(narrow: bool) {
+    graph = lasting<IncrState>(incr_new(""))
+    graph.narrow = narrow
+    incr_snap(graph)
+}
+
+export function graph_size(w: f32, h: f32, dpr: f32, narrow: bool) {
+    graph.w = w
+    graph.h = h
+    graph.dpr = dpr
+    if graph.narrow != narrow { graph.narrow = narrow incr_snap(graph) }
+}
+
+export function graph_pick(sel: i32, mode: i32) { stage_incr_change(graph, sel as u32, mode as u32) }
+export function graph_tick(ms: f32) {
+    let dt: f32 = minf(0.05, ms / 1000.0)
+    if graph.animating { graph.t += dt let _d: bool = incr_step(graph, dt) }
+    paint_begin(7)
+    incr_paint(graph)
+    said_n = 0
+    for i in 0 to 9 {
+        say(graph.nodes[i].state_v as f32)
+        say(graph.nodes[i].dir_x * graph.nodes[i].bump)
+        say(graph.nodes[i].dir_y * graph.nodes[i].bump)
+    }
+    frame_end()
+}
+
+# ---- Months ------------------------------------------------------------------------------------
+
+export function months_start() { months = lasting<RefineState>(refine_new("")) }
+export function months_size(w: f32, h: f32, dpr: f32) { months.w = w months.h = h months.dpr = dpr }
+export function months_go(value: i32) {
+    months.value = value as u32
+    months.has_exact = false
+    months.dragging = false
+    months.animating = true
+}
+
+export function months_drag(at: f32) -> i32 {
+    let to: f32 = clampf(at, 0.0, 13.0)
+    months.exact = to
+    months.has_exact = true
+    months.dragging = true
+    months.animating = true
+    months.value = floorf(to +0.5) as u32
+    return months.value as i32
+}
+
+export function months_tick(ms: f32) {
+    stage_refine_tick(months, minf(0.032, ms / 1000.0))
+    paint_begin(8)
+    refine_paint(months)
+    frame_end()
+    said_n = 0
+    say(months.pos)
+}
+
+# ---- Two names -----------------------------------------------------------------------------------
+
+export function loan_start() { loan = lasting<BorrowState>(borrow_new("")) }
+export function loan_size(w: f32, h: f32) { loan.w = w loan.h = h loan.plates_dirty = true }
+export function loan_aim(tab: i32, held: bool) { stage_borrow_aim(loan, tab as u32, held) }
+export function loan_swap() { loan.flip = not loan.flip stage_borrow_aim(loan, loan.tab, loan.held) }
+export function loan_tick(ms: f32) {
+    stage_borrow_tick(loan, minf(0.05, ms / 1000.0))
+    paint_begin(9)
+    borrow_paint(loan)
+    let p: f32 = loan.p.x
+    let q: f32 = loan.q.x
+    said_n = 0
+    say(p)
+    say(100.0 * borrow_row(1.0 - p))
+    say(borrow_behind(p))
+    say(100.0 * borrow_row(p))
+    say(borrow_before(q))
+    say(borrow_after(q))
+    say(borrow_arg_ink(p))
+    for i in 0 to 5 { say(1.0 - borrow_breakup(i as u32, q)) }
+    frame_end()
+}
+
+# ---- Four requests ---------------------------------------------------------------------------------
+
+export function tasks_start(narrow: bool) {
+    tasks = lasting<ConcState>(conc_new(""))
+    tasks.narrow = narrow
+    conc_settled(tasks, 2)
+}
+
+export function tasks_size(dpr: f32, narrow: bool) {
+    tasks.dpr = maxf(2.0, dpr)
+    if tasks.narrow != narrow { tasks.narrow = narrow conc_settled(tasks, tasks.mode) }
+}
+
+export function tasks_pick(mode: i32) { stage_conc_pick(tasks, mode as u32) }
+export function tasks_tick(now: f32) {
+    stage_conc_tick(tasks, now)
+    paint_begin(10)
+    conc_paint(tasks)
+    said_n = 0
+    let a: T_f32_f32_f32 = conc_cancel_label(tasks[0])
+    let b: T_f32_f32_f32 = conc_return_label(tasks[0])
+    say(a.v0)
+    say(a.v1)
+    say(a.v2)
+    say(b.v0)
+    say(b.v1)
+    say(b.v2)
+    for i in 0 to 4 { say(conc_status(tasks[0], i as u64) as f32) }
+    say(tasks.t)
+    frame_end()
+}
+
+# ---- Tape of bytes -----------------------------------------------------------------------------------
+
+export function tape_start(narrow: bool) {
+    tape = lasting<SafetyState>(safety_new(""))
+    tape.narrow = narrow
+    safety_complete_done(tape)
+}
+
+export function tape_size(w: f32, h: f32, narrow: bool) {
+    tape.w = w
+    tape.h = h
+    tape.plates_dirty = true
+    if tape.narrow != narrow { tape.narrow = narrow safety_complete_done(tape) }
+}
+
+export function tape_seek(byte: i32) { tape.needle = byte as u8 stage_safety_again(tape) }
+export function tape_go(to: f32) { stage_safety_go(tape, to) }
+export function tape_at() -> f32 { return tape.pos }
+export function tape_free() { tape.trap_hold = false }
+export function tape_grab() { tape.dragging = true tape.drag_at = tape.pos tape.drag_vel = 0.0 tape.drag_moved = false }
+export function tape_drag(dx: f32) { stage_safety_drag(tape, dx) }
+export function tape_let_go() { stage_safety_let_go(tape) }
+export function tape_still() { tape.dragging = false }
+export function tape_tick(ms: f32) {
+    stage_safety_tick(tape, minf(0.05, ms / 1000.0))
+    paint_begin(11)
+    safety_paint(tape)
+    let cell: f32 = safety_cell(tape[0])
+    let pose: T_f32_f32_f32_bool = safety_lens_pose(tape[0], cell)
+    let limit: f32 = safety_limit(tape[0])
+    said_n = 0
+    say(cell)
+    say(clampf(tape.pos, 0.0, limit))
+    say(limit)
+    say(pose.v0)
+    say(3.0 + cell * tape.probe)
+    say(tape.probe_light)
+    say(maxf(0.0, tape.pos - limit))
+    say(if tape.trap_hold or tape.pos - limit > 0.01 { 1.0 } else { 0.0 })
+    say(tape.phase as f32)
+    for i in 0 to 70 { say(tape.seen[i]) }
+    frame_end()
+}
+
+# ---- Water --------------------------------------------------------------------------------------------
+
+export function water_start() { water = lasting<FinaleState>(finale_new("")) }
+export function water_size(w: f32, h: f32, dpr: f32) {
+    water.w = clampf(w, 16.0, 4096.0)
+    water.h = clampf(h, 16.0, 4096.0)
+    water.dpr = clampf(dpr, 1.0, 2.0)
+    if not water.sim_ready or water.phone != (w < 570.0) { finale_init_sim(water) }
+}
+
+export function water_hand(x: f32, y: f32) {
+    if water.has_ptr {
+        water.hand_dx = clampf(water.hand_dx + x - water.last_x, -40.0, 40.0)
+        water.hand_dy = clampf(water.hand_dy + y - water.last_y, -40.0, 40.0)
+    }
+    water.last_x = x
+    water.last_y = y
+    water.hand_x = x
+    water.hand_y = y
+    water.has_ptr = true
+}
+
+export function water_hold(on: bool) {
+    water.held = on
+    water.held_ms = 0.0
+    if on { finale_ink_splash(&water.drops, water.hand_x, water.hand_y, 18.0) }
+}
+
+export function water_tick(ms: f32) {
+    stage_finale_tick(water, minf(100.0, ms))
+    paint_begin(12)
+    finale_paint(water)
+    frame_end()
+}
+
+export function water_grains() -> i32 { return (water.count * water.per) as i32 }
+
+# Where control `id` of the drum machine is drawn: 0 to 31 are the pads.
+export function drum_place(id: i32) {
+    let wide: f32 = if drum.css_w >= 440.0 { 500.0 } else { 360.0 }
+    let r: T_f32_f32_f32_f32_f32 = beat_ctrl_rect(drum.os, wide, id as u32)
+    said_n = 0
+    say(r.v0)
+    say(r.v1)
+    say(r.v2)
+    say(r.v3)
+}
+
+# Step `i` of the case on show: verb, amount, amount after shrinking, kept, bad, changed.
+export function vault_step(i: i32) -> i32 {
+    let at: u32 = i as u32
+    let which: u32 = vault.index_v
+    said_n = 0
+    say(shrink_verb(which, at) as f32)
+    say(shrink_from_val(which, at) as f32)
+    say(shrink_to_val(which, at) as f32)
+    say(if shrink_kept(which, at) { 1.0 } else { 0.0 })
+    say(if shrink_bad(which, at) { 1.0 } else { 0.0 })
+    say(if shrink_changed(which, at) { 1.0 } else { 0.0 })
+    say(shrink_first_balance(which) as f32)
+    return shrink_hist_len(which) as i32
+}
+
+# Where name `i` of the call graph sits, wide or narrow.
+export function graph_place(i: i32, narrow: i32) {
+    said_n = 0
+    say(incr_xh(i as u32, narrow != 0) as f32 / 100.0)
+    say(incr_yh(i as u32, narrow != 0) as f32 / 100.0)
+}
+
+# The height of request `i`'s name on a phone.
+export function tasks_place(i: i32) {
+    said_n = 0
+    say(conc_y(i as u64, true) - 22.0)
+}

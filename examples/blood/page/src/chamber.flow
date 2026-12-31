@@ -1,0 +1,14 @@
+flow Chamber {
+    state pressure: f64 = 101.3
+    param target: f64 = 101.3
+    param rate: f64 = 0.8
+
+    solver { dt 10 ms method rk4 }
+
+    pressure evolves as rate * (target - pressure)
+
+    always {
+        pressure > -0.001
+        pressure < 101.301
+    }
+}

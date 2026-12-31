@@ -1,0 +1,688 @@
+# Two names and the view of one.
+#
+# Ported from Blood's home page (site/app in github.com/anomalyco/blood, tag
+# v0.0.28). Copyright (c) 2026 Anomaly, MIT. licenses/THIRD-PARTY-NOTICES.md
+# has the notice.
+
+import "ink.flow"
+import "shared.flow"
+
+struct BorrowState {
+    tab: u32,
+    flip: bool,
+    held: bool,
+    p: MotTravel,
+    q: MotTravel,
+    w: f32,
+    h: f32,
+    plates_dirty: bool,
+    stars_dirty: bool,
+    visible: bool,
+    hidden: bool,
+    reduced: bool,
+    muted: bool,
+    raf_live: bool,
+    kawaii: bool,
+    dancing: bool,
+    df: DanceFrame,
+    chant: u8,
+    chant_bar: i32,
+    noise: Vec<f32>,
+    dots: Vec<f32>,
+    dot_off: Vec<u64>
+}
+
+struct BorrowCurve {
+    len_v: f32,
+    ds: f32,
+    count: u64,
+    xs: Vec<f32>,
+    ys: Vec<f32>,
+    txs: Vec<f32>,
+    tys: Vec<f32>
+}
+
+# Seven-bucket quantized ink batch for Borrowing's comet (cool = 0, alpha = 1):
+# redness indices 0..5 plus the hot white/butter head bucket (6).
+struct BorrowInk {
+    b0: Vec<f32>,
+    b1: Vec<f32>,
+    b2: Vec<f32>,
+    b3: Vec<f32>,
+    b4: Vec<f32>,
+    b5: Vec<f32>,
+    b6: Vec<f32>
+}
+
+const BORROW_SLOT_SKY: u32 = 0
+const BORROW_TAU: f32 = 6.2831853
+const BORROW_SLOT_WIN: u32 = 9
+const BORROW_SLOT_FAIL: u32 = 10
+const BORROW_PAPER: ptr<u8> = "#edece7"
+const BORROW_BLACK: ptr<u8> = "#0c0c0c"
+
+function borrow_paint(s: ptr<BorrowState>) {
+    if not s.visible or s.w <= 0.0 or s.h <= 0.0 { return }
+    let mut c: Canvas = canvas_new()
+    if s.plates_dirty {
+        borrow_build_plates(s, &c)
+        s.plates_dirty = false
+    } else {
+        borrow_ensure_noise(s)
+    }
+    if s.stars_dirty {
+        borrow_build_stars(&c)
+        s.stars_dirty = false
+    }
+    let df: DanceFrame = if s.reduced { kw_rest_frame() } else { s.df }
+    borrow_draw_scene(s[0], df, &c)
+    let bytes: Canvas = c
+    canvas_show("#cv-borrow", &bytes)
+}
+
+function borrow_new(init: ptr<u8>) -> BorrowState {
+    let parsed: u64 = 0
+    let tab: u32 = if parsed == 1 { 1 } else { 0 }
+    let flip: bool = parsed == 2
+    let pt: f32 = if flip { 1.0 } else { 0.0 }
+    let qt: f32 = if tab == 1 { 1.0 } else { 0.0 }
+    return BorrowState { tab: tab, flip: flip, held: false, p: MotTravel.new(pt, 0.31, false), q: MotTravel.new(qt, 0.31, false), w: 873.0, h: 244.0, plates_dirty: true, stars_dirty: true, visible: true, hidden: false, reduced: false, muted: false, raf_live: false, kawaii: false, dancing: false, df: kw_rest_frame(), chant: 0, chant_bar: 0, noise: vec_new<f32>(0), dots: vec_new<f32>(0), dot_off: vec_new<u64>(0) }
+}
+
+function borrow_breakup(i: u32, q: f32) -> f32 {
+    return borrow_smooth(q * 1.35 - 0.286 * (4.0 - (i as f32)))
+}
+
+function borrow_before(q: f32) -> f32 {
+    return borrow_smooth(1.5 - 5.0 * q)
+}
+
+function borrow_after(q: f32) -> f32 {
+    return borrow_smooth(4.0 * q - 1.2)
+}
+
+function borrow_arg_ink(p: f32) -> f32 {
+    return borrow_smooth(fabsf(1.0 - 2.0 * p) * 3.0)
+}
+
+function borrow_row(p: f32) -> f32 {
+    return 0.275 + 0.45 * p
+}
+
+function borrow_behind(p: f32) -> f32 {
+    return 0.73 * borrow_smooth((fabsf(1.0 - 2.0 * p) - 0.13) * 1.95)
+}
+
+function stage_borrow_tick(s: ptr<BorrowState>, dt: f32) {
+    let _pm: bool = MotTravel.step(&s.p, dt, s.reduced)
+    let _qm: bool = MotTravel.step(&s.q, dt, s.reduced)
+}
+
+function stage_borrow_aim(s: ptr<BorrowState>, tab: u32, held: bool) {
+    s.tab = tab
+    s.held = held
+    MotTravel.set(&s.q, (tab as f32))
+    MotTravel.set(&s.p, borrow_p_goal(s[0]))
+}
+
+function borrow_build_plates(s: ptr<BorrowState>, c: ptr<Canvas>) {
+    borrow_ensure_noise(s)
+    let w: f32 = s.w
+    let h: f32 = s.h
+    let r: f32 = w * 0.091 * 0.435
+    borrow_build_sky(w, h, c)
+    let mut new_dots: Vec<f32> = vec_new<f32>(0)
+    let mut new_off: Vec<u64> = vec_new<u64>(6)
+    for k in (0 as u64) to 8 {
+        let ku: u32 = (k as u32)
+        if k < 5 { vec_push<u64>(&new_off, new_dots.len) }
+        borrow_build_byte(ku, r, s.noise, k < 5, &new_dots, c)
+    }
+    vec_push<u64>(&new_off, new_dots.len)
+    s.dots = new_dots
+    s.dot_off = new_off
+}
+
+function borrow_ensure_noise(s: ptr<BorrowState>) {
+    if s.noise.len > 0 { return }
+    s.noise = ht_noise_grid()
+}
+
+function borrow_build_stars(c: ptr<Canvas>) {
+    borrow_build_win_star(c)
+    borrow_build_fail_star(c)
+}
+
+function borrow_draw_scene(s: BorrowState, d: DanceFrame, c: ptr<Canvas>) {
+    let w: f32 = s.w
+    let h: f32 = s.h
+    let p: f32 = s.p.x
+    let q: f32 = s.q.x
+    let mid: f32 = h * 0.5
+    let y: f32 = h * borrow_row(p)
+    let pitch: f32 = w * 0.091
+    let radius: f32 = pitch * 0.435
+    let size: f32 = ceilf(radius + 2.0)
+    let x0: f32 = w * 0.138
+    # Always use a 2x backing store and transform.
+    canvas_size(c, w, h, 2.0)
+    canvas_clear_rect(c, 0.0, 0.0, w, h)
+    canvas_alpha(c, 1.0)
+    canvas_draw_offscreen(c, BORROW_SLOT_SKY, 0.0, 0.0, w, h)
+    canvas_alpha(c, borrow_behind(p))
+    for i in (0 as u64) to 3 {
+        let iu: u32 = (i as u32)
+        let got_1: T_f32_f32_f32 = borrow_hop_at(d, h, iu, 1.6, 0.65)
+        let dy: f32 = got_1.v0
+        let rot: f32 = got_1.v1
+        let sc: f32 = got_1.v2
+        borrow_draw_byte_plate(6 + iu, size, x0 + (i as f32) * pitch, h - y + dy, rot, sc, c)
+    }
+    canvas_alpha(c, 1.0)
+    let mut last_dy: f32 = 0.0
+    for i2 in (0 as u64) to 5 {
+        let iu2: u32 = (i2 as u32)
+        let gone: f32 = borrow_breakup(iu2, q)
+        let got_2: T_f32_f32_f32 = borrow_hop_at(d, h, iu2, 0.0, 1.0 - gone)
+        let dy2: f32 = got_2.v0
+        let rot2: f32 = got_2.v1
+        let sc2: f32 = got_2.v2
+        if i2 == 4 { last_dy = dy2 }
+        let cx: f32 = x0 + (i2 as f32) * pitch
+        let cy: f32 = y + dy2
+        if gone <= 0.0 {
+            borrow_draw_byte_plate(1 + iu2, size, cx, cy, rot2, sc2, c)
+        } else {
+            borrow_draw_byte_dust(s, i2, cx, cy, radius, gone, c)
+        }
+    }
+    let tip: f32 = w * 0.552
+    let end: f32 = w * 0.728
+    let tip_y: f32 = y + last_dy
+    let dg: f32 = if d.active { d.gain } else { 0.0 }
+    let whip1: f32 = if d.active { sinf(d.bar_phase * BORROW_TAU) * (7.0 + minf(28.0, h * 0.17) * dg) + d.snare * (d.parity as f32) * (5.0 + 14.0 * dg) } else { 0.0 }
+    let whip2: f32 = if d.active { sinf(d.bar_phase * BORROW_TAU - 1.15) * (9.0 + minf(32.0, h * 0.2) * dg) } else { 0.0 }
+    let curve: BorrowCurve = borrow_cubic_curve(end, mid, end - w * 0.09, mid + whip1, tip + w * 0.09, tip_y + whip2, tip, tip_y)
+    let scale: f32 = (0.58 + 0.65 * borrow_unit(w / 850.0)) * (1.0 + d.kick * 0.2 * dg)
+    let white_head: f32 = (10.0 + 12.0 * d.kick * dg) * (1.0 - q)
+    borrow_draw_comet(curve, s.noise, scale, w * 0.22, white_head, c)
+    let sr: f32 = scale * (20.0 + 4.0 * q) * (1.0 + d.kick * (0.15 + 0.38 * dg))
+    let spin: f32 = if d.active { d.sway * (0.15 + 0.55 * dg) } else { 0.0 }
+    canvas_save(c)
+    canvas_translate(c, tip, tip_y)
+    if spin != 0.0 { canvas_rotate(c, spin) }
+    canvas_alpha(c, 1.0 - q)
+    canvas_draw_offscreen(c, BORROW_SLOT_WIN, -sr, -sr, sr * 2.0, sr * 2.0)
+    canvas_alpha(c, q)
+    canvas_draw_offscreen(c, BORROW_SLOT_FAIL, -sr, -sr, sr * 2.0, sr * 2.0)
+    canvas_restore(c)
+    canvas_alpha(c, 1.0)
+}
+
+function borrow_smooth(v: f32) -> f32 {
+    let c: f32 = borrow_unit(v)
+    return c * c * (3.0 - 2.0 * c)
+}
+
+function borrow_p_goal(s: BorrowState) -> f32 {
+    let press: f32 = if s.held and not s.reduced { 0.055 } else { 0.0 }
+    if s.flip { return 1.0 - press }
+    return press
+}
+
+function borrow_build_sky(w: f32, h: f32, c: ptr<Canvas>) {
+    let wu: u32 = (maxf(1.0, borrow_round(w)) as u32)
+    let hu: u32 = (maxf(1.0, borrow_round(h)) as u32)
+    borrow_plate_begin(c, BORROW_SLOT_SKY, wu, hu)
+    let mut st: u32 = 7523
+    let density: f32 = 0.22
+    let count: u64 = (ceilf(w * density) as u64)
+    for i in 0 to count {
+        let x: f32 = borrow_rng(&st) * w * 0.75
+        let y: f32 = borrow_rng(&st) * h
+        let r3: f32 = borrow_rng(&st)
+        let r3sq: f32 = r3 * r3
+        let d: f32 = 0.6 + r3sq * r3sq * 1.45
+        let r4: f32 = borrow_rng(&st)
+        let edge: f32 = minf(minf(x, y), minf(w - x, h - y)) / 30.0
+        canvas_alpha(c, (0.26 + 0.58 * r4) * borrow_unit(edge))
+        canvas_fill_style(c, BORROW_PAPER)
+        canvas_fill_rect(c, x, y, d, d)
+    }
+    canvas_alpha(c, 1.0)
+    canvas_offscreen_end(c)
+}
+
+# Lights a byte sphere from the upper left on the staggered 3x halftone screen,
+# keeping each grain's displacement so a reversal returns the same grain.
+function borrow_build_byte(index_v: u32, r: f32, grid: Vec<f32>, keep_dots: bool, dots: ptr<Vec<f32>>, c: ptr<Canvas>) {
+    let size: f32 = ceilf(r + 2.0)
+    let dim: u32 = (size as u32) * 2
+    let mut st: u32 = 2731 + index_v * 751
+    let step: f32 = if r < 22.0 { 1.3 } else { 1.65 }
+    let n: i32 = (floorf((r + 1.0) / step) as i32)
+    let idxf: f32 = (index_v as f32)
+    let mut rects: Vec<f32> = vec_new<f32>(4096)
+    let mut j: i32 = -n
+    while j <= n {
+        let y: f32 = (j as f32) * step
+        let oddf: f32 = if j % 2 != 0 { 0.5 } else { 0.0 }
+        let mut i: i32 = -n
+        while i <= n {
+            let x: f32 = ((i as f32) + oddf) * step
+            let u: f32 = x / r
+            let v: f32 = y / r
+            let d: f32 = u * u + v * v
+            if d <= 1.0 {
+                let z: f32 = sqrtf(1.0 - d)
+                let sun: f32 = borrow_unit((-0.55) * u - 0.8 * v + 0.18 * z)
+                let r0: f32 = borrow_rng(&st)
+                let grain: f32 = 0.52 * ht_noise_at(grid, idxf * 41.0 + x / 6.0, y / 6.0) + 0.48 * r0
+                let ridge: f32 = ht_noise_at(grid, idxf * 73.0 + u * 3.0, v * 4.0 + 1.5 * z)
+                let face: f32 = 0.12 + (0.65 + ridge * 0.5) * sun + 0.55 * expf((-z) * 5.0)
+                let shine: f32 = face * (0.46 + 1.18 * grain) * (0.38 + 0.62 * borrow_smooth(d * 2.7))
+                let side: f32 = step * minf(1.05, shine)
+                if side > 0.065 {
+                    let r1: f32 = borrow_rng(&st)
+                    let r2: f32 = borrow_rng(&st)
+                    if keep_dots {
+                        vec_push<f32>(dots, x)
+                        vec_push<f32>(dots, y)
+                        vec_push<f32>(dots, side)
+                        vec_push<f32>(dots, r1 * r1)
+                        vec_push<f32>(dots, (r2 - 0.5) * 2.0)
+                    }
+                    vec_push<f32>(&rects, x - side * 0.5)
+                    vec_push<f32>(&rects, y - side * 0.5)
+                    vec_push<f32>(&rects, side)
+                    vec_push<f32>(&rects, side)
+                }
+            }
+            i += 1
+        }
+        j += 1
+    }
+    borrow_plate_begin(c, 1 + index_v, dim, dim)
+    canvas_translate(c, size, size)
+    canvas_fill_style(c, BORROW_PAPER)
+    if rects.len > 0 { canvas_fill_rects_batch(c, rects) }
+    canvas_offscreen_end(c)
+}
+
+function borrow_build_win_star(c: ptr<Canvas>) {
+    borrow_plate_begin(c, BORROW_SLOT_WIN, 64, 64)
+    canvas_translate(c, 32.0, 32.0)
+    # Photographic halftone point spread with a fine diffraction cross.
+    canvas_fill_style(c, BORROW_BLACK)
+    borrow_disc(c, 0.0, 0.0, 7.0)
+    canvas_fill_style(c, BORROW_PAPER)
+    let mut st: u32 = 617
+    let step: f32 = 1.28
+    let n: i32 = (floorf(30.0 / step) as i32)
+    let mut rects: Vec<f32> = vec_new<f32>(4096)
+    let mut j: i32 = -n
+    while j <= n {
+        let y: f32 = (j as f32) * step
+        let oddf: f32 = if j % 2 != 0 { 0.5 } else { 0.0 }
+        let mut i: i32 = -n
+        while i <= n {
+            let x: f32 = ((i as f32) + oddf) * step
+            let r: f32 = sqrtf(x * x + y * y)
+            let ray: f32 = minf(fabsf(x), fabsf(y))
+            let core: f32 = 1.9 * expf((-r) / 5.4)
+            let halo: f32 = (0.42 + 0.52 * borrow_rng(&st)) * expf((-r) / 13.0)
+            let light: f32 = (core + halo + 1.6 * expf((-ray) * 1.7 - r / 19.0)) * borrow_unit((30.0 - r) / 16.0)
+            let d: f32 = step * minf(1.05, light)
+            if d > 0.065 {
+                vec_push<f32>(&rects, x - d * 0.5)
+                vec_push<f32>(&rects, y - d * 0.5)
+                vec_push<f32>(&rects, d)
+                vec_push<f32>(&rects, d)
+            }
+            i += 1
+        }
+        j += 1
+    }
+    if rects.len > 0 { canvas_fill_rects_batch(c, rects) }
+    canvas_fill_style(c, "#fff")
+    for i2 in (0 as u64) to 4 {
+        canvas_rotate(c, 3.1415927 * 0.5)
+        let tip: f32 = if i2 % 2 != 0 { 23.0 } else { 28.0 }
+        canvas_begin_path(c)
+        canvas_move_to(c, -1.35, 0.0)
+        canvas_line_to(c, 0.0, tip)
+        canvas_line_to(c, 1.35, 0.0)
+        canvas_fill(c)
+    }
+    borrow_disc(c, 0.0, 0.0, 4.1)
+    canvas_offscreen_end(c)
+}
+
+function borrow_build_fail_star(c: ptr<Canvas>) {
+    borrow_plate_begin(c, BORROW_SLOT_FAIL, 40, 40)
+    canvas_translate(c, 20.0, 20.0)
+    # Crisp 45-degree Blood-red halftone cross-spark.
+    canvas_fill_style(c, BORROW_BLACK)
+    borrow_disc(c, 0.0, 0.0, 4.2)
+    canvas_fill_style(c, "#3389f6")
+    let mut st: u32 = 919
+    let step: f32 = 1.25
+    let n: i32 = (floorf(16.0 / step) as i32)
+    let mut rects: Vec<f32> = vec_new<f32>(2048)
+    let mut j: i32 = -n
+    while j <= n {
+        let y: f32 = (j as f32) * step
+        let oddf: f32 = if j % 2 != 0 { 0.5 } else { 0.0 }
+        let mut i: i32 = -n
+        while i <= n {
+            let x: f32 = ((i as f32) + oddf) * step
+            let u: f32 = (x + y) * 0.7071
+            let v: f32 = (y - x) * 0.7071
+            let r: f32 = hypotf(x, y)
+            let ray: f32 = minf(fabsf(u), fabsf(v))
+            let core: f32 = 1.45 * expf((-r) / 3.4)
+            let halo: f32 = (0.28 + 0.36 * borrow_rng(&st)) * expf((-r) / 7.5)
+            let light: f32 = (core + halo + 1.55 * expf((-ray) * 2.1 - r / 9.5)) * borrow_unit((16.0 - r) / 8.0)
+            let d: f32 = step * minf(1.05, light)
+            if d > 0.065 {
+                vec_push<f32>(&rects, x - d * 0.5)
+                vec_push<f32>(&rects, y - d * 0.5)
+                vec_push<f32>(&rects, d)
+                vec_push<f32>(&rects, d)
+            }
+            i += 1
+        }
+        j += 1
+    }
+    if rects.len > 0 { canvas_fill_rects_batch(c, rects) }
+    canvas_rotate(c, 3.1415927 * 0.25)
+    canvas_fill_style(c, "#4a9bff")
+    for i2 in (0 as u64) to 4 {
+        canvas_rotate(c, 3.1415927 * 0.5)
+        canvas_begin_path(c)
+        canvas_move_to(c, -1.25, 0.0)
+        canvas_line_to(c, 0.0, 12.2)
+        canvas_line_to(c, 1.25, 0.0)
+        canvas_fill(c)
+    }
+    canvas_fill_style(c, "#e0eeff")
+    borrow_disc(c, 0.0, 0.0, 2.2)
+    canvas_offscreen_end(c)
+}
+
+function borrow_hop_at(d: DanceFrame, h: f32, i: u32, phase_off: f32, damp: f32) -> T_f32_f32_f32 {
+    if not d.active or damp <= 0.001 { return T_f32_f32_f32 { v0: 0.0, v1: 0.0, v2: 1.0 } }
+    let g: f32 = d.gain * damp
+    let sv: f32 = sinf(d.beat_pos * 3.1415927 - (i as f32) * 0.72 + phase_off)
+    let hop: f32 = maxf(0.0, sv)
+    let dy: f32 = (-(hop * hop)) * (3.5 + minf(18.0, h * 0.11) * g) - d.kick * (1.5 + 5.0 * g) * hop
+    let rot: f32 = sv * (0.04 + 0.16 * g)
+    let sc: f32 = 1.0 + d.kick * (0.04 + 0.13 * g) * (0.35 + 0.65 * hop)
+    return T_f32_f32_f32 { v0: dy, v1: rot, v2: sc }
+}
+
+function borrow_draw_byte_plate(slot: u32, size: f32, x: f32, y: f32, rot: f32, sc: f32, c: ptr<Canvas>) {
+    if rot != 0.0 or sc != 1.0 {
+        canvas_save(c)
+        canvas_translate(c, x, y)
+        if rot != 0.0 { canvas_rotate(c, rot) }
+        if sc != 1.0 { canvas_scale(c, sc, sc) }
+        canvas_draw_offscreen(c, slot, -size, -size, size * 2.0, size * 2.0)
+        canvas_restore(c)
+    } else {
+        canvas_draw_offscreen(c, slot, x - size, y - size, size * 2.0, size * 2.0)
+    }
+}
+
+function borrow_draw_byte_dust(s: BorrowState, index_v: u64, x: f32, y: f32, r: f32, gone: f32, c: ptr<Canvas>) {
+    if index_v + 1 >= s.dot_off.len { return }
+    let lo: u64 = s.dot_off.at[index_v]
+    let hi: u64 = s.dot_off.at[index_v + 1]
+    if hi <= lo { return }
+    let mut rects: Vec<f32> = vec_new<f32>((hi - lo) / 5 * 4)
+    let mut k: u64 = lo
+    while k + 4 < hi {
+        let drift: f32 = gone * s.dots.at[k + 3]
+        let side: f32 = s.dots.at[k + 2] * (1.0 - 0.6 * gone)
+        let dx: f32 = s.dots.at[k] - r * (1.08 * gone + drift * 1.65)
+        let dy: f32 = s.dots.at[k + 1] + r * drift * (s.dots.at[k + 4] - 0.37)
+        vec_push<f32>(&rects, x + dx - side * 0.5)
+        vec_push<f32>(&rects, y + dy - side * 0.5)
+        vec_push<f32>(&rects, side)
+        vec_push<f32>(&rects, side)
+        k += 5
+    }
+    if rects.len > 0 {
+        canvas_fill_style(c, BORROW_PAPER)
+        canvas_fill_rects_batch(c, rects)
+    }
+}
+
+function borrow_cubic_curve(ax: f32, ay: f32, bx: f32, by_v: f32, cx: f32, cy: f32, ex: f32, ey: f32) -> BorrowCurve {
+    let steps: u64 = 36
+    let n: u64 = steps + 1
+    let mut px: Vec<f32> = vec_new<f32>(n)
+    let mut py: Vec<f32> = vec_new<f32>(n)
+    let mut cum: Vec<f32> = vec_new<f32>(n)
+    vec_push<f32>(&px, ax)
+    vec_push<f32>(&py, ay)
+    vec_push<f32>(&cum, 0.0)
+    let mut total: f32 = 0.0
+    for i in 1 to n {
+        let t: f32 = (i as f32) / (steps as f32)
+        let m: f32 = 1.0 - t
+        let m2: f32 = m * m
+        let t2: f32 = t * t
+        let x: f32 = m2 * m * ax + 3.0 * m2 * t * bx + 3.0 * m * t2 * cx + t2 * t * ex
+        let y: f32 = m2 * m * ay + 3.0 * m2 * t * by_v + 3.0 * m * t2 * cy + t2 * t * ey
+        total += hypotf(x - px.at[i - 1], y - py.at[i - 1])
+        vec_push<f32>(&px, x)
+        vec_push<f32>(&py, y)
+        vec_push<f32>(&cum, total)
+    }
+    let spacing: f32 = 1.6
+    let raw_count: u64 = (ceilf(total / spacing) as u64) + 1
+    let count: u64 = if raw_count < 2 { 2 } else { raw_count }
+    let ds: f32 = if total > 0.0 { total / ((count - 1) as f32) } else { 1.0 }
+    let mut xs: Vec<f32> = vec_new<f32>(count)
+    let mut ys: Vec<f32> = vec_new<f32>(count)
+    let mut seg: u64 = 0
+    for i2 in 0 to count {
+        let target: f32 = (i2 as f32) * ds
+        while seg + 2 < n and cum.at[seg + 1] < target {
+            seg += 1
+        }
+        let span: f32 = cum.at[seg + 1] - cum.at[seg]
+        let u: f32 = if span > 0.000001 { (target - cum.at[seg]) / span } else { 0.0 }
+        vec_push<f32>(&xs, px.at[seg] + (px.at[seg + 1] - px.at[seg]) * u)
+        vec_push<f32>(&ys, py.at[seg] + (py.at[seg + 1] - py.at[seg]) * u)
+    }
+    let mut txs: Vec<f32> = vec_new<f32>(count)
+    let mut tys: Vec<f32> = vec_new<f32>(count)
+    for i3 in 0 to count {
+        let a: u64 = if i3 == 0 { 0 } else { i3 - 1 }
+        let b: u64 = if i3 + 1 >= count { count - 1 } else { i3 + 1 }
+        let dx: f32 = xs.at[b] - xs.at[a]
+        let dy: f32 = ys.at[b] - ys.at[a]
+        let hl: f32 = hypotf(dx, dy)
+        let inv: f32 = if hl > 0.0 { 1.0 / hl } else { 1.0 }
+        vec_push<f32>(&txs, dx * inv)
+        vec_push<f32>(&tys, dy * inv)
+    }
+    return BorrowCurve { len_v: total, ds: ds, count: count, xs: xs, ys: ys, txs: txs, tys: tys }
+}
+
+function borrow_unit(v: f32) -> f32 {
+    return borrow_clamp(v, 0.0, 1.0)
+}
+
+function borrow_draw_comet(curve: BorrowCurve, grid: Vec<f32>, scale: f32, tail_len: f32, white_head: f32, c: ptr<Canvas>) {
+    let s1: f32 = curve.len_v
+    if s1 <= 0.25 { return }
+    let step: f32 = 1.9
+    let half: f32 = step * 0.5
+    let born: f32 = borrow_unit(s1 / (12.0 * scale + 2.0))
+    let s_start: f32 = (-4.0) * scale
+    let s_end: f32 = s1 + 11.0 * scale
+    let i0: i32 = (floorf(s_start / half) as i32)
+    let i1: i32 = (ceilf(s_end / half) as i32)
+    let inv_start: f32 = 1.0 / maxf(10.0, 38.0 * scale)
+    let head_rad_sq: f32 = 54.0 * scale * scale
+    let head_strength: f32 = 1.65
+    let mut ink: BorrowInk = borrow_ink_new()
+    let mut i: i32 = i0
+    while i <= i1 {
+        let s: f32 = (i as f32) * half
+        let dx: f32 = s1 - s
+        let soft: f32 = borrow_smooth((s + 4.0 * scale) * inv_start)
+        if soft > 0.004 or dx <= 12.0 * scale {
+            let odd: i32 = if i % 2 != 0 { 1 } else { 0 }
+            let wh: f32 = if white_head > 0.0 { borrow_smooth(dx / white_head) } else { 1.0 }
+            let front_fall: f32 = if dx < 0.0 { expf(dx / (2.9 * scale)) } else { 1.0 }
+            let wide: f32 = (2.85 + 5.4 * expf((-fabsf(dx)) / (30.0 * scale)) + maxf(0.0, dx) * 0.009) * scale
+            let along_fall: f32 = 0.36 + 0.76 * expf((-maxf(0.0, dx)) / tail_len)
+            let head_base: f32 = head_strength * expf((-(dx * dx)) / head_rad_sq)
+            let got_1: T_f32_f32_f32_f32 = borrow_sample_curve(curve, s)
+            let px0: f32 = got_1.v0
+            let py0: f32 = got_1.v1
+            let tx: f32 = got_1.v2
+            let ty: f32 = got_1.v3
+            let nx: f32 = -ty
+            let ny: f32 = tx
+            let raw_lim: i32 = (ceilf(wide * 2.2 / step) as i32)
+            let j_lim: i32 = if raw_lim > 9 { 9 } else { raw_lim }
+            let lim_odd: i32 = if j_lim % 2 != 0 { 1 } else { 0 }
+            let mut j: i32 = (-j_lim) + (if lim_odd != odd { 1 } else { 0 })
+            let inv_wide: f32 = 1.0 / maxf(0.8, wide)
+            let nx_coord: f32 = s * 0.052 + 22.0 * 31.7
+            while j <= j_lim {
+                let dy: f32 = (j as f32) * step
+                let n_val: f32 = ht_noise_at(grid, nx_coord, ((j as f32) + 11.0) * 0.62)
+                let dw: f32 = dy * inv_wide
+                let tail: f32 = expf(-(dw * dw)) * along_fall * (0.42 + 0.94 * n_val) * front_fall
+                let head: f32 = head_base * expf((-(dy * dy)) / head_rad_sq)
+                let lum: f32 = (tail * soft + head) * born
+                let d: f32 = step * minf(1.0, lum)
+                if d > 0.26 { borrow_ink_push(&ink, px0 + nx * dy, py0 + ny * dy, d, wh) }
+                j += 2
+            }
+        }
+        i += 1
+    }
+    # Flush from tail redness toward the hot white head (matching first-touch order).
+    borrow_ink_flush_one(ink.b5, 5, c)
+    borrow_ink_flush_one(ink.b4, 4, c)
+    borrow_ink_flush_one(ink.b3, 3, c)
+    borrow_ink_flush_one(ink.b2, 2, c)
+    borrow_ink_flush_one(ink.b1, 1, c)
+    borrow_ink_flush_one(ink.b0, 0, c)
+    borrow_ink_flush_one(ink.b6, 6, c)
+}
+
+function borrow_round(v: f32) -> f32 {
+    return floorf(v + 0.5)
+}
+
+function borrow_plate_begin(c: ptr<Canvas>, slot: u32, w: u32, h: u32) {
+    let pw: u32 = if w == 0 { 3 } else { w * 3 }
+    let ph: u32 = if h == 0 { 3 } else { h * 3 }
+    canvas_offscreen_begin(c, slot, pw, ph)
+    canvas_set_transform(c, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    canvas_clear_rect(c, 0.0, 0.0, (pw as f32), (ph as f32))
+    canvas_alpha(c, 1.0)
+    canvas_shadow(c, 0.0, 0.0, 0.0, "rgba(0,0,0,0)")
+    canvas_set_transform(c, 3.0, 0.0, 0.0, 3.0, 0.0, 0.0)
+    canvas_fill_style(c, BORROW_PAPER)
+}
+
+function borrow_rng(st: ptr<u32>) -> f32 {
+    st[0] = st[0] * 16807
+    return (st[0] as f32) / 4294967296.0
+}
+
+function borrow_disc(c: ptr<Canvas>, x: f32, y: f32, r: f32) {
+    canvas_begin_path(c)
+    canvas_arc(c, x, y, r, 0.0, BORROW_TAU, false)
+    canvas_fill(c)
+}
+
+function borrow_clamp(v: f32, lo: f32, hi: f32) -> f32 {
+    return maxf(lo, minf(hi, v))
+}
+
+function borrow_ink_new() -> BorrowInk {
+    return BorrowInk { b0: vec_new<f32>(0), b1: vec_new<f32>(0), b2: vec_new<f32>(0), b3: vec_new<f32>(0), b4: vec_new<f32>(0), b5: vec_new<f32>(0), b6: vec_new<f32>(0) }
+}
+
+function borrow_sample_curve(curve: BorrowCurve, s: f32) -> T_f32_f32_f32_f32 {
+    let last: u64 = curve.count - 1
+    if s <= 0.0 {
+        let tx: f32 = curve.txs.at[0]
+        let ty: f32 = curve.tys.at[0]
+        return T_f32_f32_f32_f32 { v0: curve.xs.at[0] + tx * s, v1: curve.ys.at[0] + ty * s, v2: tx, v3: ty }
+    }
+    if s >= curve.len_v {
+        let over: f32 = s - curve.len_v
+        let tx2: f32 = curve.txs.at[last]
+        let ty2: f32 = curve.tys.at[last]
+        return T_f32_f32_f32_f32 { v0: curve.xs.at[last] + tx2 * over, v1: curve.ys.at[last] + ty2 * over, v2: tx2, v3: ty2 }
+    }
+    let u: f32 = s / curve.ds
+    let raw: u64 = (floorf(u) as u64)
+    let i: u64 = if raw + 1 >= curve.count { last - 1 } else { raw }
+    let f: f32 = u - (i as f32)
+    let x: f32 = curve.xs.at[i] + (curve.xs.at[i + 1] - curve.xs.at[i]) * f
+    let y: f32 = curve.ys.at[i] + (curve.ys.at[i + 1] - curve.ys.at[i]) * f
+    let tx3: f32 = curve.txs.at[i] + (curve.txs.at[i + 1] - curve.txs.at[i]) * f
+    let ty3: f32 = curve.tys.at[i] + (curve.tys.at[i + 1] - curve.tys.at[i]) * f
+    return T_f32_f32_f32_f32 { v0: x, v1: y, v2: tx3, v3: ty3 }
+}
+
+function borrow_ink_push(ink: ptr<BorrowInk>, x: f32, y: f32, d: f32, red: f32) {
+    if d <= 0.24 { return }
+    if red < 0.04 and d > 1.75 {
+        borrow_ink_push_vec(&ink.b6, x, y, d)
+        return
+    }
+    let ri: u32 = (borrow_clamp(borrow_round(red * 5.0), 0.0, 5.0) as u32)
+    if ri == 0 {
+        borrow_ink_push_vec(&ink.b0, x, y, d)
+    } elif ri == 1 {
+        borrow_ink_push_vec(&ink.b1, x, y, d)
+    } elif ri == 2 {
+        borrow_ink_push_vec(&ink.b2, x, y, d)
+    } elif ri == 3 {
+        borrow_ink_push_vec(&ink.b3, x, y, d)
+    } elif ri == 4 {
+        borrow_ink_push_vec(&ink.b4, x, y, d)
+    } else {
+        borrow_ink_push_vec(&ink.b5, x, y, d)
+    }
+}
+
+function borrow_ink_flush_one(arr: Vec<f32>, idx: u32, c: ptr<Canvas>) {
+    let n: u64 = arr.len
+    if n == 0 { return }
+    let got_1: T_u8_u8_u8 = borrow_ink_color(idx)
+    let r: u8 = got_1.v0
+    let g: u8 = got_1.v1
+    let b: u8 = got_1.v2
+    canvas_fill_rgba(c, (r as i32), (g as i32), (b as i32), 1.0)
+    canvas_fill_rects_batch(c, arr)
+}
+
+function borrow_ink_push_vec(v: ptr<Vec<f32>>, x: f32, y: f32, d: f32) {
+    vec_push<f32>(v, x - d * 0.5)
+    vec_push<f32>(v, y - d * 0.5)
+    vec_push<f32>(v, d)
+    vec_push<f32>(v, d)
+}
+
+function borrow_ink_color(idx: u32) -> T_u8_u8_u8 {
+    if idx >= 6 { return T_u8_u8_u8 { v0: 255, v1: 255, v2: 255 } }
+    let red: f32 = (idx as f32) / 5.0
+    let r: u8 = (borrow_round(239.0 + (248.0 - 239.0) * red) as u8)
+    let g: u8 = (borrow_round(238.0 + (54.0 - 238.0) * red) as u8)
+    let b: u8 = (borrow_round(233.0 + (78.0 - 233.0) * red) as u8)
+    return T_u8_u8_u8 { v0: r, v1: g, v2: b }
+}

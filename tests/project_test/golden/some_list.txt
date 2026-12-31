@@ -1,0 +1,9 @@
+exit=0
+--- stdout
+tests/some.flow::a month is at least 1 (some)
+tests/some.flow::months end in june (some)
+tests/some.flow::a door is never open (some)
+tests/some.flow::numbers are small (some)
+
+4 test case(s)
+--- stderr

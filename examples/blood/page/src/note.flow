@@ -1,0 +1,36 @@
+import std.sum
+import "stdlib/sys.flow"
+
+function save_note(path: string, body: string) -> Result<u64, i32> with Fs, Clock {
+    let ts: u64 = Clock.now()
+    let err: i32 = Fs.write_atomic(path, body)
+    if err != IO_OK { return Result.Err(err) }
+    return Result.Ok(ts)
+}
+
+function save_now() -> Result<u64, i32> {
+    handle Fs, Clock with SystemFs, SystemClock {
+        return save_note("a.txt", "hi")
+    }
+}
+
+test "save a note" {
+    handle Fs, Clock with MemFs(), FixedClock {
+        let Result.Ok(ts) = save_note("/a.txt", "hi") else {
+            expect false
+            return
+        }
+        expect ts == 0
+    }
+}
+
+test "a failed save keeps the original note" {
+    handle Fs, Clock with SimFs(2, -1), FixedClock {
+        Fs.write("/note", "first")
+        let Result.Err(why) = save_note("/note", "second") else {
+            expect false
+            return
+        }
+        expect strcmp(Fs.read_text("/note"), "first") == 0
+    }
+}

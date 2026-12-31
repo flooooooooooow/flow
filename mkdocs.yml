@@ -93,6 +93,7 @@ nav:
     - Core: library/core.md
     - Processes: library/process.md
     - Regular Expressions: library/regex.md
+    - JSONPath: library/json-path.md
     - errno and Signals: library/os.md
     - Byte Buffer: library/bytebuf.md
     - Autodiff: library/autodiff.md

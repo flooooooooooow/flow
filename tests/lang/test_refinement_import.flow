@@ -1,0 +1,33 @@
+# A refinement type of another file keeps its checks: literals, the checked
+# conversion, and a match that covers every value. The programs that must be
+# refused are in tests/scripts/refinement_import.flow.
+#
+# Returns 0, or the number of the failing check.
+
+import tests.fixtures.refinement.months { Month, quarter }
+import tests.fixtures.refinement.after { after }
+
+function half(m: Month) -> i32 {
+    match m {
+        1 | 2 | 3 | 4 | 5 | 6 => { return 1 }
+        7 | 8 | 9 | 10 | 11 | 12 => { return 2 }
+    }
+}
+
+function quarter_of(n: u8) -> i32 {
+    let m: Month = n else { return 0 }
+    return quarter(m)
+}
+
+function main() -> i32 {
+    let may: Month = 5
+    if quarter(may) != 2 { return 1 }
+    if quarter(12) != 4 { return 2 }
+    if quarter_of(40) != 0 { return 3 }
+    if quarter_of(7) != 3 { return 4 }
+    if half(6) != 1 or half(7) != 2 { return 5 }
+    if after(12) != 1 { return 6 }
+    let made: Month = Month.of(9)
+    if quarter(made) != 3 { return 7 }
+    return 0
+}
