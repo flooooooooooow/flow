@@ -78,9 +78,9 @@ The owner is `lib/stdlib/science/sofia_ir.flow`. Nodes carry an operation tag, e
 | Boundary sampling and RHS | `sofia_ir_rhs_1d:281–297`, `sofia_ir_enforce_boundary:299–306` | Periodic wrapping, fixed Dirichlet endpoints with zero endpoint RHS; boundary test 30–39 preserves a linear steady field, 48–59 rejects invalid BC and NaN spacing/time |
 | Time integration | `sofia_ir_step_1d:311–354` | Euler, midpoint RK2, classical RK4; diffusion test 44–62 exercises Euler/RK4; boundary test 42–47, 83–96 rejects invalid step/method and duplicate buffers. Independent RK2 accuracy remains unverified here |
 
-Test paths in this table are under `tests/lang/`. The executable example `examples/science/sofia/symbolic_diffusion.flow:19–24` constructs the heat equation using the following API calls. This standalone program reproduces the graph construction and RHS validation, without the example's time integration:
+Test paths in this table are under `tests/lang/`. The executable example `examples/science/sofia/symbolic_diffusion.flow:19–24` constructs the heat equation using the following API calls. This standalone program reproduces the graph construction and RHS validation, without the example's time integration. `sofia_ir` has since moved to the package repository `flow-ODE-PDE-Schnizz`, so this repository does not compile it:
 
-```flow ignore="sofia_ir moved to the package repository flow-ODE-PDE-Schnizz"
+```flow-pseudocode
 import "stdlib/science/sofia_ir.flow"
 
 function main() -> i32 {
