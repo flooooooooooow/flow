@@ -179,6 +179,8 @@ server. Its limits are fields:
 `Authorization` and `Cookie` go to the server in the call. A redirect to
 another host, port or scheme leaves them out.
 
+A call without a `User-Agent` header says `flow`.
+
 `http_encode(out, text)` writes text so that it can be part of an address.
 
 ## Limits
