@@ -1,0 +1,53 @@
+# The model. Every other file in this folder runs this one.
+#
+# A heart is an oscillator (Van der Pol, 1928): it charges slowly, then fires.
+
+export flow Heart {
+    state v: f64 = 0.5
+    state w: f64 = 0.0
+    param drive: f64 = 1.0
+
+    solver { dt 1 ms method rk4 }
+
+    v evolves as drive * w
+    w evolves as drive * (3.0 * (1.0 - v * v) * w - v)
+}
+
+# With drive 1 the oscillator takes this many seconds for one beat.
+export const BEAT: f64 = 8.859
+
+# The rates a heart may be given, in beats a minute.
+type Rate = u8 where self >= 40 and self <= 180
+
+# A heart at that many beats a minute, or at the nearest rate that is allowed.
+export function heart_at(bpm: u8) -> Heart {
+    let mut h: Heart = Heart.new()
+    h.drive = BEAT * (allowed(bpm) as u8 as f64) / 60.0
+    return h
+}
+
+function allowed(bpm: u8) -> Rate {
+    if bpm < 40 { return 40 }
+    let rate: Rate = bpm else { return 180 }
+    return rate
+}
+
+# One millisecond. True when the heart beats.
+export function beats(h: ptr<Heart>) -> bool {
+    let before = h.v
+    Heart.step(h, 0.001)
+    return before < 0.0 and h.v >= 0.0
+}
+
+# The specification: a heart set to a rate beats at that rate. `every` runs
+# all 141 of them for a minute.
+#
+# flow test --project examples/heart/heart.flow
+test "the heart keeps time" (every rate: Rate) {
+    let bpm = rate as u8
+    let mut h: Heart = heart_at(bpm)
+    let mut n: i32 = 0
+    for ms in 0 to 60000 { if beats(&h) { n += 1 } }
+    let off = n - (bpm as i32)
+    expect off >= 0 - 1 and off <= 1
+}

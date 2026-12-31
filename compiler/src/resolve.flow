@@ -29,7 +29,7 @@ import .pipeline_fusion { flowc_fuse_pipelines }
 import .shader_dsl { flowc_shader_expand_in_place }
 import .enum_payload { flowc_ep_expand_local_in_place, flowc_ep_expand_with_in_place, flowc_ep_exported_decls }
 import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place, flowc_derive_exported_templates }
-import .refine { flowc_refine_expand_in_place }
+import .refine { flowc_refine_expand_with_in_place, flowc_refine_exports, flowc_refine_pick }
 import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place }
@@ -380,7 +380,18 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
     }
     # `type T = Base where predicate` becomes a distinct type, its two
     # functions, and the checks on literals and matches.
-    let m2r: i32 = flowc_refine_expand_in_place(src, mf, cap)
+    let mut rlen: i32 = 0
+    let mut refined: ptr<u8> = null
+    if flowc_xenum_on == 1 and strlen(path) > 0 {
+        refined = malloc(FLOWC_XENUM_IMPORT_CAP as i64)
+        if refined != null {
+            rlen = flowc_xenum_imported(path, src, mf, refined, FLOWC_XENUM_IMPORT_CAP, 2)
+        }
+    }
+    let m2r: i32 = flowc_refine_expand_with_in_place(src, mf, cap, refined, rlen)
+    if refined != null {
+        free(refined)
+    }
     if m2r < 0 {
         return m2r
     }
@@ -479,6 +490,9 @@ let mut flowc_xenum_len: ptr<i32> = null
 # The exported derive templates of each file, in the same text buffer.
 let mut flowc_xenum_doff: ptr<i32> = null
 let mut flowc_xenum_dlen: ptr<i32> = null
+# The refinement types and the function headers that use them.
+let mut flowc_xenum_roff: ptr<i32> = null
+let mut flowc_xenum_rlen: ptr<i32> = null
 
 # The directories imports resolve against. A change of either forgets the
 # files read so far.
@@ -492,7 +506,9 @@ function flowc_xenum_set_dirs(search_dir: string, project_root: string) -> void 
         flowc_xenum_len = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
         flowc_xenum_doff = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
         flowc_xenum_dlen = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
-        if flowc_xenum_doff == null or flowc_xenum_dlen == null {
+        flowc_xenum_roff = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
+        flowc_xenum_rlen = malloc((FLOWC_XENUM_MAX_DEPS as i64) * 4) as ptr<i32>
+        if flowc_xenum_doff == null or flowc_xenum_dlen == null or flowc_xenum_roff == null or flowc_xenum_rlen == null {
             flowc_xenum_on = 0
             return
         }
@@ -543,6 +559,8 @@ function flowc_xenum_dep(path: ptr<u8>) -> i32 {
     flowc_xenum_len[row] = 0
     flowc_xenum_doff[row] = flowc_xenum_tlen
     flowc_xenum_dlen[row] = 0
+    flowc_xenum_roff[row] = 0
+    flowc_xenum_rlen[row] = 0
     flowc_xenum_ndeps = flowc_xenum_ndeps + 1
     let cap: i32 = flowc_src_cap(ps, 65536)
     let buf: ptr<u8> = malloc(cap as i64)
@@ -564,6 +582,20 @@ function flowc_xenum_dep(path: ptr<u8>) -> i32 {
             flowc_xenum_doff[row] = flowc_xenum_tlen
             flowc_xenum_dlen[row] = dw
             flowc_xenum_tlen = flowc_xenum_tlen + dw
+        }
+        # A function here can take a refinement type of a module it imports.
+        # Reading those modules adds their text first.
+        let from: ptr<u8> = malloc(FLOWC_XENUM_IMPORT_CAP as i64)
+        if from != null {
+            let fromn: i32 = flowc_xenum_imported(ps, buf, n, from, FLOWC_XENUM_IMPORT_CAP, 2)
+            let rroom: i32 = FLOWC_XENUM_TEXT_CAP - flowc_xenum_tlen
+            if rroom > 16 {
+                let rw: i32 = flowc_refine_exports(buf, n, from, fromn, flowc_xenum_text + flowc_xenum_tlen, rroom)
+                flowc_xenum_roff[row] = flowc_xenum_tlen
+                flowc_xenum_rlen[row] = rw
+                flowc_xenum_tlen = flowc_xenum_tlen + rw
+            }
+            free(from)
         }
     }
     free(buf)
@@ -621,7 +653,8 @@ function flowc_xenum_import_lines(src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32) 
 # The exported enum declarations of every module that the module at
 # `mpath` imports, into out. src[0, n) is the module's text. Returns the
 # length, 0 when it imports no enum. With `templates` 1 it gives the
-# exported derive templates in place of the enums.
+# exported derive templates in place of the enums, and with 2 the
+# refinement types and the function headers that use them.
 function flowc_xenum_imported(mpath: string, src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32, templates: i32) -> i32 {
     if flowc_xenum_on == 0 or n <= 0 {
         return 0
@@ -672,6 +705,24 @@ function flowc_xenum_imported(mpath: string, src: ptr<u8>, n: i32, out: ptr<u8>,
                         if templates == 1 {
                             doff = flowc_xenum_doff[d]
                             dlen = flowc_xenum_dlen[d]
+                        }
+                    }
+                    if d >= 0 and templates == 2 {
+                        # `import m { a, b }` brings in the functions it names.
+                        dlen = 0
+                        let mut ns: i32 = p.arena.nodes[i].name_end
+                        while ns < ln and lines[ns] != 123 and lines[ns] != 10 {
+                            ns = ns + 1
+                        }
+                        let mut ne: i32 = ns - 1
+                        if ns < ln and lines[ns] == 123 {
+                            ne = ns
+                            while ne < ln and lines[ne] != 125 {
+                                ne = ne + 1
+                            }
+                        }
+                        if flowc_xenum_rlen[d] > 0 {
+                            o = o + flowc_refine_pick(flowc_xenum_text + flowc_xenum_roff[d], flowc_xenum_rlen[d], lines, ns, ne, out + o, cap - o - 2)
                         }
                     }
                     if dlen > 0 and o + dlen + 2 < cap {

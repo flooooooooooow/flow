@@ -465,6 +465,13 @@ function flowc_tc_lookup_fn(ctx: TcCtx, start: i32, end: i32) -> i32 {
     if flowc_tc_span_is(ctx.src, start, end, "sizeof") == 1 {
         return 1
     }
+    # The vector builtins (sem_vector.flow).
+    if flowc_tc_span_is(ctx.src, start, end, "vec_load") == 1 or flowc_tc_span_is(ctx.src, start, end, "vec_store") == 1 {
+        return 1
+    }
+    if flowc_tc_span_is(ctx.src, start, end, "vec_any") == 1 or flowc_tc_span_is(ctx.src, start, end, "vec_all") == 1 or flowc_tc_span_is(ctx.src, start, end, "vec_mask") == 1 {
+        return 1
+    }
     # Stable type identity and target layout (#775).
     if flowc_tc_span_is(ctx.src, start, end, "alignof") == 1 {
         return 1

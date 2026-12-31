@@ -1,0 +1,1155 @@
+# The call graph.
+#
+# Ported from Blood's home page (site/app in github.com/anomalyco/blood, tag
+# v0.0.28). Copyright (c) 2026 Anomaly, MIT. licenses/THIRD-PARTY-NOTICES.md
+# has the notice.
+
+import "ink.flow"
+import "shared.flow"
+
+struct IncrCurveMeta {
+    off: u64,
+    count: u64,
+    len_v: f32,
+    ds: f32,
+    ax: f32,
+    ay: f32,
+    bx: f32,
+    by_v: f32,
+    ex: f32,
+    ey: f32
+}
+
+struct IncrCurves {
+    ready: bool,
+    narrow: bool,
+    meta: [IncrCurveMeta; 9],
+    xs: Vec<f32>,
+    ys: Vec<f32>,
+    txs: Vec<f32>,
+    tys: Vec<f32>
+}
+
+struct IncrWire {
+    lit: f32,
+    v_lit: f32,
+    to_lit: f32,
+    tint: f32,
+    v_tint: f32,
+    to_tint: f32,
+    cold: f32,
+    v_cold: f32,
+    to_cold: f32,
+    reach_v: f32,
+    launch_at: f32,
+    launch_dur: f32,
+    launch_kind: u32
+}
+
+struct IncrNode {
+    state_v: u32,
+    next: u32,
+    arrive_at: f32,
+    hop: f32,
+    burst_x: f32,
+    burst_y: f32,
+    burst: f32,
+    burst_red: f32,
+    burst_alpha: f32,
+    dir_x: f32,
+    dir_y: f32,
+    bump: f32,
+    v_bump: f32
+}
+
+struct IncrPulse {
+    edge: u32,
+    s: f32,
+    dur: f32,
+    tint: f32,
+    power: f32,
+    die: f32,
+    dying: bool,
+    tail_reveal: bool
+}
+
+struct IncrState {
+    w: f32,
+    h: f32,
+    dpr: f32,
+    mode: u32,
+    sel: u32,
+    narrow: bool,
+    visible: bool,
+    hidden: bool,
+    reduced: bool,
+    muted: bool,
+    animating: bool,
+    raf_on: bool,
+    track_w: f32,
+    track_h: f32,
+    track_dpr: f32,
+    track_narrow: bool,
+    track_kawaii: bool,
+    track_ready: bool,
+    kawaii: bool,
+    dancing: bool,
+    df: DanceFrame,
+    pulse: f32,
+    beat_seen: i32,
+    t: f32,
+    armed: bool,
+    sfx_loaded: bool,
+    last_tick_t: f32,
+    stat_wraps: [bool; 12],
+    stat_from: u32,
+    chant: u8,
+    chant_bar: i32,
+    curves: IncrCurves,
+    noise: Vec<f32>,
+    wires: [IncrWire; 9],
+    nodes: [IncrNode; 9],
+    pulses: [IncrPulse; 32],
+    pulse_count: u32
+}
+
+struct IncrInk {
+    buckets: Vec<Vec<f32>>,
+    touched: Vec<u32>
+}
+
+const incr_EDGE_A: [u32; 9] = [0, 0, 1, 1, 3, 4, 5, 4, 2]
+const INCR_HOT_BUCKET: u32 = 576
+const incr_PULSE_CAP: u64 = 32
+const incr_NODE_PAUSE: f32 = 0.022
+const incr_EDGE_B: [u32; 9] = [1, 2, 3, 4, 5, 5, 6, 7, 8]
+const incr_NR: [f32; 126] = [80.0, 68.0, 97.0, 74.0, 80.0, 90.0, 80.0, 103.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 121.0, 32.0, 168.0, 18.0, 244.0, 48.0, 254.0, 103.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 80.0, 160.0, 63.0, 166.0, 80.0, 182.0, 80.0, 195.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 135.0, 124.0, 168.0, 124.0, 130.0, 294.0, 199.0, 302.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 80.0, 252.0, 97.0, 258.0, 80.0, 274.0, 80.0, 287.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 199.0, 314.0, 176.0, 326.0, 150.0, 326.0, 130.0, 312.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 80.0, 344.0, 63.0, 350.0, 80.0, 366.0, 80.0, 379.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 254.0, 344.0, 271.0, 350.0, 254.0, 366.0, 254.0, 379.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 254.0, 160.0, 237.0, 166.0, 254.0, 182.0, 254.0, 195.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+const incr_WR: [f32; 126] = [84.0, 111.0, 108.0, 95.0, 132.0, 102.0, 156.0, 111.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 84.0, 121.0, 96.0, 158.0, 120.0, 193.0, 151.0, 190.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 268.0, 111.0, 292.0, 111.0, 294.0, 42.0, 336.0, 42.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 268.0, 121.0, 286.0, 133.0, 316.0, 136.0, 336.0, 121.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 448.0, 37.0, 470.0, 22.0, 496.0, 22.0, 518.0, 35.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 448.0, 111.0, 478.0, 108.0, 488.0, 54.0, 518.0, 49.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 622.0, 42.0, 652.0, 61.0, 682.0, 52.0, 710.0, 42.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 448.0, 121.0, 500.0, 96.0, 568.0, 150.0, 606.0, 125.0, 644.0, 100.0, 674.0, 138.0, 710.0, 121.0, 273.0, 190.0, 326.0, 220.0, 412.0, 208.0, 488.0, 193.0, 564.0, 178.0, 634.0, 168.0, 710.0, 190.0]
+const incr_NX: [i32; 9] = [8000, 8000, 25400, 8000, 25400, 8000, 8000, 25400, 25400]
+const incr_WX: [i32; 9] = [4200, 21200, 21200, 39200, 39200, 57000, 72800, 72800, 72800]
+const incr_NY: [i32; 9] = [3200, 12400, 12400, 21600, 30800, 30800, 40000, 40000, 21600]
+const incr_WY: [i32; 9] = [11600, 11600, 19000, 4200, 11600, 4200, 4200, 11600, 19000]
+
+function incr_paint(s: ptr<IncrState>) {
+    incr_ensure_curves(s)
+    incr_ensure_noise(s)
+    let view_w: f32 = if s.narrow { 340.0 } else { 880.0 }
+    let view_h: f32 = if s.narrow { 440.0 } else { 232.0 }
+    let dpr: f32 = minf(3.0, maxf(2.0, s.dpr))
+    let scale: f32 = roundf(view_w * dpr) / view_w
+    let rebake: bool = not s.track_ready or fabsf(s.track_dpr - scale) > 0.001 or s.track_narrow != s.narrow or s.track_kawaii != false
+    let mut c: Canvas = canvas_new()
+    if rebake {
+        canvas_offscreen_begin(&c, 0, 1, 1)
+        canvas_size(&c, view_w, view_h, scale)
+        canvas_clear_rect(&c, 0.0, 0.0, view_w, view_h)
+        incr_draw_tracks(&c, s.curves, s.noise)
+        canvas_offscreen_end(&c)
+    }
+    canvas_size(&c, view_w, view_h, scale)
+    canvas_clear_rect(&c, 0.0, 0.0, view_w, view_h)
+    canvas_draw_offscreen(&c, 0, 0.0, 0.0, view_w, view_h)
+    let d: DanceFrame = if s.reduced { kw_rest_frame() } else { s.df }
+    let dg: f32 = if d.active { d.gain } else { 0.0 }
+    let wire_scale: f32 = if s.narrow { 0.56 } else { 0.62 }
+    let step: f32 = if s.narrow { 1.65 } else { 1.75 }
+    let mut ink: IncrInk = incr_ink_new()
+    for i in (0 as u64) to 9 {
+        let w: IncrWire = s.wires[i]
+        if w.lit <= 0.015 or w.reach_v <= 0.01 { continue }
+        let m: IncrCurveMeta = s.curves.meta[i]
+        let len_v: f32 = m.len_v
+        incr_draw_comet(&ink, s.curves, s.noise, i, 0.0, len_v * incr_unit(w.reach_v), 20.0 + (i as f32) * 3.0, w.lit * 0.82 * (1.0 + d.kick * 0.42 * dg), 1.0, 0.16 * w.reach_v, w.cold, w.tint, 0.0, wire_scale * (0.78 + d.kick * 0.22 * dg), step, len_v * 1.6 + 60.0, 1000000000.0, 0.0, false, 0.0)
+        if d.active and w.reach_v > 0.85 and w.lit > 0.18 {
+            let a: u32 = incr_EDGE_A[i]
+            let hop: f32 = s.nodes[(a as u64)].hop
+            let cycle: f32 = if d.intensity > 0.52 { 1.0 } else { 2.0 }
+            let u: f32 = incr_fract((d.beat_pos - hop * 0.28) / cycle)
+            let trail: f32 = incr_clamp(len_v * 0.42, 34.0, 86.0)
+            let ps: f32 = u * (len_v + trail)
+            let fade: f32 = incr_smooth(u * 6.0) * incr_smooth((1.0 - u) * 3.5) * d.amount
+            if fade > 0.02 { incr_draw_comet(&ink, s.curves, s.noise, i, 0.0, minf(len_v, ps), 180.0 + (i as f32) * 7.0, w.lit * (0.55 + 0.55 * dg) * fade, 0.0, incr_smooth((len_v - ps + 12.0) / 18.0), 0.0, w.tint, 20.0, wire_scale * (0.85 + 0.28 * dg), step, trail, trail, 0.0, false, 0.0) }
+        }
+        if w.reach_v > 0.92 {
+            let alpha: f32 = w.lit * incr_smooth((w.reach_v - 0.92) / 0.08) * 0.68 * (1.0 + d.kick * 0.35 * dg)
+            incr_draw_arrow(&c, m, w.tint, alpha)
+        }
+    }
+    let pc: u32 = s.pulse_count
+    let mut pi: u32 = 0
+    while pi < pc {
+        let p: IncrPulse = s.pulses[(pi as u64)]
+        let pe: u64 = (p.edge as u64)
+        let len_v2: f32 = s.curves.meta[pe].len_v
+        let trail2: f32 = incr_clamp(len_v2 * 0.58, 54.0, 128.0)
+        let head_exit: f32 = incr_smooth((len_v2 - p.s + 14.0) / 22.0)
+        let tail_fade: f32 = incr_smooth((len_v2 + trail2 - p.s) / (trail2 * 0.75))
+        let live: f32 = if p.dying { 1.0 } else { tail_fade }
+        let white_head: f32 = if p.tint > 0.1 { 26.0 } else { 0.0 }
+        let stretch_v: f32 = if p.dying { 0.0 - 0.15 * p.die } else { 0.65 * expf(0.0 - p.s / 28.0) }
+        incr_draw_comet(&ink, s.curves, s.noise, pe, 0.0, minf(len_v2 + 2.0, p.s), 70.0 + (p.edge as f32) * 11.0, p.power * live, 0.0, head_exit * (1.0 - p.die), 0.0, p.tint, white_head, wire_scale * 1.05, step, trail2, trail2, p.die, true, stretch_v)
+        pi += 1
+    }
+    for i2 in (0 as u64) to 9 {
+        let n: IncrNode = s.nodes[i2]
+        if n.burst > 0.0 and n.burst < 1.0 { incr_draw_burst(&ink, n.burst_x, n.burst_y, n.burst, 13.0 * wire_scale * 1.45, n.burst_red, n.burst_alpha, 101.0 + (i2 as f32) * 5.0, 10) }
+    }
+    incr_ink_flush(ink, &c)
+    let bytes: Canvas = c
+    canvas_show("#cv-incr", &bytes)
+    s.track_ready = true
+    s.track_w = view_w
+    s.track_h = view_h
+    s.track_dpr = scale
+    s.track_narrow = s.narrow
+    s.track_kawaii = false
+}
+
+function incr_step(s: ptr<IncrState>, dt: f32) -> bool {
+    incr_ensure_curves(s)
+    let view_w: f32 = if s.narrow { 340.0 } else { 880.0 }
+    let mut sim_busy: bool = false
+    let mut dirty: bool = false
+    for i in (0 as u64) to 9 {
+        let mut w: IncrWire = s.wires[i]
+        let len_v: f32 = s.curves.meta[i].len_v
+        if w.launch_at >= 0.0 and s.t >= w.launch_at {
+            let kind: u32 = w.launch_kind
+            let got_1: T_f32_f32_f32 = incr_kind_style(kind)
+            let lit: f32 = got_1.v0
+            let tint: f32 = got_1.v1
+            let cold: f32 = got_1.v2
+            let dur: f32 = if w.launch_dur > 0.0 { w.launch_dur } else { incr_wire_dur(s.curves, i) }
+            let over: f32 = minf(0.4, (s.t - w.launch_at) / dur)
+            w.launch_at = -1.0
+            w.to_lit = lit
+            w.to_tint = tint
+            w.to_cold = cold
+            if w.lit < 0.36 {
+                w.reach_v = over
+                w.tint = tint
+                w.cold = cold
+            } else {
+                w.reach_v = maxf(w.reach_v, over)
+            }
+            let mut pick_2: f32 = 0.0
+            if kind == 4 or kind == 5 {
+                pick_2 = 0.96
+            } elif kind == 3 {
+                pick_2 = 0.36
+            } else {
+                pick_2 = 0.0
+            }
+            let ptint: f32 = pick_2
+            let mut pick_3: f32 = 0.0
+            if kind == 4 or kind == 5 {
+                pick_3 = 1.05
+            } elif kind == 3 {
+                pick_3 = 0.8
+            } else {
+                pick_3 = 0.72
+            }
+            let ppower: f32 = pick_3
+            incr_spawn_pulse(s, IncrPulse { edge: (i as u32), s: over * len_v, dur: dur, tint: ptint, power: ppower, die: 0.0, dying: false, tail_reveal: true })
+            sim_busy = true
+        }
+        let got_4: T_f32_f32 = incr_advance(w.lit, w.v_lit, w.to_lit, dt, if w.to_lit > w.lit { 0.16 } else { 0.18 })
+        let nlit: f32 = got_4.v0
+        let nvlit: f32 = got_4.v1
+        if fabsf(nlit - w.to_lit) < 0.003 and fabsf(nvlit) < 0.02 {
+            w.v_lit = 0.0
+            w.lit = w.to_lit
+        } else {
+            w.v_lit = nvlit
+            w.lit = nlit
+        }
+        let got_5: T_f32_f32 = incr_advance(w.tint, w.v_tint, w.to_tint, dt, 0.18)
+        let ntint: f32 = got_5.v0
+        let nvtint: f32 = got_5.v1
+        if fabsf(ntint - w.to_tint) < 0.003 and fabsf(nvtint) < 0.02 {
+            w.v_tint = 0.0
+            w.tint = w.to_tint
+        } else {
+            w.v_tint = nvtint
+            w.tint = ntint
+        }
+        let got_6: T_f32_f32 = incr_advance(w.cold, w.v_cold, w.to_cold, dt, 0.18)
+        let ncold: f32 = got_6.v0
+        let nvcold: f32 = got_6.v1
+        if fabsf(ncold - w.to_cold) < 0.003 and fabsf(nvcold) < 0.02 {
+            w.v_cold = 0.0
+            w.cold = w.to_cold
+        } else {
+            w.v_cold = nvcold
+            w.cold = ncold
+        }
+        if w.launch_at >= 0.0 or w.lit != w.to_lit or w.tint != w.to_tint or w.cold != w.to_cold { sim_busy = true }
+        s.wires[i] = w
+    }
+    let mut write_v: u64 = 0
+    let mut idx: u32 = 0
+    while idx < s.pulse_count {
+        let mut p: IncrPulse = s.pulses[(idx as u64)]
+        let len_v2: f32 = s.curves.meta[(p.edge as u64)].len_v
+        let trail: f32 = incr_clamp(len_v2 * 0.58, 54.0, 128.0)
+        let mut keep: bool = false
+        if p.dying {
+            p.die = minf(1.0, p.die + dt / 0.14)
+            p.s += len_v2 / p.dur * dt * (1.0 - p.die) * 0.25
+            if p.die >= 1.0 {
+                keep = false
+            } else {
+                keep = true
+                sim_busy = true
+            }
+        } else {
+            p.s += len_v2 / p.dur * dt
+            if p.tail_reveal {
+                let we: u64 = (p.edge as u64)
+                let mut w2: IncrWire = s.wires[we]
+                w2.reach_v = minf(1.0, maxf(w2.reach_v, p.s / len_v2))
+                s.wires[we] = w2
+            }
+            if p.s >= len_v2 + trail {
+                keep = false
+            } else {
+                keep = true
+                sim_busy = true
+            }
+        }
+        if keep {
+            s.pulses[write_v] = p
+            write_v += 1
+        }
+        idx += 1
+    }
+    s.pulse_count = (write_v as u32)
+    let mut best_found: bool = false
+    let mut best_kind: u32 = 0
+    let mut best_pan: f32 = 0.0
+    let mut best_hop: f32 = 0.0
+    let mut best_prio: i32 = -1
+    for i2 in (0 as u64) to 9 {
+        let mut n: IncrNode = s.nodes[i2]
+        let old_state: u32 = n.state_v
+        if n.arrive_at >= 0.0 and s.t >= n.arrive_at {
+            n.arrive_at = -1.0
+            n.state_v = n.next
+            if n.next != 0 and n.next != 1 {
+                n.burst = 0.001
+                let mut pick_7: f32 = 0.0
+                if n.next == 4 or n.next == 5 {
+                    pick_7 = 0.92
+                } elif n.next == 3 {
+                    pick_7 = 0.35
+                } else {
+                    pick_7 = 0.0
+                }
+                n.burst_red = pick_7
+                let mut pick_8: f32 = 0.0
+                if n.next == 4 or n.next == 5 {
+                    pick_8 = 0.82
+                } elif n.next == 3 {
+                    pick_8 = 0.45
+                } else {
+                    pick_8 = 0.34
+                }
+                n.burst_alpha = pick_8
+                n.v_bump = if n.next == 4 or n.next == 5 { 56.0 } else { 30.0 }
+                let prio: i32 = incr_tick_prio(n.next)
+                if not best_found or prio > best_prio {
+                    best_found = true
+                    best_kind = n.next
+                    best_pan = (n.burst_x / view_w * 2.0 - 1.0) * 0.34
+                    best_hop = n.hop
+                    best_prio = prio
+                }
+            }
+            sim_busy = true
+        }
+        if n.state_v != old_state { dirty = true }
+        if n.burst > 0.0 and n.burst < 1.0 {
+            n.burst = minf(1.0, n.burst + dt / 0.21)
+            if n.burst < 1.0 { sim_busy = true }
+        }
+        let had_bump: bool = fabsf(n.bump) > 0.04 or fabsf(n.v_bump) > 0.5
+        if had_bump {
+            let got_9: T_f32_f32 = incr_advance(n.bump, n.v_bump, 0.0, dt, 0.2)
+            let nb: f32 = got_9.v0
+            let nvb: f32 = got_9.v1
+            n.bump = nb
+            n.v_bump = nvb
+            sim_busy = true
+            dirty = true
+        } else {
+            n.bump = 0.0
+            n.v_bump = 0.0
+        }
+        if n.arrive_at >= 0.0 { sim_busy = true }
+        s.nodes[i2] = n
+    }
+    if not sim_busy { s.armed = false }
+    s.animating = sim_busy
+    return dirty
+}
+
+function incr_new(init: ptr<u8>) -> IncrState {
+    let raw: ptr<u8> = ""
+    let sig: bool = false
+    let mode: u32 = if sig { 1 } else { 0 }
+    let n: u64 = if sig { 1 } else { 1 }
+    let sel: u32 = if n > 5 { 5 } else { (n as u32) }
+    let mut s: IncrState = IncrState { w: 880.0, h: 232.0, dpr: 2.0, mode: mode, sel: sel, narrow: false, visible: true, hidden: false, reduced: false, muted: false, animating: false, raf_on: false, track_w: 0.0, track_h: 0.0, track_dpr: 0.0, track_narrow: false, track_kawaii: false, track_ready: false, kawaii: false, dancing: false, df: kw_rest_frame(), pulse: 0.0, beat_seen: -1, t: 0.0, armed: false, sfx_loaded: false, last_tick_t: -1000.0, stat_wraps: [false; 12], stat_from: sel * 2 + mode, chant: 0, chant_bar: 0, curves: incr_curves_empty(), noise: vec_new<f32>(0), wires: [incr_wire_zero(), incr_wire_zero(), incr_wire_zero(), incr_wire_zero(), incr_wire_zero(), incr_wire_zero(), incr_wire_zero(), incr_wire_zero(), incr_wire_zero()], nodes: [incr_node_zero(), incr_node_zero(), incr_node_zero(), incr_node_zero(), incr_node_zero(), incr_node_zero(), incr_node_zero(), incr_node_zero(), incr_node_zero()], pulses: [incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero(), incr_pulse_zero()], pulse_count: 0 }
+    incr_snap(&s)
+    return s
+}
+
+function stage_incr_change(s: ptr<IncrState>, sel: u32, mode: u32) {
+    s.sel = sel
+    s.mode = mode
+    incr_begin_wave(s)
+    s.animating = true
+}
+
+function incr_ensure_curves(s: ptr<IncrState>) {
+    if s.curves.ready and s.curves.narrow == s.narrow { return }
+    let narrow: bool = s.narrow
+    vec_clear<f32>(&s.curves.xs)
+    vec_clear<f32>(&s.curves.ys)
+    vec_clear<f32>(&s.curves.txs)
+    vec_clear<f32>(&s.curves.tys)
+    let mut pxs: Vec<f32> = vec_new<f32>(74)
+    let mut pys: Vec<f32> = vec_new<f32>(74)
+    let mut cum: Vec<f32> = vec_new<f32>(74)
+    let spacing: f32 = 1.6
+    for edge in (0 as u64) to 9 {
+        vec_clear<f32>(&pxs)
+        vec_clear<f32>(&pys)
+        vec_clear<f32>(&cum)
+        let base: u64 = edge * 14
+        let mut pick_1: u64 = 0
+        if narrow {
+            pick_1 = 1
+        } elif edge >= 7 {
+            pick_1 = 2
+        } else {
+            pick_1 = 1
+        }
+        let nseg: u64 = pick_1
+        vec_push<f32>(&pxs, incr_rv(narrow, base))
+        vec_push<f32>(&pys, incr_rv(narrow, base + 1))
+        vec_push<f32>(&cum, 0.0)
+        let mut total: f32 = 0.0
+        for seg in 0 to nseg {
+            let sb: u64 = base + seg * 6
+            let ax: f32 = incr_rv(narrow, sb)
+            let ay: f32 = incr_rv(narrow, sb + 1)
+            let bx: f32 = incr_rv(narrow, sb + 2)
+            let by_v: f32 = incr_rv(narrow, sb + 3)
+            let cx: f32 = incr_rv(narrow, sb + 4)
+            let cy: f32 = incr_rv(narrow, sb + 5)
+            let dx: f32 = incr_rv(narrow, sb + 6)
+            let dy: f32 = incr_rv(narrow, sb + 7)
+            let mut stepi: u64 = 1
+            while stepi <= 36 {
+                let t: f32 = (stepi as f32) / 36.0
+                let mt: f32 = 1.0 - t
+                let m2: f32 = mt * mt
+                let t2: f32 = t * t
+                let x: f32 = m2 * mt * ax + 3.0 * m2 * t * bx + 3.0 * mt * t2 * cx + t2 * t * dx
+                let y: f32 = m2 * mt * ay + 3.0 * m2 * t * by_v + 3.0 * mt * t2 * cy + t2 * t * dy
+                let prev: u64 = pxs.len - 1
+                let ddx: f32 = x - pxs.at[prev]
+                let ddy: f32 = y - pys.at[prev]
+                total += sqrtf(ddx * ddx + ddy * ddy)
+                vec_push<f32>(&pxs, x)
+                vec_push<f32>(&pys, y)
+                vec_push<f32>(&cum, total)
+                stepi += 1
+            }
+        }
+        let n: u64 = pxs.len
+        let len_v: f32 = total
+        let raw_cnt: u64 = (ceilf(len_v / spacing) as u64) + 1
+        let count: u64 = if raw_cnt < 2 { 2 } else { raw_cnt }
+        let ds: f32 = if len_v > 0.0 { len_v / ((count - 1) as f32) } else { 1.0 }
+        let off: u64 = s.curves.xs.len
+        let mut seg_i: u64 = 0
+        for i in 0 to count {
+            let target: f32 = (i as f32) * ds
+            while seg_i + 2 < n and cum.at[seg_i + 1] < target {
+                seg_i += 1
+            }
+            let span: f32 = cum.at[seg_i + 1] - cum.at[seg_i]
+            let u: f32 = if span > 0.000001 { (target - cum.at[seg_i]) / span } else { 0.0 }
+            vec_push<f32>(&s.curves.xs, pxs.at[seg_i] + (pxs.at[seg_i + 1] - pxs.at[seg_i]) * u)
+            vec_push<f32>(&s.curves.ys, pys.at[seg_i] + (pys.at[seg_i + 1] - pys.at[seg_i]) * u)
+        }
+        for i2 in 0 to count {
+            let ai: u64 = if i2 == 0 { 0 } else { i2 - 1 }
+            let bi: u64 = if i2 + 1 < count { i2 + 1 } else { count - 1 }
+            let ddx2: f32 = s.curves.xs.at[off + bi] - s.curves.xs.at[off + ai]
+            let ddy2: f32 = s.curves.ys.at[off + bi] - s.curves.ys.at[off + ai]
+            let h0: f32 = sqrtf(ddx2 * ddx2 + ddy2 * ddy2)
+            let h: f32 = if h0 > 0.0 { h0 } else { 1.0 }
+            vec_push<f32>(&s.curves.txs, ddx2 / h)
+            vec_push<f32>(&s.curves.tys, ddy2 / h)
+        }
+        let last: u64 = off + count - 1
+        let ex: f32 = s.curves.xs.at[last]
+        let ey: f32 = s.curves.ys.at[last]
+        let back: u64 = off + (if count >= 4 { count - 4 } else { 0 })
+        let ang: f32 = atan2f(ey - s.curves.ys.at[back], ex - s.curves.xs.at[back])
+        s.curves.meta[edge] = IncrCurveMeta { off: off, count: count, len_v: if len_v > 0.0 { len_v } else { 1.0 }, ds: ds, ax: ex - cosf(ang - 0.5) * 6.2, ay: ey - sinf(ang - 0.5) * 6.2, bx: ex - cosf(ang + 0.5) * 6.2, by_v: ey - sinf(ang + 0.5) * 6.2, ex: ex, ey: ey }
+    }
+    s.curves.narrow = narrow
+    s.curves.ready = true
+}
+
+function incr_ensure_noise(s: ptr<IncrState>) {
+    if s.noise.len == HT_NOISE_LEN { return }
+    s.noise = ht_noise_grid()
+}
+
+function incr_draw_tracks(c: ptr<Canvas>, curves: IncrCurves, grid: Vec<f32>) {
+    let mut rects: Vec<f32> = vec_new<f32>(800)
+    for e in (0 as u64) to 9 {
+        let m: IncrCurveMeta = curves.meta[e]
+        let len_v: f32 = m.len_v
+        vec_clear<f32>(&rects)
+        let pitch: f32 = 2.9
+        let seed_v: f32 = (e as f32) + 1.0
+        let mut s: f32 = 3.0
+        while s <= len_v - 2.0 {
+            let got_1: T_f32_f32_f32_f32 = incr_sample_curve(curves, e, s)
+            let x: f32 = got_1.v0
+            let y: f32 = got_1.v1
+            let tx: f32 = got_1.v2
+            let ty: f32 = got_1.v3
+            let edge_soft: f32 = incr_smooth(s / 10.0) * incr_smooth((len_v - s) / 8.0)
+            let n: f32 = ht_noise_at(grid, s * 0.07 + seed_v * 17.0, seed_v * 5.0)
+            let off: f32 = (n - 0.5) * 1.1
+            let d: f32 = (0.68 + 0.42 * n) * (0.45 + 0.55 * edge_soft)
+            if d > 0.28 {
+                let px: f32 = x - ty * off - d * 0.5
+                let py: f32 = y + tx * off - d * 0.5
+                vec_push<f32>(&rects, px)
+                vec_push<f32>(&rects, py)
+                vec_push<f32>(&rects, d)
+                vec_push<f32>(&rects, d)
+            }
+            s += pitch
+        }
+        if not (rects.len == 0) {
+            canvas_fill_rgba(c, 176, 172, 164, 0.28)
+            canvas_fill_rects_batch(c, rects)
+        }
+        canvas_stroke_rgba(c, 156, 152, 144, 0.24)
+        canvas_line_width(c, 0.95)
+        canvas_line_cap(c, 1)
+        canvas_line_join(c, 1)
+        canvas_begin_path(c)
+        canvas_move_to(c, m.ax, m.ay)
+        canvas_line_to(c, m.ex, m.ey)
+        canvas_line_to(c, m.bx, m.by_v)
+        canvas_stroke(c)
+    }
+}
+
+function incr_ink_new() -> IncrInk {
+    let mut buckets: Vec<Vec<f32>> = vec_new<Vec<f32>>(577)
+    for i in (0 as u64) to 577 {
+        vec_push<Vec<f32>>(&buckets, vec_new<f32>(0))
+    }
+    let touched: Vec<u32> = vec_new<u32>(128)
+    return IncrInk { buckets: buckets, touched: touched }
+}
+
+function incr_draw_comet(ink: ptr<IncrInk>, curves: IncrCurves, grid: Vec<f32>, edge: u64, s0: f32, s1: f32, seed_v: f32, power: f32, rest: f32, head_gain_v: f32, cold: f32, tint: f32, white_head: f32, sc: f32, step: f32, tail_len: f32, trail: f32, die: f32, dissolve: bool, stretch: f32) {
+    if power <= 0.01 or s1 <= s0 + 0.25 { return }
+    let half: f32 = step * 0.5
+    let rest_u: f32 = incr_unit(rest)
+    let head_gain: f32 = incr_unit(head_gain_v)
+    let cold_u: f32 = incr_unit(cold)
+    let tint_u: f32 = incr_unit(tint)
+    let die_u: f32 = incr_unit(die)
+    let seed_u: u32 = incr_seed_u(seed_v)
+    let st: f32 = incr_clamp(stretch, -0.45, 0.9)
+    let wide_mul: f32 = 1.0 - st * 0.17
+    let head_x_mul: f32 = 1.0 + st * 0.42
+    let born: f32 = incr_unit((s1 - s0) / (12.0 * sc + 2.0))
+    let has_trail: bool = trail < 100000000.0
+    let s_start: f32 = maxf(s0 - 4.0 * sc, if has_trail { s1 - trail - 6.0 * sc } else { s0 - 4.0 * sc })
+    let s_end: f32 = s1 + (11.0 - 4.0 * rest_u) * sc * (0.45 + 0.55 * head_gain) * maxf(0.75, head_x_mul)
+    let i0: i32 = (floorf(s_start / half) as i32)
+    let i1: i32 = (ceilf(s_end / half) as i32)
+    let inv_trail: f32 = if has_trail { 1.0 / maxf(12.0, trail * 0.6) } else { 0.0 }
+    let inv_start: f32 = 1.0 / maxf(10.0, 38.0 * sc)
+    let head_rad_sq: f32 = 54.0 * sc * sc
+    let head_x_rad_sq: f32 = head_rad_sq * head_x_mul * head_x_mul
+    let head_strength: f32 = (1.65 - 0.58 * rest_u) * head_gain
+    let om: f32 = 1.0 - die_u
+    let drift_ease: f32 = 1.0 - om * om * om
+    let scatter_ease: f32 = 1.0 - om * om
+    let blush: f32 = if die_u > 0.0 { sinf(minf(1.0, die_u / 0.65) * 3.1415927) * 0.55 } else { 0.0 }
+    let mut i: i32 = i0
+    while i <= i1 {
+        let sf: f32 = (i as f32) * half
+        let dx: f32 = s1 - sf
+        let odd: i32 = incr_parity(i)
+        let soft0: f32 = incr_smooth((sf - s0 + 4.0 * sc) * inv_start)
+        let soft_t: f32 = if has_trail { incr_smooth((sf - (s1 - trail)) * inv_trail) } else { 1.0 }
+        let soft: f32 = soft0 * soft_t
+        if soft > 0.004 or dx <= 12.0 * sc {
+            let wh: f32 = if white_head > 0.0 { incr_smooth(dx / white_head) } else { 1.0 }
+            let base_red: f32 = tint_u * wh
+            let mut pick_1: f32 = 0.0
+            if die_u > 0.0 {
+                if dissolve {
+                    pick_1 = 1.0
+                } else {
+                    let q: f32 = dx / (34.0 * sc)
+                    pick_1 = expf(0.0 - q * q)
+                }
+            } else {
+                pick_1 = 0.0
+            }
+            let cut_zone: f32 = pick_1
+            let local_die: f32 = die_u * cut_zone
+            let tip_feather: f32 = if local_die > 0.0 { incr_smooth((dx + 9.0 * sc * (1.0 - local_die)) / (20.0 * sc)) } else { 1.0 }
+            let front_fall: f32 = if dx < 0.0 { expf(dx / (2.9 * sc)) } else { 1.0 }
+            let wide: f32 = (2.85 + (5.4 - 2.9 * rest_u) * expf(0.0 - fabsf(dx) / (30.0 * sc)) * (0.4 + 0.6 * head_gain) * wide_mul + maxf(0.0, dx) * 0.009) * sc
+            let along_fall: f32 = 0.36 + 0.76 * expf(0.0 - maxf(0.0, dx) / tail_len)
+            let head_base: f32 = head_strength * expf(0.0 - dx * dx / head_x_rad_sq) * (1.0 - local_die * 0.97)
+            let col_cool: f32 = maxf(cold_u * (1.0 - base_red * 0.4), local_die * 0.88 * (1.0 - blush * 0.65))
+            let col_alpha0: f32 = 1.0 - cold_u * (1.0 - base_red) * 0.34
+            let col_red0: f32 = if local_die > 0.0 { base_red * (1.0 - local_die * 0.32 + blush * 0.38) } else { base_red }
+            let mut pick_2: f32 = 0.0
+            if local_die > 0.0 {
+                if dissolve {
+                    pick_2 = col_alpha0 * (1.0 - local_die)
+                } else {
+                    pick_2 = col_alpha0 * (1.0 - local_die * 0.34)
+                }
+            } else {
+                pick_2 = col_alpha0
+            }
+            let col_alpha: f32 = pick_2
+            let col_red: f32 = incr_unit(col_red0)
+            let col_cool_u: f32 = incr_unit(col_cool)
+            let got_3: T_f32_f32_f32_f32 = incr_sample_curve(curves, edge, sf)
+            let x0: f32 = got_3.v0
+            let y0_v: f32 = got_3.v1
+            let tx: f32 = got_3.v2
+            let ty: f32 = got_3.v3
+            let nx: f32 = 0.0 - ty
+            let ny: f32 = tx
+            let j_lim: i32 = (minf(9.0, ceilf(wide * 2.2 / step)) as i32)
+            let jbits: i32 = (incr_parity(j_lim) + odd) % 2
+            let j_start: i32 = 0 - j_lim + jbits
+            let inv_wide: f32 = 1.0 / maxf(0.8, wide)
+            let nx_coord: f32 = sf * 0.052 + seed_v * 31.7
+            let mut j: i32 = j_start
+            while j <= j_lim {
+                let dy: f32 = (j as f32) * step
+                let n_val: f32 = ht_noise_at(grid, nx_coord, ((j as f32) + 11.0) * 0.62)
+                let tail: f32 = expf(0.0 - dy * inv_wide * (dy * inv_wide)) * along_fall * (0.42 + 0.94 * n_val) * front_fall
+                let head: f32 = head_base * expf(0.0 - dy * dy / head_rad_sq)
+                let lum0: f32 = (tail * soft * (1.0 - local_die * 0.35 * (1.0 - tip_feather)) + head) * power * born
+                let px0: f32 = x0 + nx * dy
+                let py0: f32 = y0_v + ny * dy
+                let mut lum: f32 = lum0
+                let mut alpha: f32 = col_alpha
+                let mut r: f32 = col_red
+                let mut px: f32 = px0
+                let mut py: f32 = py0
+                if local_die > 0.005 {
+                    let h1: f32 = ht_hash01(incr_i32_bits(i), incr_i32_bits(j), seed_u)
+                    let h2: f32 = ht_hash01(incr_i32_bits(i + 17), incr_i32_bits(j - 9), seed_u + 3)
+                    let h3: f32 = ht_hash01(incr_i32_bits(i - 5), incr_i32_bits(j + 23), seed_u + 7)
+                    let near_tip: f32 = if dissolve { 1.0 } else { incr_smooth(1.15 - fabsf(dx) / (28.0 * sc)) }
+                    let lift: f32 = local_die * (0.28 + 0.95 * near_tip)
+                    let drift_s: f32 = (1.5 + h1 * 11.5) * drift_ease * lift * sc
+                    let drift_n: f32 = ((h2 - 0.5) * 14.0 + (0.6 + h3 * 4.5) * local_die) * scatter_ease * lift * sc
+                    px = px + tx * drift_s + nx * drift_n
+                    py = py + ty * drift_s + ny * drift_n
+                    if near_tip > 0.05 or dissolve {
+                        let mut pick_4: f32 = 0.0
+                        if dissolve {
+                            pick_4 = 0.0
+                        } elif h3 > 0.52 {
+                            pick_4 = 0.28 + 0.38 * (h3 - 0.52) / 0.48
+                        } else {
+                            pick_4 = 0.0
+                        }
+                        let keep: f32 = pick_4
+                        let fade: f32 = incr_smooth(1.0 - (local_die - h1 * 0.24) / (0.44 + h2 * 0.38))
+                        let survive: f32 = maxf(keep, fade)
+                        let mix_surv: f32 = 1.0 - near_tip + near_tip * survive
+                        lum = lum0 * (0.46 + 0.54 * mix_surv)
+                        alpha = col_alpha * mix_surv * (0.58 + 0.42 * tip_feather + keep * 0.5)
+                    } else {
+                        lum = lum0 * (1.0 - local_die * 0.26 * (1.0 - tip_feather * 0.4))
+                        alpha = col_alpha * (1.0 - local_die * 0.28)
+                    }
+                    if blush > 0.1 and h2 > 0.55 { r = incr_unit(r + blush * 0.4) }
+                }
+                let dot: f32 = step * minf(1.0, lum)
+                if dot > 0.26 and alpha > 0.04 { incr_ink_push(ink, px, py, dot, r, col_cool_u, alpha) }
+                j += 2
+            }
+        }
+        i += 1
+    }
+}
+
+function incr_unit(v: f32) -> f32 {
+    return incr_clamp(v, 0.0, 1.0)
+}
+
+function incr_fract(v: f32) -> f32 {
+    return v - floorf(v)
+}
+
+function incr_clamp(v: f32, lo: f32, hi: f32) -> f32 {
+    return maxf(lo, minf(hi, v))
+}
+
+function incr_smooth(v: f32) -> f32 {
+    let c: f32 = incr_unit(v)
+    return c * c * (3.0 - 2.0 * c)
+}
+
+function incr_draw_arrow(c: ptr<Canvas>, m: IncrCurveMeta, red: f32, alpha: f32) {
+    if alpha <= 0.03 { return }
+    let r: u8 = incr_byte(218.0 + (244.0 - 218.0) * red)
+    let g: u8 = incr_byte(216.0 + (68.0 - 216.0) * red)
+    let b: u8 = incr_byte(210.0 + (88.0 - 210.0) * red)
+    canvas_stroke_rgba(c, (r as i32), (g as i32), (b as i32), alpha)
+    canvas_line_width(c, 1.1)
+    canvas_line_cap(c, 1)
+    canvas_line_join(c, 1)
+    canvas_begin_path(c)
+    canvas_move_to(c, m.ax, m.ay)
+    canvas_line_to(c, m.ex, m.ey)
+    canvas_line_to(c, m.bx, m.by_v)
+    canvas_stroke(c)
+}
+
+function incr_draw_burst(ink: ptr<IncrInk>, x: f32, y: f32, progress: f32, radius: f32, red: f32, alpha: f32, seed_v: f32, count: u32) {
+    if progress <= 0.0 or progress >= 1.0 or alpha <= 0.01 { return }
+    let expand: f32 = 1.0 - (1.0 - progress) * (1.0 - progress) * (1.0 - progress)
+    let fade: f32 = incr_smooth(progress / 0.14) * incr_smooth((1.0 - progress) / 0.78)
+    let seed_u: u32 = incr_seed_u(seed_v)
+    for i in 0 to (count as u64) {
+        let iu: u32 = (i as u32)
+        let h1: f32 = ht_hash01(iu, seed_u, 11)
+        let h2: f32 = ht_hash01(iu, seed_u, 29)
+        let ang: f32 = (i as f32) / (count as f32) * 6.2831853 + (h1 - 0.5) * 0.55
+        let dist: f32 = radius * (0.28 + 0.72 * h2) * expand
+        let px: f32 = x + cosf(ang) * dist
+        let py: f32 = y + sinf(ang) * dist
+        let d: f32 = (0.65 + 0.95 * h1) * (0.35 + 0.65 * fade)
+        incr_ink_push(ink, px, py, d, red, 0.2 * progress, alpha * fade * (0.55 + 0.45 * h2))
+    }
+}
+
+function incr_ink_flush(ink: IncrInk, c: ptr<Canvas>) {
+    let nt: u64 = ink.touched.len
+    for t in 0 to nt {
+        let idx: u32 = ink.touched.at[t]
+        let iu: u64 = (idx as u64)
+        if idx == INCR_HOT_BUCKET {
+            canvas_fill_rgba(c, 255, 255, 255, 1.0)
+        } else {
+            let ai: u32 = idx % 24
+            let q1: u32 = idx / 24
+            let ci: u32 = q1 % 4
+            let ri: u32 = q1 / 4
+            let red: f32 = (ri as f32) / 5.0
+            let cool: f32 = (ci as f32) / 3.0
+            let raw_a: f32 = 0.09 + 0.91 * ((ai as f32) / 23.0)
+            let alpha: f32 = floorf(raw_a * 100.0 + 0.5) / 100.0
+            let got_1: T_u8_u8_u8 = incr_ink_color(red, cool)
+            let r: u8 = got_1.v0
+            let g: u8 = got_1.v1
+            let b: u8 = got_1.v2
+            canvas_fill_rgba(c, (r as i32), (g as i32), (b as i32), alpha)
+        }
+        canvas_fill_rects_batch(c, ink.buckets.at[iu])
+    }
+}
+
+function incr_kind_style(kind: u32) -> T_f32_f32_f32 {
+    if kind == 4 or kind == 5 { return T_f32_f32_f32 { v0: 0.88, v1: 0.94, v2: 0.1 } }
+    if kind == 3 { return T_f32_f32_f32 { v0: 0.64, v1: 0.34, v2: 0.24 } }
+    if kind == 2 { return T_f32_f32_f32 { v0: 0.54, v1: 0.0, v2: 0.22 } }
+    return T_f32_f32_f32 { v0: 0.0, v1: 0.0, v2: 0.28 }
+}
+
+function incr_wire_dur(curves: IncrCurves, edge: u64) -> f32 {
+    let len_v: f32 = curves.meta[edge].len_v
+    return incr_clamp(0.085 + len_v / 2800.0, 0.1, 0.21)
+}
+
+function incr_spawn_pulse(s: ptr<IncrState>, p: IncrPulse) {
+    let cnt: u64 = (s.pulse_count as u64)
+    if cnt < incr_PULSE_CAP {
+        s.pulses[cnt] = p
+        s.pulse_count += 1
+        return
+    }
+    for i in (0 as u64) to incr_PULSE_CAP {
+        if s.pulses[i].dying {
+            s.pulses[i] = p
+            return
+        }
+    }
+    s.pulses[0] = p
+}
+
+function incr_advance(x: f32, v: f32, target: f32, dt: f32, duration: f32) -> T_f32_f32 {
+    let w: f32 = 2.0 * 3.1415927 / duration
+    let offset: f32 = x - target
+    let k: f32 = v + w * offset
+    let decay: f32 = expf(0.0 - w * dt)
+    return T_f32_f32 { v0: target + (offset + k * dt) * decay, v1: (v - w * k * dt) * decay }
+}
+
+function incr_tick_prio(st: u32) -> i32 {
+    if st == 5 {
+        return 4
+    }
+    if st == 4 {
+        return 3
+    }
+    if st == 3 {
+        return 2
+    }
+    if st == 2 { return 1 }
+    return 0
+}
+
+function incr_curves_empty() -> IncrCurves {
+    return IncrCurves { ready: false, narrow: false, meta: [incr_curve_meta_zero(), incr_curve_meta_zero(), incr_curve_meta_zero(), incr_curve_meta_zero(), incr_curve_meta_zero(), incr_curve_meta_zero(), incr_curve_meta_zero(), incr_curve_meta_zero(), incr_curve_meta_zero()], xs: vec_new<f32>(0), ys: vec_new<f32>(0), txs: vec_new<f32>(0), tys: vec_new<f32>(0) }
+}
+
+function incr_wire_zero() -> IncrWire {
+    return IncrWire { lit: 0.0, v_lit: 0.0, to_lit: 0.0, tint: 0.0, v_tint: 0.0, to_tint: 0.0, cold: 0.3, v_cold: 0.0, to_cold: 0.3, reach_v: 1.0, launch_at: -1.0, launch_dur: 0.0, launch_kind: 0 }
+}
+
+function incr_node_zero() -> IncrNode {
+    return IncrNode { state_v: 0, next: 0, arrive_at: -1.0, hop: 0.0, burst_x: 0.0, burst_y: 0.0, burst: 1.0, burst_red: 0.0, burst_alpha: 0.0, dir_x: 1.0, dir_y: 0.0, bump: 0.0, v_bump: 0.0 }
+}
+
+function incr_pulse_zero() -> IncrPulse {
+    return IncrPulse { edge: 0, s: 0.0, dur: 0.1, tint: 0.0, power: 0.0, die: 0.0, dying: false, tail_reveal: false }
+}
+
+function incr_snap(s: ptr<IncrState>) {
+    s.pulse_count = 0
+    for e in (0 as u64) to 9 {
+        let kind: u32 = incr_edge_kind(s.sel, s.mode, e)
+        let got_1: T_f32_f32_f32 = incr_kind_style(kind)
+        let lit: f32 = got_1.v0
+        let tint: f32 = got_1.v1
+        let cold: f32 = got_1.v2
+        let mut w: IncrWire = s.wires[e]
+        w.lit = lit
+        w.v_lit = 0.0
+        w.to_lit = lit
+        w.tint = tint
+        w.v_tint = 0.0
+        w.to_tint = tint
+        w.cold = cold
+        w.v_cold = 0.0
+        w.to_cold = cold
+        w.reach_v = 1.0
+        w.launch_at = -1.0
+        w.launch_dur = 0.0
+        w.launch_kind = kind
+        s.wires[e] = w
+    }
+    s.armed = false
+    for i in (0 as u64) to 9 {
+        let st: u32 = incr_node_state(s.sel, s.mode, (i as u32))
+        let mut n: IncrNode = s.nodes[i]
+        n.state_v = st
+        n.next = st
+        n.arrive_at = -1.0
+        n.hop = (incr_dist(s.sel, (i as u32)) as f32)
+        n.burst = 1.0
+        n.bump = 0.0
+        n.v_bump = 0.0
+        n.burst_x = 0.0
+        n.burst_y = 0.0
+        n.burst_red = 0.0
+        n.burst_alpha = 0.0
+        n.dir_x = 1.0
+        n.dir_y = 0.0
+        s.nodes[i] = n
+    }
+}
+
+function incr_begin_wave(s: ptr<IncrState>) {
+    incr_ensure_curves(s)
+    if not s.animating { s.last_tick_t = -1000.0 }
+    let cnt: u64 = (s.pulse_count as u64)
+    for i in 0 to cnt {
+        let mut p: IncrPulse = s.pulses[i]
+        p.dying = true
+        p.tail_reveal = false
+        s.pulses[i] = p
+    }
+    let arrive: [f32; 9] = incr_arrive_all(s.curves, s.sel)
+    for e in (0 as u64) to 9 {
+        let kind: u32 = incr_edge_kind(s.sel, s.mode, e)
+        let a: u32 = incr_EDGE_A[e]
+        let mut w: IncrWire = s.wires[e]
+        if kind != 0 {
+            let pause: f32 = if a == s.sel { 0.0 } else { incr_NODE_PAUSE }
+            w.launch_at = s.t + arrive[(a as u64)] + pause
+            w.launch_kind = kind
+            w.launch_dur = incr_wire_dur(s.curves, e)
+            w.to_lit = 0.0
+        } else {
+            w.launch_at = -1.0
+            w.launch_kind = 0
+            w.launch_dur = 0.0
+            w.to_lit = 0.0
+        }
+        s.wires[e] = w
+    }
+    for i2 in (0 as u64) to 9 {
+        let st: u32 = incr_node_state(s.sel, s.mode, (i2 as u32))
+        let mut n: IncrNode = s.nodes[i2]
+        n.next = st
+        if st == 1 or st == 0 {
+            n.state_v = st
+            n.hop = (incr_dist(s.sel, (i2 as u32)) as f32)
+            n.arrive_at = -1.0
+        } else {
+            let mut incoming: i32 = -1
+            let mut best_hit: f32 = 100000000.0
+            for e2 in (0 as u64) to 9 {
+                let b: u32 = incr_EDGE_B[e2]
+                let a2: u32 = incr_EDGE_A[e2]
+                if b == (i2 as u32) and arrive[(a2 as u64)] < 100000000.0 {
+                    let pause2: f32 = if a2 == s.sel { 0.0 } else { incr_NODE_PAUSE }
+                    let hit: f32 = arrive[(a2 as u64)] + pause2 + incr_wire_dur(s.curves, e2)
+                    if hit < best_hit {
+                        best_hit = hit
+                        incoming = (e2 as i32)
+                    }
+                }
+            }
+            n.hop = (incr_dist(s.sel, (i2 as u32)) as f32)
+            if incoming >= 0 {
+                let got_1: T_f32_f32_f32_f32 = incr_curve_end(s.curves, (incoming as u64))
+                let ex: f32 = got_1.v0
+                let ey: f32 = got_1.v1
+                let tx: f32 = got_1.v2
+                let ty: f32 = got_1.v3
+                n.burst_x = ex
+                n.burst_y = ey
+                n.dir_x = tx
+                n.dir_y = ty
+            } else {
+                let got_2: T_f32_f32 = incr_node_px((i2 as u32), s.narrow)
+                let px: f32 = got_2.v0
+                let py: f32 = got_2.v1
+                n.burst_x = px
+                n.burst_y = py
+                n.dir_x = 1.0
+                n.dir_y = 0.0
+            }
+            if n.state_v == 1 or n.state_v != st { n.state_v = 0 }
+            n.arrive_at = s.t + maxf(0.015, arrive[i2] - 0.015)
+        }
+        s.nodes[i2] = n
+    }
+}
+
+function incr_rv(narrow: bool, idx: u64) -> f32 {
+    if narrow { return incr_NR[idx] }
+    return incr_WR[idx]
+}
+
+function incr_sample_curve(curves: IncrCurves, edge: u64, s: f32) -> T_f32_f32_f32_f32 {
+    let m: IncrCurveMeta = curves.meta[edge]
+    let last: u64 = m.count - 1
+    if s <= 0.0 {
+        let tx: f32 = curves.txs.at[m.off]
+        let ty: f32 = curves.tys.at[m.off]
+        return T_f32_f32_f32_f32 { v0: curves.xs.at[m.off] + tx * s, v1: curves.ys.at[m.off] + ty * s, v2: tx, v3: ty }
+    }
+    if s >= m.len_v {
+        let over: f32 = s - m.len_v
+        let li: u64 = m.off + last
+        let tx2: f32 = curves.txs.at[li]
+        let ty2: f32 = curves.tys.at[li]
+        return T_f32_f32_f32_f32 { v0: curves.xs.at[li] + tx2 * over, v1: curves.ys.at[li] + ty2 * over, v2: tx2, v3: ty2 }
+    }
+    let u: f32 = s / m.ds
+    let ui: u64 = (floorf(u) as u64)
+    let i: u64 = if ui + 1 < m.count { ui } else { last - 1 }
+    let f: f32 = u - (i as f32)
+    let k: u64 = m.off + i
+    let x: f32 = curves.xs.at[k] + (curves.xs.at[k + 1] - curves.xs.at[k]) * f
+    let y: f32 = curves.ys.at[k] + (curves.ys.at[k + 1] - curves.ys.at[k]) * f
+    let tx3: f32 = curves.txs.at[k] + (curves.txs.at[k + 1] - curves.txs.at[k]) * f
+    let ty3: f32 = curves.tys.at[k] + (curves.tys.at[k + 1] - curves.tys.at[k]) * f
+    return T_f32_f32_f32_f32 { v0: x, v1: y, v2: tx3, v3: ty3 }
+}
+
+function incr_seed_u(seed: f32) -> u32 {
+    return ((incr_clamp(seed, 0.0, 1000000.0) as i32) as u32)
+}
+
+function incr_parity(v: i32) -> i32 {
+    let m: i32 = v % 2
+    if m < 0 { return m + 2 }
+    return m
+}
+
+function incr_i32_bits(v: i32) -> u32 {
+    if v >= 0 { return (v as u32) }
+    return 0 - ((0 - v) as u32)
+}
+
+function incr_ink_push(ink: ptr<IncrInk>, x: f32, y: f32, d: f32, red: f32, cool: f32, alpha: f32) {
+    if d <= 0.24 or alpha <= 0.035 { return }
+    let r: f32 = incr_unit(red)
+    let cl: f32 = incr_unit(cool)
+    let al: f32 = incr_unit(alpha)
+    let mut pick_1: u32 = 0
+    if al >= 0.99 and r < 0.04 and cl < 0.04 and d > 1.75 {
+        pick_1 = INCR_HOT_BUCKET
+    } else {
+        let ri: i32 = (floorf(incr_clamp(r * 5.0, 0.0, 5.0) + 0.5) as i32)
+        let ci: i32 = (floorf(incr_clamp(cl * 3.0, 0.0, 3.0) + 0.5) as i32)
+        let ai: i32 = (floorf(incr_clamp((al - 0.09) / 0.91 * 23.0, 0.0, 23.0) + 0.5) as i32)
+        pick_1 = (((ri * 4 + ci) * 24 + ai) as u32)
+    }
+    let idx: u32 = pick_1
+    let iu: u64 = (idx as u64)
+    if ink.buckets.at[iu].len == 0 { vec_push<u32>(&ink.touched, idx) }
+    vec_push<f32>(&ink.buckets.at[iu], x - d * 0.5)
+    vec_push<f32>(&ink.buckets.at[iu], y - d * 0.5)
+    vec_push<f32>(&ink.buckets.at[iu], d)
+    vec_push<f32>(&ink.buckets.at[iu], d)
+}
+
+function incr_byte(v: f32) -> u8 {
+    let c: f32 = incr_clamp(v, 0.0, 255.0)
+    return (floorf(c + 0.5) as u8)
+}
+
+function incr_ink_color(red: f32, cool: f32) -> T_u8_u8_u8 {
+    let br0: f32 = 239.0
+    let bg0: f32 = 238.0
+    let bb0: f32 = 233.0
+    let cr0: f32 = 150.0
+    let cg0: f32 = 146.0
+    let cb0: f32 = 140.0
+    let tr0: f32 = 248.0
+    let tg0: f32 = 54.0
+    let tb0: f32 = 78.0
+    let ur0: f32 = 168.0
+    let ug0: f32 = 50.0
+    let ub0: f32 = 66.0
+    let pr: f32 = br0 + (cr0 - br0) * cool
+    let pg: f32 = bg0 + (cg0 - bg0) * cool
+    let pb: f32 = bb0 + (cb0 - bb0) * cool
+    let rr: f32 = tr0 + (ur0 - tr0) * cool
+    let rg: f32 = tg0 + (ug0 - tg0) * cool
+    let rb: f32 = tb0 + (ub0 - tb0) * cool
+    return T_u8_u8_u8 { v0: incr_byte(pr + (rr - pr) * red), v1: incr_byte(pg + (rg - pg) * red), v2: incr_byte(pb + (rb - pb) * red) }
+}
+
+function incr_curve_meta_zero() -> IncrCurveMeta {
+    return IncrCurveMeta { off: 0, count: 0, len_v: 1.0, ds: 1.0, ax: 0.0, ay: 0.0, bx: 0.0, by_v: 0.0, ex: 0.0, ey: 0.0 }
+}
+
+function incr_edge_kind(sel: u32, mode: u32, e: u64) -> u32 {
+    let a: u32 = incr_EDGE_A[e]
+    let b: u32 = incr_EDGE_B[e]
+    if incr_dist(sel, a) >= 99 { return 0 }
+    let to_v: u32 = incr_node_state(sel, mode, b)
+    if to_v == 0 or to_v == 1 { return 0 }
+    return to_v
+}
+
+function incr_node_state(sel: u32, mode: u32, i: u32) -> u32 {
+    let dist: u32 = incr_dist(sel, i)
+    if i == sel {
+        return 1
+    }
+    if dist >= 99 {
+        return 0
+    }
+    if i >= 6 {
+        return 5
+    }
+    if mode == 0 {
+        return 2
+    }
+    if dist == 1 { return 4 }
+    return 3
+}
+
+function incr_dist(sel: u32, target: u32) -> u32 {
+    let mut d: [u32; 9] = [99, 99, 99, 99, 99, 99, 99, 99, 99]
+    d[(sel as u64)] = 0
+    for turn in (0 as u64) to 9 {
+        for e in (0 as u64) to 9 {
+            let a: u64 = (incr_EDGE_A[e] as u64)
+            let b: u64 = (incr_EDGE_B[e] as u64)
+            let da: u32 = d[a]
+            if da < 98 and d[b] > da + 1 { d[b] = da + 1 }
+        }
+    }
+    return d[(target as u64)]
+}
+
+function incr_arrive_all(curves: IncrCurves, sel: u32) -> [f32; 9] {
+    let mut a: [f32; 9] = [0.0; 9]
+    for i in (0 as u64) to 9 {
+        a[i] = 100000000.0
+    }
+    a[(sel as u64)] = 0.0
+    for pass in (0 as u64) to 9 {
+        for e in (0 as u64) to 9 {
+            let ea: u64 = (incr_EDGE_A[e] as u64)
+            let eb: u64 = (incr_EDGE_B[e] as u64)
+            if a[ea] < 100000000.0 {
+                let pause: f32 = if incr_EDGE_A[e] == sel { 0.0 } else { incr_NODE_PAUSE }
+                let hit: f32 = a[ea] + pause + incr_wire_dur(curves, e)
+                if hit < a[eb] { a[eb] = hit }
+            }
+        }
+    }
+    return a
+}
+
+function incr_curve_end(curves: IncrCurves, edge: u64) -> T_f32_f32_f32_f32 {
+    let m: IncrCurveMeta = curves.meta[edge]
+    let li: u64 = m.off + m.count - 1
+    return T_f32_f32_f32_f32 { v0: m.ex, v1: m.ey, v2: curves.txs.at[li], v3: curves.tys.at[li] }
+}
+
+function incr_node_px(i: u32, narrow: bool) -> T_f32_f32 {
+    return T_f32_f32 { v0: (incr_xh(i, narrow) as f32) / 100.0, v1: (incr_yh(i, narrow) as f32) / 100.0 }
+}
+
+function incr_xh(i: u32, narrow: bool) -> i32 {
+    let idx: u64 = (i as u64)
+    if narrow { return incr_NX[idx] }
+    return incr_WX[idx]
+}
+
+function incr_yh(i: u32, narrow: bool) -> i32 {
+    let idx: u64 = (i as u64)
+    if narrow { return incr_NY[idx] }
+    return incr_WY[idx]
+}

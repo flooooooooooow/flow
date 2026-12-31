@@ -437,6 +437,10 @@
           "path": "language/spans.md"
         },
         {
+          "label": "Vector types",
+          "path": "language/vectors.md"
+        },
+        {
           "label": "Noalias and restrict",
           "path": "language/noalias.md"
         },
@@ -615,6 +619,10 @@
         {
           "label": "Regular Expressions",
           "path": "library/regex.md"
+        },
+        {
+          "label": "JSONPath",
+          "path": "library/json-path.md"
         },
         {
           "label": "errno and Signals",

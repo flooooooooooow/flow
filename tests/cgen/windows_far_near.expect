@@ -1,0 +1,17 @@
+# windef.h defines far and near as empty macros, so both are renamed (#2555).
++ int32_t _flow_far;
++ int32_t _flow_near;
++ int32_t _flow_far = 1;
++ ._flow_far = _flow_far
++ for (int32_t _flow_near = 0; _flow_near <
+- int32_t far
+- int32_t near
+- .far
+- .near
+- ->far
+- ->near
+- ; near
+- ; far
+- ) far
+- ) near
+exit 0

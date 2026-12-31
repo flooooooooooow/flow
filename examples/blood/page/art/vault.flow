@@ -1,0 +1,495 @@
+# The vault and its balance.
+#
+# Ported from Blood's home page (site/app in github.com/anomalyco/blood, tag
+# v0.0.28). Copyright (c) 2026 Anomaly, MIT. licenses/THIRD-PARTY-NOTICES.md
+# has the notice.
+
+import "ink.flow"
+import "shared.flow"
+
+struct ShrinkState {
+    mode: u8,
+    index_v: u32,
+    next: i32,
+    elapsed: f32,
+    rev: f32,
+    opacity: f32,
+    target: f32,
+    sx: f32,
+    sv: f32,
+    visible: bool,
+    hidden: bool,
+    reduced: bool,
+    animating: bool,
+    raf_on: bool,
+    gpu_init: bool,
+    muted: bool,
+    narrow: bool,
+    css_w: f32,
+    css_h: f32,
+    dpr: f32,
+    kawaii: bool,
+    dancing: bool,
+    df: DanceFrame,
+    armed: bool,
+    drip_t: f32,
+    chant: u8,
+    chant_bar: i32
+}
+
+struct shrink_Geom {
+    narrow: bool,
+    lw: f32,
+    lh: f32,
+    stub: f32,
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    pitch: f32,
+    shutter_gap: f32,
+    shutter_thick: f32,
+    lock_gap: f32,
+    xb: [f32; 9],
+    y0_v: f32,
+    y_lock: f32,
+    y_bad: f32,
+    y_base: f32,
+    lock_x: f32,
+    bad_x: f32,
+    start_x: f32,
+    front_x: f32,
+    lock_drop: f32,
+    bad_prog: f32,
+    end_prog: f32,
+    base_alpha: f32,
+    u: f32,
+    rev: f32,
+    opac: f32,
+    old_v: f32,
+    new_v: f32,
+    drop_v: f32,
+    zero_x: f32,
+    zero_y: f32,
+    lock_lbl_x: f32,
+    lock_lbl_y: f32,
+    val0_x: f32,
+    val0_y: f32,
+    val2_x: f32,
+    val2_y: f32,
+    end_lbl_x: f32,
+    end_lbl_y: f32,
+    rev0: f32,
+    rev2: f32
+}
+
+function shrink_paint(s: ptr<ShrinkState>) {
+    let mut g: Canvas = canvas_new()
+    shrink_draw_gpu(s, &g)
+    let gb: Canvas = g
+    canvas_show("#cv-shrink", &gb)
+}
+
+function shrink_tick(s: ptr<ShrinkState>, dt: f32, still: bool) -> bool {
+    if s.mode == 2 {
+        s.opacity = if still { 1.0 } else { minf(1.0, s.opacity + dt / 0.1) }
+        if still {
+            s.rev = 1.0
+            s.sx = s.target
+            s.sv = 0.0
+        }
+        return s.opacity < 1.0
+    }
+    let playing: bool = s.mode == 1
+    if s.next >= 0 {
+        s.opacity = if still { 0.0 } else { maxf(0.0, s.opacity - dt / 0.11) }
+        if s.opacity > 0.0 { return true }
+        s.index_v = (s.next as u32)
+        s.next = -1
+        s.elapsed = 0.0
+        s.rev = if s.mode == 0 { 1.0 } else { 0.0 }
+        if s.index_v < 5 { s.target = 0.0 }
+        s.sx = s.target
+        s.sv = 0.0
+    }
+    s.opacity = if still { 1.0 } else { minf(1.0, s.opacity + dt / 0.1) }
+    let last: bool = s.index_v == 5
+    if playing {
+        s.elapsed += dt
+        let nsteps: u32 = shrink_hist_len(s.index_v)
+        let mut pick_1: f32 = 0.0
+        if still {
+            pick_1 = 0.91
+        } elif last {
+            pick_1 = 2.94
+        } elif nsteps > 0 {
+            pick_1 = 0.44
+        } else {
+            pick_1 = 0.23
+        }
+        let span: f32 = pick_1
+        s.rev = if still { 1.0 } else { maxf(s.rev, shrink_clamp01(s.elapsed / span)) }
+        if not last and s.elapsed >= span + 0.09 { s.next = ((s.index_v + 1) as i32) }
+        if last and s.elapsed >= (if still { 1.5 } else { 3.76 }) { s.target = 1.0 }
+    } else {
+        s.rev = if still { 1.0 } else { minf(1.0, s.rev + dt / 0.24) }
+    }
+    if s.sx != s.target or s.sv != 0.0 {
+        let duration: f32 = if playing { 0.54 } else { 0.36 }
+        let got_2: T_f32_f32 = shrink_advance(s.sx, s.sv, s.target, dt, duration)
+        let nx: f32 = got_2.v0
+        let nv: f32 = got_2.v1
+        if still or fabsf(nx - s.target) < 0.0005 and fabsf(nv) < 0.008 {
+            s.sx = s.target
+            s.sv = 0.0
+        } else {
+            s.sx = nx
+            s.sv = nv
+        }
+    }
+    if playing and s.target == 1.0 and s.sx == 1.0 { s.mode = 3 }
+    return s.mode == 1 or s.rev < 1.0 or s.opacity < 1.0 or s.sx != s.target or s.sv != 0.0
+}
+
+function shrink_new(init: ptr<u8>) -> ShrinkState {
+    let key: ptr<u8> = ""
+    let start_min: bool = false
+    let start_idx: u32 = if start_min { 1 } else { 0 }
+    return ShrinkState { mode: 0, index_v: 5, next: -1, elapsed: 0.0, rev: 1.0, opacity: 1.0, target: if start_min { 1.0 } else { 0.0 }, sx: if start_min { 1.0 } else { 0.0 }, sv: 0.0, visible: true, hidden: false, reduced: false, animating: false, raf_on: false, gpu_init: false, muted: false, narrow: false, css_w: 880.0, css_h: 260.0, dpr: 1.0, kawaii: false, dancing: false, df: kw_rest_frame(), armed: false, drip_t: 0.0, chant: 0, chant_bar: 0 }
+}
+
+function shrink_geom(s: ShrinkState) -> shrink_Geom {
+    let narrow: bool = s.narrow
+    let lw: f32 = if narrow { 360.0 } else { 880.0 }
+    let lh: f32 = if narrow { 220.0 } else { 260.0 }
+    let stub: f32 = if narrow { 8.0 } else { 20.0 }
+    let left: f32 = if narrow { 26.0 } else { 40.0 }
+    let right: f32 = if narrow { 331.0 } else { 842.0 }
+    let top: f32 = if narrow { 54.0 } else { 66.0 }
+    let bottom: f32 = if narrow { 166.0 } else { 196.0 }
+    let pitch: f32 = if narrow { 1.46 } else { 1.68 }
+    let shutter_gap: f32 = if narrow { 4.4 } else { 5.5 }
+    let shutter_thick: f32 = if narrow { 10.2 } else { 13.0 }
+    let lock_gap: f32 = if narrow { 21.0 } else { 26.0 }
+    let val_off: f32 = if narrow { 10.5 } else { 13.0 }
+    let last: bool = s.index_v == 5
+    let nsteps: u32 = shrink_hist_len(s.index_v)
+    let u: f32 = shrink_clamp01(s.sx)
+    let open_v: f32 = 1.0 - u
+    let rev: f32 = s.rev
+    let plot_w: f32 = right - left
+    let total_w: f32 = if last { 3.0 + 5.0 * open_v } else { (nsteps as f32) }
+    let mut xb: [f32; 9] = [right, right, right, right, right, right, right, right, right]
+    let mut cur: f32 = left
+    for i in 0 to (nsteps as u64) {
+        let ii: u32 = (i as u32)
+        xb[i] = cur
+        let w: f32 = if shrink_kept(s.index_v, ii) { 1.0 } else { open_v }
+        if total_w > 0.0 { cur += w / total_w * plot_w }
+    }
+    let plot_h: f32 = bottom - top
+    let y_base: f32 = bottom
+    let first: u32 = shrink_first_balance(s.index_v)
+    let y0_v: f32 = if first != 0 { maxf(top - 18.0, bottom - shrink_mix((first as f32) / 104.0, 0.88, u) * plot_h) } else { y_base }
+    let y_lock: f32 = if last { maxf(top - 18.0, bottom - shrink_mix(1.0, 0.88, u) * plot_h) } else { y0_v }
+    let y_bad: f32 = if last { minf(y_base, bottom - shrink_mix((shrink_balance(5, 7) as f32) / 104.0, 0.0, u) * plot_h) } else { y_lock }
+    let lock_idx: i32 = shrink_lock_idx(s.index_v)
+    let lock_x: f32 = if lock_idx < 0 { right } else { xb[((lock_idx as u32) as u64)] }
+    let bad_x: f32 = xb[7]
+    let start_x: f32 = left - stub
+    let done: bool = rev >= 0.9995
+    let front_x: f32 = if done { right + 48.0 } else { shrink_mix(start_x - 24.0, right + 42.0, rev + 0.17 * rev * (1.0 - rev)) }
+    let mut pick_1: f32 = 0.0
+    if lock_idx < 0 {
+        pick_1 = 0.0
+    } elif done {
+        pick_1 = 1.0
+    } else {
+        pick_1 = shrink_smooth((front_x - (lock_x - 18.0)) / maxf(48.0, plot_w * 0.16))
+    }
+    let lock_drop: f32 = pick_1
+    let mut pick_2: f32 = 0.0
+    if not last {
+        pick_2 = 0.0
+    } elif done {
+        pick_2 = 1.0
+    } else {
+        pick_2 = shrink_smooth((front_x - (bad_x - 10.0)) / maxf(36.0, (right - bad_x) * 0.85))
+    }
+    let bad_prog: f32 = pick_2
+    let mut pick_3: f32 = 0.0
+    if not last {
+        pick_3 = 0.0
+    } elif done {
+        pick_3 = 1.0
+    } else {
+        pick_3 = shrink_smooth((front_x - (right - 20.0)) / 36.0)
+    }
+    let end_prog: f32 = pick_3
+    let base_alpha: f32 = if done { 1.0 } else { shrink_smooth(rev / 0.16) }
+    let mut pick_4: f32 = 0.0
+    if s.reduced {
+        if u < 0.5 {
+            pick_4 = 1.0
+        } else {
+            pick_4 = 0.0
+        }
+    } else {
+        pick_4 = shrink_clamp01((0.48 - u) / 0.3)
+    }
+    let old_v: f32 = pick_4
+    let mut pick_5: f32 = 0.0
+    if s.reduced {
+        if u < 0.5 {
+            pick_5 = 0.0
+        } else {
+            pick_5 = 1.0
+        }
+    } else {
+        pick_5 = shrink_clamp01((u - 0.52) / 0.3)
+    }
+    let new_v: f32 = pick_5
+    let mut pick_6: f32 = 0.0
+    if s.reduced {
+        if u < 0.5 {
+            pick_6 = 1.0
+        } else {
+            pick_6 = 0.0
+        }
+    } else {
+        pick_6 = powf(shrink_clamp01(1.0 - u / 0.36), 1.35)
+    }
+    let drop_v: f32 = pick_6
+    let drop_ease: f32 = 1.0 - powf(1.0 - lock_drop, 3.0)
+    let lock_lift: f32 = (1.0 - drop_ease) * (if narrow { 8.0 } else { 11.0 })
+    let lock_lbl_x: f32 = lock_x + (if narrow { 6.0 } else { 10.0 })
+    let lock_lbl_y: f32 = maxf(12.0, y_lock - lock_gap - lock_lift)
+    let val0_x: f32 = (xb[0] + xb[1]) * 0.5
+    let val0_y: f32 = y0_v - val_off
+    let raw_cx2: f32 = (xb[2] + xb[3]) * 0.5
+    let val2_x: f32 = if narrow { minf(raw_cx2, lock_x - 20.0) } else { raw_cx2 }
+    let val2_y: f32 = y_lock - val_off
+    let end_lbl_x: f32 = right + (if narrow { 9.0 } else { 12.0 })
+    let end_lbl_y: f32 = y_bad + 4.2
+    let rev0: f32 = if done { 1.0 } else { shrink_smooth((front_x - xb[0]) / 42.0) }
+    let rev2: f32 = if done { 1.0 } else { shrink_smooth((front_x - xb[2] + 6.0) / 42.0) }
+    return shrink_Geom { narrow: narrow, lw: lw, lh: lh, stub: stub, left: left, right: right, top: top, bottom: bottom, pitch: pitch, shutter_gap: shutter_gap, shutter_thick: shutter_thick, lock_gap: lock_gap, xb: xb, y0_v: y0_v, y_lock: y_lock, y_bad: y_bad, y_base: y_base, lock_x: lock_x, bad_x: bad_x, start_x: start_x, front_x: front_x, lock_drop: lock_drop, bad_prog: bad_prog, end_prog: end_prog, base_alpha: base_alpha, u: u, rev: rev, opac: shrink_smooth(s.opacity), old_v: old_v, new_v: new_v, drop_v: drop_v, zero_x: start_x - (if narrow { 6.0 } else { 8.0 }), zero_y: y_base + 3.8, lock_lbl_x: lock_lbl_x, lock_lbl_y: lock_lbl_y, val0_x: val0_x, val0_y: val0_y, val2_x: val2_x, val2_y: val2_y, end_lbl_x: end_lbl_x, end_lbl_y: end_lbl_y, rev0: rev0, rev2: rev2 }
+}
+
+function shrink_verb(idx: u32, i: u32) -> u8 {
+    if idx == 0 {
+        if i == 0 { return 2 }
+        if i <= 2 { return 0 }
+        return 1
+    }
+    if idx == 1 {
+        if i == 0 { return 0 }
+        if i <= 2 { return 1 }
+        return 2
+    }
+    if idx == 3 {
+        if i < 2 {
+            return 2
+        } else {
+            return 1
+        }
+    }
+    if idx == 4 {
+        if i == 1 or i == 3 or i == 6 {
+            return 2
+        } elif i == 4 {
+            return 1
+        } else {
+            return 0
+        }
+    }
+    if i == 1 or i == 7 {
+        return 1
+    } elif i == 3 or i == 5 {
+        return 2
+    } else {
+        return 0
+    }
+}
+
+function shrink_from_val(idx: u32, i: u32) -> u32 {
+    if idx == 0 {
+        if i == 1 {
+            return 236
+        } elif i == 2 {
+            return 234
+        } elif i == 3 {
+            return 60
+        } elif i == 4 {
+            return 166
+        } else {
+            return 0
+        }
+    }
+    if idx == 1 {
+        if i == 0 {
+            return 94
+        } elif i == 1 {
+            return 185
+        } elif i == 2 {
+            return 165
+        } else {
+            return 0
+        }
+    }
+    if idx == 3 {
+        if i == 2 {
+            return 150
+        } else {
+            return 0
+        }
+    }
+    if idx == 4 {
+        if i == 0 {
+            return 95
+        } elif i == 2 {
+            return 225
+        } elif i == 4 {
+            return 201
+        } elif i == 5 {
+            return 34
+        } elif i == 7 {
+            return 56
+        } else {
+            return 0
+        }
+    }
+    if i == 0 {
+        return 71
+    } elif i == 1 {
+        return 197
+    } elif i == 2 {
+        return 33
+    } elif i == 4 {
+        return 99
+    } elif i == 6 {
+        return 251
+    } elif i == 7 {
+        return 23
+    } else {
+        return 0
+    }
+}
+
+function shrink_to_val(idx: u32, i: u32) -> u32 {
+    if idx == 5 and (i == 0 or i == 7) { return 1 }
+    return 0
+}
+
+function shrink_kept(idx: u32, i: u32) -> bool {
+    return idx == 5 and (i == 0 or i == 3 or i == 7)
+}
+
+function shrink_bad(idx: u32, i: u32) -> bool {
+    return idx == 5 and i == 7
+}
+
+function shrink_changed(idx: u32, i: u32) -> bool {
+    if idx == 0 { return i == 0 }
+    if idx == 1 { return i == 0 or i == 3 }
+    if idx == 3 { return i == 0 }
+    if idx == 4 { return i == 0 or i == 1 }
+    if idx == 5 { return i == 0 or i == 2 or i == 3 or i == 7 }
+    return false
+}
+
+function shrink_first_balance(idx: u32) -> u32 {
+    if shrink_hist_len(idx) == 0 { return 0 }
+    return shrink_balance(idx, 0)
+}
+
+function shrink_hist_len(idx: u32) -> u32 {
+    if idx == 0 or idx == 1 {
+        return 5
+    }
+    if idx == 2 {
+        return 0
+    }
+    if idx == 3 { return 3 }
+    return 8
+}
+
+function shrink_draw_gpu(s: ptr<ShrinkState>, g: ptr<Canvas>) {
+    let geo: shrink_Geom = shrink_geom(s[0])
+    let scale: f32 = if s.dpr > 2.0 { minf(3.0, s.dpr) } else { 2.0 }
+    gpu_resize(g, maxf(16.0, s.css_w), maxf(16.0, s.css_h), scale)
+    if not s.gpu_init {
+        gpu_create_frag_program(g, 1, "shrink_frag")
+        s.gpu_init = true
+    }
+    gpu_use_program(g, 1)
+    gpu_set_blend(g, GPU_BLEND_NONE)
+    gpu_clear_color(g, 0.0, 0.0, 0.0, 0.0)
+    gpu_uniform_2f(g, "uSize", geo.lw, geo.lh)
+    gpu_uniform_1f(g, "uPitch", geo.pitch)
+    let xs: [f32; 9] = geo.xb
+    gpu_uniform_1fv(g, "uX", vec_part<f32>(&xs[0], 0, 9))
+    gpu_uniform_4f(g, "uY", geo.y0_v, geo.y_lock, geo.y_bad, geo.y_base)
+    let drift: f32 = if s.index_v == 5 and s.next < 0 and not s.reduced and (s.mode == 1 or s.mode == 2) { minf(0.0, s.elapsed - 3.76) } else { 0.0 }
+    let dg: f32 = if s.df.active { s.df.gain } else { 0.0 }
+    let beat_add: f32 = if s.df.active { s.df.beat_pos * dg } else { 0.0 }
+    let idle_drip: f32 = if s.reduced { 0.0 } else { s.drip_t }
+    gpu_uniform_4f(g, "uState", geo.u, geo.front_x, geo.lock_drop, 2.41 + drift + idle_drip + beat_add)
+    gpu_uniform_4f(g, "uShutter", geo.shutter_gap, geo.shutter_thick, geo.start_x, shrink_clamp01(geo.rev))
+    let nr: f32 = if geo.narrow { 1.0 } else { 0.0 }
+    gpu_uniform_4f(g, "uMeta", nr, geo.bad_prog, geo.end_prog, geo.lock_x)
+    gpu_uniform_4f(g, "uDance", 0.0, s.df.kick, s.df.snare, dg)
+    gpu_draw_fullscreen(g)
+}
+
+function shrink_clamp01(x: f32) -> f32 {
+    return minf(1.0, maxf(0.0, x))
+}
+
+function shrink_advance(x: f32, v: f32, target: f32, dt: f32, duration: f32) -> T_f32_f32 {
+    let w: f32 = 6.2831855 / duration
+    let offset: f32 = x - target
+    let k: f32 = v + w * offset
+    let decay: f32 = expf((-w) * dt)
+    return T_f32_f32 { v0: target + (offset + k * dt) * decay, v1: (v - w * k * dt) * decay }
+}
+
+function shrink_mix(a: f32, b: f32, t: f32) -> f32 {
+    return a + (b - a) * t
+}
+
+function shrink_balance(idx: u32, i: u32) -> u32 {
+    if idx == 1 { return 94 }
+    if idx == 4 { return 95 }
+    if idx == 5 {
+        if i == 0 or i == 1 {
+            return 71
+        } elif i == 7 {
+            return 81
+        } else {
+            return 104
+        }
+    }
+    return 0
+}
+
+function shrink_lock_idx(idx: u32) -> i32 {
+    if idx == 0 {
+        return 0
+    } elif idx == 1 {
+        return 3
+    } elif idx == 2 {
+        return -1
+    } elif idx == 3 {
+        return 0
+    } elif idx == 4 {
+        return 1
+    } else {
+        return 3
+    }
+}
+
+function shrink_smooth(x: f32) -> f32 {
+    let t: f32 = shrink_clamp01(x)
+    return t * t * (3.0 - 2.0 * t)
+}

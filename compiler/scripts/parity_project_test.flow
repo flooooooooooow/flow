@@ -74,7 +74,22 @@ function cases_text() -> string {
         "bad_kind|p_every|--kind all\n" +
         "reach|p_reach|-v\n" +
         "reach_list|p_reach|--list --kind reach\n" +
-        "reach_bad|p_reach|other\n"
+        "reach_bad|p_reach|other\n" +
+        "some|p_some|\n" +
+        "some_list|p_some|--list --kind some\n" +
+        "skip|p_skip|\n" +
+        "skip_list|p_skip|--list\n" +
+        "skip_only|p_skip|--skipped\n" +
+        "skip_named|p_skip|-f arm\n" +
+        "skip_part_of_a_name|p_skip|-f ar\n" +
+        "shard_first|p_skip|--shard 1/2\n" +
+        "shard_second|p_skip|--shard 2/2\n" +
+        "shard_empty|p_skip|--shard 9/9\n" +
+        "shard_bad|p_skip|--shard 3/2\n" +
+        "jobs|p_skip|-j 4\n" +
+        "jobs_same_name|p_skip|--jobs=4 -f same\n" +
+        "jobs_fail_fast|p_skip|-j 2 --fail-fast\n" +
+        "jobs_bad|p_skip|--jobs many\n"
 }
 
 # Strings the whole gate shares (module statics cannot be strings).
@@ -164,6 +179,43 @@ function build_projects(work: string) {
             "}\n")
     mk(p + "/tests/library.flow", "function not_a_test() -> i32 { return 1 }\n")
     mk(p + "/other/extra.flow", "function main() -> i32 { return 0 }\n")
+
+    # p_skip: tests marked @skip, and enough files to deal out.
+    p = work + "/p_skip"
+    mk(p + "/flow.toml", "[package]\n" +
+            "name = \"p_skip\"\n" +
+            "version = \"0.1.0\"\n")
+    mk(p + "/tests/a_robot.flow", "@skip(\"needs a \\\"robot\\\"\")\n" +
+            "# It passes when it runs.\n" +
+            "test \"arm\" {\n" +
+            "    expect 1 == 1\n" +
+            "}\n" +
+            "\n" +
+            "test \"warm\" {\n" +
+            "    expect 2 == 2\n" +
+            "}\n" +
+            "\n" +
+            "@skip\n" +
+            "test \"no reason\" {\n" +
+            "    expect 1 == 2\n" +
+            "}\n")
+    # Two programs that `flow compile` gives one output name.
+    mk(p + "/tests/b/same.flow", "function main() -> i32 {\n" +
+            "    println(\"b\")\n" +
+            "    return 0\n" +
+            "}\n")
+    mk(p + "/tests/b/same.expected", "b\n")
+    mk(p + "/tests/c/same.flow", "function main() -> i32 {\n" +
+            "    println(\"c\")\n" +
+            "    return 0\n" +
+            "}\n")
+    mk(p + "/tests/c/same.expected", "c\n")
+    mk(p + "/tests/d_fails.flow", "test \"wrong\" {\n" +
+            "    expect 1 == 2\n" +
+            "}\n")
+    mk(p + "/tests/e_last.flow", "test \"after the failure\" {\n" +
+            "    expect 3 == 3\n" +
+            "}\n")
 
     # p_config: [test] paths as a string, a timeout, a program that loops.
     p = work + "/p_config"
@@ -359,6 +411,28 @@ function build_projects(work: string) {
             "    expect (n as u8) <= 3\n" +
             "}\n")
 
+    # p_some: `some` draws values of a finite type or an integer from the
+    # tape and shrinks a failing case.
+    p = work + "/p_some"
+    mk(p + "/flow.toml", "[package]\n" +
+            "name = \"p_some\"\n")
+    mk(p + "/tests/some.flow", "type Month = u8 where self >= 1 and self <= 12\n" +
+            "enum Door { Shut, Cleared, Open }\n" +
+            "\n" +
+            "test \"a month is at least 1\" (some m: Month) { expect (m as u8) >= 1 }\n" +
+            "\n" +
+            "test \"months end in june\" (some m: Month) {\n" +
+            "    expect (m as u8) <= 6\n" +
+            "}\n" +
+            "\n" +
+            "test \"a door is never open\" (some d: Door, some b: bool) {\n" +
+            "    expect !(d == Door.Open and b)\n" +
+            "}\n" +
+            "\n" +
+            "test \"numbers are small\" (some n: i32, some u: u8) {\n" +
+            "    expect n < 1000 or u < 10\n" +
+            "}\n")
+
     # p_prop: properties. A test block that takes a tape is run on many
     # random tapes; a failing one is shrunk and reported with its line.
     p = work + "/p_prop"
@@ -406,7 +480,7 @@ function normalise(text: string) -> string {
     let mut t: string = s_replace(text, g.work, "<WORK>")
     t = s_replace(t, g.root, "<ROOT>")
     t = rx_sub(pl_rx("[0-9]+\\.[0-9]{3}s"), "N.NNNs", t, 0)
-    t = rx_sub(pl_rx("(\\.flow_test_[A-Za-z0-9_]+_[0-9]+_)[A-Za-z0-9_]+\\.flow"), "\\1RAND.flow", t, 0)
+    t = rx_sub(pl_rx("(\\.flow_test_[A-Za-z0-9_]+_(all|[0-9]+)_)[A-Za-z0-9_]+\\.flow"), "\\1RAND.flow", t, 0)
     return t
 }
 

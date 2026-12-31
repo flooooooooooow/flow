@@ -33,8 +33,9 @@
 # parentheses. Any other predicate is checked when the program runs, through
 # `Month.of`.
 #
-# The rewrite is text to text and keeps the line count. A refinement type is
-# known in the file that declares it.
+# The rewrite is text to text and keeps the line count. A file knows the
+# refinement types its imports export, and the exported functions that take
+# them (flowc_refine_exports), so the same checks apply there.
 
 extern {
     function malloc(size: i64) -> ptr<u8>
@@ -730,12 +731,26 @@ function rf_read_header(t: ptr<RfTable>, src: ptr<u8>, ns: i32, n: i32, params: 
 }
 
 function rf_scan(t: ptr<RfTable>, src: ptr<u8>, n: i32) -> void {
+    rf_scan_with(t, src, n, n)
+}
+
+# The same when src[own, n) is text from imported modules. A type or a
+# function that src[0, own) declares itself hides the imported one.
+function rf_scan_with(t: ptr<RfTable>, src: ptr<u8>, own: i32, n: i32) -> void {
     # Types first: a function header can name a type declared below it.
     let mut i: i32 = 0
     let mut line_start: i32 = 1
     while i < n {
         if line_start == 1 {
+            let before: i32 = t[0].n_ty
             rf_scan_type(t, src, i, n)
+            if i >= own and t[0].n_ty > before {
+                let r: i32 = before * RF_TY_W
+                let first: i32 = rf_find_type(t, src, t[0].ty[r], t[0].ty[r + 1])
+                if first != before or rf_declares(src, own, t[0].ty[r], t[0].ty[r + 1], 0) == 1 {
+                    t[0].n_ty = before
+                }
+            }
             line_start = 0
         }
         if src[i] == 10 {
@@ -770,6 +785,9 @@ function rf_scan(t: ptr<RfTable>, src: ptr<u8>, n: i32) -> void {
                         refined = 1
                     }
                     p = p + 1
+                }
+                if ns >= own and refined == 1 and rf_declares(src, own, ns, rf_ident_end(src, ns, n), 1) == 1 {
+                    refined = 0
                 }
                 if count >= 0 and refined == 1 and t[0].n_fn < RF_MAX_FUNCS {
                     let r: i32 = t[0].n_fn * RF_FN_W
@@ -1395,23 +1413,228 @@ function rf_any(src: ptr<u8>, n: i32) -> i32 {
     return 0
 }
 
-# Expand the refinement types of one file in place. Returns the new length,
-# or -1 when the result does not fit or a check failed.
-export function flowc_refine_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    if rf_any(src, n) == 0 {
-        return n
+# 1 when a line of src[0, n) declares a struct, enum or type with the name
+# at src[s, e), or a function when `fns` is 1. `src` holds the imported text
+# after n.
+function rf_declares(src: ptr<u8>, n: i32, s: i32, e: i32, fns: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < n {
+        let mut k: i32 = i
+        let mut kind: i32 = 0
+        if rf_at_kw(src, k, n, "export") == 1 {
+            k = rf_skip_ws(src, k + 6, n)
+        }
+        if rf_at_kw(src, k, n, "distinct") == 1 {
+            k = rf_skip_ws(src, k + 8, n)
+        }
+        if fns == 1 {
+            if rf_at_kw(src, k, n, "function") == 1 {
+                kind = 8
+            }
+        } elif rf_at_kw(src, k, n, "struct") == 1 {
+            kind = 6
+        } elif rf_at_kw(src, k, n, "enum") == 1 or rf_at_kw(src, k, n, "type") == 1 {
+            kind = 4
+        }
+        if kind > 0 {
+            let ns: i32 = rf_skip_ws(src, k + kind, n)
+            if rf_span_eq(src, ns, rf_ident_end(src, ns, n), s, e) == 1 {
+                return 1
+            }
+        }
+        while i < n and src[i] != 10 {
+            i = i + 1
+        }
+        i = i + 1
     }
-    let mut t: RfTable = RfTable {
+    return 0
+}
+
+function rf_table_new() -> RfTable {
+    return RfTable {
         ty: malloc((RF_MAX_TYPES * RF_TY_W * 4) as i64) as ptr<i32>,
         n_ty: 0,
         fnr: malloc((RF_MAX_FUNCS * RF_FN_W * 4) as i64) as ptr<i32>,
         n_fn: 0
     }
-    rf_scan(&t, src, n)
+}
+
+function rf_table_free(t: ptr<RfTable>) {
+    free(t[0].ty as ptr<u8>)
+    free(t[0].fnr as ptr<u8>)
+}
+
+# src[0, n), a line break, then the imported text, in a new buffer.
+function rf_join(src: ptr<u8>, n: i32, imported: ptr<u8>, ilen: i32) -> ptr<u8> {
+    let all: ptr<u8> = malloc((n + ilen + 2) as i64)
+    let mut i: i32 = 0
+    while i < n {
+        all[i] = src[i]
+        i = i + 1
+    }
+    all[n] = 10
+    i = 0
+    while i < ilen {
+        all[n + 1 + i] = imported[i]
+        i = i + 1
+    }
+    all[n + 1 + ilen] = 0
+    return all
+}
+
+# Where the word `export` starts when it stands before the `function` whose
+# name is at src[ns], else -1.
+function rf_export_before(src: ptr<u8>, ns: i32) -> i32 {
+    let mut i: i32 = ns - 1
+    while i >= 0 and (src[i] == 32 or src[i] == 9) {
+        i = i - 1
+    }
+    i = i - 8
+    while i >= 0 and (src[i] == 32 or src[i] == 9) {
+        i = i - 1
+    }
+    if i < 5 or rf_at_kw(src, i - 5, ns, "export") == 0 {
+        return 0 - 1
+    }
+    return i - 5
+}
+
+# What a file that imports src[0, n) has to know: one line for each
+# refinement type its functions can name, then the header of each exported
+# function with a parameter of such a type. `imported` is the same text from
+# the modules src imports. Returns the length written to out.
+export function flowc_refine_exports(src: ptr<u8>, n: i32, imported: ptr<u8>, ilen: i32, out: ptr<u8>, cap: i32) -> i32 {
+    if ilen == 0 and rf_any(src, n) == 0 {
+        return 0
+    }
+    let all: ptr<u8> = rf_join(src, n, imported, ilen)
+    let total: i32 = n + 1 + ilen
+    let mut t: RfTable = rf_table_new()
+    rf_scan(&t, all, total)
+    let mut o: i32 = 0
+    let mut k: i32 = 0
+    while k < t.n_ty and o >= 0 {
+        let r: i32 = k * RF_TY_W
+        if t.ty[r + 8] == 1 {
+            o = rf_puts(out, o, cap, "export type ")
+            o = rf_put_span(out, o, cap, all, t.ty[r], t.ty[r + 5])
+            o = rf_put(out, o, cap, 10)
+        }
+        k = k + 1
+    }
+    k = 0
+    while k < t.n_fn and o >= 0 {
+        let ns: i32 = t.fnr[k * RF_FN_W]
+        if ns < n and rf_export_before(all, ns) >= 0 {
+            o = rf_puts(out, o, cap, "function ")
+            let mut i: i32 = ns
+            let mut depth: i32 = 0
+            while i < n and all[i] != 123 and (depth > 0 or all[i] != 10) {
+                let c: i32 = all[i] as i32
+                if c == 35 {
+                    while i < n and all[i] != 10 {
+                        i = i + 1
+                    }
+                    continue
+                }
+                if c == 40 {
+                    depth = depth + 1
+                } elif c == 41 {
+                    depth = depth - 1
+                }
+                if c == 10 {
+                    o = rf_put(out, o, cap, 32)
+                } else {
+                    o = rf_put(out, o, cap, all[i])
+                }
+                i = i + 1
+            }
+            o = rf_put(out, o, cap, 10)
+        }
+        k = k + 1
+    }
+    rf_table_free(&t)
+    free(all)
+    if o < 0 {
+        return 0
+    }
+    return o
+}
+
+# Copy the lines of an export text that one import statement brings in:
+# every type, and the functions its name list src[s, e) holds. A statement
+# with no list (e < s) brings in all of them.
+export function flowc_refine_pick(text: ptr<u8>, n: i32, src: ptr<u8>, s: i32, e: i32, out: ptr<u8>, cap: i32) -> i32 {
+    let mut o: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let mut end: i32 = i
+        while end < n and text[end] != 10 {
+            end = end + 1
+        }
+        let mut keep: i32 = 1
+        if rf_at_kw(text, i, end, "function") == 1 {
+            keep = 0
+            if e < s {
+                keep = 1
+            }
+            let ns: i32 = rf_skip_ws(text, i + 8, end)
+            let ne: i32 = rf_ident_end(text, ns, end)
+            let mut k: i32 = s
+            while k < e and keep == 0 {
+                if rf_is_ident(src[k] as i32) == 1 {
+                    let ke: i32 = rf_ident_end(src, k, e)
+                    if ke - k == ne - ns {
+                        let mut j: i32 = 0
+                        while j < ne - ns and src[k + j] == text[ns + j] {
+                            j = j + 1
+                        }
+                        if j == ne - ns {
+                            keep = 1
+                        }
+                    }
+                    k = ke
+                } else {
+                    k = k + 1
+                }
+            }
+        }
+        if keep == 1 {
+            let w: i32 = rf_put_span(out, o, cap, text, i, end)
+            if w < 0 {
+                return o
+            }
+            let nl: i32 = rf_put(out, w, cap, 10)
+            if nl < 0 {
+                return o
+            }
+            o = nl
+        }
+        i = end + 1
+    }
+    return o
+}
+
+# Expand the refinement types of one file in place. Returns the new length,
+# or -1 when the result does not fit or a check failed.
+export function flowc_refine_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    return flowc_refine_expand_with_in_place(src, n, cap, null, 0)
+}
+
+# The same for a file whose imports export refinement types: `imported` is
+# what flowc_refine_exports wrote for them. Their declarations stay in their
+# own files.
+export function flowc_refine_expand_with_in_place(src: ptr<u8>, n: i32, cap: i32, imported: ptr<u8>, ilen: i32) -> i32 {
+    if ilen == 0 and rf_any(src, n) == 0 {
+        return n
+    }
+    let all: ptr<u8> = rf_join(src, n, imported, ilen)
+    let mut t: RfTable = rf_table_new()
+    rf_scan_with(&t, all, n, n + 1 + ilen)
     let mut m: i32 = n
     if t.n_ty > 0 {
         let out: ptr<u8> = malloc(cap as i64)
-        m = rf_rewrite(&t, src, n, out, cap)
+        m = rf_rewrite(&t, all, n, out, cap)
         if m >= 0 {
             let mut i: i32 = 0
             while i < m {
@@ -1427,7 +1650,88 @@ export function flowc_refine_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
         }
         free(out)
     }
-    free(t.ty as ptr<u8>)
-    free(t.fnr as ptr<u8>)
+    rf_table_free(&t)
+    free(all)
     return m
+}
+
+# 1 when the word `if` stands in src[s, e): the `else` after it belongs to a
+# value `if`.
+function rf_has_if(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut i: i32 = s
+    while i < e {
+        if src[i] == 34 {
+            i = rf_string_end(src, i, e)
+            continue
+        }
+        if rf_at_kw(src, i, e, "if") == 1 and rf_is_ident(src[i - 1] as i32) == 0 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# For the tools that parse a file as it is written (the formatter, the
+# language server, `flow python`): put spaces over the `where` of each
+# refinement type, and write `if 1` over the `else` of a checked conversion.
+# The text parses and every byte keeps its line and column. It is for
+# reading declarations. A compiler that emits code uses
+# flowc_refine_expand_in_place.
+export function flowc_refine_relax_in_place(src: ptr<u8>, n: i32) {
+    let mut t: RfTable = RfTable {
+        ty: malloc((RF_MAX_TYPES * RF_TY_W * 4) as i64) as ptr<i32>,
+        n_ty: 0,
+        fnr: null,
+        n_fn: 0
+    }
+    let mut i: i32 = 0
+    while i < n {
+        let mut k: i32 = i
+        while k < n and (src[k] == 32 or src[k] == 9) {
+            k = k + 1
+        }
+        if k == i {
+            t.n_ty = 0
+            rf_scan_type(&t, src, i, n)
+            if t.n_ty == 1 {
+                let mut b: i32 = t.ty[3]
+                while b < t.ty[5] {
+                    src[b] = 32
+                    b = b + 1
+                }
+            }
+        }
+        # Statements can share a line: `{ let m: Month = n else { ... }`.
+        while k < n and src[k] != 10 and src[k] != 35 {
+            if src[k] == 34 {
+                k = rf_string_end(src, k, n)
+                continue
+            }
+            if rf_at_kw(src, k, n, "let") == 1 and (k == 0 or rf_is_ident(src[k - 1] as i32) == 0) {
+                let mut s: i32 = rf_skip_ws(src, k + 3, n)
+                if rf_at_kw(src, s, n, "mut") == 1 {
+                    s = rf_skip_ws(src, s + 3, n)
+                }
+                let c: i32 = rf_skip_ws(src, rf_ident_end(src, s, n), n)
+                if c > s and c < n and src[c] == 58 {
+                    let at: i32 = rf_find_else(src, c, n)
+                    if at >= 0 and rf_has_if(src, c, at) == 0 {
+                        src[at] = 105
+                        src[at + 1] = 102
+                        src[at + 2] = 32
+                        src[at + 3] = 49
+                    }
+                }
+                k = k + 3
+                continue
+            }
+            k = k + 1
+        }
+        while k < n and src[k] != 10 {
+            k = k + 1
+        }
+        i = k + 1
+    }
+    free(t.ty as ptr<u8>)
 }
