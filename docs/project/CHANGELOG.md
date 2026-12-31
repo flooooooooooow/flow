@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C and MLIR backends): a struct field can hold a function that takes pointers, structs or
+  enums. The C used its type before declaring it. A function named as the value of a field, in a
+  struct literal or an assignment, is stored as a function value. It was stored as a bare pointer, and
+  the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and

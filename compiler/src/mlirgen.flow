@@ -7786,8 +7786,15 @@ function mlg_emit_struct_lit(m: ptr<Mlg>, e: i32) -> i32 {
                 vt = fmt
                 if m[0].err != 0 { return V_NONE }
             } else {
-                val = mlg_emit_expr(m, pv)
-                vt = mlg_val_mt(m, val, pv)
+                let cb: i32 = mlg_callback_target(m, pv, fmt)
+                if cb >= 0 {
+                    # A function named as the value of a function field.
+                    val = mlg_emit_callback_closure(m, cb)
+                    vt = fmt
+                } else {
+                    val = mlg_emit_expr(m, pv)
+                    vt = mlg_val_mt(m, val, pv)
+                }
             }
             if vt != fmt {
                 val = mlg_cast(m, val, vt, fmt)
@@ -12205,7 +12212,17 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
     } elif mlg_kind(m, rhs) == AST_ARRAY_LIT {
         v = mlg_emit_sized(m, rhs, mlg_expr_ft(m, target))
     } else {
-        v = mlg_emit_expr(m, rhs)
+        let mut cb: i32 = 0 - 1
+        if tk == AST_IDENT {
+            cb = mlg_callback_target(m, rhs, m[0].l_mt[mlg_find_local(m, mlg_ns(m, target), mlg_ne(m, target))])
+        } elif tft != FT_NONE and mlg_kind(m, rhs) == AST_IDENT {
+            cb = mlg_callback_target(m, rhs, mlg_ft_to_mt(m, tft, st))
+        }
+        if cb >= 0 {
+            v = mlg_emit_callback_closure(m, cb)
+        } else {
+            v = mlg_emit_expr(m, rhs)
+        }
     }
     if m[0].err != 0 {
         return
