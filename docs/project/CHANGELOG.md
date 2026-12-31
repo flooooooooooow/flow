@@ -4,6 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C backend): a call of an imported function that declares an effect is written with the right
+  name when the type of an argument is not worked out, as for a loop variable. `count(i)` was written as
+  `count_Count(i)`. Covered by `tests/lang/test_effect_import_untyped_arg.flow`.
 - Standard library: `std.json_path` finds values in JSON text with the query language of RFC 9535. See
   `docs/library/json-path.md`.
 - Standard library: `std.rtree` answers which of many rectangles touch a given one, `std.clock` waits
