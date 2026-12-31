@@ -49,6 +49,9 @@ All notable changes to FLOW will be documented in this file.
   `tests/lang/test_trait_method_call_imported.flow` (C backend).
 - Standard library: `std.float_format` writes an `f64` with a chosen number of decimals or significant
   digits, or in hexadecimal.
+- C backend: a field read from the result of a function in another file has the type of the field,
+  so an `Option` of a struct from that file can be opened (#2585). Covered by
+  `tests/lang/test_imported_call_field_type.flow`.
 - Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
   and timeouts, `std.http_message` reads requests and builds responses, and `std.socket` has the TCP sockets.
   See `docs/library/http.md` and `examples/net/web_server.flow`.
