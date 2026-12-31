@@ -5384,8 +5384,6 @@ function mlg_emit_const_array_copy(m: ptr<Mlg>, c: i32) -> i32 {
     return buf
 }
 
-# 1 when the body of `fnode` uses the parameter `p` only as `p[i]`, so no
-# pointer to what it was given outlives the call.
 # 1 when `e` is the name of `p`, written inside `fnode`.
 function mlg_names_param(m: ptr<Mlg>, fnode: i32, p: i32, e: i32) -> i32 {
     if mlg_kind(m, e) != AST_IDENT { return 0 }
@@ -5394,6 +5392,8 @@ function mlg_names_param(m: ptr<Mlg>, fnode: i32, p: i32, e: i32) -> i32 {
     return mlg_span_eq(m, mlg_ns(m, e), mlg_ne(m, e), mlg_ns(m, p), mlg_ne(m, p))
 }
 
+# 1 when the body of `fnode` uses the parameter `p` only as `p[i]`, so no
+# pointer to what it was given outlives the call.
 function mlg_param_only_indexed(m: ptr<Mlg>, fnode: i32, p: i32) -> i32 {
     let mut uses: i32 = 0
     let mut indexed: i32 = 0
