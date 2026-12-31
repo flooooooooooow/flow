@@ -2713,6 +2713,73 @@ Hardware / RTL Module - Clock Domains and Partitions  Primitives for physical ha
 | `register_read` | `<T>(reg: Register<T>) -> T` | - |
 | `cdc_sync` | `<TargetRate, T>(val: T) -> T` | Emulate a clock domain crossing (CDC) synchronizer. In a software simulation, this is a pass-through. In an RTL backend, this lowers to a multi-stage flip-flop synchronizer bridging the source clock domain to the `TargetRate` clock domain. |
 
+### `http_message.flow`
+
+HTTP/1.1 messages: read a request from bytes, build a response, write it.  Nothing here opens a socket. std.http_server does, and calls a handler of
+
+**Structs:** `HttpRequest`, `HttpResponse`, `HttpReader`
+
+**Constants:**
+
+- `HTTP_MORE: i32`
+- `HTTP_READY: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `http_request_new` | `() -> HttpRequest` | Requests |
+| `http_request_clear` | `(req: ptr<HttpRequest>) -> void` | Drop what belongs to the last request. The struct is then ready for the next one. |
+| `http_request_free` | `(req: ptr<HttpRequest>) -> void` | - |
+| `http_header` | `(req: ptr<HttpRequest>, name: string) -> string` | The value of a header, or "". Upper and lower case are the same in `name`. |
+| `http_has_header` | `(req: ptr<HttpRequest>, name: string) -> bool` | - |
+| `http_route` | `(req: ptr<HttpRequest>, method: string, pattern: string) -> bool` | Whether the request is `method` on a path of this shape. `:name` stands for one part of the path, and `*` at the end for the rest of it. A GET route also takes HEAD. |
+| `http_param` | `(req: ptr<HttpRequest>, name: string) -> string` | The part of the path that `:name` (or "*") stands for in the route that matched, decoded. "" when the route has no such name. |
+| `http_query` | `(req: ptr<HttpRequest>, name: string) -> string` | The value of `name` in the query, decoded, or "". |
+| `http_has_query` | `(req: ptr<HttpRequest>, name: string) -> bool` | - |
+| `http_form` | `(req: ptr<HttpRequest>, name: string) -> string` | The value of `name` in a form that a browser posted, decoded, or "". |
+| `http_reader_new` | `(max_head: i64, max_body: i64) -> HttpReader` | - |
+| `http_reader_free` | `(r: ptr<HttpReader>) -> void` | - |
+| `http_reader_room` | `(r: ptr<HttpReader>, n: i64) -> ptr<u8>` | Room for n more bytes. Write them there, then call http_reader_fill with how many there are. |
+| `http_reader_fill` | `(r: ptr<HttpReader>, n: i64) -> void` | - |
+| `http_reader_put` | `(r: ptr<HttpReader>, p: ptr<u8>, n: i64) -> void` | - |
+| `http_reader_started` | `(r: ptr<HttpReader>) -> bool` | Whether part of a request has arrived. |
+| `http_reader_in_body` | `(r: ptr<HttpReader>) -> bool` | Whether the head is in and the body is not. |
+| `http_reader_next` | `(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> void` | Go to the next request of the connection. Its first bytes can be here. |
+| `http_read` | `(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> i32` | Look at the bytes that arrived. HTTP_READY when `req` is a whole request, HTTP_MORE when more bytes are needed, else the status to refuse with. After a request, call http_reader_next. After a refusal, close the connection: where the next request starts is not known. |
+| `http_response_new` | `() -> HttpResponse` | Responses |
+| `http_response_clear` | `(res: ptr<HttpResponse>) -> void` | - |
+| `http_response_free` | `(res: ptr<HttpResponse>) -> void` | - |
+| `http_set_header` | `(res: ptr<HttpResponse>, name: string, value: string) -> bool` | Add a header. A name or a value that would break the message, such as one with a line end in it, is left out and gives false. So are Content-Length, Transfer-Encoding and Connection, which http_write takes care of. |
+| `http_bytes` | `(res: ptr<HttpResponse>, content_type: string, p: ptr<u8>, n: i64) -> void` | n bytes of the given type as the whole body. A file put into the program with embed_file goes out this way. |
+| `http_text` | `(res: ptr<HttpResponse>, text: string) -> void` | - |
+| `http_html` | `(res: ptr<HttpResponse>, text: string) -> void` | - |
+| `http_json` | `(res: ptr<HttpResponse>, text: string) -> void` | `text` is JSON already. |
+| `http_add` | `(res: ptr<HttpResponse>, text: string) -> void` | Add to the end of the body. Nothing is allocated for the joined text, so this is the way to build a page from parts: a `+` between strings keeps its result until the program ends. |
+| `http_add_escaped` | `(res: ptr<HttpResponse>, text: string) -> void` | Add text from outside to an HTML page. The characters that have a meaning in HTML are written as entities, in an attribute's quotes too. |
+| `http_error` | `(res: ptr<HttpResponse>, status: i32) -> void` | A status and its name as the body, in place of what was there. |
+| `http_redirect` | `(res: ptr<HttpResponse>, status: i32, to_url: string) -> void` | Send the browser to another address. 303 makes it a GET, 308 repeats the request there. |
+| `http_status_name` | `(status: i32) -> string` | - |
+| `http_date` | `(out: ptr<ByteBuf>, seconds: i64) -> void` | Seconds since 1970 as "Sun, 06 Nov 1994 08:49:37 GMT". |
+| `http_write` | `(out: ptr<ByteBuf>, req: ptr<HttpRequest>, res: ptr<HttpResponse>, keep: bool, seconds: i64) -> void` | Append the response to `out` as it goes over the wire. `keep` says that the connection stays open after it, and `seconds` is the time now. |
+
+### `http_server.flow`
+
+An HTTP/1.1 server.  import std.http_server
+
+**Structs:** `HttpServer`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `http_server_open` | `(host: string, port: i32, handler: (ptr<HttpRequest>, ptr<HttpResponse>) -> void) -> HttpServer` | Take connections at a numeric address. "127.0.0.1" is this machine alone, and "0.0.0.0" every network it is on. The listener of the result is negative when the address cannot be used. |
+| `http_server_step` | `(s: ptr<HttpServer>, timeout_ms: i32) -> i32` | Wait for the network for at most timeout_ms milliseconds and do what there is to do. Returns how many requests were answered, or a negative number when the wait failed. |
+| `http_server_run` | `(s: ptr<HttpServer>) -> i32` | Serve until a handler calls http_server_stop. Returns 0, or a negative number when waiting for the network failed. |
+| `http_server_stop` | `(s: ptr<HttpServer>) -> void` | Leave http_server_run once the current round is over. |
+| `http_server_close` | `(s: ptr<HttpServer>) -> void` | - |
+| `http_serve` | `(port: i32, handler: (ptr<HttpRequest>, ptr<HttpResponse>) -> void) -> i32` | Serve this machine at `port` until the program ends. Returns 1 after printing why when the port cannot be used. |
+
 ### `interrupt.flow`
 
 Interrupt management and hardware barriers for embedded and bare-metal systems.  Provides global interrupt control, critical sections,
@@ -3049,7 +3116,7 @@ An explicit-state model checker.  A model is three things: an initial state, a s
 
 ### `net.flow`
 
-FLOW Networking Standard Library TCP/UDP sockets, HTTP client
+FLOW Networking Standard Library TCP/UDP sockets. std.http_message and std.http_server serve HTTP.
 
 *No `export` items found (internal / extern-only module).*
 
@@ -3753,6 +3820,36 @@ std.simd: 32 bytes at a time.  U8x32 is a block of 32 bytes. Each operation is a
 FLOW Slice Type A slice is a view into a contiguous block of memory (ptr + length)
 
 *No `export` items found (internal / extern-only module).*
+
+### `socket.flow`
+
+TCP sockets that do not block, for macOS and Linux.  let server: i32 = sock_listen("127.0.0.1", 8080)
+
+**Structs:** `SockWait`
+
+**Constants:**
+
+- `SOCK_READ: i32`
+- `SOCK_WRITE: i32`
+- `SOCK_FAILED: i32`
+- `SOCK_CLOSED: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `sock_listen` | `(host: string, port: i32) -> i32` | A socket that takes connections at a numeric address: "127.0.0.1" for this machine, "0.0.0.0" or "::" for every network it is on. Port 0 lets the system choose; sock_port tells which. |
+| `sock_port` | `(fd: i32) -> i32` | - |
+| `sock_accept` | `(fd: i32) -> i32` | The next connection, or sock_again() when none is waiting. |
+| `sock_connect` | `(host: string, port: i32, timeout_ms: i32) -> i32` | Connect to a name or an address. |
+| `sock_read` | `(fd: i32, p: ptr<u8>, n: i64) -> i64` | Up to n bytes. 0 is the end of the stream. |
+| `sock_write` | `(fd: i32, p: ptr<u8>, n: i64) -> i64` | Returns how many of the n bytes were taken. |
+| `sock_finish` | `(fd: i32) -> i32` | Send no more. The other side reads the end of the stream. |
+| `sock_close` | `(fd: i32) -> i32` | - |
+| `sock_poll` | `(set: ptr<SockWait>, n: i32, timeout_ms: i32) -> i32` | Wait until one of n sockets is ready, or timeout_ms milliseconds pass (-1 waits without end). Returns how many are ready and sets `got` of each. |
+| `sock_clock_ms` | `() -> i64` | Milliseconds of a clock that only goes forward, for timeouts. |
+| `sock_again` | `() -> i32` | The result of a call that has to wait. |
+| `sock_error` | `(e: i32) -> string` | The text of a negative result. |
 
 ### `sorting/core.flow`
 

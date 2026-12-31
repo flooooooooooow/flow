@@ -421,14 +421,7 @@ struct UdpSocket { socket: Socket, bound: bool }
 
 ### HTTP
 
-```flow
-struct HttpResponse { status_code: i32, body_length: i32, success: bool }
-```
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `http_get` | `(string) -> HttpResponse` | HTTP GET |
-| `http_post` | `(string, string) -> HttpResponse` | HTTP POST |
+See [HTTP server](http.md).
 
 ### Constants
 

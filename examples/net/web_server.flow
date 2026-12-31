@@ -1,0 +1,24 @@
+# A small web server: http://127.0.0.1:8080
+#
+#   flow run examples/net/web_server.flow
+
+import std.http_server
+
+function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
+    if http_route(req, "GET", "/") {
+        http_html(res, "<h1>Hello from Flow</h1><form method=post action=/greet><input name=who><button>Greet</button></form>")
+    } elif http_route(req, "GET", "/hello/:name") {
+        http_text(res, "Hello, ")
+        http_add(res, http_param(req, "name"))
+    } elif http_route(req, "POST", "/greet") {
+        http_html(res, "<h1>Hello, ")
+        http_add_escaped(res, http_form(req, "who"))
+        http_add(res, "</h1>")
+    } else {
+        http_error(res, 404)
+    }
+}
+
+function main() -> i32 {
+    return http_serve(8080, site)
+}
