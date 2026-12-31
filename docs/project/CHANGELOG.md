@@ -4,9 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
-- Standard library: `bigint_mul` and the `_u32` division calls were wrong for limbs above 2^31, because
-  they multiplied in signed 64 bits. `(2^32 - 1)^2` came out too large. Covered by
-  `tests/lang/test_bigint_large.flow`.
+- Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
+  results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
+  `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
 - Standard library: `std.bigint` reads and writes decimal text and big-endian bytes, divides by a number
   of any size (`bigint_div_rem`), and has `bigint_mod_pow` with an exponent and a modulus of any size.
 - Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
