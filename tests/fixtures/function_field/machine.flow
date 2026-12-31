@@ -1,0 +1,16 @@
+# Structs with a function field, for a program in another file.
+
+export struct Dial {
+    at: i32
+}
+
+export struct Machine {
+    turn: (ptr<Dial>, i32) -> void,
+    dial: Dial
+}
+
+export function machine_run(m: ptr<Machine>, by: i32) -> i32 {
+    let turn: (ptr<Dial>, i32) -> void = m.turn
+    turn(&m.dial, by)
+    return m.dial.at
+}
