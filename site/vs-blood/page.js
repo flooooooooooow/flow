@@ -28,7 +28,22 @@ const { instance } = await WebAssembly.instantiateStreaming(fetch('page.wasm'), 
   env: { page_draw: (id, at, n) => quiet || draw(id, at, n), emscripten_notify_memory_growth: nothing },
   wasi_snapshot_preview1: { fd_write: say, fd_read: nothing, fd_close: nothing, fd_seek: nothing, environ_sizes_get: nothing, environ_get: nothing, proc_exit: (code) => { throw new Error(`the program stopped with ${code}`); } },
 });
-const flow = instance.exports;
+// Keep frame callbacks on the direct path. Observe input at the Wasm boundary.
+const flow = { ...instance.exports };
+for (const panel of $$('.flow-inspect')) {
+  const prefix = panel.dataset.module + '_';
+  const output = $('output', panel);
+  for (const [name, call] of Object.entries(instance.exports)) {
+    if (!name.startsWith(prefix) || typeof call !== 'function' ||
+        /_(start|clock|size|tick|places?|step|star_x|star_y|grains|at|narrow|small|still)$/.test(name)) continue;
+    flow[name] = (...args) => {
+      const result = call(...args);
+      const label = name + '(' + args.join(', ') + ')' + (result === undefined ? '' : ' = ' + result);
+      if (output.textContent !== label) output.textContent = label;
+      return result;
+    };
+  }
+}
 flow._initialize?.();
 draw = inkFor(flow.memory, shaders);
 const said = () => new Float32Array(flow.memory.buffer, flow.page_said(), 256);

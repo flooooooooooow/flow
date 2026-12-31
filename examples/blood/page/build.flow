@@ -247,6 +247,24 @@ function under(file: string, name: string) -> string {
 
 # A section's card: Flow's code, the notes, Blood's version on a slip, and the
 # demo that goes one step further when there is one.
+# Show the actual entry points compiled into the browser module.
+function inspector(id: string, prefix: string, file: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(read_text(HERE + "art/stage.flow"))
+    let mut body: string = ""
+    let mut keep: bool = false
+    for i in 0 to sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        if s_contains(line, "export function ") {
+            keep = s_contains(line, "export function " + prefix + "_")
+        }
+        if keep { body = body + line + "\n" }
+        if s_eq(line, "}") or (s_contains(line, "export function ") and s_contains(line, " }")) { keep = false }
+    }
+    if s_len(body) == 0 { errln("missing Flow controls for " + id) }
+    let root: string = "https://github.com/flooooooooooow/flow/blob/main/" + HERE
+    return "<details class=flow-inspect data-module=" + prefix + "><summary>Inspect Flow controls</summary><p>Use a control above to see the latest call into WebAssembly. The browser sends input through <a href=" + root + "page.js>page.js</a>.</p><output>Waiting for input</output><pre><code>" + escaped(body) + "</code></pre><a href=" + root + "art/" + file + ".flow>Drawing and state</a> / <a href=" + root + "art/stage.flow>All entry points</a> / <a href=" + root + "art/pop.flow>Extended examples</a></details>"
+}
+
 function card(cards: string, theirs: string, id: string) -> string {
     let mut html: string = ""
     let ours: string = under(cards, "card: " + id)
@@ -315,7 +333,7 @@ function main() -> i32 {
     mkdir_p_or_exit(WORK)
     if !checking {
         mkdir_p_or_exit(SITE + "fonts")
-        compile_page()
+        if proc_argc() < 2 or not s_eq(proc_argv(1), "--html-only") { compile_page() }
     }
     let mut cards: string = read_text(HERE + "cards.html")
     let whole: ptr<ProcStrs> = s_words("observation orbit stars chart moons chamber drum drummers proved crashes storm heart longer bytes")
@@ -352,10 +370,13 @@ function main() -> i32 {
     let mut html: string = read_text(HERE + "page.html")
     let theirs: string = read_text(HERE + "blood_code.html")
     let sections: ptr<ProcStrs> = s_words("bench meta verify ui shrinking effects store refinements wasm borrowing concurrency proof")
+    let prefixes: ptr<ProcStrs> = s_words("bench derives lock drum vault desk graph months water loan tasks tape")
+    let drawings: ptr<ProcStrs> = s_words("bars moon airlock drums vault desk graph months water loan tasks tape")
     for i in 0 to sl_len(sections) {
         let id: string = sl_get(sections, i)
-        html = fill(html, "card " + id, card(cards, theirs, id))
+        html = fill(html, "card " + id, card(cards, theirs, id) + inspector(id, sl_get(prefixes, i), sl_get(drawings, i)))
     }
+    html = fill(html, "hero controls", inspector("hero", "hero", "hero"))
     html = fill(html, "who", under(cards, "who"))
     html = fill(html, "duel", duel_bars())
     html = fill(html, "code note", note_code())
