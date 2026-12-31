@@ -6,10 +6,15 @@ extern {
     function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
 }
 
+function bytes(s: string) -> span<u8> {
+    let p: ptr<u8> = s as ptr<u8>
+    return p[0..strlen(s)]
+}
+
 # The events of `text` as one letter each: { } [ ] k s n t f z, then E for
 # the end or ! for an error.
 function trace(text: string, out: ptr<u8>) -> i64 {
-    let mut p: JsonPull = json_pull_new(text as ptr<u8>, strlen(text))
+    let mut p: JsonPull = json_pull_new(bytes(text))
     let mut o: i64 = 0
     while o < 60 {
         let ev: i32 = json_pull_next(&p)
@@ -50,26 +55,26 @@ function refused(text: string) -> bool {
 
 # The first string of `text`, unescaped, equals `want`.
 function decodes(text: string, want: string) -> bool {
-    let mut p: JsonPull = json_pull_new(text as ptr<u8>, strlen(text))
+    let mut p: JsonPull = json_pull_new(bytes(text))
     if json_pull_next(&p) != JP_STRING {
         return false
     }
     let mut out: [u8; 256]
-    let n: i64 = json_pull_text(&p, &out[0])
+    let n: i64 = json_pull_text(&p, out[0..256])
     return n == strlen(want) and memcmp(&out[0], want as ptr<u8>, n) == 0
 }
 
 function bad_escape(text: string) -> bool {
-    let mut p: JsonPull = json_pull_new(text as ptr<u8>, strlen(text))
+    let mut p: JsonPull = json_pull_new(bytes(text))
     if json_pull_next(&p) != JP_STRING {
         return false
     }
     let mut out: [u8; 256]
-    return json_pull_text(&p, &out[0]) < 0
+    return json_pull_text(&p, out[0..256]) < 0
 }
 
 function number_is(text: string, want: f64, whole: bool) -> bool {
-    let mut p: JsonPull = json_pull_new(text as ptr<u8>, strlen(text))
+    let mut p: JsonPull = json_pull_new(bytes(text))
     if json_pull_next(&p) != JP_NUMBER {
         return false
     }
@@ -90,9 +95,9 @@ function escape_offsets() -> bool {
         doc[k + 1] = 0x5C
         doc[k + 2] = 0x6E
         doc[147] = 0x22
-        let mut p: JsonPull = json_pull_new(&doc[0], 148)
+        let mut p: JsonPull = json_pull_new(doc[0..148])
         if json_pull_next(&p) != JP_STRING or !p.escaped { return false }
-        if json_pull_text(&p, &out[0]) != 145 { return false }
+        if json_pull_text(&p, out[0..146]) != 145 { return false }
         i = 0
         while i < 145 {
             let mut want: u8 = 0x61
@@ -111,7 +116,7 @@ function string_edges() -> bool {
     let mut i: i64 = 1
     while i < 132 {
         doc[i] = 0x22
-        let mut p: JsonPull = json_pull_new(&doc[0], i + 1)
+        let mut p: JsonPull = json_pull_new(doc[0..i + 1])
         if json_pull_next(&p) != JP_STRING or p.len != i - 1 or p.escaped { return false }
         if json_pull_next(&p) != JP_END { return false }
         doc[i] = 0x61
@@ -124,7 +129,7 @@ function rejects_prefixes() -> bool {
     let doc: string = "{\"a\":[true,null,-1.2e3,\"abc\\\"def\\u0041\"]}"
     let mut n: i64 = 0
     while n < strlen(doc) {
-        let mut p: JsonPull = json_pull_new(doc as ptr<u8>, n)
+        let mut p: JsonPull = json_pull_new(bytes(doc)[0..n])
         let mut ev: i32 = json_pull_next(&p)
         while ev != JP_ERROR {
             if ev == JP_END or p.pos > n { return false }
@@ -148,15 +153,15 @@ function block_edges() -> bool {
     }
     doc[17] = 0x5C
     doc[18] = 0x6E
-    let mut p: JsonPull = json_pull_new(&doc[0], 146)
+    let mut p: JsonPull = json_pull_new(doc[0..146])
     if json_pull_next(&p) != JP_STRING or !p.escaped { return false }
     i = 19
     while i < 145 {
         doc[i] = 0x80
-        p = json_pull_new(&doc[0], 146)
+        p = json_pull_new(doc[0..146])
         if json_pull_next(&p) != JP_ERROR or p.pos != i { return false }
         doc[i] = 0x1F
-        p = json_pull_new(&doc[0], 146)
+        p = json_pull_new(doc[0..146])
         if json_pull_next(&p) != JP_ERROR or p.pos != i { return false }
         doc[i] = 0x61
         i = i + 1
@@ -166,19 +171,19 @@ function block_edges() -> bool {
 
 # json_pieces gives the bytes of json_pull_text, or fails with it.
 function pieces_agree(text: string) -> bool {
-    let mut p: JsonPull = json_pull_new(text as ptr<u8>, strlen(text))
+    let mut p: JsonPull = json_pull_new(bytes(text))
     let ev: i32 = json_pull_next(&p)
     if ev != JP_STRING { return false }
     let mut whole: array<u8, 512> = [0; 512]
     let mut joined: array<u8, 512> = [0; 512]
-    let n: i64 = json_pull_text(&p, &whole[0])
+    let n: i64 = json_pull_text(&p, whole[0..512])
     let mut t: JsonPieces = json_pieces(&p)
     let mut m: i64 = 0
     let mut more: i32 = json_piece_next(&t)
     while more > 0 {
-        if t.len <= 0 { return false }
-        for i in 0 to (t.len as i32) {
-            joined[m] = t.at[i]
+        if t.text.len <= 0 { return false }
+        for i in 0 to t.text.len {
+            joined[m] = t.text[i]
             m = m + 1
         }
         more = json_piece_next(&t)
@@ -201,13 +206,13 @@ function piece_offsets() -> bool {
             for i in 0 to size { doc[1 + i] = (97 + i % 26) as u8 }
             for i in 0 to width { doc[1 + at + i] = escapes[i] as u8 }
             doc[1 + size] = 0x22
-            let mut p: JsonPull = json_pull_new(&doc[0], (size + 2) as i64)
+            let mut p: JsonPull = json_pull_new(doc[0..size + 2])
             if json_pull_next(&p) != JP_STRING { return false }
             let mut t: JsonPieces = json_pieces(&p)
             let mut m: i32 = 0
             while json_piece_next(&t) > 0 {
-                for i in 0 to (t.len as i32) {
-                    let c: i32 = t.at[i] as i32
+                for i in 0 to t.text.len {
+                    let c: i32 = t.text[i] as i32
                     let mut want: i32 = 97 + m % 26
                     if m == at { want = 10 }
                     if m == at + 1 { want = 0xC3 }
@@ -241,7 +246,7 @@ function main() -> i32 {
 
     # Key and string text.
     let doc: string = "{\"name\": \"flow\", \"n\": 12}"
-    let mut p: JsonPull = json_pull_new(doc as ptr<u8>, strlen(doc))
+    let mut p: JsonPull = json_pull_new(bytes(doc))
     if json_pull_next(&p) != JP_OBJECT { return 10 }
     if json_pull_next(&p) != JP_KEY or p.len != 4 or p.escaped { return 11 }
     if memcmp(&p.buf[p.at], "name" as ptr<u8>, 4) != 0 { return 12 }

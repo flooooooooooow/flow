@@ -247,11 +247,11 @@ function jx_string(q: ptr<JxQuery>, node: i32) -> bool {
     }
     q.i = q.i + 1
     json[o] = 34
-    let mut p: JsonPull = json_pull_new(json, o + 1)
+    let mut p: JsonPull = json_pull_new(json[0..o + 1])
     let out: ptr<u8> = malloc(o + 1) as ptr<u8>
     let mut n: i64 = 0 - 1
     if json_pull_next(&p) == JP_STRING {
-        n = json_pull_text(&p, out)
+        n = json_pull_text(&p, out[0..o + 1])
     }
     free(json)
     q.nodes[node].text = out
@@ -481,12 +481,12 @@ function jx_operand(q: ptr<JxQuery>) -> i32 {
         while jx_digit(jx_peek(q)) or jx_peek(q) == 45 or jx_peek(q) == 43 or jx_peek(q) == 46 or jx_peek(q) == 101 or jx_peek(q) == 69 {
             q.i = q.i + 1
         }
-        let mut p: JsonPull = json_pull_new(q.p + start, q.i - start)
+        let mut p: JsonPull = json_pull_new(q.p[start..q.i])
         if json_pull_next(&p) != JP_NUMBER or json_pull_next(&p) != JP_END {
             q.i = start
             return jx_fail(q, "the number is not valid")
         }
-        p = json_pull_new(q.p + start, q.i - start)
+        p = json_pull_new(q.p[start..q.i])
         json_pull_next(&p)
         let s: i32 = jx_node(q, JX_NUMBER)
         q.nodes[s].number = json_pull_f64(&p)
@@ -715,9 +715,9 @@ function jx_size(d: ptr<JxDoc>, at: i64) -> i64 {
 # The JSON string at b[at, end), decoded, in memory the caller frees.
 function jx_decode(d: ptr<JxDoc>, at: i64, end: i64, len: ptr<i64>) -> ptr<u8> {
     let out: ptr<u8> = malloc(end - at + 1) as ptr<u8>
-    let mut p: JsonPull = json_pull_new(d.b + at, end - at)
+    let mut p: JsonPull = json_pull_new(d.b[at..end])
     json_pull_next(&p)
-    len[0] = json_pull_text(&p, out)
+    len[0] = json_pull_text(&p, out[0..end - at + 1])
     return out
 }
 
@@ -820,7 +820,7 @@ function jx_load(d: ptr<JxDoc>, at: i64, end: i64) -> JxValue {
         v.text = jx_decode(d, at, end, &n)
         v.len = n
     } elif c != 91 and c != 123 {
-        let mut p: JsonPull = json_pull_new(d.b + at, end - at)
+        let mut p: JsonPull = json_pull_new(d.b[at..end])
         json_pull_next(&p)
         return jx_of_number(json_pull_f64(&p))
     }
@@ -1131,7 +1131,7 @@ export function json_path_bytes(text: ptr<u8>, n: i64, path: string) -> JsonMatc
         m.error = q.error
         m.error_at = q.error_at
     } else {
-        let mut p: JsonPull = json_pull_new(text, n)
+        let mut p: JsonPull = json_pull_new(text[0..n])
         let mut ev: i32 = json_pull_next(&p)
         while ev != JP_END and ev != JP_ERROR {
             ev = json_pull_next(&p)

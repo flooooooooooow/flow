@@ -14,14 +14,13 @@ import std.string { str_parse_i64 }
 import std.process { proc_argc, proc_argv }
 
 extern {
-    function malloc(n: i64) -> ptr<u8>
     function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
     function printf(fmt: string, ...) -> i32
 }
 
 # Four consecutive steps on the same FNV-1a accumulator.
 @always_inline
-function fnv4(h: u64, s: ptr<u8>, i: i64) -> u64 {
+function fnv4(h: u64, s: span<u8>, i: i64) -> u64 {
     let a: u64 = (h ^ (s[i] as u64)) * 1099511628211
     let b: u64 = (a ^ (s[i + 1] as u64)) * 1099511628211
     let c: u64 = (b ^ (s[i + 2] as u64)) * 1099511628211
@@ -29,7 +28,8 @@ function fnv4(h: u64, s: ptr<u8>, i: i64) -> u64 {
 }
 
 @always_inline
-function fnv1a(seed: u64, s: ptr<u8>, n: i64) -> u64 {
+function fnv1a(seed: u64, s: span<u8>) -> u64 {
+    let n: i64 = s.len as i64
     let mut h: u64 = seed
     let mut i: i64 = 0
     while i + 8 <= n {
@@ -64,9 +64,12 @@ function main() -> i32 {
     if proc_argc() > 2 {
         iters = str_parse_i64(proc_argv(2)).value
     }
-    let buf: ptr<u8> = f.data as ptr<u8>
-    let n: i64 = f.len
-    let scratch: ptr<u8> = malloc(n + 8)
+    # A span holds up to 2^31 - 1 bytes.
+    if f.len > 2147483647 {
+        return 2
+    }
+    let bytes: ptr<u8> = f.data as ptr<u8>
+    let text: span<u8> = bytes[0..f.len]
     let mut objs: u64 = 0
     let mut arrs: u64 = 0
     let mut keys: u64 = 0
@@ -95,7 +98,7 @@ function main() -> i32 {
         key_hash = 0
         str_hash = 0
         num_bits = 0
-        let mut p: JsonPull = json_pull_new(buf, n)
+        let mut p: JsonPull = json_pull_new(text)
         let mut ev: i32 = json_pull_next(&p)
         while ev != JP_END {
             if ev == JP_KEY or ev == JP_STRING {
@@ -106,15 +109,15 @@ function main() -> i32 {
                     let mut t: JsonPieces = json_pieces(&p)
                     let mut more: i32 = json_piece_next(&t)
                     while more > 0 {
-                        h = fnv1a(h, t.at, t.len)
-                        len = len + t.len
+                        h = fnv1a(h, t.text)
+                        len = len + (t.text.len as i64)
                         more = json_piece_next(&t)
                     }
                     if more < 0 {
                         return 3
                     }
                 } else {
-                    h = fnv1a(h, &buf[p.at], len)
+                    h = fnv1a(h, text[p.at..p.at + len])
                 }
                 if ev == JP_KEY {
                     keys = keys + 1
