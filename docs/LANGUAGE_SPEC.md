@@ -713,7 +713,7 @@ and native64/wasm32 layout certificates are in
 
 `embed_file` and `embed_size` put a file into the program when it is compiled:
 
-```flow ignore
+```flow ignore="reads files that are not there"
 const LOGO: string = embed_file("logo.svg")
 const FONT: string = embed_file("title.ttf")
 const FONT_SIZE: i32 = embed_size("title.ttf")
