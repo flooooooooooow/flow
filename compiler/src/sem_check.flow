@@ -2595,6 +2595,205 @@ const SEM_OP_ESC_RETURN: i32 = 4
 const SEM_OP_RT_SITE: i32 = 5
 const SEM_OP_DOM_SITE: i32 = 6
 const SEM_OP_REF: i32 = 7
+const SEM_OP_GEN_CMP: i32 = 8
+const SEM_OP_GEN_ARG: i32 = 9
+
+# A generic body is checked once, with its type parameters unknown. These
+# record what it compares and what it is instantiated with, so that a `==`
+# reached by a struct is refused afterwards (#2240).
+let mut sem_gc_cmp_fn: ptr<SemStrVec> = null
+let mut sem_gc_cmp_op: ptr<SemStrVec> = null
+let mut sem_gc_cmp_param: ptr<SemIntVec> = null
+let mut sem_gc_cmp_mod: ptr<SemIntVec> = null
+let mut sem_gc_cmp_node: ptr<SemIntVec> = null
+# Type argument `param` of `callee`: a struct's name, or `#j` for type
+# parameter j of `caller`.
+let mut sem_gc_arg_callee: ptr<SemStrVec> = null
+let mut sem_gc_arg_param: ptr<SemIntVec> = null
+let mut sem_gc_arg_caller: ptr<SemStrVec> = null
+let mut sem_gc_arg_type: ptr<SemStrVec> = null
+
+function sem_gc_reset() {
+    sem_gc_cmp_fn = sem_sv_new()
+    sem_gc_cmp_op = sem_sv_new()
+    sem_gc_cmp_param = sem_iv_new()
+    sem_gc_cmp_mod = sem_iv_new()
+    sem_gc_cmp_node = sem_iv_new()
+    sem_gc_arg_callee = sem_sv_new()
+    sem_gc_arg_param = sem_iv_new()
+    sem_gc_arg_caller = sem_sv_new()
+    sem_gc_arg_type = sem_sv_new()
+}
+
+function sem_apply_gen_cmp(c: ptr<Sem>, fn: string, op: string, param: i32, node: i32) {
+    sem_rg_op(1)
+    sem_sv_push(sem_gc_cmp_fn, fn)
+    sem_sv_push(sem_gc_cmp_op, op)
+    sem_iv_push(sem_gc_cmp_param, param)
+    sem_iv_push(sem_gc_cmp_mod, c.cm)
+    sem_iv_push(sem_gc_cmp_node, node)
+    sem_rg_op(0)
+}
+
+function sem_apply_gen_arg(c: ptr<Sem>, callee: string, param: i32, caller: string, ty: string) {
+    sem_rg_op(1)
+    sem_sv_push(sem_gc_arg_callee, callee)
+    sem_iv_push(sem_gc_arg_param, param)
+    sem_sv_push(sem_gc_arg_caller, caller)
+    sem_sv_push(sem_gc_arg_type, ty)
+    sem_rg_op(0)
+}
+
+# The position of type parameter `name` in the generic function being
+# checked, -1 when there is none.
+function sem_gc_param_index(c: ptr<Sem>, name: string) -> i32 {
+    if c.current_function_name as ptr<u8> == null {
+        return 0 - 1
+    }
+    let fi: i32 = sem_sm_get(c.generic_function_decls, c.current_function_name)
+    if fi < 0 {
+        return 0 - 1
+    }
+    let mut i: i32 = 0
+    while i < sem_fi_ntparams(c, fi) {
+        if sem_s_eq(sem_fi_tparam(c, fi, i), name) {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+# Comparison `node` has two operands of type parameter type `ty`.
+function sem_gc_note_compare(c: ptr<Sem>, node: i32, op: string, ty: i32) {
+    let k: i32 = sem_gc_param_index(c, sem_tname(c, ty))
+    if k < 0 or node < 0 {
+        return
+    }
+    if c.cm != sem_ru_at_mod_get() {
+        sem_rg_spoil()
+    }
+    let at: string = sem_s_itoa((node - sem_ru_at_node_get()) as i64) + " " + sem_s_itoa(k as i64)
+    sem_ru_j_op(SEM_OP_GEN_CMP, c.current_function_name, op, "", at)
+    sem_apply_gen_cmp(c, c.current_function_name, op, k, node)
+}
+
+function sem_gc_note_type(c: ptr<Sem>, callee: string, param: i32, ty: i32) {
+    let mut arg: string = null as string
+    if sem_is_type_param(c, ty) {
+        let j: i32 = sem_gc_param_index(c, sem_tname(c, ty))
+        if j >= 0 {
+            arg = "#" + sem_s_itoa(j as i64)
+        }
+    } elif sem_tkind(c, ty) == TK_STRUCT and sem_is_tensor(c, ty) == false {
+        arg = sem_tstr(c, ty)
+    }
+    if arg as ptr<u8> == null {
+        return
+    }
+    let mut caller: string = ""
+    if c.current_function_name as ptr<u8> != null {
+        caller = c.current_function_name
+    }
+    sem_ru_j_op(SEM_OP_GEN_ARG, callee, sem_s_itoa(param as i64), caller, arg)
+    sem_apply_gen_arg(c, callee, param, caller, arg)
+}
+
+# The type arguments of a call of a generic function: the ones written on the
+# call, else the ones its bare `T` parameters take from the arguments.
+function sem_gc_note_call(c: ptr<Sem>, name: string, node: i32, arg_types: ptr<SemIntVec>) {
+    let written: bool = node >= 0 and sem_nk(c, node) == AST_CALL and sem_nb(c, node) != AST_NONE
+    let mut callee: string = name
+    if written {
+        callee = sem_nname(c, node)
+    }
+    let fi: i32 = sem_sm_get(c.generic_function_decls, callee)
+    if fi < 0 {
+        return
+    }
+    if written {
+        let mut t: i32 = sem_nb(c, node)
+        let mut k: i32 = 0
+        while t != AST_NONE and k < sem_fi_ntparams(c, fi) {
+            sem_gc_note_type(c, callee, k, sem_parse_type(c, sem_pt_of_ast(c, t)))
+            t = sem_nnext(c, t)
+            k = k + 1
+        }
+        return
+    }
+    let mut i: i32 = 0
+    while i < sem_fi_nparams(c, fi) and i < arg_types.len {
+        let pt: string = sem_pt_name(c.t, sem_fi_param_type(c, fi, i))
+        let mut k2: i32 = 0
+        while k2 < sem_fi_ntparams(c, fi) {
+            if sem_s_eq(pt, sem_fi_tparam(c, fi, k2)) {
+                sem_gc_note_type(c, callee, k2, arg_types.data[i])
+            }
+            k2 = k2 + 1
+        }
+        i = i + 1
+    }
+}
+
+# Follow the struct type arguments through generic callers, then refuse every
+# comparison that one of them reaches.
+function sem_verify_generic_compares(c: ptr<Sem>) {
+    let fns: ptr<SemStrVec> = sem_sv_new()
+    let params: ptr<SemIntVec> = sem_iv_new()
+    let types: ptr<SemStrVec> = sem_sv_new()
+    let seen: ptr<SemStrMap> = sem_sm_new()
+    let mut changed: bool = true
+    while changed {
+        changed = false
+        let mut i: i32 = 0
+        while i < sem_sv_len(sem_gc_arg_callee) {
+            let arg: string = sem_sv_get(sem_gc_arg_type, i)
+            let found: ptr<SemStrVec> = sem_sv_new()
+            if sem_s_starts(arg, "#") {
+                let caller: string = sem_sv_get(sem_gc_arg_caller, i)
+                let mut j: i32 = 0
+                while j < sem_sv_len(fns) {
+                    if sem_s_eq(sem_sv_get(fns, j), caller) and sem_s_eq(arg, "#" + sem_s_itoa(sem_iv_get(params, j) as i64)) {
+                        sem_sv_push(found, sem_sv_get(types, j))
+                    }
+                    j = j + 1
+                }
+            } else {
+                sem_sv_push(found, arg)
+            }
+            let callee: string = sem_sv_get(sem_gc_arg_callee, i)
+            let param: i32 = sem_iv_get(sem_gc_arg_param, i)
+            let mut f: i32 = 0
+            while f < sem_sv_len(found) {
+                let key: string = callee + "\x01" + sem_s_itoa(param as i64) + "\x01" + sem_sv_get(found, f)
+                if sem_sm_has(seen, key) == false {
+                    sem_sm_put(seen, key, 1)
+                    sem_sv_push(fns, callee)
+                    sem_iv_push(params, param)
+                    sem_sv_push(types, sem_sv_get(found, f))
+                    changed = true
+                }
+                f = f + 1
+            }
+            i = i + 1
+        }
+    }
+    let keep: i32 = c.cm
+    let mut n: i32 = 0
+    while n < sem_sv_len(sem_gc_cmp_fn) {
+        let mut j2: i32 = 0
+        while j2 < sem_sv_len(fns) {
+            if sem_s_eq(sem_sv_get(fns, j2), sem_sv_get(sem_gc_cmp_fn, n)) and sem_iv_get(params, j2) == sem_iv_get(sem_gc_cmp_param, n) {
+                sem_set_mod(c, sem_iv_get(sem_gc_cmp_mod, n))
+                sem_set_pos(c, sem_iv_get(sem_gc_cmp_node, n))
+                sem_err_once(c, "'" + sem_sv_get(sem_gc_cmp_op, n) + "' is not defined for struct '" + sem_sv_get(types, j2) + "': compare its fields")
+            }
+            j2 = j2 + 1
+        }
+        n = n + 1
+    }
+    sem_set_mod(c, keep)
+}
 
 function sem_apply_rdc(c: ptr<Sem>, caller: string, callee: string) {
     sem_rg_op(1)
@@ -3109,6 +3308,9 @@ function sem_binary_types(c: ptr<Sem>, e: i32, op: string, lt: i32, rt: i32) -> 
         return sem_vector_binary(c, op, lt, rt)
     }
     if lk == TK_UNKNOWN or rk == TK_UNKNOWN {
+        if sem_is_compare_op(op) and sem_is_type_param(c, lt) and sem_ty_eq(c.t, lt, rt) {
+            sem_gc_note_compare(c, e, op, lt)
+        }
         if sem_is_compare_op(op) or sem_s_eq(op, "&&") or sem_s_eq(op, "||") or sem_s_eq(op, "in") {
             return sem_tmk(c, TK_BOOL)
         }
@@ -3893,6 +4095,7 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
         sem_iv_push(arg_types, sem_check_expression(c, args.data[k]))
         k = k + 1
     }
+    sem_gc_note_call(c, name, node, arg_types)
     let vfi: i32 = sem_sm_get(c.function_decls, name)
     let mut variadic: bool = false
     if through_local == false and vfi >= 0 and sem_iv_get(c.fi_variadic, vfi) == 1 {
@@ -7162,6 +7365,13 @@ function sem_ru_replay(c: ptr<Sem>, j: ptr<u8>, n: i32) {
             sem_apply_rt_site(c, a, b, dom, d)
         } elif kind == SEM_OP_DOM_SITE {
             sem_apply_dom_site(c, a, b)
+        } elif kind == SEM_OP_GEN_CMP {
+            let at: i32 = sem_ru_at_node_get() + sem_ru_int_field(d, 0)
+            if at >= 0 and at < c.ar.len {
+                sem_apply_gen_cmp(c, a, b, sem_ru_int_field(d, 1), at)
+            }
+        } elif kind == SEM_OP_GEN_ARG {
+            sem_apply_gen_arg(c, a, sem_ru_int_field(b, 0), x, d)
         } elif kind == SEM_OP_REF {
             let base: i32 = sem_ru_at_node_get()
             let node: i32 = base + sem_ru_int_field(d, 0)
@@ -8129,7 +8339,9 @@ export function sem_check_program(c: ptr<Sem>) {
     sem_check_enum_variant_collisions(c)
     sem_collect_lifetime_domains(c)
     sem_init_rt_summaries(c)
+    sem_gc_reset()
     sem_check_declarations(c)
+    sem_verify_generic_compares(c)
     sem_compute_parameter_escapes(c)
     sem_verify_parameter_escapes(c)
     sem_verify_returned_borrows(c)

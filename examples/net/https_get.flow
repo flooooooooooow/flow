@@ -1,0 +1,19 @@
+# Print a page over TLS: flow run examples/net/https_get.flow
+
+import std.http_message
+import std.http_client
+import std.https
+
+function main() -> i32 {
+    let mut reply: HttpReply = https_get("https://example.com/")
+    if reply.status == 0 {
+        println("no reply: " + reply.error)
+        return 1
+    }
+    print(reply.status)
+    print(" ")
+    println(http_header(&reply.message, "Content-Type"))
+    println(reply.body)
+    http_reply_free(&reply)
+    return 0
+}

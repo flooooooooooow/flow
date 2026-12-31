@@ -1,0 +1,49 @@
+# A whole const array passed to a function or bound with `let` in a loop takes no
+# more stack on each pass (#2126).
+const TABLE: array<i32, 4096> = [1; 4096]
+
+const BIG: array<i32, 20000> = [3; 20000]
+
+const GAINS: array<f64, 3> = [0.5, 1.5, 2.5]
+
+function at(t: array<i32, 4096>, i: i32) -> i32 {
+    return t[i]
+}
+
+function big_at(t: array<i32, 20000>, i: i32) -> i32 {
+    return t[i]
+}
+
+function gain(g: array<f64, 3>, i: i32) -> f64 {
+    return g[i]
+}
+
+function main() -> i32 {
+    let mut acc: i32 = 0
+    for i in 0 to 100000 step 1 {
+        acc = acc + at(TABLE, i & 63)
+    }
+    if acc != 100000 {
+        return 1
+    }
+    let mut big: i32 = 0
+    for i in 0 to 2000 step 1 {
+        big = big + big_at(BIG, i)
+    }
+    if big != 6000 {
+        return 2
+    }
+    let mut bound: i32 = 0
+    for i in 0 to 100000 step 1 {
+        let mut t: array<i32, 4096> = TABLE
+        t[0] = t[0] + 1
+        bound = bound + t[0]
+    }
+    if bound != 200000 or TABLE[0] != 1 {
+        return 3
+    }
+    if gain(GAINS, 2) != 2.5 {
+        return 4
+    }
+    return 0
+}

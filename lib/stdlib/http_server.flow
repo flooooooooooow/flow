@@ -46,7 +46,7 @@ const HS_OUT_FULL: i32 = 262144
 const HS_DRAIN_MS: i64 = 1000
 
 struct HttpConn {
-    fd: i32,
+    stream: SockStream,
     state: i32,
     reader: HttpReader,
     req: HttpRequest,
@@ -68,6 +68,8 @@ export struct HttpServer {
     handler: (ptr<HttpRequest>, ptr<HttpResponse>) -> void,
     # Given to every handler as req.context.
     context: ptr<void>,
+    # What runs between the sockets and HTTP: null for nothing, or TLS.
+    layer: ptr<SockLayer>,
     # More clients than this wait to be accepted.
     max_connections: i32,
     # Limits in bytes for a connection, read when it is accepted.
@@ -96,7 +98,7 @@ export function http_server_open(host: string, port: i32, handler: (ptr<HttpRequ
         bound = sock_port(fd)
     }
     return HttpServer {
-        listener: fd, port: bound, handler: handler, context: null,
+        listener: fd, port: bound, handler: handler, context: null, layer: null,
         max_connections: 1024, max_head: 32768, max_body: 1048576,
         idle_ms: 30000, request_ms: 10000, stopped: false,
         conns: null, waits: null, count: 0, cap: 0, accept_after: 0
@@ -106,18 +108,21 @@ export function http_server_open(host: string, port: i32, handler: (ptr<HttpRequ
 function hs_conn_new(s: ptr<HttpServer>, fd: i32, now: i64) -> ptr<HttpConn> {
     let c: ptr<HttpConn> = malloc(sizeof<HttpConn>()) as ptr<HttpConn>
     c[0] = HttpConn {
-        fd: fd, state: HS_OPEN,
+        stream: sock_stream(fd, s.layer, ""), state: HS_OPEN,
         reader: http_reader_new(s.max_head, s.max_body),
         req: http_request_new(), res: http_response_new(),
         out: bb_new(1024), sent: 0, continued: false,
         deadline: now + s.idle_ms
     }
     c.req.context = s.context
+    if not sock_stream_ok(&c.stream) {
+        c.state = HS_GONE
+    }
     return c
 }
 
 function hs_conn_free(c: ptr<HttpConn>) -> void {
-    sock_close(c.fd)
+    sock_stream_close(&c.stream)
     http_reader_free(&c.reader)
     http_request_free(&c.req)
     http_response_free(&c.res)
@@ -170,7 +175,7 @@ function hs_conn_answer(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> i32 {
 # Send what is waiting, as far as the socket takes it.
 function hs_conn_send(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> void {
     while c.sent < c.out.len {
-        let n: i64 = sock_write(c.fd, c.out.p + c.sent, (c.out.len - c.sent) as i64)
+        let n: i64 = sock_stream_write(&c.stream, c.out.p + c.sent, (c.out.len - c.sent) as i64)
         if n == sock_again() as i64 {
             return
         }
@@ -184,7 +189,7 @@ function hs_conn_send(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> void {
     bb_clear(c.out)
     c.sent = 0
     if c.state == HS_ENDING {
-        sock_finish(c.fd)
+        sock_stream_finish(&c.stream)
         c.state = HS_DRAINING
         c.deadline = now + HS_DRAIN_MS
     }
@@ -196,7 +201,7 @@ function hs_conn_receive(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> i32 
     let mut answered: i32 = 0
     for round in 0..4 {
         let fresh: bool = not http_reader_started(&c.reader)
-        let n: i64 = sock_read(c.fd, http_reader_room(&c.reader, HS_READ_SIZE), HS_READ_SIZE)
+        let n: i64 = sock_stream_read(&c.stream, http_reader_room(&c.reader, HS_READ_SIZE), HS_READ_SIZE)
         if n == sock_again() as i64 {
             break
         }
@@ -265,11 +270,8 @@ export function http_server_step(s: ptr<HttpServer>, timeout_ms: i32) -> i32 {
     let mut i: i32 = 0
     while i < s.count {
         let c: ptr<HttpConn> = s.conns[i]
-        let mut want: i32 = SOCK_READ
-        if c.out.len > 0 {
-            want = SOCK_WRITE
-        }
-        s.waits[i + 1] = SockWait { fd: c.fd, want: want as i16, got: 0 }
+        let want: i32 = sock_stream_wants(&c.stream, c.out.len == 0, c.out.len > 0)
+        s.waits[i + 1] = SockWait { fd: c.stream.fd, want: want as i16, got: 0 }
         let mut left: i64 = c.deadline - now
         if left < 0 {
             left = 0

@@ -4878,6 +4878,43 @@ function flowc_cgen_generic_field_type(arena: AstArena, src: ptr<u8>, st: i32, b
 
 let mut cgen_field_base_depth: i32 = 0
 
+# 1 when the type `rt` is a struct this arena declares, or a pointer to one.
+export function flowc_cgen_type_is_struct(arena: AstArena, src: ptr<u8>, rt: i32) -> i32 {
+    let mut t: i32 = rt
+    if arena.nodes[t].a != AST_NONE and flowc_cgen_span_is(src, arena.nodes[t].name_start, arena.nodes[t].name_end, "ptr") == 1 {
+        t = arena.nodes[t].a
+    }
+    if flowc_cgen_find_struct(arena, src, arena.nodes[t].name_start, arena.nodes[t].name_end) != AST_NONE {
+        return 1
+    }
+    return 0
+}
+
+# The return type of an imported function that returns a struct, from the
+# `__flowret_NAME` declaration resolve.flow forwards (#2585), else AST_NONE.
+function flowc_cgen_imported_ret_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
+    let ns: i32 = arena.nodes[call].name_start
+    let ne: i32 = arena.nodes[call].name_end
+    let off: i32 = flowc_cgen_wsig_find(w, src, ns, ne)
+    # Only a struct return has a stub, so a scalar one needs no search.
+    if off < 0 or flowc_cgen_sig_ctype_is(w, off, "void") == 1 or flowc_cgen_sig_ctype_is(w, off, "int32_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "int64_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint8_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint32_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint64_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "bool") == 1 or flowc_cgen_sig_ctype_is(w, off, "float") == 1 or flowc_cgen_sig_ctype_is(w, off, "double") == 1 or flowc_cgen_sig_ctype_is(w, off, "const char*") == 1 {
+        return AST_NONE
+    }
+    let prefix: string = "__flowret_"
+    let pl: i32 = strlen(prefix) as i32
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_STRUCT and arena.nodes[i].name_end - arena.nodes[i].name_start == pl + (ne - ns) {
+            let at: i32 = arena.nodes[i].name_start
+            if flowc_cgen_span_is(src, at, at + pl, prefix) == 1 and flowc_cgen_span_eq(src, ns, ne, at + pl, arena.nodes[i].name_end) == 1 {
+                return arena.nodes[arena.nodes[i].a].a
+            }
+        }
+        i = i + 1
+    }
+    return AST_NONE
+}
+
 function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     if id == AST_NONE {
         return AST_NONE
@@ -4970,6 +5007,9 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
             if rt != AST_NONE and arena.nodes[rt].kind == AST_TYPE {
                 return rt
             }
+        }
+        if fn == AST_NONE {
+            return flowc_cgen_imported_ret_type(w, arena, src, id)
         }
         return AST_NONE
     }

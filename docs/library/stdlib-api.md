@@ -2713,6 +2713,27 @@ Hardware / RTL Module - Clock Domains and Partitions  Primitives for physical ha
 | `register_read` | `<T>(reg: Register<T>) -> T` | - |
 | `cdc_sync` | `<TargetRate, T>(val: T) -> T` | Emulate a clock domain crossing (CDC) synchronizer. In a software simulation, this is a pass-through. In an RTL backend, this lowers to a multi-stage flip-flop synchronizer bridging the source clock domain to the `TargetRate` clock domain. |
 
+### `http_client.flow`
+
+An HTTP/1.1 client.  import std.http_client { HttpReply, http_get, http_reply_free }
+
+**Structs:** `HttpCall`, `HttpReply`, `HttpClient`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `http_encode` | `(out: ptr<ByteBuf>, text: string) -> void` | Text as part of an address: `a b&c` is `a%20b%26c`. |
+| `http_client_new` | `() -> HttpClient` | The connection |
+| `http_client_free` | `(c: ptr<HttpClient>) -> void` | - |
+| `http_call_new` | `(method: string, url: string) -> HttpCall` | Calls |
+| `http_call_free` | `(call: ptr<HttpCall>) -> void` | - |
+| `http_reply_free` | `(reply: ptr<HttpReply>) -> void` | - |
+| `http_client_fetch` | `(c: ptr<HttpClient>, call: ptr<HttpCall>) -> HttpReply` | - |
+| `http_fetch` | `(call: ptr<HttpCall>) -> HttpReply` | One call on a connection of its own. |
+| `http_get` | `(url: string) -> HttpReply` | - |
+| `http_post` | `(url: string, content_type: string, body: string) -> HttpReply` | POST a body of the given type. |
+
 ### `http_message.flow`
 
 HTTP/1.1 messages: read a request from bytes, build a response, write it.  Nothing here opens a socket. std.http_server does, and calls a handler of
@@ -2745,8 +2766,10 @@ HTTP/1.1 messages: read a request from bytes, build a response, write it.  Nothi
 | `http_reader_put` | `(r: ptr<HttpReader>, p: ptr<u8>, n: i64) -> void` | - |
 | `http_reader_started` | `(r: ptr<HttpReader>) -> bool` | Whether part of a request has arrived. |
 | `http_reader_in_body` | `(r: ptr<HttpReader>) -> bool` | Whether the head is in and the body is not. |
+| `http_reader_restart` | `(r: ptr<HttpReader>) -> void` | Forget all bytes, for a new connection. |
 | `http_reader_next` | `(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> void` | Go to the next request of the connection. Its first bytes can be here. |
 | `http_read` | `(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> i32` | Look at the bytes that arrived. HTTP_READY when `req` is a whole request, HTTP_MORE when more bytes are needed, else the status to refuse with. After a request, call http_reader_next. After a refusal, close the connection: where the next request starts is not known. |
+| `http_read_reply` | `(r: ptr<HttpReader>, reply: ptr<HttpRequest>, no_body: bool, ended: bool) -> i32` | The same for a reply. Its status goes to r.status, and its headers and body to `reply`. `no_body` is for the reply to a HEAD, and `ended` tells that the other side has closed the connection. Any result but HTTP_READY and HTTP_MORE means that the reply cannot be read: 413 and 431 when it is over |
 | `http_response_new` | `() -> HttpResponse` | Responses |
 | `http_response_clear` | `(res: ptr<HttpResponse>) -> void` | - |
 | `http_response_free` | `(res: ptr<HttpResponse>) -> void` | - |
@@ -2779,6 +2802,21 @@ An HTTP/1.1 server.  import std.http_server
 | `http_server_stop` | `(s: ptr<HttpServer>) -> void` | Leave http_server_run once the current round is over. |
 | `http_server_close` | `(s: ptr<HttpServer>) -> void` | - |
 | `http_serve` | `(port: i32, handler: (ptr<HttpRequest>, ptr<HttpResponse>) -> void) -> i32` | Serve this machine at `port` until the program ends. Returns 1 after printing why when the port cannot be used. |
+
+### `https.flow`
+
+HTTPS: std.http_server and std.http_client with std.tls under them.  let reply: HttpReply = https_get("https://example.com/")
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `https_client_new` | `() -> HttpClient` | A client for http and https addresses. When TLS cannot be set up, https addresses are refused and tls_error says why. Free it with https_client_free. |
+| `https_client_free` | `(c: ptr<HttpClient>) -> void` | - |
+| `https_fetch` | `(call: ptr<HttpCall>) -> HttpReply` | One call on a connection of its own. |
+| `https_get` | `(url: string) -> HttpReply` | - |
+| `https_server_open` | `(host: string, port: i32, cert_file: string, key_file: string, handler: (ptr<HttpRequest>, ptr<HttpResponse>) -> void) -> HttpServer` | Take connections as http_server_open does, over TLS. The listener is negative when the address or a file cannot be used, and tls_error has the text for a file. Close it with https_server_close. |
+| `https_server_close` | `(s: ptr<HttpServer>) -> void` | - |
 
 ### `interrupt.flow`
 
@@ -3825,7 +3863,7 @@ FLOW Slice Type A slice is a view into a contiguous block of memory (ptr + lengt
 
 TCP sockets that do not block, for macOS and Linux.  let server: i32 = sock_listen("127.0.0.1", 8080)
 
-**Structs:** `SockWait`
+**Structs:** `SockWait`, `SockLayer`, `SockStream`
 
 **Constants:**
 
@@ -3850,6 +3888,14 @@ TCP sockets that do not block, for macOS and Linux.  let server: i32 = sock_list
 | `sock_clock_ms` | `() -> i64` | Milliseconds of a clock that only goes forward, for timeouts. |
 | `sock_again` | `() -> i32` | The result of a call that has to wait. |
 | `sock_error` | `(e: i32) -> string` | The text of a negative result. |
+| `sock_stream` | `(fd: i32, layer: ptr<SockLayer>, name: string) -> SockStream` | The stream has to be closed with sock_stream_close also when it failed to start, which sock_stream_ok tells. |
+| `sock_stream_ok` | `(s: ptr<SockStream>) -> bool` | - |
+| `sock_stream_read` | `(s: ptr<SockStream>, p: ptr<u8>, n: i64) -> i64` | - |
+| `sock_stream_write` | `(s: ptr<SockStream>, p: ptr<u8>, n: i64) -> i64` | - |
+| `sock_stream_wants` | `(s: ptr<SockStream>, reading: bool, writing: bool) -> i32` | What to wait for before the next read, the next write, or either. |
+| `sock_stream_finish` | `(s: ptr<SockStream>) -> void` | - |
+| `sock_stream_close` | `(s: ptr<SockStream>) -> void` | - |
+| `sock_stream_error` | `(s: ptr<SockStream>, e: i32) -> string` | The text of a negative result of a read or a write. |
 
 ### `sorting/core.flow`
 
@@ -4175,6 +4221,21 @@ The monotonic clock. The UTC calendar clock is `std.utc`.
 | Name | Signature | Docs |
 |------|-----------|------|
 | `get_time` | `() -> f64` | - |
+
+### `tls.flow`
+
+TLS as a layer over a socket: a SockLayer for std.socket's streams, for a program that speaks a protocol of its own. std.https has it ready for HTTP.
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `tls_client` | `() -> ptr<SockLayer>` | For connecting to servers that the system trusts. Null when it cannot be set up, and tls_error says why. |
+| `tls_client_trusting` | `(ca_file: string) -> ptr<SockLayer>` | For connecting to servers whose certificate is in ca_file, or signed by one that is. The file is PEM. No other certificate is trusted. |
+| `tls_server` | `(cert_file: string, key_file: string) -> ptr<SockLayer>` | For accepting connections, with a certificate chain and its key in PEM files. |
+| `tls_error` | `() -> string` | Why the last of the three calls above gave null. |
+| `tls_free` | `(layer: ptr<SockLayer>) -> void` | Every stream with this layer has to be closed first. |
+| `tls_self_signed` | `(cert_file: string, key_file: string, host: string) -> bool` | Write a key and a certificate for `host` that is signed by itself and good for 30 days, for development. Only its owner can read the key file. |
 
 ### `ui.flow`
 

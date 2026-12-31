@@ -1,0 +1,61 @@
+# HTTPS: std.http_server and std.http_client with std.tls under them.
+#
+#   let reply: HttpReply = https_get("https://example.com/")
+#
+#   let mut s: HttpServer = https_server_open("0.0.0.0", 443, "chain.pem", "key.pem", site)
+#   http_server_run(&s)
+
+import std.http_message
+import std.http_client
+import std.http_server
+import std.socket
+import std.tls
+
+# A client for http and https addresses. When TLS cannot be set up, https
+# addresses are refused and tls_error says why. Free it with
+# https_client_free.
+export function https_client_new() -> HttpClient {
+    let mut c: HttpClient = http_client_new()
+    c.layer = tls_client()
+    return c
+}
+
+export function https_client_free(c: ptr<HttpClient>) -> void {
+    http_client_free(c)
+    tls_free(c.layer)
+    c.layer = null
+}
+
+# One call on a connection of its own.
+export function https_fetch(call: ptr<HttpCall>) -> HttpReply {
+    let mut c: HttpClient = https_client_new()
+    let reply: HttpReply = http_client_fetch(&c, call)
+    https_client_free(&c)
+    return reply
+}
+
+export function https_get(url: string) -> HttpReply {
+    let mut call: HttpCall = http_call_new("GET", url)
+    let reply: HttpReply = https_fetch(&call)
+    http_call_free(&call)
+    return reply
+}
+
+# Take connections as http_server_open does, over TLS. The listener is
+# negative when the address or a file cannot be used, and tls_error has the
+# text for a file. Close it with https_server_close.
+export function https_server_open(host: string, port: i32, cert_file: string, key_file: string, handler: (ptr<HttpRequest>, ptr<HttpResponse>) -> void) -> HttpServer {
+    let layer: ptr<SockLayer> = tls_server(cert_file, key_file)
+    let mut s: HttpServer = http_server_open(host, port, handler)
+    s.layer = layer
+    if layer == null {
+        http_server_close(&s)
+    }
+    return s
+}
+
+export function https_server_close(s: ptr<HttpServer>) -> void {
+    http_server_close(s)
+    tls_free(s.layer)
+    s.layer = null
+}

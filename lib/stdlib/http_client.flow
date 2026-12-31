@@ -1,0 +1,673 @@
+# An HTTP/1.1 client.
+#
+#   import std.http_client { HttpReply, http_get, http_reply_free }
+#
+#   function main() -> i32 {
+#       let mut reply: HttpReply = http_get("http://127.0.0.1:8080/hello/ada")
+#       println(reply.body)
+#       http_reply_free(&reply)
+#       return 0
+#   }
+#
+# A reply with status 0 did not arrive, and its `error` says why. Any other
+# status is the server's answer, 404 and 500 included.
+#
+# A call waits for its reply, for timeout_ms at most. Looking up a host name
+# is up to the system and can take longer. An HttpClient keeps its last
+# connection open for the next call to the same server.
+
+import std.bytebuf { ByteBuf, bb_new, bb_free, bb_clear, bb_putc, bb_puts, bb_put_bytes, bb_put_i64, bb_cstr }
+export import std.http_message
+import std.socket
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function memcpy(out: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+    function strlen(s: string) -> i64
+    function strcmp(a: string, b: string) -> i32
+}
+
+const HC_READ_SIZE: i64 = 65536
+
+# What to ask for.
+export struct HttpCall {
+    method: string,
+    url: string,
+    # The headers and the body to send, built like a response: http_json(
+    # &call.message, text), http_set_header(&call.message, name, value).
+    message: HttpResponse
+}
+
+export struct HttpReply {
+    # 0 when no reply came.
+    status: i32,
+    # Why it did not, else "".
+    error: string,
+    # The body, with a zero byte after it that body_len does not count.
+    body: string,
+    body_len: i64,
+    # How many redirects were followed.
+    redirects: i32,
+    # The headers. http_header(&reply.message, name) reads one.
+    message: HttpRequest,
+    owned: ptr<u8>
+}
+
+export struct HttpClient {
+    # For a whole call, redirects included.
+    timeout_ms: i64,
+    max_body: i64,
+    max_head: i64,
+    # 0 gives the redirect itself as the reply.
+    max_redirects: i32,
+    # For https: a layer of std.tls, which has to outlive the client. An
+    # https address is refused while it is null.
+    layer: ptr<SockLayer>,
+    stream: SockStream,
+    host: ptr<ByteBuf>,
+    port: i32,
+    secure: bool,
+    # The text of the last failure.
+    why: ptr<ByteBuf>,
+    reader: HttpReader
+}
+
+# The parts of an address. They are offsets into its text.
+struct HttpAddress {
+    ok: bool,
+    secure: bool,
+    host: i64,
+    host_end: i64,
+    port: i32,
+    # The path and the query, up to `#`. Empty when at == end.
+    at: i64,
+    end: i64
+}
+
+function hc_starts(p: ptr<u8>, word: string) -> bool {
+    let w: ptr<u8> = word as ptr<u8>
+    let mut i: i32 = 0
+    while w[i] != 0 {
+        let mut c: u8 = p[i]
+        if c >= 65 and c <= 90 {
+            c = c + 32
+        }
+        if c != w[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+# http://host:port/path?query. A name and password before the host are
+# refused, and so is every character that has to be written as `%41`.
+function hc_address(url: string) -> HttpAddress {
+    let mut a: HttpAddress = HttpAddress { ok: false, secure: false, host: 0, host_end: 0, port: 80, at: 0, end: 0 }
+    let p: ptr<u8> = url as ptr<u8>
+    let mut i: i64 = 0
+    while p[i] != 0 {
+        if p[i] <= 32 or p[i] >= 127 {
+            return a
+        }
+        i = i + 1
+    }
+    if hc_starts(p, "http://") {
+        i = 7
+    } elif hc_starts(p, "https://") {
+        i = 8
+        a.secure = true
+        a.port = 443
+    } else {
+        return a
+    }
+    a.host = i
+    if p[i] == 91 {
+        # [::1]
+        i = i + 1
+        a.host = i
+        while p[i] != 0 and p[i] != 93 and p[i] != 47 {
+            i = i + 1
+        }
+        if p[i] != 93 {
+            return a
+        }
+        a.host_end = i
+        i = i + 1
+    } else {
+        while p[i] != 0 and p[i] != 58 and p[i] != 47 and p[i] != 63 and p[i] != 35 {
+            if p[i] == 64 {
+                return a
+            }
+            i = i + 1
+        }
+        a.host_end = i
+    }
+    if a.host_end == a.host {
+        return a
+    }
+    if p[i] == 58 {
+        i = i + 1
+        let start: i64 = i
+        let mut port: i32 = 0
+        while p[i] >= 48 and p[i] <= 57 and port < 100000 {
+            port = port * 10 + (p[i] as i32 - 48)
+            i = i + 1
+        }
+        if port > 65535 or (i > start and port == 0) {
+            return a
+        }
+        if i > start {
+            a.port = port
+        }
+    }
+    if p[i] != 0 and p[i] != 47 and p[i] != 63 and p[i] != 35 {
+        return a
+    }
+    a.at = i
+    while p[i] != 0 and p[i] != 35 {
+        i = i + 1
+    }
+    a.end = i
+    a.ok = true
+    return a
+}
+
+# Text as part of an address: `a b&c` is `a%20b%26c`.
+export function http_encode(out: ptr<ByteBuf>, text: string) -> void {
+    let p: ptr<u8> = text as ptr<u8>
+    let digits: ptr<u8> = "0123456789ABCDEF" as ptr<u8>
+    let mut i: i64 = 0
+    while p[i] != 0 {
+        let c: u8 = p[i]
+        let letter: bool = (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57)
+        if letter or c == 45 or c == 46 or c == 95 or c == 126 {
+            bb_putc(out, c as i32)
+        } else {
+            bb_putc(out, 37)
+            bb_putc(out, digits[(c >> 4) as i32] as i32)
+            bb_putc(out, digits[(c & 15) as i32] as i32)
+        }
+        i = i + 1
+    }
+}
+
+# Where a redirect at `base` leads, as a whole address.
+function hc_resolve(out: ptr<ByteBuf>, base: string, a: ptr<HttpAddress>, location: string) -> void {
+    let b: ptr<u8> = base as ptr<u8>
+    let l: ptr<u8> = location as ptr<u8>
+    bb_clear(out)
+    if hc_starts(l, "http://") or hc_starts(l, "https://") {
+        bb_puts(out, location)
+        return
+    }
+    if l[0] == 47 and l[1] == 47 {
+        # //host/path keeps the scheme.
+        if a.secure {
+            bb_puts(out, "https:")
+        } else {
+            bb_puts(out, "http:")
+        }
+        bb_puts(out, location)
+        return
+    }
+    let mut s: i32 = 0
+    while l[s] != 0 and l[s] != 47 and l[s] != 63 and l[s] != 35 and l[s] != 58 {
+        s = s + 1
+    }
+    if l[s] == 58 {
+        # Another scheme, which address() refuses.
+        bb_puts(out, location)
+        return
+    }
+    let mut keep: i64 = a.at
+    if l[0] != 47 {
+        # Beside the last part of the path, or on it for `?query`.
+        let mut i: i64 = a.at
+        while i < a.end and b[i] != 63 {
+            if b[i] == 47 or l[0] == 63 {
+                keep = i + 1
+            }
+            i = i + 1
+        }
+    }
+    bb_put_bytes(out, b, keep as i32)
+    if keep == a.at and l[0] != 47 {
+        bb_putc(out, 47)
+    }
+    bb_puts(out, location)
+    hc_remove_dots(out, a.at as i32)
+}
+
+# /a/b/../c is /a/c, and /a/./b is /a/b. The path starts at `at`.
+function hc_remove_dots(out: ptr<ByteBuf>, at: i32) -> void {
+    let p: ptr<u8> = bb_cstr(out) as ptr<u8>
+    let mut i: i32 = at
+    let mut o: i32 = at
+    while p[i] == 47 {
+        let mut e: i32 = i + 1
+        while p[e] != 0 and p[e] != 47 and p[e] != 63 and p[e] != 35 {
+            e = e + 1
+        }
+        let one: bool = e == i + 2 and p[i + 1] == 46
+        let two: bool = e == i + 3 and p[i + 1] == 46 and p[i + 2] == 46
+        if two {
+            while o > at {
+                o = o - 1
+                if p[o] == 47 {
+                    break
+                }
+            }
+        }
+        if one or two {
+            # The slash stays when this is the last part.
+            if p[e] != 47 {
+                p[o] = 47
+                o = o + 1
+            }
+        } else {
+            while i < e {
+                p[o] = p[i]
+                o = o + 1
+                i = i + 1
+            }
+        }
+        i = e
+    }
+    while p[i] != 0 {
+        p[o] = p[i]
+        o = o + 1
+        i = i + 1
+    }
+    p[o] = 0
+    out.len = o
+}
+
+# ---------------------------------------------------------------------------
+# The connection
+
+export function http_client_new() -> HttpClient {
+    return HttpClient {
+        timeout_ms: 30000, max_body: 67108864, max_head: 65536, max_redirects: 10,
+        layer: null, stream: sock_stream(0 - 1, null, ""), host: bb_new(64), port: 0, secure: false,
+        why: bb_new(64), reader: http_reader_new(65536, 67108864)
+    }
+}
+
+function hc_hang_up(c: ptr<HttpClient>) -> void {
+    sock_stream_close(&c.stream)
+}
+
+export function http_client_free(c: ptr<HttpClient>) -> void {
+    hc_hang_up(c)
+    bb_free(c.host)
+    bb_free(c.why)
+    http_reader_free(&c.reader)
+}
+
+function hc_left_ms(deadline: i64) -> i32 {
+    let ms: i64 = deadline - sock_clock_ms()
+    if ms < 0 {
+        return 0
+    }
+    if ms > 1000000000 {
+        return 1000000000
+    }
+    return ms as i32
+}
+
+# Connect, unless the open connection leads there and is still good. Returns
+# "" or what went wrong, and in `reused` whether the connection is old.
+function hc_reach(c: ptr<HttpClient>, host: string, port: i32, secure: bool, deadline: i64, reused: ptr<bool>) -> string {
+    reused[0] = false
+    if c.stream.fd >= 0 and port == c.port and secure == c.secure and strcmp(bb_cstr(c.host), host) == 0 {
+        # A server that closed it, or sent what nobody asked for, shows here.
+        let mut byte: array<u8, 1> = [0]
+        if sock_stream_read(&c.stream, &byte[0], 1) == sock_again() as i64 {
+            reused[0] = true
+            return ""
+        }
+    }
+    hc_hang_up(c)
+    let fd: i32 = sock_connect(host, port, hc_left_ms(deadline))
+    if fd < 0 {
+        return sock_error(fd)
+    }
+    let mut layer: ptr<SockLayer> = null
+    if secure {
+        layer = c.layer
+    }
+    c.stream = sock_stream(fd, layer, host)
+    if not sock_stream_ok(&c.stream) {
+        hc_hang_up(c)
+        return "TLS cannot start for this host"
+    }
+    c.secure = secure
+    bb_clear(c.host)
+    bb_puts(c.host, host)
+    c.port = port
+    return ""
+}
+
+# Send out.p and read the reply, both as the socket allows: a server can
+# answer before it has read everything. Returns "" or what went wrong.
+function hc_exchange(c: ptr<HttpClient>, out: ptr<ByteBuf>, reply: ptr<HttpRequest>, no_body: bool, deadline: i64, quiet: ptr<bool>) -> string {
+    let mut sent: i32 = 0
+    let mut can_send: bool = true
+    quiet[0] = true
+    while true {
+        if can_send and sent < out.len {
+            let n: i64 = sock_stream_write(&c.stream, out.p + sent, (out.len - sent) as i64)
+            if n >= 0 {
+                sent = sent + n as i32
+            } elif n != sock_again() as i64 {
+                # The reply that explains it can be here already.
+                can_send = false
+            }
+        }
+        let n: i64 = sock_stream_read(&c.stream, http_reader_room(&c.reader, HC_READ_SIZE), HC_READ_SIZE)
+        if n > 0 {
+            http_reader_fill(&c.reader, n)
+            quiet[0] = false
+        } elif n != 0 and n != sock_again() as i64 {
+            bb_clear(c.why)
+            bb_puts(c.why, sock_stream_error(&c.stream, n as i32))
+            return bb_cstr(c.why)
+        }
+        if n >= 0 {
+            let got: i32 = http_read_reply(&c.reader, reply, no_body, n == 0)
+            if got == HTTP_READY {
+                if sent < out.len or n == 0 {
+                    reply.keep_alive = false
+                }
+                return ""
+            }
+            if got == 413 {
+                return "the body is over max_body"
+            }
+            if got == 431 {
+                return "the headers are over max_head"
+            }
+            if got != HTTP_MORE {
+                if n == 0 {
+                    return "the server closed the connection before the end of its reply"
+                }
+                return "the reply is malformed"
+            }
+            continue
+        }
+        if hc_left_ms(deadline) == 0 {
+            return "timed out"
+        }
+        let mut wait: SockWait = SockWait { fd: c.stream.fd, want: 0, got: 0 }
+        wait.want = sock_stream_wants(&c.stream, true, can_send and sent < out.len) as i16
+        sock_poll(&wait, 1, hc_left_ms(deadline))
+    }
+    return ""
+}
+
+# Whether the header line at p is one that only its own server may see.
+function hc_is_private(p: ptr<u8>) -> bool {
+    return hc_starts(p, "authorization:") or hc_starts(p, "cookie:") or hc_starts(p, "proxy-authorization:")
+}
+
+function hc_has_line(head: ptr<ByteBuf>, name: string) -> bool {
+    let mut i: i32 = 0
+    let p: ptr<u8> = bb_cstr(head) as ptr<u8>
+    while i < head.len {
+        if hc_starts(p + i, name) {
+            return true
+        }
+        while i < head.len and p[i] != 10 {
+            i = i + 1
+        }
+        i = i + 1
+    }
+    return false
+}
+
+function hc_write_call(out: ptr<ByteBuf>, call: ptr<HttpCall>, method: string, url: string, a: ptr<HttpAddress>, with_body: bool, trusted: bool) -> void {
+    let p: ptr<u8> = url as ptr<u8>
+    bb_clear(out)
+    bb_puts(out, method)
+    bb_putc(out, 32)
+    if a.at == a.end or p[a.at] != 47 {
+        bb_putc(out, 47)
+    }
+    bb_put_bytes(out, p + a.at, (a.end - a.at) as i32)
+    bb_puts(out, " HTTP/1.1\r\n")
+    if not hc_has_line(call.message.head, "host:") or not trusted {
+        bb_puts(out, "Host: ")
+        let brackets: bool = p[a.host - 1] == 91
+        if brackets {
+            bb_putc(out, 91)
+        }
+        bb_put_bytes(out, p + a.host, (a.host_end - a.host) as i32)
+        if brackets {
+            bb_putc(out, 93)
+        }
+        if (a.secure and a.port != 443) or (not a.secure and a.port != 80) {
+            bb_putc(out, 58)
+            bb_put_i64(out, a.port as i64)
+        }
+        bb_puts(out, "\r\n")
+    }
+    # Some sites refuse a client without a name.
+    if not hc_has_line(call.message.head, "user-agent:") {
+        bb_puts(out, "User-Agent: flow\r\n")
+    }
+    let line: ptr<u8> = bb_cstr(call.message.head) as ptr<u8>
+    let mut i: i32 = 0
+    while i < call.message.head.len {
+        let mut e: i32 = i
+        while line[e] != 10 {
+            e = e + 1
+        }
+        if trusted or not (hc_is_private(line + i) or hc_starts(line + i, "host:")) {
+            bb_put_bytes(out, line + i, e + 1 - i)
+        }
+        i = e + 1
+    }
+    if with_body {
+        if call.message.content_type.len > 0 {
+            bb_puts(out, "Content-Type: ")
+            bb_put_bytes(out, call.message.content_type.p, call.message.content_type.len)
+            bb_puts(out, "\r\n")
+        }
+        if call.message.body.len > 0 or strcmp(method, "POST") == 0 or strcmp(method, "PUT") == 0 or strcmp(method, "PATCH") == 0 {
+            bb_puts(out, "Content-Length: ")
+            bb_put_i64(out, call.message.body.len as i64)
+            bb_puts(out, "\r\n")
+        }
+    }
+    bb_puts(out, "\r\n")
+    if with_body {
+        bb_put_bytes(out, call.message.body.p, call.message.body.len)
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Calls
+
+export function http_call_new(method: string, url: string) -> HttpCall {
+    return HttpCall { method: method, url: url, message: http_response_new() }
+}
+
+export function http_call_free(call: ptr<HttpCall>) -> void {
+    http_response_free(&call.message)
+}
+
+export function http_reply_free(reply: ptr<HttpReply>) -> void {
+    free(reply.owned as ptr<void>)
+    reply.owned = null
+    reply.error = ""
+    reply.body = ""
+    reply.body_len = 0
+    http_request_free(&reply.message)
+}
+
+function hc_good_method(method: string) -> bool {
+    let p: ptr<u8> = method as ptr<u8>
+    let mut i: i32 = 0
+    while p[i] >= 65 and p[i] <= 90 {
+        i = i + 1
+    }
+    return i > 0 and p[i] == 0
+}
+
+# Whether sending the same request twice does what sending it once does.
+function hc_can_repeat(method: string) -> bool {
+    return strcmp(method, "POST") != 0 and strcmp(method, "PATCH") != 0
+}
+
+# The body leaves the buffer of the connection, which the next call needs.
+function hc_take_body(c: ptr<HttpClient>, reply: ptr<HttpReply>) -> void {
+    let n: i64 = reply.message.body_len
+    let copy: ptr<u8> = malloc(n + 1) as ptr<u8>
+    memcpy(copy, reply.message.body as ptr<u8>, n)
+    copy[n] = 0
+    reply.owned = copy
+    reply.body = copy as string
+    reply.body_len = n
+    reply.message.body = reply.body
+}
+
+export function http_client_fetch(c: ptr<HttpClient>, call: ptr<HttpCall>) -> HttpReply {
+    let mut reply: HttpReply = HttpReply {
+        status: 0, error: "", body: "", body_len: 0, redirects: 0, message: http_request_new(), owned: null
+    }
+    if not hc_good_method(call.method) {
+        reply.error = "the method is not a word in capitals"
+        return reply
+    }
+    let deadline: i64 = sock_clock_ms() + c.timeout_ms
+    let out: ptr<ByteBuf> = bb_new(1024)
+    let host: ptr<ByteBuf> = bb_new(64)
+    let url: ptr<ByteBuf> = bb_new(256)
+    let next: ptr<ByteBuf> = bb_new(256)
+    bb_puts(url, call.url)
+    let first: HttpAddress = hc_address(call.url)
+    let mut method: string = call.method
+    let mut with_body: bool = true
+    # The secrets of a call go to the server it names, and to no other that a
+    # redirect leads to.
+    let mut trusted: bool = true
+    let mut tries: i32 = 0
+    while true {
+        let text: string = bb_cstr(url)
+        let mut a: HttpAddress = hc_address(text)
+        if not a.ok {
+            reply.error = "not an http address"
+            break
+        }
+        if a.secure and c.layer == null {
+            reply.error = "https needs std.https"
+            break
+        }
+        bb_clear(host)
+        bb_put_bytes(host, text as ptr<u8> +a.host, (a.host_end - a.host) as i32)
+        let mut reused: bool = false
+        reply.error = hc_reach(c, bb_cstr(host), a.port, a.secure, deadline, &reused)
+        if strlen(reply.error) > 0 {
+            break
+        }
+        hc_write_call(out, call, method, text, &a, with_body, trusted)
+        c.reader.max_head = c.max_head
+        c.reader.max_body = c.max_body
+        let mut quiet: bool = true
+        reply.error = hc_exchange(c, out, &reply.message, strcmp(method, "HEAD") == 0, deadline, &quiet)
+        if strlen(reply.error) > 0 {
+            http_reader_restart(&c.reader)
+            hc_hang_up(c)
+            # An old connection can close just as it is used again.
+            if reused and quiet and tries == 0 and hc_can_repeat(method) and hc_left_ms(deadline) > 0 {
+                tries = 1
+                continue
+            }
+            break
+        }
+        let status: i32 = c.reader.status
+        let location: string = http_header(&reply.message, "Location")
+        let moved: bool = status == 301 or status == 302 or status == 303 or status == 307 or status == 308
+        let follow: bool = moved and strlen(location) > 0 and c.max_redirects > 0
+        if follow and reply.redirects == c.max_redirects {
+            reply.error = "too many redirects"
+        } elif follow {
+            hc_resolve(next, text, &a, location)
+        } else {
+            reply.status = status
+            hc_take_body(c, &reply)
+        }
+        let keep: bool = reply.message.keep_alive
+        http_reader_restart(&c.reader)
+        if not keep {
+            hc_hang_up(c)
+        }
+        if not follow or strlen(reply.error) > 0 {
+            break
+        }
+        reply.redirects = reply.redirects + 1
+        tries = 0
+        if strcmp(method, "HEAD") != 0 and (status == 303 or (status < 303 and strcmp(method, "POST") == 0)) {
+            method = "GET"
+            with_body = false
+        }
+        let b: HttpAddress = hc_address(bb_cstr(next))
+        trusted = trusted and b.ok and hc_same_server(call.url, &first, bb_cstr(next), &b)
+        bb_clear(url)
+        bb_puts(url, bb_cstr(next))
+    }
+    if strlen(reply.error) > 0 {
+        # The text can belong to the client.
+        let n: i64 = strlen(reply.error)
+        reply.owned = malloc(n + 1) as ptr<u8>
+        memcpy(reply.owned, reply.error as ptr<u8>, n + 1)
+        reply.error = reply.owned as string
+    }
+    bb_free(out)
+    bb_free(host)
+    bb_free(url)
+    bb_free(next)
+    return reply
+}
+
+function hc_same_server(x: string, a: ptr<HttpAddress>, y: string, b: ptr<HttpAddress>) -> bool {
+    if a.secure != b.secure or a.port != b.port or a.host_end - a.host != b.host_end - b.host {
+        return false
+    }
+    let p: ptr<u8> = x as ptr<u8>
+    let q: ptr<u8> = y as ptr<u8>
+    let mut i: i64 = 0
+    while i < a.host_end - a.host {
+        if (p[a.host + i] | 32) != (q[b.host + i] | 32) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+# One call on a connection of its own.
+export function http_fetch(call: ptr<HttpCall>) -> HttpReply {
+    let mut c: HttpClient = http_client_new()
+    let reply: HttpReply = http_client_fetch(&c, call)
+    http_client_free(&c)
+    return reply
+}
+
+export function http_get(url: string) -> HttpReply {
+    let mut call: HttpCall = http_call_new("GET", url)
+    let reply: HttpReply = http_fetch(&call)
+    http_call_free(&call)
+    return reply
+}
+
+# POST a body of the given type.
+export function http_post(url: string, content_type: string, body: string) -> HttpReply {
+    let mut call: HttpCall = http_call_new("POST", url)
+    http_bytes(&call.message, content_type, body as ptr<u8>, strlen(body))
+    let reply: HttpReply = http_fetch(&call)
+    http_call_free(&call)
+    return reply
+}

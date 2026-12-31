@@ -421,7 +421,7 @@ struct UdpSocket { socket: Socket, bound: bool }
 
 ### HTTP
 
-See [HTTP server](http.md).
+See [HTTP](http.md).
 
 ### Constants
 
