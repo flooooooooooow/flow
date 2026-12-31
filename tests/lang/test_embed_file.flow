@@ -1,0 +1,60 @@
+# Files that are part of the program. Every byte arrives, and the path is
+# relative to the source file that names it.
+
+import tests.fixtures.embed.sub.part { PART, part_size }
+
+extern {
+    function strlen(s: string) -> i64
+    function strcmp(a: string, b: string) -> i32
+}
+
+const NOTE: string = embed_file("../fixtures/embed/note.txt")
+const NOTE_SIZE: i64 = embed_size("../fixtures/embed/note.txt")
+const BYTES: string = embed_file("../fixtures/embed/bytes.bin")
+
+# The size of an embedded file can be the size of an array.
+const BYTES_SIZE: i32 = embed_size("../fixtures/embed/bytes.bin")
+
+function main() -> i32 {
+    if strlen(NOTE) != NOTE_SIZE or NOTE_SIZE != 54 {
+        return 1
+    }
+    let note: ptr<u8> = NOTE as ptr<u8>
+    if note[9] != 34 or note[15] != 92 or note[53] != 10 {
+        return 2
+    }
+    if strcmp(NOTE, PART) != 0 or part_size() != 54 {
+        return 3
+    }
+
+    # Every byte value, zero included.
+    let bytes: ptr<u8> = BYTES as ptr<u8>
+    let mut copy: array<u8, BYTES_SIZE> = []
+    let mut i: i32 = 0
+    while i < BYTES_SIZE {
+        copy[i] = bytes[i]
+        if copy[i] as i32 != i % 256 {
+            return 4
+        }
+        i = i + 1
+    }
+    if i != 300 {
+        return 5
+    }
+
+    # An empty file, and a call in the middle of an expression.
+    if embed_size("../fixtures/embed/empty.txt") != 0 {
+        return 6
+    }
+    if strlen(embed_file(
+        "../fixtures/embed/empty.txt"
+    )) != 0 {
+        return 7
+    }
+
+    # embed_file("no such file") in a comment, and in a string.
+    if strlen("embed_file(\"no such file\")") != 26 {
+        return 8
+    }
+    return 0
+}

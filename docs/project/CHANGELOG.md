@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- `embed_file("logo.svg")` is the text of a file, read when the program is compiled, and
+  `embed_size("logo.svg")` is its number of bytes. The path is relative to the source file.
 - Compiler: a constant can name the size of an array: `array<f32, BANDS>` (#2594). The constant is one of
   the file or one that an imported file exports. The name used to be dropped without an error, and the
   program crashed. Covered by `tests/lang/test_array_size_const.flow` and `tests/scripts/array_size.flow`.

@@ -31,6 +31,7 @@ import .enum_payload { flowc_ep_expand_local_in_place, flowc_ep_expand_with_in_p
 import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place, flowc_derive_exported_templates }
 import .refine { flowc_refine_expand_with_in_place, flowc_refine_exports, flowc_refine_pick }
 import .array_size { flowc_array_size_any, flowc_array_size_exports, flowc_array_size_expand_in_place }
+import .embed { flowc_embed_expand_in_place }
 import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place }
@@ -351,10 +352,25 @@ export function flowc_expand_all_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32
     return flowc_expand_all_at("", src, n, cap)
 }
 
+# The same for a module that is read on its own, without the files it
+# imports. `path` is where the files it embeds are looked up.
+export function flowc_expand_module_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let m: i32 = flowc_embed_expand_in_place(path, src, n, cap, flowc_resolve_record_dep)
+    if m < 0 {
+        return m
+    }
+    return flowc_expand_all_in_place(src, m, cap)
+}
+
 # The same for the module at `path`, whose imports are read for the enums
 # they export. An empty path expands the text by itself.
 function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    let m0: i32 = flowc_expand_stages_in_place(src, n, cap, 15)
+    # Files the program carries. Their text is a literal for every pass below.
+    let me: i32 = flowc_embed_expand_in_place(path, src, n, cap, flowc_resolve_record_dep)
+    if me < 0 {
+        return me
+    }
+    let m0: i32 = flowc_expand_stages_in_place(src, me, cap, 15)
     if m0 < 0 {
         return m0
     }

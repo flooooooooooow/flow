@@ -1,0 +1,324 @@
+# A file as part of the program.
+#
+#   const LOGO: string = embed_file("logo.svg")
+#   const LOGO_SIZE: i64 = embed_size("logo.svg")
+#
+# The compiler reads the file, so the program does not need it when it runs.
+# The path is relative to the source file that names it. Before the parser
+# runs, `embed_file` becomes a string literal with every byte of the file,
+# and `embed_size` becomes its number of bytes. The size matters when the
+# file holds zero bytes, where a string ends for strlen.
+#
+# A file that declares a function of one of these names keeps its own.
+
+import .fileio { flowc_io_file_size, flowc_read_file }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function strlen(s: string) -> i64
+    function putchar(c: i32) -> i32
+    function getenv(name: string) -> string
+}
+
+const EM_FILE: string = "embed_file"
+const EM_SIZE: string = "embed_size"
+const EM_NAME_LEN: i32 = 10
+const EM_PATH_CAP: i32 = 4096
+
+function em_is_ident(c: i32) -> bool {
+    return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+}
+
+# The end of the string literal that opens at i.
+function em_past_string(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i + 1
+    while k < n and src[k] != 34 {
+        if src[k] == 92 {
+            k = k + 1
+        }
+        k = k + 1
+    }
+    return k + 1
+}
+
+function em_word_at(src: ptr<u8>, i: i32, n: i32, word: string) -> bool {
+    let w: ptr<u8> = word as ptr<u8>
+    let len: i32 = strlen(word) as i32
+    if i + len > n or (i > 0 and em_is_ident(src[i - 1] as i32)) {
+        return false
+    }
+    let mut k: i32 = 0
+    while k < len {
+        if src[i + k] != w[k] {
+            return false
+        }
+        k = k + 1
+    }
+    return i + len == n or not em_is_ident(src[i + len] as i32)
+}
+
+function em_skip_blanks(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and (src[k] == 32 or src[k] == 9 or src[k] == 10 or src[k] == 13) {
+        k = k + 1
+    }
+    return k
+}
+
+# The next call of `embed_file` or `embed_size` at or after i, outside
+# comments and strings. n when there is none, -1 when this file declares a
+# function of that name.
+function em_next(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n {
+        let c: i32 = src[k] as i32
+        if c == 35 {
+            while k < n and src[k] != 10 {
+                k = k + 1
+            }
+        } elif c == 34 {
+            k = em_past_string(src, k, n)
+        } elif c == 39 and k + 2 < n and (src[k + 2] == 39 or src[k + 1] == 92) {
+            # A character literal, which can be a quote.
+            k = k + 3
+        } elif em_word_at(src, k, n, "function") {
+            let name: i32 = em_skip_blanks(src, k + 8, n)
+            if em_word_at(src, name, n, EM_FILE) or em_word_at(src, name, n, EM_SIZE) {
+                return 0 - 1
+            }
+            k = k + 8
+        } elif em_word_at(src, k, n, EM_FILE) or em_word_at(src, k, n, EM_SIZE) {
+            let open: i32 = em_skip_blanks(src, k + EM_NAME_LEN, n)
+            if open < n and src[open] == 40 and (k == 0 or src[k - 1] != 46) {
+                return k
+            }
+            k = k + EM_NAME_LEN
+        } else {
+            k = k + 1
+        }
+    }
+    return n
+}
+
+function em_line(src: ptr<u8>, at: i32) -> i32 {
+    let mut line: i32 = 1
+    let mut i: i32 = 0
+    while i < at {
+        if src[i] == 10 {
+            line = line + 1
+        }
+        i = i + 1
+    }
+    return line
+}
+
+function em_fail(from_path: string, src: ptr<u8>, at: i32, what: string, why: string) -> i32 {
+    print(from_path)
+    print(":")
+    print(em_line(src, at))
+    print(": error: ")
+    print(what)
+    println(why)
+    return 0 - 1
+}
+
+# The path in quotes at src[s, e), relative to the folder of from_path.
+function em_join(from_path: string, src: ptr<u8>, s: i32, e: i32, out: ptr<u8>) -> bool {
+    let base: ptr<u8> = from_path as ptr<u8>
+    let mut dir: i32 = strlen(from_path) as i32
+    while dir > 0 and base[dir - 1] != 47 {
+        dir = dir - 1
+    }
+    if dir + e - s >= EM_PATH_CAP {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < dir {
+        out[i] = base[i]
+        i = i + 1
+    }
+    let mut k: i32 = s
+    while k < e {
+        out[i] = src[k]
+        i = i + 1
+        k = k + 1
+    }
+    out[i] = 0
+    return true
+}
+
+function em_hex(v: i32) -> u8 {
+    if v < 10 {
+        return (48 + v) as u8
+    }
+    return (87 + v) as u8
+}
+
+# The bytes as a string literal at out, which has room for 4 * len + 2.
+# A text file keeps its letters, so the generated C can be read.
+function em_literal(bytes: ptr<u8>, len: i32, out: ptr<u8>) -> i32 {
+    out[0] = 34
+    let mut o: i32 = 1
+    let mut i: i32 = 0
+    while i < len {
+        let c: i32 = bytes[i] as i32
+        if c == 10 {
+            out[o] = 92
+            out[o + 1] = 110
+            o = o + 2
+        } elif c < 32 or c > 126 or c == 34 or c == 92 {
+            out[o] = 92
+            out[o + 1] = 120
+            out[o + 2] = em_hex(c / 16)
+            out[o + 3] = em_hex(c % 16)
+            o = o + 4
+        } else {
+            out[o] = c as u8
+            o = o + 1
+        }
+        i = i + 1
+    }
+    out[o] = 34
+    return o + 1
+}
+
+function em_decimal(v: i32, out: ptr<u8>) -> i32 {
+    let mut digits: i32 = 1
+    let mut rest: i32 = v / 10
+    while rest > 0 {
+        digits = digits + 1
+        rest = rest / 10
+    }
+    rest = v
+    let mut k: i32 = digits - 1
+    while k >= 0 {
+        out[k] = (48 + rest % 10) as u8
+        rest = rest / 10
+        k = k - 1
+    }
+    return digits
+}
+
+# 1 when src[0, n) embeds a file.
+export function flowc_embed_any(src: ptr<u8>, n: i32) -> i32 {
+    let at: i32 = em_next(src, 0, n)
+    if at >= 0 and at < n {
+        return 1
+    }
+    return 0
+}
+
+# Replace every embed in src[0, n), the text of the file at `path`. An empty
+# path is the entry file, FLOWC_IN. `record` gets the path of each file that
+# was read. Returns the new length, or -1 after printing the error.
+export function flowc_embed_expand_in_place(path: string, src: ptr<u8>, n: i32, cap: i32, record: (string, i32) -> void) -> i32 {
+    if flowc_embed_any(src, n) == 0 {
+        return n
+    }
+    let mut from_path: string = path
+    if strlen(path) == 0 {
+        let entry: string = getenv("FLOWC_IN")
+        if entry as ptr<u8> != null {
+            from_path = entry
+        }
+    }
+    let out: ptr<u8> = malloc(cap as i64)
+    let file: ptr<u8> = malloc(EM_PATH_CAP as i64)
+    let mut o: i32 = 0
+    let mut copied: i32 = 0
+    let mut at: i32 = em_next(src, 0, n)
+    while at < n and o >= 0 {
+        let open: i32 = em_skip_blanks(src, at + EM_NAME_LEN, n)
+        let s: i32 = em_skip_blanks(src, open + 1, n)
+        let mut e: i32 = s + 1
+        while e < n and src[e] != 34 and src[e] != 10 and src[e] != 92 {
+            e = e + 1
+        }
+        let close: i32 = em_skip_blanks(src, e + 1, n)
+        let whole: bool = em_word_at(src, at, n, EM_FILE)
+        let what: string = if whole { EM_FILE } else { EM_SIZE }
+        if s >= n or src[s] != 34 or e >= n or src[e] != 34 or e == s + 1 or close >= n or src[close] != 41 {
+            o = em_fail(from_path, src, at, what, " takes one path, written as a string")
+            break
+        }
+        if src[s + 1] == 47 {
+            o = em_fail(from_path, src, at, what, " takes a path relative to this file")
+            break
+        }
+        if not em_join(from_path, src, s + 1, e, file) {
+            o = em_fail(from_path, src, at, what, ": the path is too long")
+            break
+        }
+        let name: string = file as string
+        let size: i64 = flowc_io_file_size(name)
+        # A folder opens as a file on some systems and has a size there.
+        let mut probe: array<u8, 4> = [0, 0, 0, 0]
+        if size < 0 or (size > 0 and flowc_read_file(name, &probe[0], 1) != 1) {
+            o = em_fail(from_path, src, at, "cannot read ", name)
+            break
+        }
+        while copied < at {
+            out[o] = src[copied]
+            o = o + 1
+            copied = copied + 1
+        }
+        # What is left of the source has to fit after the literal.
+        let room: i64 = cap as i64 - o as i64 - (n - at) as i64 - 16
+        if whole and size > room {
+            o = em_fail(from_path, src, at, name, " is too large to embed")
+            break
+        }
+        record(name, 0)
+        if whole {
+            let len: i32 = size as i32
+            let bytes: ptr<u8> = malloc(size + 1)
+            let literal: ptr<u8> = malloc(size * 4 + 2)
+            let got: i32 = flowc_read_file(name, bytes, len)
+            let wrote: i32 = em_literal(bytes, got, literal)
+            if wrote as i64 > room {
+                o = em_fail(from_path, src, at, name, " is too large to embed")
+            } else {
+                let mut k: i32 = 0
+                while k < wrote {
+                    out[o + k] = literal[k]
+                    k = k + 1
+                }
+                o = o + wrote
+            }
+            free(bytes)
+            free(literal)
+            if o < 0 {
+                break
+            }
+        } else {
+            o = o + em_decimal(size as i32, out + o)
+        }
+        # A call written over several lines keeps its line count.
+        copied = at
+        while copied <= close {
+            if src[copied] == 10 {
+                out[o] = 10
+                o = o + 1
+            }
+            copied = copied + 1
+        }
+        at = em_next(src, copied, n)
+    }
+    if o >= 0 {
+        while copied < n {
+            out[o] = src[copied]
+            o = o + 1
+            copied = copied + 1
+        }
+        let mut k: i32 = 0
+        while k < o {
+            src[k] = out[k]
+            k = k + 1
+        }
+        src[o] = 0
+    }
+    free(out)
+    free(file)
+    return o
+}
