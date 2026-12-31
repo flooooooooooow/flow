@@ -8779,7 +8779,7 @@ function flowc_cgen_emit_checks_prelude(w: ptr<CgenBuf>) {
     flowc_cgen_puts(w, "#ifndef FLOW_FAULT_HANDLER\n")
     flowc_cgen_puts(w, "__attribute__((unused)) static inline void flow_fault_handler(const char* msg) {\n")
     flowc_cgen_puts(w, "    fprintf(stderr, \"flow: %s\\n\", msg ? msg : \"fault\");\n")
-    flowc_cgen_puts(w, "    abort();\n")
+    flowc_cgen_puts(w, "    fflush(stdout); abort();\n")
     flowc_cgen_puts(w, "#if defined(__GNUC__) || defined(__clang__)\n")
     flowc_cgen_puts(w, "    __builtin_unreachable();\n")
     flowc_cgen_puts(w, "#endif\n}\n#else\n#define flow_fault_handler FLOW_FAULT_HANDLER\n#endif\n")
@@ -10900,6 +10900,12 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 rarg = arena.nodes[rarg].next
             }
             flowc_cgen_puts(w, "))")
+            return
+        }
+        # abort() from Flow code, which includes the refinement conversion
+        # and a match default: flush first, since glibc's abort does not.
+        if arena.nodes[id].a == AST_NONE and flowc_cgen_span_is(src, arena.nodes[id].name_start, arena.nodes[id].name_end, "abort") == 1 and flowc_cgen_call_user_libc(w, arena, src, id, flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end)) == 0 {
+            flowc_cgen_puts(w, "(fflush(stdout), abort())")
             return
         }
         # flow_panic(msg): the trap a flow `always`/`never` invariant lowers
@@ -14778,7 +14784,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
             flowc_cgen_put_i32(w, bound)
             flowc_cgen_puts(w, ") { fprintf(stderr, \"flow: while exceeded @max_iterations(")
             flowc_cgen_put_i32(w, bound)
-            flowc_cgen_puts(w, ")\\n\"); abort(); }\n  __flowc_iter_")
+            flowc_cgen_puts(w, ")\\n\"); fflush(stdout); abort(); }\n  __flowc_iter_")
             flowc_cgen_put_i32(w, id)
             flowc_cgen_puts(w, "++;\n")
         }
@@ -16708,7 +16714,7 @@ function flowc_cgen_eff_runtime_once(w: ptr<CgenBuf>) {
     } else {
         flowc_cgen_puts(w, "static int _flow_strict_effects(void) {\n    static int cached = -1;\n    if (cached < 0) {\n        const char *p = getenv(\"FLOW_PERMISSIVE_EFFECTS\");\n        cached = (p && p[0] == '1') ? 0 : 1;\n    }\n    return cached;\n}\n")
     }
-    flowc_cgen_puts(w, "static void _flow_unhandled_effect(const char *effect, const char *op) {\n    if (_flow_strict_effects()) {\n        fprintf(stderr, \"flow: unhandled effect %s.%s (set FLOW_PERMISSIVE_EFFECTS=1 to allow zero defaults)\\n\", effect, op);\n        abort();\n    }\n}\n")
+    flowc_cgen_puts(w, "static void _flow_unhandled_effect(const char *effect, const char *op) {\n    if (_flow_strict_effects()) {\n        fprintf(stderr, \"flow: unhandled effect %s.%s (set FLOW_PERMISSIVE_EFFECTS=1 to allow zero defaults)\\n\", effect, op);\n        fflush(stdout); abort();\n    }\n}\n")
     flowc_cgen_puts(w, "__attribute__((weak)) int32_t flow_fiber_current_id(void) { return -1; }\n")
     flowc_cgen_puts(w, "#ifndef FLOW_FIBER_MAX\n#define FLOW_FIBER_MAX 4096\n#endif\n")
     flowc_cgen_puts(w, "#endif\n")

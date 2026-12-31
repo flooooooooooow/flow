@@ -1,0 +1,4 @@
+# The unhandled effect routine flushes before it aborts (#2538).
++ fflush(stdout); abort();
+exit 134
+stdout before

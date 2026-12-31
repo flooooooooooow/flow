@@ -23,6 +23,9 @@ All notable changes to FLOW will be documented in this file.
   the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
 - `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
   several machines.
+- C backend: a trap flushes stdout before it aborts, so lines printed before a failed bounds,
+  arithmetic, refinement, effect or `@max_iterations` check reach a pipe or a file on Linux (#2538).
+  Covered by the `tests/cgen/trap_flush_*` cases.
 - Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
   results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
   `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
