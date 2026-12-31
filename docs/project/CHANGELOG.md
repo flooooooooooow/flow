@@ -16,6 +16,8 @@ All notable changes to FLOW will be documented in this file.
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and
   `tests/scripts/refinement_import.flow`.
+- C backend: a variable, parameter or field named `far` or `near` compiles on Windows, where
+  `windef.h` defines both as empty macros (#2555).
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
   its costliest overload. They kept only the last overload, so the bound could be too low.
 - Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into
@@ -43,6 +45,9 @@ All notable changes to FLOW will be documented in this file.
 
 Flow 2.1.0, with compiler 0.12.0.
 
+- MLIR backend: an integer constant from an `@cImport` header has its C value, read with clang. It was
+  written as `# Undefined variable`. A header name with no integer value refuses the program and is
+  named in the message (#2575).
 - Compiler: the old-spelling warning also reports a trait method called by its old name:
   `Sq_Shape_area(...)` where `Shape.area(...)` is meant (#2184). It no longer passes over
   `Type_fn(...)` in a module that holds `impl Trait for Type`.
