@@ -1736,6 +1736,23 @@ function mlg_mem_use(m: ptr<Mlg>) {
     mlg_lc_use(m, LC_MEMPROF | LC_MALLOC | LC_MEMCPY | LC_FREE)
 }
 
+# A copy this small is a load and a store. The memory profile does not count
+# it, as in the C backend: the call that counts would cost more than the copy.
+const REGISTER_COPY_BYTES: i32 = 64
+
+# Whether a call is a memcpy of a literal size that is small enough. It then
+# calls memcpy itself, which LLVM replaces.
+function mlg_is_register_copy(m: ptr<Mlg>, ns: i32, ne: i32, args: i32) -> bool {
+    if mlg_span_is(m, ns, ne, "memcpy") == 0 or mlg_chain_len(m, args) != 3 { return false }
+    let size: i32 = mlg_chain_at(m, args, 2)
+    if mlg_kind(m, size) != AST_INT { return false }
+    let mut ok: i32 = 1
+    let n: i64 = mlg_int_value(m, size, &ok)
+    if ok == 0 or n > REGISTER_COPY_BYTES as i64 { return false }
+    mlg_lc_use(m, LC_MEMCPY)
+    return true
+}
+
 # Rewrite a libc allocator/copy name to the #740 wrapper. Returns 1 when
 # the name was rewritten.
 function mlg_put_mem_callee(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
@@ -1835,8 +1852,12 @@ function mlg_emit_memcpy(m: ptr<Mlg>, dst: i32, src: i32, n: i32) {
     let r: i32 = mlg_new_val(m, MT_PTR)
     mlg_line(m)
     mlg_v(m, r)
-    mlg_mem_use(m)
-    mlg_s(m, " = func.call @flow_mem_memcpy(")
+    if n > REGISTER_COPY_BYTES {
+        mlg_mem_use(m)
+        mlg_s(m, " = func.call @flow_mem_memcpy(")
+    } else {
+        mlg_s(m, " = func.call @memcpy(")
+    }
     mlg_v(m, dst)
     mlg_s(m, ", ")
     mlg_v(m, src)
@@ -4710,7 +4731,7 @@ function mlg_emit_unknown_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
         mlg_s(m, " = ")
     }
     mlg_s(m, if variadic { "llvm.call @" } else { "func.call @" })
-    if mlg_put_mem_callee(m, ns, ne) == 0 {
+    if mlg_is_register_copy(m, ns, ne, args) or mlg_put_mem_callee(m, ns, ne) == 0 {
         mlg_span(m, ns, ne)
     }
     mlg_s(m, "(")
