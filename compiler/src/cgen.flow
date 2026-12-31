@@ -10212,6 +10212,19 @@ function flowc_cgen_vec_emit_compare(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
     if vt == AST_NONE {
         return 0
     }
+    # A vector wider than 16 bytes goes through a macro of the prelude.
+    if flowc_cgen_vec_lanes(arena, src, vt) * flowc_cgen_vec_lane_bytes(arena, src, vt) > 16 {
+        flowc_cgen_puts(w, "__flowc_vec_cmp(__typeof__(")
+        flowc_cgen_vec_emit_mask_type(w, arena, src, vt)
+        flowc_cgen_puts(w, "), (")
+        flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
+        flowc_cgen_puts(w, "),")
+        flowc_cgen_puts(w, text)
+        flowc_cgen_puts(w, ", (")
+        flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
+        flowc_cgen_puts(w, "))")
+        return 1
+    }
     flowc_cgen_puts(w, "((")
     flowc_cgen_vec_emit_mask_type(w, arena, src, vt)
     flowc_cgen_puts(w, ")((")
@@ -10345,6 +10358,9 @@ function flowc_cgen_vec_emit_builtin(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
 function flowc_cgen_uses_vec_mask(arena: AstArena, src: ptr<u8>) -> i32 {
     let mut i: i32 = 0
     while i < arena.len {
+        if arena.nodes[i].kind == AST_TYPE and flowc_cgen_vec_lanes(arena, src, i) > 0 and flowc_cgen_vec_lanes(arena, src, i) * flowc_cgen_vec_lane_bytes(arena, src, i) > 16 {
+            return 1
+        }
         if arena.nodes[i].kind == AST_CALL {
             let ns: i32 = arena.nodes[i].name_start
             let ne: i32 = arena.nodes[i].name_end
@@ -18865,23 +18881,67 @@ function flowc_cgen_emit_module(
         flowc_cgen_puts(&w, "#define __flowc_ord(a, b) _Generic((a), char*: __flowc_ord_s, const char*: __flowc_ord_s, float: __flowc_ord_d, double: __flowc_ord_d, default: __flowc_ord_i)((a), (b))\n")
         flowc_cgen_puts(&w, "#endif\n")
     }
-    # vec_any, vec_all and vec_mask read a vector as 64-bit words. A lane's
+    # vec_any, vec_all and vec_mask are one instruction for each 16 or 32
+    # bytes on x86. Elsewhere they read the vector as 64-bit words. A lane's
     # top bit is gathered with one multiply for each word.
     if flowc_cgen_uses_vec_mask(arena, src) == 1 {
         flowc_cgen_puts(&w, "#ifndef FLOWC_VEC_MASK\n#define FLOWC_VEC_MASK\n")
-        flowc_cgen_puts(&w, "#define __flowc_vec_words(m, q) uint64_t q[8] = {0}; { __typeof__(m) __flowc_va = (m); __builtin_memcpy(q, &__flowc_va, sizeof(__flowc_va)); }\n")
-        flowc_cgen_puts(&w, "static inline __attribute__((unused)) int __flowc_vec_any_w(const uint64_t* q, unsigned bytes) { uint64_t r = 0; for (unsigned i = 0; i * 8 < bytes; i++) { r |= q[i]; } return r != 0; }\n")
-        flowc_cgen_puts(&w, "static inline __attribute__((unused)) uint64_t __flowc_vec_mask_w(const uint64_t* q, unsigned bytes, unsigned lane) {\n")
-        flowc_cgen_puts(&w, "#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__\n")
-        flowc_cgen_puts(&w, "  const unsigned char* b = (const unsigned char*)q; uint64_t r = 0; for (unsigned i = 0; i * lane < bytes; i++) { r |= (uint64_t)(b[i * lane] >> 7) << i; } return r;\n")
+        # GCC compares a vector wider than the registers one lane at a time,
+        # so the comparison is written in pieces that fit.
+        flowc_cgen_puts(&w, "#if defined(__GNUC__) && !defined(__clang__) && !defined(__AVX512BW__)\n")
+        flowc_cgen_puts(&w, "#if defined(__AVX2__)\n")
+        flowc_cgen_puts(&w, "#define FLOWC_VEC_PIECE 32\n")
         flowc_cgen_puts(&w, "#else\n")
+        flowc_cgen_puts(&w, "#define FLOWC_VEC_PIECE 16\n")
+        flowc_cgen_puts(&w, "#endif\n")
+        flowc_cgen_puts(&w, "#define __flowc_vec_cmp(T, a, op, b) (__extension__ ({ __typeof__(a) __flowc_ca = (a); __typeof__(b) __flowc_cb = (b); T __flowc_cr; \\\n")
+        flowc_cgen_puts(&w, "  typedef __typeof__(__flowc_ca[0]) __flowc_cp __attribute__((vector_size(FLOWC_VEC_PIECE))); enum { __flowc_cn = (sizeof(__flowc_ca) + FLOWC_VEC_PIECE - 1) / FLOWC_VEC_PIECE }; \\\n")
+        flowc_cgen_puts(&w, "  __flowc_cp __flowc_cx[__flowc_cn] = {0}, __flowc_cy[__flowc_cn] = {0}; __typeof__(__flowc_cx[0] == __flowc_cy[0]) __flowc_cz[__flowc_cn]; \\\n")
+        flowc_cgen_puts(&w, "  __builtin_memcpy(__flowc_cx, &__flowc_ca, sizeof(__flowc_ca)); __builtin_memcpy(__flowc_cy, &__flowc_cb, sizeof(__flowc_cb)); \\\n")
+        flowc_cgen_puts(&w, "  for (int __flowc_ci = 0; __flowc_ci < __flowc_cn; __flowc_ci++) { __flowc_cz[__flowc_ci] = __flowc_cx[__flowc_ci] op __flowc_cy[__flowc_ci]; } \\\n")
+        flowc_cgen_puts(&w, "  __builtin_memcpy(&__flowc_cr, __flowc_cz, sizeof(__flowc_cr)); __flowc_cr; }))\n")
+        flowc_cgen_puts(&w, "#else\n")
+        flowc_cgen_puts(&w, "#define __flowc_vec_cmp(T, a, op, b) ((T)((a) op (b)))\n")
+        flowc_cgen_puts(&w, "#endif\n")
+        flowc_cgen_puts(&w, "typedef long long __flowc_v128 __attribute__((vector_size(16)));\n")
+        flowc_cgen_puts(&w, "#if defined(__AVX2__)\n")
+        flowc_cgen_puts(&w, "typedef long long __flowc_v256 __attribute__((vector_size(32)));\n")
+        flowc_cgen_puts(&w, "#endif\n")
+        flowc_cgen_puts(&w, "#define FLOWC_VEC_FN static inline __attribute__((unused, always_inline))\n")
+        flowc_cgen_puts(&w, "FLOWC_VEC_FN int __flowc_vec_any_p(const unsigned char* p, unsigned bytes) {\n")
+        flowc_cgen_puts(&w, "#if defined(__AVX2__)\n")
+        flowc_cgen_puts(&w, "  if (bytes >= 32) { __flowc_v256 r = {0}; for (unsigned i = 0; i < bytes; i += 32) { __flowc_v256 v; __builtin_memcpy(&v, p + i, 32); r |= v; } return !__builtin_ia32_ptestz256(r, r); }\n")
+        flowc_cgen_puts(&w, "#endif\n")
+        flowc_cgen_puts(&w, "#if defined(__SSE2__)\n")
+        flowc_cgen_puts(&w, "  if (bytes >= 16) { __flowc_v128 r = {0}; for (unsigned i = 0; i < bytes; i += 16) { __flowc_v128 v; __builtin_memcpy(&v, p + i, 16); r |= v; }\n")
+        flowc_cgen_puts(&w, "#if defined(__SSE4_1__)\n")
+        flowc_cgen_puts(&w, "    return !__builtin_ia32_ptestz128(r, r); }\n")
+        flowc_cgen_puts(&w, "#else\n")
+        flowc_cgen_puts(&w, "    typedef char b16 __attribute__((vector_size(16))); return __builtin_ia32_pmovmskb128((b16)((b16)r == (b16){0})) != 65535; }\n")
+        flowc_cgen_puts(&w, "#endif\n")
+        flowc_cgen_puts(&w, "#endif\n")
+        flowc_cgen_puts(&w, "  if (bytes >= 16) { __flowc_v128 r = {0}; for (unsigned i = 0; i < bytes; i += 16) { __flowc_v128 v; __builtin_memcpy(&v, p + i, 16); r |= v; } return (r[0] | r[1]) != 0; }\n")
+        flowc_cgen_puts(&w, "  uint64_t q = 0; __builtin_memcpy(&q, p, bytes < 8 ? bytes : 8); return q != 0;\n")
+        flowc_cgen_puts(&w, "}\n")
+        flowc_cgen_puts(&w, "FLOWC_VEC_FN uint64_t __flowc_vec_mask_p(const unsigned char* p, unsigned bytes, unsigned lane) {\n")
+        flowc_cgen_puts(&w, "  uint64_t r = 0;\n")
+        flowc_cgen_puts(&w, "#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__\n")
+        flowc_cgen_puts(&w, "  for (unsigned i = 0; i * lane < bytes; i++) { r |= (uint64_t)(p[i * lane] >> 7) << i; } return r;\n")
+        flowc_cgen_puts(&w, "#else\n")
+        flowc_cgen_puts(&w, "#if defined(__AVX2__)\n")
+        flowc_cgen_puts(&w, "  if (bytes >= 32 && lane != 2) { for (unsigned i = 0; i < bytes; i += 32) { typedef char b32 __attribute__((vector_size(32))); typedef float f8 __attribute__((vector_size(32))); typedef double d4 __attribute__((vector_size(32))); __flowc_v256 v; __builtin_memcpy(&v, p + i, 32); uint32_t k = lane == 1 ? (uint32_t)__builtin_ia32_pmovmskb256((b32)v) : lane == 4 ? (uint32_t)__builtin_ia32_movmskps256((f8)v) : (uint32_t)__builtin_ia32_movmskpd256((d4)v); r |= (uint64_t)k << (i / lane); } return r; }\n")
+        flowc_cgen_puts(&w, "#endif\n")
+        flowc_cgen_puts(&w, "#if defined(__SSE2__)\n")
+        flowc_cgen_puts(&w, "  if (bytes >= 16 && lane != 2) { for (unsigned i = 0; i < bytes; i += 16) { typedef char b16 __attribute__((vector_size(16))); typedef float f4 __attribute__((vector_size(16))); typedef double d2 __attribute__((vector_size(16))); __flowc_v128 v; __builtin_memcpy(&v, p + i, 16); uint32_t k = lane == 1 ? (uint32_t)__builtin_ia32_pmovmskb128((b16)v) : lane == 4 ? (uint32_t)__builtin_ia32_movmskps((f4)v) : (uint32_t)__builtin_ia32_movmskpd((d2)v); r |= (uint64_t)k << (i / lane); } return r; }\n")
+        flowc_cgen_puts(&w, "#endif\n")
         flowc_cgen_puts(&w, "  uint64_t top = lane == 1 ? 0x8080808080808080ull : lane == 2 ? 0x8000800080008000ull : lane == 4 ? 0x8000000080000000ull : 0x8000000000000000ull;\n")
         flowc_cgen_puts(&w, "  uint64_t mul = lane == 1 ? 0x0002040810204081ull : lane == 2 ? 0x0000200040008001ull : lane == 4 ? 0x0000000080000001ull : 1ull;\n")
-        flowc_cgen_puts(&w, "  unsigned k = 8 / lane; uint64_t r = 0; for (unsigned i = 0; i * 8 < bytes; i++) { r |= (((q[i] & top) * mul) >> (64 - k)) << (k * i); } return r;\n")
-        flowc_cgen_puts(&w, "#endif\n}\n")
-        flowc_cgen_puts(&w, "#define __flowc_vec_any(m) (__extension__ ({ __flowc_vec_words(m, __flowc_vq) __flowc_vec_any_w(__flowc_vq, sizeof(m)); }))\n")
-        flowc_cgen_puts(&w, "#define __flowc_vec_all(m) (!__flowc_vec_any((m) == ((__typeof__(m)){0})))\n")
-        flowc_cgen_puts(&w, "#define __flowc_vec_mask(m) (__extension__ ({ __flowc_vec_words(m, __flowc_vq) __flowc_vec_mask_w(__flowc_vq, sizeof(m), sizeof((m)[0])); }))\n")
+        flowc_cgen_puts(&w, "  unsigned k = 8 / lane; for (unsigned i = 0; i < bytes; i += 8) { uint64_t q = 0; __builtin_memcpy(&q, p + i, bytes < 8 ? bytes : 8); r |= (((q & top) * mul) >> (64 - k)) << (i / lane); } return r;\n")
+        flowc_cgen_puts(&w, "#endif\n")
+        flowc_cgen_puts(&w, "}\n")
+        flowc_cgen_puts(&w, "#define __flowc_vec_any(m) (__extension__ ({ __typeof__(m) __flowc_va = (m); __flowc_vec_any_p((const unsigned char*)&__flowc_va, sizeof(__flowc_va)); }))\n")
+        flowc_cgen_puts(&w, "#define __flowc_vec_all(m) (__extension__ ({ __typeof__(m) __flowc_vm = (m); __typeof__(__flowc_vm) __flowc_v0 = {0}; !__flowc_vec_any(__flowc_vec_cmp(__typeof__(__flowc_vm), __flowc_vm, ==, __flowc_v0)); }))\n")
+        flowc_cgen_puts(&w, "#define __flowc_vec_mask(m) (__extension__ ({ __typeof__(m) __flowc_va = (m); __flowc_vec_mask_p((const unsigned char*)&__flowc_va, sizeof(__flowc_va), sizeof(__flowc_va[0])); }))\n")
         flowc_cgen_puts(&w, "#endif\n")
     }
     if flowc_cgen_uses_ui_state(arena, src) == 1 {
