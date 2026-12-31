@@ -1,0 +1,10 @@
+# An unhandled effect keeps the lines printed before it (#2538).
+effect Log {
+    write(msg: i32) -> void,
+}
+
+function main() -> i32 {
+    println("before")
+    Log.write(1)
+    return 0
+}

@@ -1,0 +1,4 @@
+# The bound check flushes before it aborts (#2538).
+~ @max_iterations\(3\).*fflush\(stdout\); abort\(\);
+exit 134
+stdout before

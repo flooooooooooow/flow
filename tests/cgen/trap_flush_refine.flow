@@ -1,0 +1,9 @@
+# A failed refinement conversion keeps the lines printed before it (#2538).
+type Month = u8 where self >= 1 and self <= 12
+
+function main() -> i32 {
+    println("before")
+    let m: Month = Month.of(13)
+    println("not reached", m)
+    return 0
+}

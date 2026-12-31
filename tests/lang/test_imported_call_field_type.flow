@@ -1,0 +1,52 @@
+# A field read from the result of a function in another file has the field's
+# type, so an Option of a struct from that file can be opened (#2585).
+# Exit 0 on success.
+
+import std.sum
+import tests.fixtures.modules.testlib.imported_ret { Safe, Box, boxed, found, shared }
+
+function opened() -> i32 {
+    let Option.Some(x) = found(4) else { return 0 }
+    let n = x.n
+    return n
+}
+
+function main() -> i32 {
+    let b = boxed(Safe { n: 1, ratio: 0.5, name: "till", robbed: false })
+    let a = b.value
+    if a.n != 1 {
+        return 1
+    }
+    let ratio = a.ratio
+    if ratio != 0.5 {
+        return 2
+    }
+    let name = a.name
+    if name != "till" {
+        return 3
+    }
+    if opened() != 4 {
+        return 4
+    }
+    match found(7) {
+        Option.Some(x) => {
+            let n = x.n
+            let name = x.name
+            if n != 7 or name != "vault" {
+                return 5
+            }
+        }
+        Option.None => { return 6 }
+    }
+    match found(0 - 1) {
+        Option.Some(x) => { return 7 }
+        Option.None => {}
+    }
+    let mut held: Box = boxed(a)
+    let p = shared(&held)
+    let inner = p.value
+    if inner.n != 1 {
+        return 8
+    }
+    return 0
+}

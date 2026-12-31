@@ -27,20 +27,35 @@ All notable changes to FLOW will be documented in this file.
   layout expands to the same program. Covered by `compiler/fixtures/fmt/`.
 - `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
   several machines.
+- C backend: a trap flushes stdout before it aborts, so lines printed before a failed bounds,
+  arithmetic, refinement, effect or `@max_iterations` check reach a pipe or a file on Linux (#2538).
+  Covered by the `tests/cgen/trap_flush_*` cases.
 - Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
   results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
   `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
 - Compiler: a constant can name the size of an array: `array<f32, BANDS>` (#2594). The constant is one of
   the file or one that an imported file exports. The name used to be dropped without an error, and the
   program crashed. Covered by `tests/lang/test_array_size_const.flow` and `tests/scripts/array_size.flow`.
+- Checker: `==` and the other comparisons on a struct are refused inside a generic function too
+  (#2240). `same<T>(a: T, b: T)` with `a == b` passed the checker for a struct and failed in the C
+  compiler or in mlir-opt. It now says "'==' is not defined for struct 'Two': compare its fields".
+  Covered by `tests/scripts/struct_compare_refused.flow`.
 - Standard library: `std.bigint` reads and writes decimal text and big-endian bytes, divides by a number
   of any size (`bigint_div_rem`), and has `bigint_mod_pow` with an exponent and a modulus of any size.
 - Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
 - `embed_file("logo.svg")` is the text of a file, read when the program is compiled, and
   `embed_size("logo.svg")` is its number of bytes. The path is relative to the source file.
 - Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
+- Compiler (C backend): an overload picked by a struct literal argument is called by its mangled
+  name. `area(Ci { r: 2 })` failed to link. Covered by `tests/lang/test_overload_struct_literal.flow`.
+- Compiler (C and MLIR backends): `s.method()` on a trait impl calls the impl's function. It passed
+  the type checker and failed to link. Covered by `tests/lang/test_trait_method_call.flow` and
+  `tests/lang/test_trait_method_call_imported.flow` (C backend).
 - Standard library: `std.float_format` writes an `f64` with a chosen number of decimals or significant
   digits, or in hexadecimal.
+- C backend: a field read from the result of a function in another file has the type of the field,
+  so an `Option` of a struct from that file can be opened (#2585). Covered by
+  `tests/lang/test_imported_call_field_type.flow`.
 - Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
   and timeouts, `std.http_message` reads requests and builds responses, and `std.socket` has the TCP sockets.
   See `docs/library/http.md` and `examples/net/web_server.flow`.
@@ -55,6 +70,8 @@ All notable changes to FLOW will be documented in this file.
   `windef.h` defines both as empty macros (#2555).
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
   its costliest overload. They kept only the last overload, so the bound could be too low.
+- Standard library: an HTTP/1.1 client, `std.http_client`, with redirects, a time limit for the whole
+  call and a connection that is kept for the next one. See `docs/library/http.md`.
 - Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into
   a sized array is checked in full. The C backend let a negative span index through and cut an array index
   to 32 bits. The MLIR backend did the same with the `i64` index. Covered by
