@@ -9,7 +9,7 @@
 #   @E       -> "e"                                   effect E
 #   @E.op    -> "<arity>|<ret>|<p1>,<p2>,..."         operation op of E
 #   #C       -> "<E1>,<E2>,...|<m1>,<m2>,..."         capability C
-#   !f       -> "<E1>,<E2>,..."                       `with` row of function f
+#   ~f       -> "<E1>,<E2>,..."                       `with` row of function f
 #   $f       -> "<bits>|<domain>|<prov>"              RT/lifetime summary (#765)
 #
 # <ret> and <pN> are the Flow source text of the declared types ("void" when an
@@ -29,7 +29,8 @@ extern {
 
 export const FLOWC_EFF_EFFECT: i32 = 64
 export const FLOWC_EFF_CAP: i32 = 35
-export const FLOWC_EFF_ROW: i32 = 33
+# `!f` holds an overload of f in the signature table this one rides in.
+export const FLOWC_EFF_ROW: i32 = 126
 
 # Append one byte; -1 once the buffer is full (and stays -1).
 function flowc_eff_byte(buf: ptr<u8>, cap: i32, n: i32, c: i32) -> i32 {

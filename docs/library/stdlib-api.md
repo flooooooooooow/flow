@@ -1140,7 +1140,7 @@ automata: a cellular-automaton framework.  Import: import "stdlib/automata.flow"
 
 ### `bigint.flow`
 
-Big integer support for Project Euler (#252). Limb-based unsigned magnitude + separate sign. Ops are functions (no operator overloading yet). Enough for factorial / binomial / mod_pow style problems.
+Big integers: a magnitude in 32-bit limbs, lowest first, and a sign.  bigint_parse(s)  bigint_format(a, buf, cap)     decimal text
 
 *No `export` items found (internal / extern-only module).*
 
@@ -1306,6 +1306,18 @@ MODIFIED NODAL ANALYSIS: a small circuit simulator core, in Flow.  WHY A MATRIX 
                                         dt_min: f64, dt_max: f64) -> f64` | Adaptive step by step doubling: one step of dt against two of dt/2. The error estimate is the largest normalized difference between the two results over the reactive state variables. Returns the step actually taken, or 0.0 on failure; circ_next_dt() suggests the next trial step. |
 | `circ_next_dt` | `() -> f64` | - |
 
+### `clock.flow`
+
+A clock that only goes forward, and waiting until a moment on it.  let mut next: i64 = clock_ns()
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `clock_ns` | `() -> i64` | Nanoseconds since some moment before the program started. |
+| `clock_sleep_until` | `(moment: i64) -> void` | Wait until clock_ns() is at least `moment`. One that has passed is no wait. A signal does not end the wait early. |
+| `clock_sleep` | `(ns: i64) -> void` | Wait for this many nanoseconds. |
+
 ### `collections.flow`
 
 FLOW Collections Standard Library HashMap, Set, Queue, Stack, Vector
@@ -1434,6 +1446,20 @@ Runtime for @derive.  `@derive(Json)` and `@derive(SoA)` on a struct make flowc 
 | `cli_float` | `(text: string, out: ptr<f64>) -> bool` | Read a whole decimal number. |
 | `url_segment` | `(text: string) -> string` | `text` as one path segment: every byte outside A-Z a-z 0-9 - . _ ~ is percent-encoded, so a slash or a question mark cannot leave the segment. |
 | `url_int` | `(v: i64) -> string` | - |
+
+### `dotenv.flow`
+
+std.dotenv: read the text of a .env file.  let env: DotEnv = dotenv_parse(text, true)
+
+**Structs:** `DotEnv`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `dotenv_parse` | `(text: string, expand: bool) -> DotEnv` | Read the text of a .env file. A line it cannot read is left out. |
+| `dotenv_get` | `(e: DotEnv, name: string) -> string` | The value of `name`, or null. The last line that sets a name counts. The text belongs to `e`. |
+| `dotenv_free` | `(e: DotEnv) -> void` | - |
 
 ### `dsp.flow`
 
@@ -1749,6 +1775,18 @@ Fixed point math operations (Q format)
 | `q8_24_sub` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
 | `q8_24_mul` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
 | `q8_24_div` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
+
+### `float_format.flow`
+
+std.float_format: f64 to text with a chosen number of digits.  float_fixed(v, digits, buf, cap)        3.14159 with 2 is "3.14"
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `float_fixed` | `(v: f64, digits: i32, buf: ptr<u8>, cap: i32) -> i32` | `digits` digits after the point, from 0 to 1074. |
+| `float_significant` | `(v: f64, digits: i32, buf: ptr<u8>, cap: i32) -> i32` | `digits` significant digits, from 1 to 1074. An exponent is written when the number is under 0.0001 or has more digits before the point than that. |
+| `float_hex` | `(v: f64, buf: ptr<u8>, cap: i32) -> i32` | Hexadecimal, which strtod reads back to the same double. |
 
 ### `float_parse.flow`
 
@@ -2719,6 +2757,21 @@ Buffered file I/O for short jobs (#747).  Reads and writes use fread/fwrite of a
 | `io_read_text` | `(path: string) -> FileRead` | Read the file as UTF-8 text. Same buffered path as `io_read_file`, then a linear well-formedness scan. On invalid UTF-8, ok is false and `data` still holds the raw bytes so the caller can inspect them. A missing file is ok = false with len = 0. |
 | `io_read_into` | `(path: string, buf: ptr<u8>, cap: i64) -> i64` | Read up to `cap` bytes into a caller-owned buffer. Returns the number of bytes stored, or -1 on open failure. The buffer is not NUL-terminated. |
 
+### `json_path.flow`
+
+JSONPath (RFC 9535): find values in JSON text.  let m: JsonMatches = json_path(text, "$.store.book[?@.price < 10].title")
+
+**Structs:** `JsonMatches`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `json_path_bytes` | `(text: ptr<u8>, n: i64, path: string) -> JsonMatches` | The values of the n bytes of JSON at `text` that `path` names, in the order of RFC 9535. |
+| `json_path` | `(text: string, path: string) -> JsonMatches` | - |
+| `json_match` | `(m: ptr<JsonMatches>, i: i32) -> string` | Match i as it stands in the text, or "" when there is no such match. The string is good until the next call for the same matches. |
+| `json_matches_free` | `(m: ptr<JsonMatches>) -> void` | - |
+
 ### `json_pull.flow`
 
 std.json_pull: a pull parser for JSON text.  The parser reads one event at a time from a buffer and allocates nothing.
@@ -3651,6 +3704,21 @@ Real-Time Operating System (RTOS) and scheduler primitives.  Provides determinis
 | `ring_buffer_push` | `(rb: ptr<RtosRingBuffer>, item: i32) -> bool` | - |
 | `ring_buffer_pop` | `(rb: ptr<RtosRingBuffer>, out_val: ptr<i32>) -> bool` | - |
 
+### `rtree.flow`
+
+A static R-tree: which of many rectangles touch a given one.  let t: RTree = rtree_new(boxes, n)
+
+**Structs:** `RTree`, `RTreeHits`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `rtree_new` | `(boxes: ptr<f64>, n: i32) -> RTree` | Build the tree over n rectangles. They are copied. |
+| `rtree_free` | `(t: ptr<RTree>) -> void` | - |
+| `rtree_query` | `(t: ptr<RTree>, x0: f64, y0: f64, x1: f64, y1: f64) -> RTreeHits` | Look for the rectangles that touch this one. rtree_next goes through them, in no order that means something. |
+| `rtree_next` | `(h: ptr<RTreeHits>) -> bool` | Go to the next one. False when there is none. |
+
 ### `sdl2.flow`
 
 SDL2 bindings (minimal)  This is a deliberately tiny subset needed for simple 2D apps.
@@ -3860,7 +3928,7 @@ Initial scalar KL research implementation (Yang et al., arXiv:2611.30835). Posit
 
 FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format and line walking
 
-**Structs:** `ParseI64`, `ParseF64`
+**Structs:** `ParseI64`, `ParseF64`, `Word`
 
 **Functions:**
 
@@ -3879,6 +3947,9 @@ FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format a
 | `str_parse_f64` | `(s: string) -> ParseF64` | Parse `s` as a whole, like Python float() on ASCII: leading and trailing whitespace allowed, anything else is an error. |
 | `str_utf8_next` | `(s: string, i: i32) -> i32` | Byte length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the bytes there are not valid UTF-8. Rejects overlong encodings, surrogates and values above U+10FFFF. Does not allocate. |
 | `str_utf8_valid` | `(s: string) -> bool` | True when `s` is well-formed UTF-8 (including the empty string). Linear scan; no heap. Invalid bytes fail closed. |
+| `str_utf8_at` | `(s: string, i: i32) -> i32` | The code point of the UTF-8 sequence at `s[i]`, or -1 when the bytes there are not valid UTF-8. |
+| `str_is_unicode_ws` | `(c: i32) -> bool` | True for the 25 code points that Unicode gives the White_Space property. |
+| `str_next_word` | `(s: string, from: i32) -> Word` | The first word at or after byte `from`. Words are separated by Unicode white space. Bytes that are not valid UTF-8 belong to a word. let mut w: Word = str_next_word(line, 0) while w.found { |
 
 ### `sum.flow`
 
@@ -4158,4 +4229,25 @@ Vulkan Flow wrapper (macOS + MoltenVK demo bridge)
 | `renderer_set_trace` | `(r: Renderer, trace_on: bool) -> Renderer` | - |
 | `renderer_set_validation` | `(r: Renderer, validation_on: bool) -> Renderer` | - |
 | `renderer_run` | `(r: Renderer) -> i32` | - |
+
+### `wire.flow`
+
+Whole arrays of numbers as bytes, for files and networks.  wire_put_f32(out, samples, n)       # 4 * n bytes, lowest byte first
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `wire_put_f32` | `(out: ptr<u8>, src: ptr<f32>, n: i64) -> void` | - |
+| `wire_get_f32` | `(out: ptr<f32>, src: ptr<u8>, n: i64) -> void` | - |
+| `wire_put_f64` | `(out: ptr<u8>, src: ptr<f64>, n: i64) -> void` | - |
+| `wire_get_f64` | `(out: ptr<f64>, src: ptr<u8>, n: i64) -> void` | - |
+| `wire_put_i32` | `(out: ptr<u8>, src: ptr<i32>, n: i64) -> void` | - |
+| `wire_get_i32` | `(out: ptr<i32>, src: ptr<u8>, n: i64) -> void` | - |
+| `wire_put_f32_be` | `(out: ptr<u8>, src: ptr<f32>, n: i64) -> void` | - |
+| `wire_get_f32_be` | `(out: ptr<f32>, src: ptr<u8>, n: i64) -> void` | - |
+| `wire_put_f64_be` | `(out: ptr<u8>, src: ptr<f64>, n: i64) -> void` | - |
+| `wire_get_f64_be` | `(out: ptr<f64>, src: ptr<u8>, n: i64) -> void` | - |
+| `wire_put_i32_be` | `(out: ptr<u8>, src: ptr<i32>, n: i64) -> void` | - |
+| `wire_get_i32_be` | `(out: ptr<i32>, src: ptr<u8>, n: i64) -> void` | - |
 

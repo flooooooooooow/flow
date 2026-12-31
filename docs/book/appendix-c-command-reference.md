@@ -115,8 +115,8 @@ test "answer" {
 | `flow test-matmul` | matrix optimisation and assembly demonstration |
 | `flow test-all` | compiler Flow and Python suites |
 
-Project testing also supports `--timeout`, `--fail-fast`, `--host`, `--keep`
-and `-v/--verbose`. Existing standalone test programs whose `main()` returns
+Project testing also supports `--jobs`, `--shard`, `--skipped`, `--timeout`,
+`--fail-fast`, `--host`, `--keep` and `-v/--verbose`. Existing standalone test programs whose `main()` returns
 zero remain valid. Exact output/expected-failure tests can use sibling
 `.expected`, `.expected-stderr`, and `.exitcode` files.
 

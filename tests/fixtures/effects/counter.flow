@@ -1,0 +1,34 @@
+# Functions that declare effects, for
+# tests/lang/test_effect_import_untyped_arg.flow.
+
+export effect Count {
+    add(n: i32) -> i32,
+}
+
+export effect Note {
+    mark(n: i32) -> i32,
+}
+
+export capability PlainCount {
+    effect Count,
+
+    function add(n: i32) -> i32 {
+        return n + 1
+    },
+}
+
+export capability PlainNote {
+    effect Note,
+
+    function mark(n: i32) -> i32 {
+        return n * 2
+    },
+}
+
+export function count(n: i32) -> i32 with Count {
+    return Count.add(n)
+}
+
+export function count_and_mark(n: i32, m: i32) -> i32 with Count, Note {
+    return Count.add(n) + Note.mark(m)
+}

@@ -324,7 +324,7 @@ function main() -> i32 {
         cards = fill(cards, "code " + name, code(name, first_line(name), 0))
     }
     # The files of examples/heart, one for each way to run it.
-    let ways: ptr<ProcStrs> = s_words("run chart sound pulse crowd pacemaker_tick heart")
+    let ways: ptr<ProcStrs> = s_words("run chart sound pulse crowd pacemaker_tick pulse_rate heart")
     for i in 0 to sl_len(ways) {
         let name: string = sl_get(ways, i)
         cards = fill(cards, "way " + name, code(HEART + name, first_line(HEART + name), 0))
