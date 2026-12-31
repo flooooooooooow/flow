@@ -10358,7 +10358,7 @@ function flowc_cgen_vec_emit_builtin(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
 function flowc_cgen_uses_vec_mask(arena: AstArena, src: ptr<u8>) -> i32 {
     let mut i: i32 = 0
     while i < arena.len {
-        if arena.nodes[i].kind == AST_TYPE and flowc_cgen_vec_lanes(arena, src, i) * flowc_cgen_vec_lane_bytes(arena, src, i) > 16 {
+        if arena.nodes[i].kind == AST_TYPE and flowc_cgen_vec_lanes(arena, src, i) > 0 and flowc_cgen_vec_lanes(arena, src, i) * flowc_cgen_vec_lane_bytes(arena, src, i) > 16 {
             return 1
         }
         if arena.nodes[i].kind == AST_CALL {
