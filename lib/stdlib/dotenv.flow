@@ -1,0 +1,243 @@
+# std.dotenv: read the text of a .env file.
+#
+#   let env: DotEnv = dotenv_parse(text, true)
+#   let url: string = dotenv_get(env, "DATABASE_URL")
+#   dotenv_free(env)
+#
+# A line is `KEY=value` or `export KEY=value`. Blank lines and lines that
+# start with `#` are skipped.
+#
+#   PLAIN=some text       the text up to ` #`, without blanks at the ends
+#   SINGLE='as $written'  the text between the quotes
+#   DOUBLE="a\tb"         \n \r \t \\ \" and \$ are read as one character
+#
+# With `expand` true, `$NAME` and `${NAME}` in a plain or double-quoted
+# value become the value of NAME: from an earlier line, else from the
+# environment, else nothing. A plain `\$` is a dollar sign.
+#
+# The process environment is never changed.
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function realloc(p: ptr<u8>, size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function strlen(s: string) -> i64
+    function strcmp(a: string, b: string) -> i32
+    function getenv(name: string) -> string
+}
+
+# `error_line` is the first line that could not be read, or 0.
+export struct DotEnv {
+    text: ptr<u8>,      # each name and value, ended by a zero byte
+    len: i32,
+    cap: i32,
+    count: i32,
+    error_line: i32
+}
+
+function de_put(e: ptr<DotEnv>, c: u8) -> void {
+    if e[0].len + 1 > e[0].cap {
+        e[0].cap = e[0].cap * 2
+        e[0].text = realloc(e[0].text, e[0].cap as i64)
+    }
+    e[0].text[e[0].len] = c
+    e[0].len = e[0].len + 1
+}
+
+function de_is_name(c: u8, first: bool) -> bool {
+    if c == 95 or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) {
+        return true
+    }
+    return not first and c >= 48 and c <= 57
+}
+
+# The value of the last entry called `name`, before byte `limit` of the
+# table, or null.
+function de_find(e: DotEnv, name: string, limit: i32) -> string {
+    let mut found: string = null as string
+    let mut i: i32 = 0
+    while i < limit {
+        let key: string = (e.text + i) as string
+        let value: string = (e.text + i + strlen(key) as i32 + 1) as string
+        if strcmp(key, name) == 0 {
+            found = value
+        }
+        i = i + strlen(key) as i32 + strlen(value) as i32 + 2
+    }
+    return found
+}
+
+# Copy the value of the `$NAME` or `${NAME}` at p[i] and return the byte
+# after it. A `$` with no name after it stands for itself.
+function de_expand(e: ptr<DotEnv>, p: ptr<u8>, i: i32, entry: i32) -> i32 {
+    let brace: bool = p[i + 1] == 123
+    let mut s: i32 = i + 1
+    if brace {
+        s = i + 2
+    }
+    let mut k: i32 = s
+    while de_is_name(p[k], k == s) {
+        k = k + 1
+    }
+    if k == s or (brace and p[k] != 125) {
+        de_put(e, 36)
+        return i + 1
+    }
+    let name: ptr<u8> = malloc((k - s + 1) as i64)
+    let mut j: i32 = 0
+    while j < k - s {
+        name[j] = p[s + j]
+        j = j + 1
+    }
+    name[j] = 0
+    let mut v: string = de_find(e[0], name as string, entry)
+    if v as ptr<u8> == null {
+        v = getenv(name as string)
+    }
+    free(name)
+    if v as ptr<u8> != null {
+        # The value can be in the table, which moves when it grows.
+        let inside: i64 = (v as ptr<u8>) as i64 - e[0].text as i64
+        let from_table: bool = inside >= 0 and inside < e[0].len as i64
+        let n: i32 = strlen(v) as i32
+        j = 0
+        while j < n {
+            if from_table {
+                de_put(e, e[0].text[inside as i32 + j])
+            } else {
+                de_put(e, (v as ptr<u8>)[j])
+            }
+            j = j + 1
+        }
+    }
+    if brace {
+        return k + 1
+    }
+    return k
+}
+
+# Read the text of a .env file. A line it cannot read is left out.
+export function dotenv_parse(text: string, expand: bool) -> DotEnv {
+    let p: ptr<u8> = text as ptr<u8>
+    let mut e: DotEnv = DotEnv { text: malloc(256), len: 0, cap: 256, count: 0, error_line: 0 }
+    let mut i: i32 = 0
+    let mut line: i32 = 1
+    while p[i] != 0 {
+        while p[i] == 32 or p[i] == 9 {
+            i = i + 1
+        }
+        if p[i] == 101 and p[i + 1] == 120 and p[i + 2] == 112 and p[i + 3] == 111 and p[i + 4] == 114 and p[i + 5] == 116 and (p[i + 6] == 32 or p[i + 6] == 9) {
+            i = i + 7
+            while p[i] == 32 or p[i] == 9 {
+                i = i + 1
+            }
+        }
+        let first_line: i32 = line
+        let entry: i32 = e.len
+        let mut ok: bool = true
+        let mut blank: bool = false
+        if p[i] == 0 or p[i] == 10 or p[i] == 13 or p[i] == 35 {
+            blank = true
+        } else {
+            let start: i32 = i
+            while de_is_name(p[i], i == start) {
+                de_put(&e, p[i])
+                i = i + 1
+            }
+            de_put(&e, 0)
+            ok = i > start
+            while p[i] == 32 or p[i] == 9 {
+                i = i + 1
+            }
+            ok = ok and p[i] == 61
+        }
+        if ok and not blank {
+            i = i + 1
+            while p[i] == 32 or p[i] == 9 {
+                i = i + 1
+            }
+            if p[i] == 39 or p[i] == 34 {
+                let quote: u8 = p[i]
+                i = i + 1
+                while p[i] != quote and p[i] != 0 {
+                    if p[i] == 10 {
+                        line = line + 1
+                    }
+                    if quote == 34 and p[i] == 92 and p[i + 1] != 0 {
+                        let c: u8 = p[i + 1]
+                        if c == 110 {
+                            de_put(&e, 10)
+                        } elif c == 114 {
+                            de_put(&e, 13)
+                        } elif c == 116 {
+                            de_put(&e, 9)
+                        } elif c == 92 or c == 34 or c == 36 {
+                            de_put(&e, c)
+                        } else {
+                            de_put(&e, 92)
+                            de_put(&e, c)
+                        }
+                        i = i + 2
+                    } elif quote == 34 and expand and p[i] == 36 {
+                        i = de_expand(&e, p, i, entry)
+                    } else {
+                        de_put(&e, p[i])
+                        i = i + 1
+                    }
+                }
+                ok = p[i] == quote
+                if ok {
+                    i = i + 1
+                    while p[i] == 32 or p[i] == 9 or p[i] == 13 {
+                        i = i + 1
+                    }
+                    ok = p[i] == 0 or p[i] == 10 or p[i] == 35
+                }
+            } else {
+                let begin: i32 = e.len
+                while p[i] != 0 and p[i] != 10 and not (p[i] == 35 and (p[i - 1] == 32 or p[i - 1] == 9)) {
+                    if expand and p[i] == 92 and p[i + 1] == 36 {
+                        de_put(&e, 36)
+                        i = i + 2
+                    } elif expand and p[i] == 36 {
+                        i = de_expand(&e, p, i, entry)
+                    } else {
+                        de_put(&e, p[i])
+                        i = i + 1
+                    }
+                }
+                while e.len > begin and (e.text[e.len - 1] == 32 or e.text[e.len - 1] == 9 or e.text[e.len - 1] == 13) {
+                    e.len = e.len - 1
+                }
+            }
+            de_put(&e, 0)
+        }
+        if ok and not blank {
+            e.count = e.count + 1
+        }
+        if not ok {
+            e.len = entry
+            if e.error_line == 0 {
+                e.error_line = first_line
+            }
+        }
+        while p[i] != 0 and p[i] != 10 {
+            i = i + 1
+        }
+        if p[i] == 10 {
+            i = i + 1
+            line = line + 1
+        }
+    }
+    return e
+}
+
+# The value of `name`, or null. The last line that sets a name counts. The
+# text belongs to `e`.
+export function dotenv_get(e: DotEnv, name: string) -> string {
+    return de_find(e, name, e.len)
+}
+
+export function dotenv_free(e: DotEnv) -> void {
+    free(e.text)
+}

@@ -1,0 +1,92 @@
+# std.clock, std.wire and slice_run_end.
+
+import std.clock
+import std.wire
+import "stdlib/slice.flow"
+
+struct Row {
+    key: i32,
+    value: i32
+}
+
+function clocks() -> i32 {
+    let start: i64 = clock_ns()
+    clock_sleep_until(start - 1000000000)
+    clock_sleep(0 - 5)
+    # Five steps of 2 ms from one start, however long each step takes.
+    for k in 1..6 {
+        clock_sleep_until(start + k as i64 * 2000000)
+        if clock_ns() < start + k as i64 * 2000000 { return 1 }
+    }
+    let before: i64 = clock_ns()
+    clock_sleep(1000000)
+    if clock_ns() - before < 1000000 { return 2 }
+    return 0
+}
+
+function wires() -> i32 {
+    let f: array<f32, 3> = [1.0, 0.0 - 2.5, 3.1415927]
+    let mut b: array<u8, 40> = []
+    let odd: ptr<u8> = &b[1]
+    wire_put_f32(odd, &f[0], 3)
+    # 1.0 is 3F800000.
+    if odd[0] != 0 or odd[1] != 0 or odd[2] != 128 or odd[3] != 63 { return 10 }
+    let mut g: array<f32, 3> = [0.0, 0.0, 0.0]
+    wire_get_f32(&g[0], odd, 3)
+    if g[0] != f[0] or g[1] != f[1] or g[2] != f[2] { return 11 }
+    wire_put_f32_be(odd, &f[0], 3)
+    if odd[0] != 63 or odd[1] != 128 or odd[2] != 0 or odd[3] != 0 { return 12 }
+    wire_get_f32_be(&g[0], odd, 3)
+    if g[0] != f[0] or g[1] != f[1] or g[2] != f[2] { return 13 }
+
+    let d: array<f64, 2> = [1.0, 0.1]
+    let mut e: array<f64, 2> = [0.0, 0.0]
+    wire_put_f64_be(odd, &d[0], 2)
+    if odd[0] != 63 or odd[1] != 240 or odd[7] != 0 { return 14 }
+    wire_get_f64_be(&e[0], odd, 2)
+    if e[0] != d[0] or e[1] != d[1] { return 15 }
+    wire_put_f64(odd, &d[0], 2)
+    wire_get_f64(&e[0], odd, 2)
+    if odd[7] != 63 or e[1] != d[1] { return 16 }
+
+    let n: array<i32, 2> = [16909060, 0 - 2]
+    let mut m: array<i32, 2> = [0, 0]
+    wire_put_i32(odd, &n[0], 2)
+    if odd[0] != 4 or odd[3] != 1 or odd[4] != 254 { return 17 }
+    wire_get_i32(&m[0], odd, 2)
+    if m[0] != n[0] or m[1] != n[1] { return 18 }
+    wire_put_i32_be(odd, &n[0], 2)
+    if odd[0] != 1 or odd[3] != 4 or odd[7] != 254 { return 19 }
+    wire_get_i32_be(&m[0], odd, 2)
+    if m[0] != n[0] or m[1] != n[1] { return 20 }
+    return 0
+}
+
+function runs() -> i32 {
+    let rows: array<Row, 6> = [
+        Row { key: 7, value: 1 }, Row { key: 7, value: 2 }, Row { key: 3, value: 4 },
+        Row { key: 7, value: 8 }, Row { key: 9, value: 16 }, Row { key: 9, value: 32 }
+    ]
+    let p: ptr<Row> = &rows[0]
+    let mut sums: i32 = 0
+    let mut i: i32 = 0
+    while i < 6 {
+        let end: i32 = slice_run_end(i, 6, |a: i32, b: i32| -> bool { return p[a].key == p[b].key })
+        let mut sum: i32 = 0
+        while i < end {
+            sum = sum + p[i].value
+            i = i + 1
+        }
+        sums = sums * 100 + sum
+    }
+    if sums != 3040848 { return 30 }
+    if slice_run_end(6, 6, |a: i32, b: i32| -> bool { return true }) != 6 { return 31 }
+    return 0
+}
+
+function main() -> i32 {
+    let mut rc: i32 = clocks()
+    if rc == 0 { rc = wires() }
+    if rc == 0 { rc = runs() }
+    return rc
+}

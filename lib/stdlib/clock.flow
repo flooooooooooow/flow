@@ -1,0 +1,52 @@
+# A clock that only goes forward, and waiting until a moment on it.
+#
+#   let mut next: i64 = clock_ns()
+#   while running {
+#       step()
+#       next = next + 16666667
+#       clock_sleep_until(next)
+#   }
+#
+# A loop written this way keeps its pace: the time that step takes is not
+# added to the wait. For the date and the time of day, see std.utc.
+
+@cEmbed("#include <stdint.h>
+#include <errno.h>
+#include <time.h>
+static int64_t flow_clock_now(void) {
+  struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000000000 + (int64_t)t.tv_nsec;
+}
+static void flow_clock_until(int64_t end) {
+  for (;;) {
+    int64_t left = end - flow_clock_now();
+    struct timespec t;
+    if (left <= 0) { return; }
+    t.tv_sec = (time_t)(left / 1000000000); t.tv_nsec = (long)(left % 1000000000);
+    if (nanosleep(&t, 0) != 0 && errno != EINTR) { return; }
+  }
+}
+")
+
+extern {
+    function flow_clock_now() -> i64
+    function flow_clock_until(end: i64) -> void
+}
+
+# Nanoseconds since some moment before the program started.
+export function clock_ns() -> i64 {
+    return flow_clock_now()
+}
+
+# Wait until clock_ns() is at least `moment`. One that has passed is no wait.
+# A signal does not end the wait early.
+export function clock_sleep_until(moment: i64) -> void {
+    flow_clock_until(moment)
+}
+
+# Wait for this many nanoseconds.
+export function clock_sleep(ns: i64) -> void {
+    if ns > 0 {
+        flow_clock_until(flow_clock_now() + ns)
+    }
+}
