@@ -21,6 +21,11 @@ All notable changes to FLOW will be documented in this file.
   enums. The C used its type before declaring it. A function named as the value of a field, in a
   struct literal or an assignment, is stored as a function value. It was stored as a bare pointer, and
   the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
+- Compiler (C and MLIR backends): a `const` array of arrays can be read (#2641). The C declared it as an
+  array of pointers, and the first read crashed. MLIR built it again on the stack at each read, and a
+  long loop overflowed. An element or a row is now taken from one constant table. `let row = grid[i]`
+  without a type also compiles in C. In MLIR, using the whole table as a value still builds it on the
+  stack. Covered by `tests/lang/test_const_nested_array.flow`.
 - `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
   several machines.
 - C backend: a trap flushes stdout before it aborts, so lines printed before a failed bounds,
@@ -47,7 +52,7 @@ All notable changes to FLOW will be documented in this file.
   digits, or in hexadecimal.
 - Compiler (MLIR backend): a whole const array passed to a function, borrowed as a span or bound with `let`
   in a loop no longer grows the stack on each pass (#2126). A copy above 64 KiB passed to a function is freed
-  after the call when the callee only indexes it. Nested const arrays are still rebuilt at each read.
+  after the call when the callee only indexes it.
   Covered by `tests/lang/test_const_array_argument.flow` and `tests/scripts/mlir_const_arrays.flow`.
 - Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
   and timeouts, `std.http_message` reads requests and builds responses, and `std.socket` has the TCP sockets.

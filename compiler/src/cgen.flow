@@ -14572,6 +14572,14 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
             if ty == AST_NONE {
                 ty = flowc_cgen_infer_value_type(w, arena, src, init, 0)
             }
+            # `let row = grid[i]` of an array of arrays is a sized array,
+            # copied as an annotated one is.
+            if ty == AST_NONE and init != AST_NONE and arena.nodes[init].kind == AST_INDEX {
+                let row: i32 = flowc_cgen_place_ty(w, arena, src, init)
+                if flowc_cgen_is_sized_array(arena, src, row) == 1 {
+                    ty = row
+                }
+            }
         }
         # Check if this variable is captured by a lambda. If so, still
         # declare a local. The lambda expression will snapshot the local
@@ -16420,6 +16428,39 @@ function flowc_cgen_emit_const_string_expr(w: ptr<CgenBuf>, arena: AstArena, src
     }
 }
 
+# The initializer of a const array of arrays. It is one C object, so a row
+# that names another const is written out as that const's own initializer.
+function flowc_cgen_emit_const_rows(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, ty: i32) {
+    let mut lit: i32 = id
+    if arena.nodes[lit].kind == AST_IDENT {
+        let c: i32 = flowc_cgen_find_const(arena, src, lit)
+        if c != AST_NONE {
+            lit = arena.nodes[c].b
+        }
+    }
+    if flowc_cgen_is_sized_array(arena, src, ty) == 0 or arena.nodes[lit].kind != AST_ARRAY_LIT {
+        flowc_cgen_emit_expr(w, arena, src, lit)
+        return
+    }
+    let repeat: i32 = arena.nodes[lit].b
+    if repeat != AST_NONE {
+        flowc_cgen_puts(w, "{ [0 ... (")
+        flowc_cgen_emit_expr(w, arena, src, repeat)
+        flowc_cgen_puts(w, ") - 1] = ")
+    } else {
+        flowc_cgen_puts(w, "{ ")
+    }
+    let mut el: i32 = arena.nodes[lit].a
+    while el != AST_NONE {
+        flowc_cgen_emit_const_rows(w, arena, src, el, arena.nodes[ty].a)
+        el = arena.nodes[el].next
+        if el != AST_NONE {
+            flowc_cgen_puts(w, ", ")
+        }
+    }
+    flowc_cgen_puts(w, " }")
+}
+
 # Stage-A: export const (ival==1) → global `const int32_t` (linkable across TUs);
 # non-export stays `static const int32_t`.
 function flowc_cgen_emit_const(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
@@ -16448,6 +16489,11 @@ function flowc_cgen_emit_const(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, i
             }
         }
     }
+    # An array of arrays is one C object, `T name[N][M]`, as for a local.
+    let rows: i32 = if arr_n > 0 { flowc_cgen_is_sized_array(arena, src, arr_inner) } else { 0 }
+    if rows == 1 {
+        arr_inner = flowc_cgen_array_base(arena, src, ty)
+    }
     if flowc_cgen_type_is_string(arena, src, ty) == 1 {
         # `string` is already `const char*`: the binding's const goes on
         # the pointer, not on the chars a second time (#990).
@@ -16465,14 +16511,18 @@ function flowc_cgen_emit_const(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, i
     }
     flowc_cgen_putc(w, 32)
     flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
-    if arr_n > 0 {
+    if rows == 1 {
+        flowc_cgen_emit_array_dims(w, arena, src, ty)
+    } elif arr_n > 0 {
         flowc_cgen_putc(w, 91)
         flowc_cgen_put_i32(w, arr_n)
         flowc_cgen_putc(w, 93)
     }
     flowc_cgen_puts(w, " = ")
     let expr: i32 = arena.nodes[id].b
-    if ty != AST_NONE and flowc_cgen_type_is_string(arena, src, ty) == 1 and
+    if rows == 1 {
+        flowc_cgen_emit_const_rows(w, arena, src, expr, ty)
+    } elif ty != AST_NONE and flowc_cgen_type_is_string(arena, src, ty) == 1 and
        flowc_cgen_is_const_string_expr(arena, expr) == 1 {
         # C concatenates adjacent string literals during translation.
         flowc_cgen_emit_const_string_expr(w, arena, src, expr)
