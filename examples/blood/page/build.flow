@@ -9,6 +9,7 @@
 #   3. Fill page.html and cards.html with the highlighted sources and the
 #      speeds of art/speeds.flow, and write site/vs-blood/.
 
+import std.float_parse { parse_f64 }
 import "tools/flow_cli/sys.flow"
 import "examples/blood/page/art/speeds.flow"
 
@@ -246,6 +247,38 @@ function duel_bars() -> string {
     return html + "</div>"
 }
 
+# ---- The x86-64 runs ---------------------------------------------------------
+
+const RECEIPTS: string = "benchmarks/blood/receipts/"
+
+# What one paired run settled, from the last line of its file:
+# `# flow 7.159 ms, blood 12.620 ms, ratio 0.566, 95% 0.562 to 0.572: flow ahead`
+function settled(run: string, row: string) -> string {
+    let path: string = RECEIPTS + run + "/" + row + ".csv"
+    let lines: ptr<ProcStrs> = s_lines(s_chomp_all(read_text(path)))
+    let last: string = if sl_len(lines) > 0 { sl_get(lines, sl_len(lines) - 1) } else { "" }
+    let at: i32 = s_find(last, "ratio ", 0)
+    if at < 0 or not s_starts(last, "# flow ") {
+        errln("build: no result in " + path)
+        cli_exit(1)
+    }
+    if s_ends(last, "level") { return "level" }
+    let ratio: f64 = parse_f64(s_slice(last, at + 6, s_find(last, ",", at))).value
+    if s_ends(last, "flow ahead") { return s_itoa(((1.0 / ratio - 1.0) * 100.0 + 0.5) as i32) + "% faster" }
+    return s_itoa(((ratio - 1.0) * 100.0 + 0.5) as i32) + "% slower"
+}
+
+function x86_table() -> string {
+    let rows: ptr<ProcStrs> = s_words("regex count ndjson array json-walk floats floats-20")
+    let whats: ptr<ProcStrs> = s_split("regex, 50 MB log|count a word, 50 MB log|select, 14 MB of JSON lines|select, 15 MB JSON array|walk a 3.3 MB document|2,000,000 decimals|the same decimals, 20 times", 124)
+    let mut html: string = "<table><thead><tr><th>Flow against blood</th><th>through C</th><th>through MLIR</th></tr></thead><tbody>"
+    for i in 0 to sl_len(rows) {
+        let row: string = sl_get(rows, i)
+        html = html + "<tr><td>" + sl_get(whats, i) + "</td><td>" + settled("2026-12-31-x86-a", row + "-c") + "</td><td>" + settled("2026-12-31-x86-a", row + "-mlir") + "</td></tr>"
+    }
+    return html + "</tbody></table>"
+}
+
 function bar(who: string, v: f64, most: f64, unit: string) -> string {
     return "<i class=duel-" + who + " style=\"--w:" + shown(v / most * 100.0) + "%\"><em>" + shown(v) + " " + unit + "</em></i>"
 }
@@ -396,6 +429,7 @@ function main() -> i32 {
     cards = fill(cards, "outages", s_chomp_all(proc_output(proc_cmd("build/outages"))))
     cards = fill(cards, "edits", edits_html())
     cards = fill(cards, "claims", claims_table())
+    cards = fill(cards, "x86", x86_table())
     cards = fill(cards, "wasm size", s_itoa(((file_size(SITE + "page.wasm") + 512) / 1024) as i32))
     let mut html: string = read_text(HERE + "page.html")
     refuse_typed_figures(html)

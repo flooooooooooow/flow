@@ -87,7 +87,6 @@ These started here and now live in the standard library.
 | `lib/stdlib/modelcheck.flow` | Breadth-first search over a model's states. Returns a proof, or the shortest path to a broken state. |
 | `lib/stdlib/proptest.flow` | A tape of random choices, a runner, and a shrinker that drops and lowers choices while the property still fails. |
 | `lib/stdlib/tasks.flow` | Tasks on a virtual clock under four rules, with cancellation and cleanup. |
-| `lib/stdlib/simd.flow` | `U8x32`, a block of 32 bytes: load, splat, compare, any, count, first. |
 
 ## What Flow derives
 
@@ -113,7 +112,7 @@ questions are in [Questions.md](../../docs/project/Questions.md).
 | `layer` with fields and parameters | A `capability` with its state in module statics |
 | `fails { IoError }` with `?` | `enum Result<T, E>` declared in the file. `?` reads an `Ok` and returns an `Err`. An effect row has no `fails` clause |
 | `test "..." (seed, random)` with shrinking | `prop_check` from `lib/stdlib/proptest.flow`, with `@derive(Draw, Show)` on the enum |
-| `std.simd.u8x32` | `U8x32` from `lib/stdlib/simd.flow`: fixed 32-byte loops that clang compiles to vector compares. Blood's is a vector type in the language |
+| `std.simd.u8x32` | `vec32<u8>`, a vector type in the language. `vec_load` from a span checks all 32 bytes |
 | `-> view str` with a lifetime check | The view is returned. In strict mode a `span` of a local cannot leave its function, through calls in the same module. A `string` is unchecked |
 
 Blood's home page also shows a drum machine on its UI library and a fluid

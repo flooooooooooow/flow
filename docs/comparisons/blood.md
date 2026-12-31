@@ -696,7 +696,7 @@ function main() -> i32 {
 </div>
 </div>
 
-The program ports directly. flowc keeps a parse cache for each module, keyed on the file's bytes: a rebuild of this program reads 18 records and parses nothing, and an edit parses the one module that changed. flowc also keeps a record of what each function's check wrote and reuses it on the next build while the body is unchanged ([compile profile](../project/compile-profile.md)). The `flow` command turns that on, for this file as for a program of many modules. With `FLOWC_PROFILE=text` flowc reports 7 ms for this file on an arm64 Mac.
+The program ports directly. flowc keeps a parse cache for each module, keyed on the file's bytes: a rebuild of this program makes 18 lookups in 4 stored records and parses nothing, and an edit parses the one module that changed. flowc also keeps a record of what each function's check wrote and reuses it on the next build while the body is unchanged ([compile profile](../project/compile-profile.md)). The `flow` command turns that on, for this file as for a program of many modules. With `FLOWC_PROFILE=text` flowc prints the lookups, and reports 8 ms for a rebuild of this file on an arm64 Mac (compiler 0394f1bd7).
 
 ## refinement types
 
@@ -944,7 +944,7 @@ Flow has the same four blocks: `all { }`, `race { }`, `race_ok { }` and `scope(n
 
 ## Searching 32 bytes at a time
 
-Blood passes a slice. Flow passes a pointer and a separate length. The caller must supply a valid allocation of at least that length. The loop checks how much remains in the declared range.
+Blood passes a slice and Flow passes a span. Both check that the 32 bytes of a load are inside it.
 
 Blood: "safe code can load 32 bytes at once."
 
@@ -970,16 +970,16 @@ fn has_byte(data: [u8], b: u8) -> bool {
 <p class="code-pair-label">Flow · <a href="../../examples/blood/simd.flow">examples/blood/simd.flow</a></p>
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/simd.flow"
-function has_byte(data: ptr<u8>, len: i32, b: u8) -> bool {
-    let needle: U8x32 = u8x32_splat(b)
-    let mut pos: i32 = 0
-    while pos + 32 <= len {
-        if u8x32_any(u8x32_eq(u8x32_load(&data[pos]), needle)) { return true }
-        pos = pos + 32
+function has_byte(data: span<u8>, b: u8) -> bool {
+    let needle = b as vec32<u8>
+    let mut pos = 0
+    while pos + 32 <= data.len {
+        if vec_any(vec_load<vec32<u8>>(data, pos) == needle) { return true }
+        pos += 32
     }
-    while pos < len {
+    while pos < data.len {
         if data[pos] == b { return true }
-        pos = pos + 1
+        pos += 1
     }
     return false
 }
@@ -988,7 +988,7 @@ function has_byte(data: ptr<u8>, len: i32, b: u8) -> bool {
 </div>
 </div>
 
-Blood's `std.simd.u8x32` is a vector type in the language. Flow's `U8x32` is a library type in `lib/stdlib/simd.flow`: each operation is a fixed loop over 32 bytes, and clang compiles `has_byte` to two `cmeq.16b` for each block on arm64. `u8x32_mask` turns a comparison into a 32-bit set of positions.
+Both are vector types in the language. In Flow a comparison of two vectors gives a mask, `vec_any` tests it, and `vec_mask` turns it into a bit for each position. Clang compiles the test in `has_byte` to two `cmeq.16b` for each block on arm64. [Vectors](../language/vectors.md) lists the operations.
 
 ## Paired runs on 31 December
 
@@ -997,6 +997,32 @@ cover search, queries, decimal parsing and a JSON walk. Blood had lower median t
 for regex and decimal parsing. Flow had lower medians for both queries.
 The count interval reached parity. The JSON follow-up used one traversal per process. The machine was busy, and the NDJSON
 file was smaller than in the earlier run. The results are exploratory.
+
+## Paired runs on x86-64
+
+Blood 0.0.28 and Flow 7a71a0d15 on an AMD EPYC 9V74, 31 December 2026, both
+built for x86-64-v3. Each program ran in 20 alternating pairs. The cells say how
+Flow did against Blood.
+
+| Workload | Through C (GCC 15.2) | Through MLIR (LLVM 22) |
+| --- | --- | --- |
+| Regex, 50 MB log | 9% faster | 77% faster |
+| `-c ERROR`, 50 MB log | 33% slower | 15% slower |
+| `select`, 14 MB of NDJSON | 10% slower | 11% faster |
+| `select`, 15 MB array | 12% slower | 6% faster |
+| Walk of the 3.3 MB document | 5% slower | 4% slower |
+| 2,000,000 decimals | 31% faster | 40% faster |
+| The decimals, 20 passes | 16% slower | 8% slower |
+
+A second run named the same leader in every row. Blood is ahead on counting, on
+the document walk and on decimals over 20 passes. The single pass
+includes loading: Flow maps the file and Blood reads it into a buffer.
+Flow's programs read through pointers with no bounds check, and Blood's are
+checked.
+
+[Every pair, version and input](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-x86-a).
+On the Mac the decimals are [7 to 8 percent ahead in one pass and level or
+half a percent behind over 20](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-decimals).
 
 ## Historical measurements
 
@@ -1112,8 +1138,9 @@ its library code is written.
 
 The float row was 1.38 times in Blood's favour until Flow took the idea in
 Blood's parser: learn the length of the number first, then read the digits
-with no loop. `float_parse_span` in `std.float_parse` does that with two
-overlapping words and no vector type. Before it, Flow took 96.6 M cycles.
+with no loop. `std.float_parse` first did that with two overlapping words.
+It now finds the length with one 32-byte vector compare. Before both, Flow
+took 96.6 M cycles.
 
 The deflate row was 1.60 times in Blood's favour and the inflate row 1.18.
 Both closed the same way, by taking Blood's design. The encoder in
