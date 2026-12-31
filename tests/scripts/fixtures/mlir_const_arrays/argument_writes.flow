@@ -1,0 +1,40 @@
+# Uses of a whole const array that only the MLIR backend can run here. The C
+# backend passes the `static const` array itself, so a callee that writes it
+# is undefined there, and it cannot pass one to a span parameter.
+const SMALL: array<i32, 4> = [1, 2, 3, 4]
+
+function bump(a: array<i32, 4>) -> i32 {
+    a[0] = a[0] + 10
+    return a[0]
+}
+
+function both(a: array<i32, 4>, b: array<i32, 4>) -> i32 {
+    a[0] = 50
+    return a[0] + b[0]
+}
+
+function span_at(s: span<i32>, i: i32) -> i32 {
+    return s[i]
+}
+
+function main() -> i32 {
+    let mut borrowed: i32 = 0
+    for i in 0 to 1000000 step 1 {
+        borrowed = borrowed + span_at(SMALL, i & 3)
+    }
+    if borrowed != 2500000 {
+        return 4
+    }
+    for i in 0 to 3 step 1 {
+        if bump(SMALL) != 11 {
+            return 1
+        }
+    }
+    if SMALL[0] != 1 {
+        return 2
+    }
+    if both(SMALL, SMALL) != 51 {
+        return 3
+    }
+    return 0
+}

@@ -327,6 +327,44 @@ function check_static_repeat() -> i32 {
     return T_PASS
 }
 
+# A whole const array as an argument (#2126).
+function check_argument_mlir() -> i32 {
+    let source: string = t_root() + "/tests/lang/test_const_array_argument.flow"
+    let output: string = t_tmp() + "/const_arrays_argument.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(c, source)
+    proc_arg(c, output)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    let mlir: string = read_text(output)
+    if a_true("argument is copied from the global", s_contains(mlir, "llvm.mlir.addressof @TABLE")) == false { return T_FAIL }
+    if a_true("argument copies take no memref stack slot", s_contains(mlir, "memref.alloca() : memref<4096xi32>") == false) == false { return T_FAIL }
+    if a_true("large argument copy is freed", s_contains(mlir, "func.call @flow_mem_free(")) == false { return T_FAIL }
+    let kept: string = t_root() + "/tests/scripts/fixtures/mlir_const_arrays/argument_escapes.flow"
+    let kept_out: string = t_tmp() + "/const_arrays_escapes.mlir"
+    let k: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(k, kept)
+    proc_arg(k, kept_out)
+    cmd_cwd(k, t_root())
+    if t_run(k) != 0 { t_cat(t_err()) return T_FAIL }
+    if a_true("a copy the callee may keep is not freed", s_contains(read_text(kept_out), "func.call @flow_mem_free(") == false) == false { return T_FAIL }
+    return T_PASS
+}
+
+function check_argument_execution() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let names: array<string, 3> = ["tests/lang/test_const_array_argument.flow", "tests/scripts/fixtures/mlir_const_arrays/argument_writes.flow", "tests/scripts/fixtures/mlir_const_arrays/argument_escapes.flow"]
+    for i in 0 to 3 step 1 {
+        let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+        proc_arg(c, t_root() + "/" + names[i])
+        cmd_cwd(c, t_root())
+        if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("mlir_const_arrays")
     t_start()
@@ -349,6 +387,8 @@ function main() -> i32 {
     t_end("literal_array_typing_program_runs", check_literal_typing_execution())
     t_end("shadowing_local_keeps_const_array_global_read", check_local_shadow_mlir())
     t_end("shadowing_local_const_array_program_runs", check_local_shadow_execution())
+    t_end("const_array_argument_copies_from_the_global", check_argument_mlir())
+    t_end("const_array_argument_program_runs", check_argument_execution())
     t_end("many_distinct_const_array_extents_compile_in_c", check_many_distinct_extents_c())
     t_end("many_distinct_const_array_extents_use_only_read_global", check_many_distinct_extents_mlir())
     t_end("many_distinct_const_array_extents_program_runs", check_many_distinct_extents_execution())

@@ -36,7 +36,7 @@ import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place }
 import .cap_state { flowc_cap_state_expand_in_place }
-import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing }
+import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
 import .sem_model { Sem, sem_new, sem_add_module }
@@ -4929,6 +4929,53 @@ export function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>
     return n
 }
 
+# A later module knows an imported function by its C return type, a text with
+# no fields (#2585). Each non-generic function that returns a struct, or a
+# pointer to one, leaves `struct __flowret_NAME { r: TYPE }` in `decl`, so
+# the emitter can type a field read from its result.
+function flowc_resolve_add_ret_stubs(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32) -> i32 {
+    let mut n: i32 = decl_len
+    let mut item: i32 = arena.nodes[root].a
+    while item != AST_NONE {
+        let mut d: i32 = item
+        if arena.nodes[d].kind == AST_EXPORT and arena.nodes[d].a != AST_NONE {
+            d = arena.nodes[d].a
+        }
+        item = arena.nodes[item].next
+        if arena.nodes[d].kind != AST_FN or arena.nodes[d].ival != 0 {
+            continue
+        }
+        let rt: i32 = arena.nodes[d].b
+        if rt == AST_NONE or arena.nodes[rt].kind != AST_TYPE or flowc_cgen_type_is_struct(arena, src, rt) == 0 {
+            continue
+        }
+        let ns: i32 = arena.nodes[d].name_start
+        let ne: i32 = arena.nodes[d].name_end
+        let s: i32 = arena.nodes[rt].start
+        let e: i32 = arena.nodes[rt].end
+        if ns < 0 or ne <= ns or s < 0 or e <= s or e > own_len or n + (ne - ns) + (e - s) + 40 >= decl_cap {
+            continue
+        }
+        n = flowc_resolve_put_text(decl, n, "\nstruct __flowret_")
+        let mut i: i32 = ns
+        while i < ne {
+            decl[n] = src[i]
+            n = n + 1
+            i = i + 1
+        }
+        n = flowc_resolve_put_text(decl, n, " { r: ")
+        i = s
+        while i < e {
+            decl[n] = src[i]
+            n = n + 1
+            i = i + 1
+        }
+        n = flowc_resolve_put_text(decl, n, "\n}\n")
+        decl[n] = 0
+    }
+    return n
+}
+
 # Drop the program items that start at or after `from`: the declarations
 # flowc_resolve_add_decls appended. Their nodes stay in the arena.
 export function flowc_resolve_unlink_from(arena: AstArena, root: i32, from: i32) {
@@ -5021,6 +5068,7 @@ function flowc_resolve_emit_one(
     }
     if decl != null {
         decl_len[0] = flowc_resolve_add_decls(p.arena, root, src, own, decl, decl_cap, decl_len[0], 1)
+        decl_len[0] = flowc_resolve_add_ret_stubs(p.arena, root, src, own, decl, decl_cap, decl_len[0])
     }
     flowc_fuse_pipelines(&p.arena, src)
     # The file this module's #line directives name (FLOWC_DEBUG_INFO=1).

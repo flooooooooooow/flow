@@ -237,3 +237,123 @@ export function sock_again() -> i32 {
 export function sock_error(e: i32) -> string {
     return flow_sock_strerror(e)
 }
+
+# ---------------------------------------------------------------------------
+# Streams
+
+# A protocol between a socket and the program that uses it. std.tls has one.
+export struct SockLayer {
+    # Given to `open`.
+    context: ptr<void>,
+    # Start on a connected socket. The text is the name of the other side, or
+    # "" on the side that accepted. Returns null when it cannot start.
+    open: (ptr<void>, i32, string) -> ptr<void>,
+    # As sock_read and sock_write, on what `open` returned.
+    read: (ptr<void>, ptr<u8>, i64) -> i64,
+    write: (ptr<void>, ptr<u8>, i64) -> i64,
+    # What the last call that returned sock_again() waits for. A read can
+    # wait until something can be sent, and the other way round.
+    wants: (ptr<void>) -> i32,
+    finish: (ptr<void>) -> void,
+    close: (ptr<void>) -> void,
+    # Why a call failed, or "".
+    error: (ptr<void>) -> string
+}
+
+# A connected socket with a layer over it, or none.
+export struct SockStream {
+    fd: i32,
+    layer: ptr<SockLayer>,
+    session: ptr<void>,
+    read_wants: i32,
+    write_wants: i32
+}
+
+# The stream has to be closed with sock_stream_close also when it failed to
+# start, which sock_stream_ok tells.
+export function sock_stream(fd: i32, layer: ptr<SockLayer>, name: string) -> SockStream {
+    let mut s: SockStream = SockStream {
+        fd: fd, layer: layer, session: null, read_wants: SOCK_READ, write_wants: SOCK_WRITE
+    }
+    if layer != null {
+        let start: (ptr<void>, i32, string) -> ptr<void> = layer.open
+        s.session = start(layer.context, fd, name)
+    }
+    return s
+}
+
+export function sock_stream_ok(s: ptr<SockStream>) -> bool {
+    return s.fd >= 0 and (s.layer == null or s.session != null)
+}
+
+export function sock_stream_read(s: ptr<SockStream>, p: ptr<u8>, n: i64) -> i64 {
+    if s.layer == null {
+        return sock_read(s.fd, p, n)
+    }
+    let read: (ptr<void>, ptr<u8>, i64) -> i64 = s.layer.read
+    let got: i64 = read(s.session, p, n)
+    s.read_wants = SOCK_READ
+    if got == sock_again() as i64 {
+        let wants: (ptr<void>) -> i32 = s.layer.wants
+        s.read_wants = wants(s.session)
+    }
+    return got
+}
+
+export function sock_stream_write(s: ptr<SockStream>, p: ptr<u8>, n: i64) -> i64 {
+    if s.layer == null {
+        return sock_write(s.fd, p, n)
+    }
+    let write: (ptr<void>, ptr<u8>, i64) -> i64 = s.layer.write
+    let put: i64 = write(s.session, p, n)
+    s.write_wants = SOCK_WRITE
+    if put == sock_again() as i64 {
+        let wants: (ptr<void>) -> i32 = s.layer.wants
+        s.write_wants = wants(s.session)
+    }
+    return put
+}
+
+# What to wait for before the next read, the next write, or either.
+export function sock_stream_wants(s: ptr<SockStream>, reading: bool, writing: bool) -> i32 {
+    let mut want: i32 = 0
+    if reading {
+        want = s.read_wants
+    }
+    if writing {
+        want = want | s.write_wants
+    }
+    return want
+}
+
+export function sock_stream_finish(s: ptr<SockStream>) -> void {
+    if s.session != null {
+        let finish: (ptr<void>) -> void = s.layer.finish
+        finish(s.session)
+    }
+    sock_finish(s.fd)
+}
+
+export function sock_stream_close(s: ptr<SockStream>) -> void {
+    if s.session != null {
+        let end: (ptr<void>) -> void = s.layer.close
+        end(s.session)
+        s.session = null
+    }
+    if s.fd >= 0 {
+        sock_close(s.fd)
+        s.fd = 0 - 1
+    }
+}
+
+# The text of a negative result of a read or a write.
+export function sock_stream_error(s: ptr<SockStream>, e: i32) -> string {
+    if s.session != null {
+        let error: (ptr<void>) -> string = s.layer.error
+        let text: string = error(s.session)
+        if (text as ptr<u8>)[0] != 0 {
+            return text
+        }
+    }
+    return sock_error(e)
+}

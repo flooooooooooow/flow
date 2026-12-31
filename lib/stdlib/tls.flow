@@ -1,0 +1,106 @@
+# TLS as a layer over a socket: a SockLayer for std.socket's streams, for a
+# program that speaks a protocol of its own. std.https has it ready for HTTP.
+#
+# OpenSSL does the work. Versions below TLS 1.2 are refused, and a client
+# checks the certificate and the name in it. There is no switch to turn that
+# off: to reach a server with a certificate of your own, give its file to
+# tls_client_trusting.
+
+import std.socket
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function flow_tls_io_setup_error() -> string
+    function flow_tls_io_client(ca_file: string) -> ptr<void>
+    function flow_tls_io_server(cert: string, key: string) -> ptr<void>
+    function flow_tls_io_setup_free(setup: ptr<void>) -> void
+    function flow_tls_io_open(setup: ptr<void>, fd: i32, host: string) -> ptr<void>
+    function flow_tls_io_read(session: ptr<void>, p: ptr<u8>, n: i64) -> i64
+    function flow_tls_io_write(session: ptr<void>, p: ptr<u8>, n: i64) -> i64
+    function flow_tls_io_wants(session: ptr<void>) -> i32
+    function flow_tls_io_finish(session: ptr<void>) -> void
+    function flow_tls_io_close(session: ptr<void>) -> void
+    function flow_tls_io_error(session: ptr<void>) -> string
+    function flow_tls_io_self_signed(cert: string, key: string, host: string) -> i32
+}
+
+function tls_l_open(setup: ptr<void>, fd: i32, host: string) -> ptr<void> {
+    return flow_tls_io_open(setup, fd, host)
+}
+
+function tls_l_read(session: ptr<void>, p: ptr<u8>, n: i64) -> i64 {
+    return flow_tls_io_read(session, p, n)
+}
+
+function tls_l_write(session: ptr<void>, p: ptr<u8>, n: i64) -> i64 {
+    return flow_tls_io_write(session, p, n)
+}
+
+function tls_l_wants(session: ptr<void>) -> i32 {
+    return flow_tls_io_wants(session)
+}
+
+function tls_l_finish(session: ptr<void>) -> void {
+    flow_tls_io_finish(session)
+}
+
+function tls_l_close(session: ptr<void>) -> void {
+    flow_tls_io_close(session)
+}
+
+function tls_l_error(session: ptr<void>) -> string {
+    return flow_tls_io_error(session)
+}
+
+function tls_layer(setup: ptr<void>) -> ptr<SockLayer> {
+    if setup == null {
+        return null
+    }
+    let layer: ptr<SockLayer> = malloc(sizeof<SockLayer>()) as ptr<SockLayer>
+    layer[0] = SockLayer {
+        context: setup, open: tls_l_open, read: tls_l_read, write: tls_l_write,
+        wants: tls_l_wants, finish: tls_l_finish, close: tls_l_close, error: tls_l_error
+    }
+    return layer
+}
+
+# For connecting to servers that the system trusts. Null when it cannot be
+# set up, and tls_error says why.
+export function tls_client() -> ptr<SockLayer> {
+    return tls_layer(flow_tls_io_client(""))
+}
+
+# For connecting to servers whose certificate is in ca_file, or signed by one
+# that is. The file is PEM. No other certificate is trusted.
+export function tls_client_trusting(ca_file: string) -> ptr<SockLayer> {
+    if (ca_file as ptr<u8>)[0] == 0 {
+        return null
+    }
+    return tls_layer(flow_tls_io_client(ca_file))
+}
+
+# For accepting connections, with a certificate chain and its key in PEM
+# files.
+export function tls_server(cert_file: string, key_file: string) -> ptr<SockLayer> {
+    return tls_layer(flow_tls_io_server(cert_file, key_file))
+}
+
+# Why the last of the three calls above gave null.
+export function tls_error() -> string {
+    return flow_tls_io_setup_error()
+}
+
+# Every stream with this layer has to be closed first.
+export function tls_free(layer: ptr<SockLayer>) -> void {
+    if layer != null {
+        flow_tls_io_setup_free(layer.context)
+        free(layer)
+    }
+}
+
+# Write a key and a certificate for `host` that is signed by itself and good
+# for 30 days, for development. Only its owner can read the key file.
+export function tls_self_signed(cert_file: string, key_file: string, host: string) -> bool {
+    return flow_tls_io_self_signed(cert_file, key_file, host) == 1
+}
