@@ -29,6 +29,8 @@ All notable changes to FLOW will be documented in this file.
 - Standard library: `std.bigint` reads and writes decimal text and big-endian bytes, divides by a number
   of any size (`bigint_div_rem`), and has `bigint_mod_pow` with an exponent and a modulus of any size.
 - Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
+- `embed_file("logo.svg")` is the text of a file, read when the program is compiled, and
+  `embed_size("logo.svg")` is its number of bytes. The path is relative to the source file.
 - Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
 - Standard library: `std.float_format` writes an `f64` with a chosen number of decimals or significant
   digits, or in hexadecimal.
