@@ -4,9 +4,12 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in
+  `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
 - C backend: a failed index check calls a function kept out of line, and the memory profiler no longer counts
   the copy of a struct of up to 64 bytes. A loop over 32-byte vectors runs in under a third of the cycles.
 
+||||||| 417a584c8
 ## [2.1.0] - 2026-12-31
 
 Flow 2.1.0, with compiler 0.12.0.
