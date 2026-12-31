@@ -28,13 +28,13 @@ All notable changes to FLOW will be documented in this file.
   program crashed. Covered by `tests/lang/test_array_size_const.flow` and `tests/scripts/array_size.flow`.
 - Standard library: `std.bigint` reads and writes decimal text and big-endian bytes, divides by a number
   of any size (`bigint_div_rem`), and has `bigint_mod_pow` with an exponent and a modulus of any size.
+- Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
+- Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
 - Compiler (C backend): an overload picked by a struct literal argument is called by its mangled
   name. `area(Ci { r: 2 })` failed to link. Covered by `tests/lang/test_overload_struct_literal.flow`.
 - Compiler (C and MLIR backends): `s.method()` on a trait impl calls the impl's function. It passed
   the type checker and failed to link. Covered by `tests/lang/test_trait_method_call.flow` and
   `tests/lang/test_trait_method_call_imported.flow` (C backend).
-- Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
-- Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
 - Standard library: `std.float_format` writes an `f64` with a chosen number of decimals or significant
   digits, or in hexadecimal.
 - Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
