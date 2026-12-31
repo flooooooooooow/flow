@@ -7,40 +7,57 @@
 #
 #   count=2000000 xor=5c110f6cea553dbc sum=a3edabd2dfc01758
 #
-# The loop finds the end of a line with float_line_end and reads the line
-# with float_parse_span. Where the next line starts does not depend on the
+# The loop finds the end of a line with float_line_end, and float_parse has to
+# use the whole line. Where the next line starts does not depend on the
 # digits of this one, so the processor reads several numbers at once.
-# Blood's std.num.parse_f64_bytes is built the same way.
 #
-# Run: flow run benchmarks/blood/float_parse.flow -- FILE [ITERS]
+# --parse-only times the parsing alone, after the file is there, and prints it
+# to stderr. --iters N parses the file N times. Blood's program has the same
+# two flags. The file is mapped, where Blood's program reads it into a buffer.
+#
+# Run: flow run benchmarks/blood/float_parse.flow -- [--parse-only] [--iters N] FILE
 import "stdlib/float_parse.flow"
-import std.io { FileRead, io_read_file }
+import "./mapfile.flow"
 import std.string { str_parse_i64 }
+import std.clock { clock_ns }
 import std.process { proc_argc, proc_argv }
 
 extern {
     function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
     function printf(fmt: string, ...) -> i32
+    function strcmp(a: string, b: string) -> i32
+    function dprintf(fd: i32, fmt: string, ...) -> i32
 }
 
 function main() -> i32 {
-    if proc_argc() < 2 {
+    let mut iters: i64 = 1
+    let mut timed: bool = false
+    let mut at_arg: i32 = 1
+    while at_arg + 1 < proc_argc() {
+        if strcmp(proc_argv(at_arg), "--parse-only") == 0 {
+            timed = true
+            at_arg = at_arg + 1
+        } elif strcmp(proc_argv(at_arg), "--iters") == 0 {
+            iters = str_parse_i64(proc_argv(at_arg + 1)).value
+            at_arg = at_arg + 2
+        } else {
+            return 2
+        }
+    }
+    if at_arg + 1 != proc_argc() or iters < 1 {
         return 2
     }
-    let f: FileRead = io_read_file(proc_argv(1))
+    let f: MappedFile = map_file(proc_argv(at_arg))
     if f.ok == false {
         return 2
     }
-    let mut iters: i64 = 1
-    if proc_argc() > 2 {
-        iters = str_parse_i64(proc_argv(2)).value
-    }
-    let buf: ptr<u8> = f.data as ptr<u8>
+    let buf: ptr<u8> = f.data
     let n: i64 = f.len
     let mut count: u64 = 0
     let mut xsum: u64 = 0
     let mut wsum: u64 = 0
     let mut errs: u64 = 0
+    let began: i64 = clock_ns()
     let mut it: i64 = 0
     while it < iters {
         let mut at: i64 = 0
@@ -51,7 +68,7 @@ function main() -> i32 {
             }
             let mut v: f64 = 0.0
             let len: i64 = float_line_end(&buf[at], n - at)
-            let ok: bool = float_parse_span(&buf[at], len, &v)
+            let ok: bool = len > 0 and float_parse(&buf[at], n - at, &v) == len
             at = at + len + 1
             if not ok {
                 errs = errs + 1
@@ -65,9 +82,13 @@ function main() -> i32 {
         }
         it = it + 1
     }
+    let took: i64 = clock_ns() - began
     if errs != 0 {
         printf("float_parse: %llu parse errors\n", errs)
         return 1
+    }
+    if timed and count > 0 {
+        dprintf(2, "parse_only iters=%lld floats=%llu elapsed_ns=%lld ns_per_float=%.3f\n", iters, count, took, (took as f64) / (count as f64))
     }
     printf("count=%llu xor=%016llx sum=%016llx\n", count, xsum, wsum)
     return 0
