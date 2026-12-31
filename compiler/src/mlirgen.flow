@@ -8573,8 +8573,11 @@ function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
             }
         }
     } else {
-        if lt == MT_I8 and mlg_kind(m, l) != AST_UNARY and mlg_ft_unsigned(m, mlg_expr_ft(m, l)) == 1 { mlg_set_vuns(m, lv, 1) }
-        if rt == MT_I8 and mlg_kind(m, r) != AST_UNARY and mlg_ft_unsigned(m, mlg_expr_ft(m, r)) == 1 { mlg_set_vuns(m, rv, 1) }
+        # An unsigned operand is zero extended when it widens. A value read
+        # back from a `let mut` does not carry its sign, so take it from the
+        # declared type.
+        if mlg_is_int_mt(lt) == 1 and mlg_kind(m, l) != AST_UNARY and mlg_ft_unsigned(m, mlg_expr_ft(m, l)) == 1 { mlg_set_vuns(m, lv, 1) }
+        if mlg_is_int_mt(rt) == 1 and mlg_kind(m, r) != AST_UNARY and mlg_ft_unsigned(m, mlg_expr_ft(m, r)) == 1 { mlg_set_vuns(m, rv, 1) }
         if lt != ot {
             lv = mlg_cast(m, lv, lt, ot)
         }

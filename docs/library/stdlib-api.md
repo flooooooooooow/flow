@@ -2723,7 +2723,7 @@ Buffered file I/O for short jobs (#747).  Reads and writes use fread/fwrite of a
 
 std.json_pull: a pull parser for JSON text.  The parser reads one event at a time from a buffer and allocates nothing.
 
-**Structs:** `JsonPull`
+**Structs:** `JsonPull`, `JsonPieces`
 
 **Constants:**
 
@@ -2749,6 +2749,8 @@ std.json_pull: a pull parser for JSON text.  The parser reads one event at a tim
 | `json_pull_next` | `(p: ptr<JsonPull>) -> i32` | The next event: one of the JP_ constants. After JP_KEY, JP_STRING and JP_NUMBER the text is `p.len` bytes at `p.buf[p.at]`. |
 | `json_pull_f64` | `(p: ptr<JsonPull>) -> f64` | The last number as a double, correctly rounded. |
 | `json_pull_text` | `(p: ptr<JsonPull>, out: ptr<u8>) -> i64` | Write the last key or string to `out` with its escapes decoded, as UTF-8. `out` needs room for p.len bytes: decoded text is never longer than its source. Returns the number of bytes written, or -1 for an escape that JSON does not have or a surrogate with no partner. |
+| `json_pieces` | `(p: ptr<JsonPull>) -> JsonPieces` | Read the last key or string in pieces. It suits a reader that hashes, compares or writes the text: json_pull_text needs a buffer and a copy. |
+| `json_piece_next` | `(t: ptr<JsonPieces>) -> i32` | Move to the next piece: `t.len` bytes at `t.at`, valid until the next call. Returns 1 for a piece, 0 at the end of the text and -1 for an escape that JSON does not have. |
 
 ### `keys.flow`
 
