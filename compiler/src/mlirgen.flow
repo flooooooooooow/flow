@@ -114,6 +114,8 @@ import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt, mlg_ct_puts, mlg_ct_put }
 import .mlir_extern_const {
     mlg_lower_extern_consts, mlg_put_extern_consts, mlg_extern_consts_size
 }
+import .mlir_csig { CSig, csig_find, csig_add, csig_at }
+import .sem_util { sem_s_span }
 import .sem_cheader { sem_header_macro_value, sem_header_include_line }
 
 extern {
@@ -2660,6 +2662,8 @@ function mlg_type_meta_kind(m: ptr<Mlg>, e: i32) -> i32
 function mlg_type_meta_mt(m: ptr<Mlg>, e: i32) -> i32
 function mlg_len_mt(m: ptr<Mlg>, e: i32) -> i32
 
+function mlg_c_signature(m: ptr<Mlg>, ns: i32, ne: i32) -> i32
+
 function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
     mlg_sugar_rewrite(m, e)
     let kind: i32 = mlg_kind(m, e)
@@ -2811,6 +2815,11 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
         let lrt: i32 = mlg_libc_sig(m, mlg_ns(m, e), mlg_ne(m, e), &lpts[0], &lnp)
         if lrt != MT_NONE {
             return lrt
+        }
+        let header: i32 = mlg_c_signature(m, mlg_ns(m, e), mlg_ne(m, e))
+        if header >= 0 {
+            let sig: CSig = csig_at(header)
+            if sig.ret != MT_NONE { return sig.ret }
         }
         return MT_I32
     }
@@ -3513,6 +3522,21 @@ function mlg_int_bits(m: ptr<Mlg>, e: i32, cls: ptr<i32>) -> u64 {
         }
     }
     return val
+}
+
+# The value of a module constant's literal in type t, as MLIR writes it. A
+# u64 above the i64 range is the i64 with the same bits.
+function mlg_const_int(m: ptr<Mlg>, e: i32, neg: i32, t: i32, ok: ptr<i32>) -> i64 {
+    let mut cls: i32 = 0
+    let n: i64 = mlg_int_bits(m, e, &cls) as i64
+    ok[0] = 1
+    if cls == 3 or (cls == 2 and neg == 1) {
+        ok[0] = 0
+        return 0
+    }
+    if neg == 1 { return 0 - n }
+    if t == MT_I32 and n > 2147483647 { return n - 4294967296 }
+    return n
 }
 
 # The MLIR type of an integer literal, as C types it by its value: i32
@@ -4543,6 +4567,16 @@ function mlg_emit_type_meta(m: ptr<Mlg>, e: i32) -> i32 {
     return V_NONE
 }
 
+function mlg_put_llvm_fn_part(m: ptr<Mlg>, t: i32)
+
+# Whether src[ns..ne] is a variadic C function of an @cImport header.
+function mlg_c_variadic(m: ptr<Mlg>, ns: i32, ne: i32) -> bool {
+    let header: i32 = csig_find(m[0].src, ns, ne)
+    if header < 0 { return false }
+    let sig: CSig = csig_at(header)
+    return sig.variadic
+}
+
 # The signature noted for undeclared callee src[ns..ne], or -1.
 function mlg_uk_find(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
     let mut i: i32 = 0
@@ -4556,8 +4590,9 @@ function mlg_uk_find(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
 }
 
 # A call to a name nothing declares: a libc function the C backend reaches
-# through its headers (typed from mlg_libc_sig), or any other name as C's
-# implicit declaration types it (the arguments' types, returning i32). The
+# through its headers (typed from mlg_libc_sig), a function an @cImport
+# header declares, or any other name as C's implicit declaration types it
+# (the arguments' types, returning i32). The
 # callee is declared once, in the module header.
 function mlg_emit_unknown_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
     let ns: i32 = mlg_ns(m, e)
@@ -4586,6 +4621,19 @@ function mlg_emit_unknown_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
         }
     } else {
         rt = mlg_libc_sig(m, ns, ne, &pts[0], &np)
+        let header: i32 = if rt == MT_NONE { mlg_c_signature(m, ns, ne) } else { 0 - 1 }
+        if header >= 0 {
+            let sig: CSig = csig_at(header)
+            if sig.ret != MT_NONE {
+                if not sig.fits {
+                    mlg_refuse(m, e, "call to a C function that takes or returns a struct by value")
+                    return V_NONE
+                }
+                rt = sig.ret
+                np = sig.count
+                for i in 0 to np { pts[i] = sig.args[i] }
+            }
+        }
         if rt == MT_NONE {
             rt = MT_I32
             np = nargs
@@ -4620,9 +4668,18 @@ function mlg_emit_unknown_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
         }
         m[0].nuk = k + 1
     }
-    if nargs != np {
+    let variadic: bool = mlg_c_variadic(m, ns, ne)
+    if nargs < np or (nargs > np and not variadic) {
         mlg_refuse(m, e, "call with a different argument count than an earlier call or the C declaration")
         return V_NONE
+    }
+    # C widens an extra argument: a small integer to int, a float to double.
+    for i in np to nargs {
+        let extra: i32 = mlg_expr_mt(m, mlg_chain_at(m, args, i))
+        pts[i] = extra
+        if extra == MT_I1 or extra == MT_I8 or extra == MT_I16 or extra == MT_INDEX { pts[i] = MT_I32 }
+        if extra == MT_F32 { pts[i] = MT_F64 }
+        if mlg_is_memref_mt(extra) == 1 { pts[i] = MT_PTR }
     }
     let mut vals: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let mut j: i32 = 0
@@ -4651,7 +4708,7 @@ function mlg_emit_unknown_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
         mlg_v(m, r)
         mlg_s(m, " = ")
     }
-    mlg_s(m, "func.call @")
+    mlg_s(m, if variadic { "llvm.call @" } else { "func.call @" })
     if mlg_put_mem_callee(m, ns, ne) == 0 {
         mlg_span(m, ns, ne)
     }
@@ -4663,6 +4720,16 @@ function mlg_emit_unknown_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
         }
         mlg_v(m, vals[w2])
         w2 = w2 + 1
+    }
+    if variadic {
+        mlg_s(m, ") vararg(!llvm.func<")
+        mlg_put_llvm_fn_part(m, rt)
+        mlg_s(m, " (")
+        for i in 0 to np {
+            mlg_put_llvm_fn_part(m, pts[i])
+            mlg_s(m, ", ")
+        }
+        mlg_s(m, "...)>")
     }
     mlg_s(m, ") : (")
     let mut w3: i32 = 0
@@ -4686,7 +4753,8 @@ function mlg_emit_unknown_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
 function mlg_put_uk_decls(m: ptr<Mlg>) {
     let mut i: i32 = 0
     while i < m[0].nuk {
-        mlg_s(m, "  func.func private @")
+        let variadic: bool = mlg_c_variadic(m, m[0].uk_ns[i], m[0].uk_ne[i])
+        mlg_s(m, if variadic { "  llvm.func @" } else { "  func.func private @" })
         mlg_span(m, m[0].uk_ns[i], m[0].uk_ne[i])
         mlg_s(m, "(")
         let mut q: i32 = 0
@@ -4697,8 +4765,13 @@ function mlg_put_uk_decls(m: ptr<Mlg>) {
             mlg_put_type(m, m[0].uk_pt[i * 16 + q])
             q = q + 1
         }
-        mlg_s(m, ") -> ")
-        mlg_put_type(m, m[0].uk_rt[i])
+        if variadic { mlg_s(m, if q > 0 { ", ..." } else { "..." }) }
+        mlg_s(m, ")")
+        # llvm.func writes no result for void.
+        if not variadic or m[0].uk_rt[i] != MT_VOID {
+            mlg_s(m, " -> ")
+            mlg_put_type(m, m[0].uk_rt[i])
+        }
         mlg_nl(m)
         i = i + 1
     }
@@ -10785,6 +10858,17 @@ function mlg_cmacro_lookup(m: ptr<Mlg>, ns: i32, ne: i32, val: ptr<i64>) -> i32 
         return 1
     }
     return 2
+}
+
+# Where mlir_csig keeps the signature of C function src[ns..ne], or -1 when
+# the program imports no header.
+function mlg_c_signature(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
+    let known: i32 = csig_find(m[0].src, ns, ne)
+    if known >= 0 { return known }
+    let mut has: i32 = 0
+    let includes: string = mlg_cmacro_includes(m, &has)
+    if has == 0 { return 0 - 1 }
+    return csig_add(includes, mlg_cmacro_dir(), sem_s_span(m[0].src, ns, ne))
 }
 
 function mlg_emit_expr(m: ptr<Mlg>, e: i32) -> i32 {
@@ -17721,16 +17805,10 @@ function mlg_emit_const(m: ptr<Mlg>, c: i32) {
                 }
                 if fk == AST_INT {
                     let mut iok2: i32 = 1
-                    let mut n2: i64 = mlg_int_value(m, u, &iok2)
+                    let n2: i64 = mlg_const_int(m, u, fneg, t, &iok2)
                     if iok2 == 0 {
                         mlg_refuse(m, c, "const integer literal form")
                         return
-                    }
-                    if fneg == 1 {
-                        n2 = 0 - n2
-                    }
-                    if t == MT_I32 and n2 > 2147483647 {
-                        n2 = n2 - 4294967296
                     }
                     mlg_i64(m, n2)
                 }
@@ -17794,16 +17872,10 @@ function mlg_emit_const(m: ptr<Mlg>, c: i32) {
     }
     if lk == AST_INT {
         let mut ok: i32 = 1
-        let mut n: i64 = mlg_int_value(m, lit, &ok)
+        let n: i64 = mlg_const_int(m, lit, neg, t, &ok)
         if ok == 0 {
             mlg_refuse(m, c, "const integer literal form")
             return
-        }
-        if neg == 1 {
-            n = 0 - n
-        }
-        if t == MT_I32 and n > 2147483647 {
-            n = n - 4294967296
         }
         mlg_i64(m, n)
     }
