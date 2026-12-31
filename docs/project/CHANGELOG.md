@@ -4,6 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C backend): a call of an imported function that declares an effect is written with the right
+  name when the type of an argument is not worked out, as for a loop variable. `count(i)` was written as
+  `count_Count(i)`. Covered by `tests/lang/test_effect_import_untyped_arg.flow`.
 - Standard library: `std.json_path` finds values in JSON text with the query language of RFC 9535. See
   `docs/library/json-path.md`.
 - Standard library: `std.rtree` answers which of many rectangles touch a given one, `std.clock` waits
@@ -11,11 +14,21 @@ All notable changes to FLOW will be documented in this file.
   finds the end of a run of equal items.
 - `flow test`: `@skip("reason")` before a named test leaves it out of a normal run. `--skipped`, or the
   full name of the test in `--filter`, runs it.
+- Compiler (C and MLIR backends): a struct field can hold a function that takes pointers, structs or
+  enums. The C used its type before declaring it. A function named as the value of a field, in a
+  struct literal or an assignment, is stored as a function value. It was stored as a bare pointer, and
+  the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
 - `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
   several machines.
+- C backend: a trap flushes stdout before it aborts, so lines printed before a failed bounds,
+  arithmetic, refinement, effect or `@max_iterations` check reach a pipe or a file on Linux (#2538).
+  Covered by the `tests/cgen/trap_flush_*` cases.
 - Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
   results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
   `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
+- Compiler: a constant can name the size of an array: `array<f32, BANDS>` (#2594). The constant is one of
+  the file or one that an imported file exports. The name used to be dropped without an error, and the
+  program crashed. Covered by `tests/lang/test_array_size_const.flow` and `tests/scripts/array_size.flow`.
 - Standard library: `std.bigint` reads and writes decimal text and big-endian bytes, divides by a number
   of any size (`bigint_div_rem`), and has `bigint_mod_pow` with an exponent and a modulus of any size.
 - Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
@@ -51,9 +64,9 @@ All notable changes to FLOW will be documented in this file.
   `impl Shape for Sq` with `function area(self)` still declares `Sq_Shape_area`, and now
   `Shape.area(s)` calls it. Each such method also gets a function `Shape_area`, one overload per
   implementing type. A method without `self` and a generic method get none.
-- C backend: a trap flushes stdout before it aborts, so lines printed before a failed bounds,
-  arithmetic, refinement, effect or `@max_iterations` check reach a pipe or a file on Linux (#2538).
-  Covered by the `tests/cgen/trap_flush_*` cases.
+- Compiler: a local of function type hides a function of the same name (#2289). A call of the local asked
+  for the function's effects, and `@safe` and lifetime domain rules judged it by the function's attributes.
+  Covered by `tests/lang/test_local_value_hides_function.flow`.
 
 ## [2.1.0] - 2026-12-30
 
