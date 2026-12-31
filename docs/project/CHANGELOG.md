@@ -60,13 +60,6 @@ Flow 2.1.0, with compiler 0.12.0.
   the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
 - `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
   several machines.
-- C backend: a function that writes a `const` array it was given gets its own copy, and the constant is
-  unchanged (#2642). The C passed the `static const` array itself and crashed at `-O0`. A copy is made
-  only where a write is found, and it outlives the call when the callee returns or stores the pointer.
-  A function that only reads is still given the constant. So is a function value, a lambda or an
-  `extern`, so a write through one of those still crashes. A `const` array now borrows as a span in C,
-  and `let t = TABLE` compiles in the file that declares the constant. Covered by
-  `tests/lang/test_const_array_write.flow` and `tests/lang/test_const_array_write_kept.flow`.
 - C backend: a trap flushes stdout before it aborts, so lines printed before a failed bounds,
   arithmetic, refinement, effect or `@max_iterations` check reach a pipe or a file on Linux (#2538).
   Covered by the `tests/cgen/trap_flush_*` cases.
