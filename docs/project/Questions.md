@@ -36,7 +36,12 @@ the parameter crashed at `-O0`. The MLIR backend passed a copy.
 1. The callee gets its own copy and the constant is unchanged.
 2. The checker refuses the call.
 
-**Answer (owner, 2026-12-31):** option 1, as the MLIR backend already does.
+**Answer (owner, 2026-12-31):** option 1, as the MLIR backend already does, and
+no program that works today may break. The C backend copies only where it finds
+a write. A callee that only reads is given the constant, even when it keeps the
+pointer. A body it cannot follow, such as a function value, is given the
+constant too. A copy the callee writes and keeps is on the heap and is never
+freed.
 
 ### 2026-12-30: Four kinds of `test` block (#2527)
 
