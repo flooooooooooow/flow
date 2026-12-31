@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- A program can have 64 MiB of C. The limit was 4 MiB, and the error now names it. (#2653)
+
 ## [2.1.0] - 2026-12-31
 
 Flow 2.1.0, with compiler 0.12.0.
