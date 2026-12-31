@@ -1,0 +1,282 @@
+# A static R-tree: which of many rectangles touch a given one.
+#
+#   let t: RTree = rtree_new(boxes, n)
+#   let mut hits: RTreeHits = rtree_query(&t, 0.0, 0.0, 10.0, 10.0)
+#   while rtree_next(&hits) {
+#       use(hits.item)
+#   }
+#   rtree_free(&t)
+#
+# `boxes` has four numbers for each rectangle: least x, least y, greatest x,
+# greatest y. The tree is built once and not changed. Its nodes are full and
+# lie in one block, in the order of a Hilbert curve, so that rectangles that
+# are near each other are near each other in memory.
+#
+# Edges belong to a rectangle: two that share an edge or a corner touch. A
+# rectangle with a NaN in it touches nothing.
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+}
+
+# Rectangles in one node.
+const RT_WIDTH: i32 = 16
+# 2^31 rectangles need eight levels.
+const RT_MAX_LEVELS: i32 = 9
+
+export struct RTree {
+    # How many rectangles were given.
+    count: i32,
+    # The rectangles, then the ones around each group of 16 of them, and so
+    # on up to one around everything.
+    boxes: ptr<f64>,
+    # For the lowest level, the number of the rectangle in the input.
+    items: ptr<i32>,
+    levels: i32,
+    # Where each level starts, and where the last one ends.
+    start: [i32; 10]
+}
+
+export struct RTreeHits {
+    tree: ptr<RTree>,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    # The rectangle that rtree_next found.
+    item: i32,
+    # The next place to look at on each level, and the end of its node.
+    level: i32,
+    at: [i32; 9],
+    end: [i32; 9]
+}
+
+# The place of (x, y), each below 65536, on a Hilbert curve through the
+# square.
+function rt_hilbert(x_in: u32, y_in: u32) -> u32 {
+    let mut x: u32 = x_in
+    let mut y: u32 = y_in
+    let mut d: u32 = 0
+    let mut s: u32 = 32768
+    while s > 0 {
+        let rx: u32 = if (x & s) != 0 { 1 } else { 0 }
+        let ry: u32 = if (y & s) != 0 { 1 } else { 0 }
+        d = d + s * s * ((3 * rx) ^ ry)
+        if ry == 0 {
+            if rx == 1 {
+                x = 65535 - x
+                y = 65535 - y
+            }
+            let swap: u32 = x
+            x = y
+            y = swap
+        }
+        s = s >> 1
+    }
+    return d
+}
+
+function rt_cell(v: f64, low: f64, size: f64) -> u32 {
+    let f: f64 = (v - low) / size * 65535.0
+    if not (f > 0.0) {
+        return 0
+    }
+    if f >= 65535.0 {
+        return 65535
+    }
+    return f as u32
+}
+
+# Sort the n keys with their items, by bytes from the lowest up. Equal keys
+# stay in the order of the input.
+function rt_sort(keys: ptr<u32>, items: ptr<i32>, n: i32) -> void {
+    let keys2: ptr<u32> = malloc(n as i64 * 4) as ptr<u32>
+    let items2: ptr<i32> = malloc(n as i64 * 4) as ptr<i32>
+    let mut a: ptr<u32> = keys
+    let mut b: ptr<u32> = keys2
+    let mut ia: ptr<i32> = items
+    let mut ib: ptr<i32> = items2
+    for pass in 0..4 {
+        let shift: u32 = (pass * 8) as u32
+        let mut at: array<i32, 257> = []
+        for k in 0..257 {
+            at[k] = 0
+        }
+        for i in 0..n {
+            let k: i32 = ((a[i] >> shift) & 255) as i32
+            at[k + 1] = at[k + 1] + 1
+        }
+        for k in 0..256 {
+            at[k + 1] = at[k + 1] + at[k]
+        }
+        for i in 0..n {
+            let k: i32 = ((a[i] >> shift) & 255) as i32
+            b[at[k]] = a[i]
+            ib[at[k]] = ia[i]
+            at[k] = at[k] + 1
+        }
+        let t: ptr<u32> = a
+        a = b
+        b = t
+        let ti: ptr<i32> = ia
+        ia = ib
+        ib = ti
+    }
+    # After four passes the result is back where it began.
+    free(keys2)
+    free(items2)
+}
+
+# Make box `to` hold box `one` as well. NaN in `one` changes nothing.
+function rt_widen(to_box: ptr<f64>, one: ptr<f64>) -> void {
+    if one[0] < to_box[0] { to_box[0] = one[0] }
+    if one[1] < to_box[1] { to_box[1] = one[1] }
+    if one[2] > to_box[2] { to_box[2] = one[2] }
+    if one[3] > to_box[3] { to_box[3] = one[3] }
+}
+
+function rt_empty(p: ptr<f64>) -> void {
+    let far: f64 = 1.0e308 * 10.0
+    p[0] = far
+    p[1] = far
+    p[2] = 0.0 - far
+    p[3] = 0.0 - far
+}
+
+# Build the tree over n rectangles. They are copied.
+export function rtree_new(boxes: ptr<f64>, n: i32) -> RTree {
+    let mut t: RTree
+    t.count = n
+    t.levels = 0
+    t.boxes = null
+    t.items = null
+    for k in 0..10 {
+        t.start[k] = 0
+    }
+    if n <= 0 {
+        t.count = 0
+        return t
+    }
+
+    let mut total: i32 = 0
+    let mut width: i32 = n
+    while true {
+        t.start[t.levels] = total
+        total = total + width
+        t.levels = t.levels + 1
+        if width == 1 {
+            break
+        }
+        width = (width + RT_WIDTH - 1) / RT_WIDTH
+    }
+    t.start[t.levels] = total
+    t.boxes = malloc(total as i64 * 32) as ptr<f64>
+    t.items = malloc(n as i64 * 4) as ptr<i32>
+
+    let mut all: array<f64, 4> = [0.0, 0.0, 0.0, 0.0]
+    rt_empty(&all[0])
+    for i in 0..n {
+        rt_widen(&all[0], boxes + i as i64 * 4)
+    }
+    let keys: ptr<u32> = malloc(n as i64 * 4) as ptr<u32>
+    for i in 0..n {
+        let b: ptr<f64> = boxes + i as i64 * 4
+        let x: u32 = rt_cell(b[0] * 0.5 + b[2] * 0.5, all[0], all[2] - all[0])
+        let y: u32 = rt_cell(b[1] * 0.5 + b[3] * 0.5, all[1], all[3] - all[1])
+        keys[i] = rt_hilbert(x, y)
+        t.items[i] = i
+    }
+    rt_sort(keys, t.items, n)
+    free(keys)
+
+    for i in 0..n {
+        let source: ptr<f64> = boxes + t.items[i] as i64 * 4
+        let out: ptr<f64> = t.boxes + i as i64 * 4
+        for k in 0..4 {
+            out[k] = source[k]
+        }
+    }
+    for level in 1..t.levels {
+        let below: i32 = t.start[level - 1]
+        let end: i32 = t.start[level]
+        let mut out: ptr<f64> = t.boxes + end as i64 * 4
+        let mut i: i32 = below
+        while i < end {
+            rt_empty(out)
+            let mut stop: i32 = i + RT_WIDTH
+            if stop > end {
+                stop = end
+            }
+            while i < stop {
+                rt_widen(out, t.boxes + i as i64 * 4)
+                i = i + 1
+            }
+            out = out + 4
+        }
+    }
+    return t
+}
+
+export function rtree_free(t: ptr<RTree>) -> void {
+    free(t.boxes)
+    free(t.items)
+    t.boxes = null
+    t.items = null
+    t.count = 0
+    t.levels = 0
+}
+
+# Look for the rectangles that touch this one. rtree_next goes through them,
+# in no order that means something.
+export function rtree_query(t: ptr<RTree>, x0: f64, y0: f64, x1: f64, y1: f64) -> RTreeHits {
+    let mut h: RTreeHits
+    h.tree = t
+    h.x0 = x0
+    h.y0 = y0
+    h.x1 = x1
+    h.y1 = y1
+    h.item = 0 - 1
+    h.level = t.levels - 1
+    if t.levels > 0 {
+        h.at[h.level] = 0
+        h.end[h.level] = 1
+    }
+    return h
+}
+
+# Go to the next one. False when there is none.
+export function rtree_next(h: ptr<RTreeHits>) -> bool {
+    let t: ptr<RTree> = h.tree
+    let mut level: i32 = h.level
+    while level >= 0 and level < t.levels {
+        let mut i: i32 = h.at[level]
+        let end: i32 = h.end[level]
+        let mut b: ptr<f64> = t.boxes + (t.start[level] + i) as i64 * 4
+        while i < end and not (b[0] <= h.x1 and b[2] >= h.x0 and b[1] <= h.y1 and b[3] >= h.y0) {
+            i = i + 1
+            b = b + 4
+        }
+        if i == end {
+            level = level + 1
+            continue
+        }
+        h.at[level] = i + 1
+        if level == 0 {
+            h.level = 0
+            h.item = t.items[i]
+            return true
+        }
+        # Go down into this node.
+        level = level - 1
+        let size: i32 = t.start[level + 1] - t.start[level]
+        h.at[level] = i * RT_WIDTH
+        h.end[level] = i * RT_WIDTH + RT_WIDTH
+        if h.end[level] > size {
+            h.end[level] = size
+        }
+    }
+    h.level = t.levels
+    h.item = 0 - 1
+    return false
+}
