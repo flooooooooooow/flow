@@ -27,7 +27,8 @@ function bench_rows(tab: u32) -> u64 {
 # Flow beside Blood 0.0.28. `ratio` is Flow's time over Blood's, and `clear`
 # says that the runs settle who is ahead.
 #
-# The rows in ms are benchmarks/blood/receipts/2026-12-31: medians of 20
+# The rows in ms are benchmarks/blood/receipts/2026-12-31, and the decimals are
+# 2026-12-31-decimals (41243f883, after the parser of #2694): medians of 20
 # alternating pairs, the median ratio, and clear when its 95% interval leaves
 # out 1. The rows in cycles are best runs from the sessions named above, which
 # differ by a few percent, so none of them is clear.
@@ -38,7 +39,7 @@ let duels: [Duel; 9] = [
     Duel { what: "select, 15 MB JSON array", unit: "ms", flow: 22.0, blood: 27.0, ratio: 0.864, clear: true },
     Duel { what: "count a word, 50 MB log", unit: "ms", flow: 17.0, blood: 20.0, ratio: 0.894, clear: false },
     Duel { what: "walk a 3.3 MB document", unit: "ms", flow: 9.0, blood: 10.0, ratio: 0.9, clear: false },
-    Duel { what: "parse 2,000,000 decimals", unit: "ms", flow: 44.0, blood: 42.5, ratio: 1.067, clear: true },
+    Duel { what: "parse 2,000,000 decimals", unit: "ms", flow: 21.1, blood: 22.6, ratio: 0.936, clear: true },
     Duel { what: "regex, 50 MB log", unit: "ms", flow: 37.0, blood: 28.0, ratio: 1.316, clear: true },
     Duel { what: "deflate, 143 MB tar", unit: "M cycles", flow: 1953.0, blood: 2023.0, ratio: 0.965, clear: false },
     Duel { what: "inflate it again", unit: "M cycles", flow: 399.0, blood: 412.0, ratio: 0.968, clear: false },

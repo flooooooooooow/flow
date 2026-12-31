@@ -145,8 +145,11 @@
 <!-- next: bench -->
 <h3>Historical results on one Mac</h3>
 <div class="claims">{{claims}}</div>
+<h3>the same programs on a rented AMD EPYC</h3>
+<div class="claims">{{x86}}</div>
 <ul class="vs-why">
-  <li><a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31">every pair, input and command</a> behind the ms rows. Blood is ahead on regex and decimals. Flow is ahead on both queries. the Mac was busy.</li>
+  <li><a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31">every pair, input and command</a> behind the ms rows. Blood is ahead on regex there. Flow is ahead on both queries and on decimals. the Mac was busy.</li>
+  <li>Flow maps the decimals file and Blood reads it into a buffer. over twenty passes that hardly counts, and the two parsers are level.</li>
   <li>two leads came out smaller here, simdjson and libjpeg-turbo. two came out larger, and ripgrep held.</li>
   <li>blood's benchmark repo names a cloud AMD EPYC and this is an M4 Max, which moves all five.</li>
   <li>Flow took Blood's table layouts and parsers, with credit.</li>
