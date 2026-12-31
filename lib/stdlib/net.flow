@@ -1,5 +1,5 @@
 # FLOW Networking Standard Library
-# TCP/UDP sockets, HTTP client
+# TCP/UDP sockets. std.http and std.http_server serve HTTP.
 
 # =============================================================================
 # Socket Types
@@ -108,36 +108,6 @@ function udp_socket_new() -> UdpSocket {
     let fd = socket(AF_INET, SOCK_DGRAM, 0)
     let sock = Socket { fd: fd, domain: AF_INET, socket_type: SOCK_DGRAM, protocol: 0 }
     return UdpSocket { socket: sock, bound: false }
-}
-
-# =============================================================================
-# HTTP Client (Simple)
-# =============================================================================
-
-struct HttpResponse {
-    status_code: i32,
-    body_length: i32,
-    success: bool
-}
-
-struct HttpRequest {
-    method: string,
-    url: string,
-    host: string,
-    port: i32
-}
-
-function http_request_new(method: string, url: string) -> HttpRequest {
-    return HttpRequest { method: method, url: url, host: "", port: 80 }
-}
-
-function http_get(url: string) -> HttpResponse {
-    # Placeholder - actual implementation would parse URL and make request
-    return HttpResponse { status_code: 0, body_length: 0, success: false }
-}
-
-function http_post(url: string, body: string) -> HttpResponse {
-    return HttpResponse { status_code: 0, body_length: 0, success: false }
 }
 
 # =============================================================================

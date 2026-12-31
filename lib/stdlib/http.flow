@@ -889,6 +889,37 @@ export function http_json(res: ptr<HttpResponse>, text: string) -> void {
     http_bytes(res, "application/json", text as ptr<u8>, strlen(text))
 }
 
+# Add to the end of the body. Nothing is allocated for the joined text, so
+# this is the way to build a page from parts: a `+` between strings keeps
+# its result until the program ends.
+export function http_add(res: ptr<HttpResponse>, text: string) -> void {
+    bb_puts(res.body, text)
+}
+
+# Add text from outside to an HTML page. The characters that have a meaning
+# in HTML are written as entities, in an attribute's quotes too.
+export function http_add_escaped(res: ptr<HttpResponse>, text: string) -> void {
+    let p: ptr<u8> = text as ptr<u8>
+    let mut i: i64 = 0
+    while p[i] != 0 {
+        let c: i32 = p[i] as i32
+        if c == 38 {
+            bb_puts(res.body, "&amp;")
+        } elif c == 60 {
+            bb_puts(res.body, "&lt;")
+        } elif c == 62 {
+            bb_puts(res.body, "&gt;")
+        } elif c == 34 {
+            bb_puts(res.body, "&quot;")
+        } elif c == 39 {
+            bb_puts(res.body, "&#39;")
+        } else {
+            bb_put_bytes(res.body, p + i, 1)
+        }
+        i = i + 1
+    }
+}
+
 # A status and its name as the body, in place of what was there.
 export function http_error(res: ptr<HttpResponse>, status: i32) -> void {
     bb_clear(res.head)

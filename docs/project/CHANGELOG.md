@@ -4,6 +4,11 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
+  and timeouts, `std.http` reads requests and builds responses, and `std.socket` has the TCP sockets.
+  See `docs/library/http.md` and `examples/net/http_hello.flow`.
+- Standard library: `std.net` no longer has `http_get` and `http_post`. They returned a failure
+  without sending anything.
 - Compiler (C and MLIR backends): a struct field can hold a function that takes pointers, structs or
   enums. The C used its type before declaring it. A function named as the value of a field, in a
   struct literal or an assignment, is stored as a function value. It was stored as a bare pointer, and

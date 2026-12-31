@@ -229,6 +229,13 @@ function responses() -> i32 {
     res.status = 204
     if not written(&req, &res, true, "HTTP/1.1 204 No Content\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n\r\n") { return 117 }
 
+    # A body from parts, with text from outside in it.
+    http_response_clear(&res)
+    http_html(&res, "<b title=\"")
+    http_add_escaped(&res, "a\"b'<c>&d")
+    http_add(&res, "\">")
+    if not same(bb_cstr(res.body), "<b title=\"a&quot;b&#39;&lt;c&gt;&amp;d\">") { return 120 }
+
     let date: ptr<ByteBuf> = bb_new(16)
     http_date(date, 0)
     if not same(bb_cstr(date), "Thu, 01 Jan 1970 00:00:00 GMT") { return 118 }
