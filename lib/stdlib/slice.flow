@@ -57,3 +57,24 @@ function slice_from_ptr_f32(ptr: ptr<f32>, len: i32) -> Slice_f32 {
 function slice_from_ptr_u8(ptr: ptr<u8>, len: i32) -> Slice_u8 {
     return Slice_u8 { ptr: ptr, len: len }
 }
+
+# The end of the run of equal items that starts at `start`, among n items.
+# `same(i, j)` compares two items by their index, so the items can be of any
+# type and nothing is copied:
+#
+#   let mut i: i32 = 0
+#   while i < n {
+#       let end: i32 = slice_run_end(i, n, |a: i32, b: i32| -> bool { return rows[a].key == rows[b].key })
+#       total(rows + i, end - i)
+#       i = end
+#   }
+function slice_run_end(start: i32, n: i32, same: (i32, i32) -> bool) -> i32 {
+    if start >= n {
+        return n
+    }
+    let mut i: i32 = start + 1
+    while i < n and same(start, i) {
+        i = i + 1
+    }
+    return i
+}
