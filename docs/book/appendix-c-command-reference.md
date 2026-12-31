@@ -97,6 +97,8 @@ test "answer" {
 | `flow test PATHS...` | test selected files/directories |
 | `flow test --list` | list discovered cases without compiling |
 | `flow test --filter TEXT` | run matching file/test names |
+| `flow test --list` | list the tests and their kinds |
+| `flow test --kind example\|some\|every\|reach` | run the test blocks of one kind |
 | `flow test --backend=c` | qualify the portable C backend |
 | `flow test --backend=mlir` | qualify MLIR/LLVM |
 | `flow test --backend=all` | run every case through C and MLIR |
@@ -118,8 +120,10 @@ and `-v/--verbose`. Existing standalone test programs whose `main()` returns
 zero remain valid. Exact output/expected-failure tests can use sibling
 `.expected`, `.expected-stderr`, and `.exitcode` files.
 
-A test block that takes a tape, `test "name" (random: ptr<Tape>) { ... }`, is
-a property. `flow test` runs it on 1,000 random tapes and shrinks a failing
+A test block has one of four kinds: an example `test "name" { ... }`,
+`(some x: T)`, `(every x: T)` or `(reach s: State from INIT, by a: Action ->
+EXPR)`. A block that takes a tape, `(random: ptr<Tape>)`, is of kind `some`.
+It is a property. `flow test` runs it on 1,000 random tapes and shrinks a failing
 one. `--seed` and `--cases` set the seed and the count, as do
 `FLOW_TEST_SEED` and `FLOW_TEST_CASES`.
 

@@ -1,0 +1,35 @@
+import "stdlib/audio/sink.flow"
+import "heart.flow"
+
+# The same heart as sound. Each beat strikes a low drum twice.
+#
+# flow run examples/heart/sound.flow
+extern {
+    function sinf(x: f32) -> f32
+    function expf(x: f32) -> f32
+}
+
+const HZ: i32 = 48000
+
+function thump(age: f32, pitch: f32) -> f32 {
+    if age < 0.0 { return 0.0 }
+    return sinf(6.2831853 * (pitch * age + 2.0 * (1.0 - expf(age * -30.0)))) * expf(age * -14.0)
+}
+
+function main() -> i32 {
+    let mut h: Heart = heart_at(72)
+    let mut out: AudioSink = sink_open(HZ, 1, 480)
+    let mut block: array<f32, 480> = [0.0; 480]
+    let mut age: f32 = 9.0
+    # Each block of 480 samples is 10 ms.
+    for b in 0 to 800 {
+        for i in 0 to 480 {
+            if i % 48 == 0 and beats(&h) { age = 0.0 }
+            block[i] = 0.6 * thump(age, 52.0) + 0.4 * thump(age - 0.16, 64.0)
+            age = age + 1.0 / 48000.0
+        }
+        let _wrote: i32 = sink_write(&out, &block[0], 480)
+    }
+    println(sink_close(&out))
+    return 0
+}

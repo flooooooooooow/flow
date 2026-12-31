@@ -1,0 +1,71 @@
+# A thousand hearts on the GPU, one on each thread, for one second. The host
+# runs the same kernel on the CPU, and the two are compared.
+#
+# flow gpu-lower examples/heart/thousand.flow --target metal --run --ulp 8192
+
+@gpu
+function beat(v: ptr<f32>, w: ptr<f32>, drive: ptr<f32>, n: i32) {
+    let i = gpu_thread_id()
+    if i < n {
+        let mut a: f32 = v[i]
+        let mut b: f32 = w[i]
+        let dt: f32 = 0.001 * drive[i]
+        for ms in 0 to 1000 {
+            let push: f32 = 3.0 * (1.0 - a * a) * b - a
+            b = b + dt * push
+            a = a + dt * b
+        }
+        v[i] = a
+        w[i] = b
+    }
+}
+
+# ---- The host: write the buffers, run the kernel here, and ask for the same
+# ---- run on the GPU (docs/gpu/lowering-pipeline.md).
+
+extern {
+    function calloc(n: i64, s: i64) -> ptr<void>
+    function fopen(path: string, mode: string) -> ptr<void>
+    function fwrite(buf: ptr<void>, size: i64, count: i64, fp: ptr<void>) -> i64
+    function fputs(s: string, fp: ptr<void>) -> i32
+    function fclose(fp: ptr<void>) -> i32
+    function getenv(name: string) -> string
+}
+
+const N: i32 = 1000
+let mut thread: i32 = 0
+
+function gpu_thread_id() -> i32 { return thread }
+
+function dump(name: string, p: ptr<void>, bytes: i64) {
+    let fp: ptr<void> = fopen(getenv("FLOW_GPU_LOWER_DATA") + "/" + name, "wb")
+    let _w: i64 = fwrite(p, 1, bytes, fp)
+    let _c: i32 = fclose(fp)
+}
+
+function main() -> i32 {
+    if getenv("FLOW_GPU_LOWER_DATA") as ptr<void> == null { return 0 }
+    let v: ptr<f32> = calloc(N as i64, 4) as ptr<f32>
+    let w: ptr<f32> = calloc(N as i64, 4) as ptr<f32>
+    let drive: ptr<f32> = calloc(N as i64, 4) as ptr<f32>
+    let n: ptr<i32> = calloc(1, 4) as ptr<i32>
+    n[0] = N
+    for i in 0 to N {
+        v[i] = 0.5
+        drive[i] = 8.859 * ((40 + i % 141) as f32) / 60.0
+    }
+    dump("in_0.bin", v as ptr<void>, 4000)
+    dump("in_1.bin", w as ptr<void>, 4000)
+    dump("in_2.bin", drive as ptr<void>, 4000)
+    dump("in_3.bin", n as ptr<void>, 4)
+    for t in 0 to 1024 {
+        thread = t
+        beat(v, w, drive, N)
+    }
+    dump("out_0.bin", v as ptr<void>, 4000)
+    dump("out_1.bin", w as ptr<void>, 4000)
+    let fp: ptr<void> = fopen(getenv("FLOW_GPU_LOWER_DATA") + "/launch.txt", "w")
+    let _a: i32 = fputs("buffer 0 f32 1000 out\nbuffer 1 f32 1000 out\nbuffer 2 f32 1000 in\nbuffer 3 i32 1 scalar\ndispatch beat 16 1 1 0 1 2 3\n", fp)
+    let _c: i32 = fclose(fp)
+    return 0
+}
