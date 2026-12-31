@@ -32,19 +32,19 @@ extern {
     function time(at: ptr<void>) -> i64
 }
 
-const OPEN: i32 = 0
+const HS_OPEN: i32 = 0
 # The last response is on its way out.
-const ENDING: i32 = 1
+const HS_ENDING: i32 = 1
 # All is sent. What the client still sends is dropped, because closing on
 # unread bytes can destroy a response before the client has read it.
-const DRAINING: i32 = 2
-const GONE: i32 = 3
+const HS_DRAINING: i32 = 2
+const HS_GONE: i32 = 3
 
-const READ_SIZE: i64 = 16384
+const HS_READ_SIZE: i64 = 16384
 # Requests that wait in one connection are answered until this much output
 # is waiting too.
-const OUT_FULL: i32 = 262144
-const DRAIN_MS: i64 = 1000
+const HS_OUT_FULL: i32 = 262144
+const HS_DRAIN_MS: i64 = 1000
 
 struct HttpConn {
     fd: i32,
@@ -104,10 +104,10 @@ export function http_server_open(host: string, port: i32, handler: (ptr<HttpRequ
     }
 }
 
-function conn_new(s: ptr<HttpServer>, fd: i32, now: i64) -> ptr<HttpConn> {
+function hs_conn_new(s: ptr<HttpServer>, fd: i32, now: i64) -> ptr<HttpConn> {
     let c: ptr<HttpConn> = malloc(sizeof<HttpConn>()) as ptr<HttpConn>
     c[0] = HttpConn {
-        fd: fd, state: OPEN,
+        fd: fd, state: HS_OPEN,
         reader: http_reader_new(s.max_head, s.max_body),
         req: http_request_new(), res: http_response_new(),
         out: bb_new(1024), sent: 0, continued: false,
@@ -117,7 +117,7 @@ function conn_new(s: ptr<HttpServer>, fd: i32, now: i64) -> ptr<HttpConn> {
     return c
 }
 
-function conn_free(c: ptr<HttpConn>) -> void {
+function hs_conn_free(c: ptr<HttpConn>) -> void {
     sock_close(c.fd)
     http_reader_free(&c.reader)
     http_request_free(&c.req)
@@ -127,17 +127,17 @@ function conn_free(c: ptr<HttpConn>) -> void {
 }
 
 # Answer with an error and end the connection.
-function conn_refuse(c: ptr<HttpConn>, status: i32) -> void {
+function hs_conn_refuse(c: ptr<HttpConn>, status: i32) -> void {
     http_response_clear(&c.res)
     http_error(&c.res, status)
     http_write(c.out, &c.req, &c.res, false, time(null))
-    c.state = ENDING
+    c.state = HS_ENDING
 }
 
 # Answer the requests that are here. Returns how many.
-function conn_answer(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> i32 {
+function hs_conn_answer(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> i32 {
     let mut answered: i32 = 0
-    while c.state == OPEN and c.out.len - c.sent < OUT_FULL {
+    while c.state == HS_OPEN and c.out.len - c.sent < HS_OUT_FULL {
         let got: i32 = http_read(&c.reader, &c.req)
         if got == HTTP_MORE {
             if http_reader_in_body(&c.reader) and not c.continued {
@@ -149,7 +149,7 @@ function conn_answer(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> i32 {
             break
         }
         if got != HTTP_READY {
-            conn_refuse(c, got)
+            hs_conn_refuse(c, got)
             break
         }
         http_response_clear(&c.res)
@@ -162,21 +162,21 @@ function conn_answer(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> i32 {
         c.deadline = now + s.idle_ms
         answered = answered + 1
         if not keep {
-            c.state = ENDING
+            c.state = HS_ENDING
         }
     }
     return answered
 }
 
 # Send what is waiting, as far as the socket takes it.
-function conn_send(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> void {
+function hs_conn_send(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> void {
     while c.sent < c.out.len {
         let n: i64 = sock_write(c.fd, c.out.p + c.sent, (c.out.len - c.sent) as i64)
         if n == sock_again() as i64 {
             return
         }
         if n < 0 {
-            c.state = GONE
+            c.state = HS_GONE
             return
         }
         c.sent = c.sent + n as i32
@@ -184,28 +184,28 @@ function conn_send(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> void {
     }
     bb_clear(c.out)
     c.sent = 0
-    if c.state == ENDING {
+    if c.state == HS_ENDING {
         sock_finish(c.fd)
-        c.state = DRAINING
-        c.deadline = now + DRAIN_MS
+        c.state = HS_DRAINING
+        c.deadline = now + HS_DRAIN_MS
     }
 }
 
 # Take in what the client sent. A few reads at most, so that one fast client
 # leaves room for the others.
-function conn_receive(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> i32 {
+function hs_conn_receive(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> i32 {
     let mut answered: i32 = 0
     for round in 0..4 {
         let fresh: bool = not http_reader_started(&c.reader)
-        let n: i64 = sock_read(c.fd, http_reader_room(&c.reader, READ_SIZE), READ_SIZE)
+        let n: i64 = sock_read(c.fd, http_reader_room(&c.reader, HS_READ_SIZE), HS_READ_SIZE)
         if n == sock_again() as i64 {
             break
         }
         if n <= 0 {
-            c.state = GONE
+            c.state = HS_GONE
             break
         }
-        if c.state == DRAINING {
+        if c.state == HS_DRAINING {
             continue
         }
         http_reader_fill(&c.reader, n)
@@ -214,15 +214,15 @@ function conn_receive(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> i32 {
         if fresh or http_reader_in_body(&c.reader) {
             c.deadline = now + s.request_ms
         }
-        answered = answered + conn_answer(s, c, now)
-        if c.state != OPEN or c.out.len > 0 {
+        answered = answered + hs_conn_answer(s, c, now)
+        if c.state != HS_OPEN or c.out.len > 0 {
             break
         }
     }
     return answered
 }
 
-function server_accept(s: ptr<HttpServer>, now: i64) -> void {
+function hs_server_accept(s: ptr<HttpServer>, now: i64) -> void {
     while s.count < s.max_connections {
         let fd: i32 = sock_accept(s.listener)
         if fd < 0 {
@@ -237,7 +237,7 @@ function server_accept(s: ptr<HttpServer>, now: i64) -> void {
             s.conns = realloc(s.conns, s.cap as i64 * 8) as ptr<ptr<HttpConn>>
             s.waits = realloc(s.waits, s.cap as i64 * sizeof<SockWait>()) as ptr<SockWait>
         }
-        s.conns[s.count] = conn_new(s, fd, now)
+        s.conns[s.count] = hs_conn_new(s, fd, now)
         s.count = s.count + 1
     }
 }
@@ -294,26 +294,26 @@ export function http_server_step(s: ptr<HttpServer>, timeout_ms: i32) -> i32 {
         let got: i32 = s.waits[i + 1].got as i32
         if got != 0 {
             if c.out.len == 0 {
-                answered = answered + conn_receive(s, c, now)
+                answered = answered + hs_conn_receive(s, c, now)
             }
-            if c.state != GONE and c.out.len > 0 {
-                conn_send(s, c, now)
+            if c.state != HS_GONE and c.out.len > 0 {
+                hs_conn_send(s, c, now)
             }
             # Requests that arrived together can still be waiting here.
-            while c.state == OPEN and c.out.len == 0 and http_reader_started(&c.reader) {
-                let more: i32 = conn_answer(s, c, now)
+            while c.state == HS_OPEN and c.out.len == 0 and http_reader_started(&c.reader) {
+                let more: i32 = hs_conn_answer(s, c, now)
                 answered = answered + more
                 if c.out.len == 0 {
                     break
                 }
-                conn_send(s, c, now)
+                hs_conn_send(s, c, now)
             }
         } elif now >= c.deadline {
-            if c.state == OPEN and c.out.len == 0 and http_reader_started(&c.reader) {
-                conn_refuse(c, 408)
-                conn_send(s, c, now)
+            if c.state == HS_OPEN and c.out.len == 0 and http_reader_started(&c.reader) {
+                hs_conn_refuse(c, 408)
+                hs_conn_send(s, c, now)
             } else {
-                c.state = GONE
+                c.state = HS_GONE
             }
         }
         i = i + 1
@@ -322,8 +322,8 @@ export function http_server_step(s: ptr<HttpServer>, timeout_ms: i32) -> i32 {
     # Close what is done. The last connection takes the free place.
     i = 0
     while i < s.count {
-        if s.conns[i].state == GONE {
-            conn_free(s.conns[i])
+        if s.conns[i].state == HS_GONE {
+            hs_conn_free(s.conns[i])
             s.count = s.count - 1
             s.conns[i] = s.conns[s.count]
         } else {
@@ -331,7 +331,7 @@ export function http_server_step(s: ptr<HttpServer>, timeout_ms: i32) -> i32 {
         }
     }
     if s.waits[0].got != 0 {
-        server_accept(s, now)
+        hs_server_accept(s, now)
     }
     return answered
 }
@@ -346,8 +346,8 @@ export function http_server_run(s: ptr<HttpServer>) -> i32 {
         }
     }
     # The responses that are on their way out.
-    let end: i64 = sock_clock_ms() + DRAIN_MS
-    while server_sending(s) and sock_clock_ms() < end {
+    let end: i64 = sock_clock_ms() + HS_DRAIN_MS
+    while hs_server_sending(s) and sock_clock_ms() < end {
         if http_server_step(s, 100) < 0 {
             break
         }
@@ -355,7 +355,7 @@ export function http_server_run(s: ptr<HttpServer>) -> i32 {
     return 0
 }
 
-function server_sending(s: ptr<HttpServer>) -> bool {
+function hs_server_sending(s: ptr<HttpServer>) -> bool {
     let mut i: i32 = 0
     while i < s.count {
         if s.conns[i].out.len > 0 {
@@ -374,7 +374,7 @@ export function http_server_stop(s: ptr<HttpServer>) -> void {
 export function http_server_close(s: ptr<HttpServer>) -> void {
     let mut i: i32 = 0
     while i < s.count {
-        conn_free(s.conns[i])
+        hs_conn_free(s.conns[i])
         i = i + 1
     }
     s.count = 0

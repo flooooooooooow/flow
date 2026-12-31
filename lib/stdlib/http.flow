@@ -30,8 +30,8 @@ extern {
     function strcmp(a: string, b: string) -> i32
 }
 
-const CR: u8 = 13
-const LF: u8 = 10
+const H_CR: u8 = 13
+const H_LF: u8 = 10
 
 # A request has at most this many header lines.
 const HTTP_MAX_HEADERS: i32 = 100
@@ -370,13 +370,13 @@ export function http_form(req: ptr<HttpRequest>, name: string) -> string {
 export const HTTP_MORE: i32 = 0
 export const HTTP_READY: i32 = 1
 
-const AT_HEAD: i32 = 0
-const AT_BODY: i32 = 1
-const AT_CHUNK_SIZE: i32 = 2
-const AT_CHUNK_DATA: i32 = 3
-const AT_CHUNK_END: i32 = 4
-const AT_TRAILER: i32 = 5
-const AT_DONE: i32 = 6
+const H_AT_HEAD: i32 = 0
+const H_AT_BODY: i32 = 1
+const H_AT_CHUNK_SIZE: i32 = 2
+const H_AT_CHUNK_DATA: i32 = 3
+const H_AT_CHUNK_END: i32 = 4
+const H_AT_TRAILER: i32 = 5
+const H_AT_DONE: i32 = 6
 
 # The bytes of one connection. Put them in with http_reader_room and
 # http_reader_fill, or http_reader_put. They can arrive in any pieces.
@@ -402,7 +402,7 @@ export function http_reader_new(max_head: i64, max_body: i64) -> HttpReader {
     return HttpReader {
         data: malloc(4096) as ptr<u8>, len: 0, cap: 4096,
         max_head: max_head, max_body: max_body,
-        at: AT_HEAD, scan: 0, body: 0, body_end: 0, left: 0, saved: 0
+        at: H_AT_HEAD, scan: 0, body: 0, body_end: 0, left: 0, saved: 0
     }
 }
 
@@ -436,12 +436,12 @@ export function http_reader_put(r: ptr<HttpReader>, p: ptr<u8>, n: i64) -> void 
 
 # Whether part of a request has arrived.
 export function http_reader_started(r: ptr<HttpReader>) -> bool {
-    return r.at != AT_HEAD or r.len > 0
+    return r.at != H_AT_HEAD or r.len > 0
 }
 
 # Whether the head is in and the body is not.
 export function http_reader_in_body(r: ptr<HttpReader>) -> bool {
-    return r.at != AT_HEAD and r.at != AT_DONE
+    return r.at != H_AT_HEAD and r.at != H_AT_DONE
 }
 
 function h_drop(r: ptr<HttpReader>, n: i64) -> void {
@@ -454,7 +454,7 @@ export function http_reader_next(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> v
     http_request_clear(req)
     r.data[r.body_end] = r.saved
     h_drop(r, r.scan)
-    r.at = AT_HEAD
+    r.at = H_AT_HEAD
     r.scan = 0
 }
 
@@ -555,7 +555,7 @@ function h_head(req: ptr<HttpRequest>, from_p: ptr<u8>, n: i64) -> i32 {
     }
     p[i] = 0
     let v: ptr<u8> = p + i + 1
-    if i + 11 > n or v[0] != 72 or v[1] != 84 or v[2] != 84 or v[3] != 80 or v[4] != 47 or v[6] != 46 or v[8] != CR {
+    if i + 11 > n or v[0] != 72 or v[1] != 84 or v[2] != 84 or v[3] != 80 or v[4] != 47 or v[6] != 46 or v[8] != H_CR {
         return 400
     }
     if v[5] != 49 or (v[7] != 48 and v[7] != 49) {
@@ -568,7 +568,7 @@ function h_head(req: ptr<HttpRequest>, from_p: ptr<u8>, n: i64) -> i32 {
     i = i + 11
 
     # Name: value
-    while p[i] != CR {
+    while p[i] != H_CR {
         if req.header_count == HTTP_MAX_HEADERS {
             return 431
         }
@@ -591,7 +591,7 @@ function h_head(req: ptr<HttpRequest>, from_p: ptr<u8>, n: i64) -> i32 {
             }
             i = i + 1
         }
-        if p[i] != CR or p[i + 1] != LF {
+        if p[i] != H_CR or p[i + 1] != H_LF {
             return 400
         }
         let mut e: i64 = i
@@ -649,10 +649,10 @@ function h_framing(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> i32 {
         return 413
     }
     if coded {
-        r.at = AT_CHUNK_SIZE
+        r.at = H_AT_CHUNK_SIZE
         r.left = 0
     } else {
-        r.at = AT_BODY
+        r.at = H_AT_BODY
         r.left = 0
         if length > 0 {
             r.left = length
@@ -666,8 +666,8 @@ function h_framing(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> i32 {
 function h_line(r: ptr<HttpReader>) -> i64 {
     let mut i: i64 = r.scan
     while i < r.len {
-        if r.data[i] == LF {
-            if i == r.scan or r.data[i - 1] != CR {
+        if r.data[i] == H_LF {
+            if i == r.scan or r.data[i - 1] != H_CR {
                 return 0 - 1
             }
             return i + 1
@@ -682,7 +682,7 @@ function h_line(r: ptr<HttpReader>) -> i64 {
 
 function h_chunks(r: ptr<HttpReader>) -> i32 {
     while true {
-        if r.at == AT_CHUNK_DATA {
+        if r.at == H_AT_CHUNK_DATA {
             let mut n: i64 = r.len - r.scan
             if n > r.left {
                 n = r.left
@@ -694,7 +694,7 @@ function h_chunks(r: ptr<HttpReader>) -> i32 {
             if r.left > 0 {
                 return HTTP_MORE
             }
-            r.at = AT_CHUNK_END
+            r.at = H_AT_CHUNK_END
         }
         let end: i64 = h_line(r)
         if end < 0 {
@@ -704,7 +704,7 @@ function h_chunks(r: ptr<HttpReader>) -> i32 {
             return HTTP_MORE
         }
         let p: ptr<u8> = r.data + r.scan
-        if r.at == AT_CHUNK_SIZE {
+        if r.at == H_AT_CHUNK_SIZE {
             let mut size: i64 = 0
             let mut i: i32 = 0
             while h_hex(p[i]) >= 0 {
@@ -715,7 +715,7 @@ function h_chunks(r: ptr<HttpReader>) -> i32 {
                 i = i + 1
             }
             # An extension after `;` has no meaning here.
-            if i == 0 or (p[i] != CR and p[i] != 59 and p[i] != 32 and p[i] != 9) {
+            if i == 0 or (p[i] != H_CR and p[i] != 59 and p[i] != 32 and p[i] != 9) {
                 return 400
             }
             if r.body_end - r.body + size > r.max_body {
@@ -723,16 +723,16 @@ function h_chunks(r: ptr<HttpReader>) -> i32 {
             }
             r.left = size
             if size == 0 {
-                r.at = AT_TRAILER
+                r.at = H_AT_TRAILER
             } else {
-                r.at = AT_CHUNK_DATA
+                r.at = H_AT_CHUNK_DATA
             }
-        } elif r.at == AT_CHUNK_END {
-            if p[0] != CR {
+        } elif r.at == H_AT_CHUNK_END {
+            if p[0] != H_CR {
                 return 400
             }
-            r.at = AT_CHUNK_SIZE
-        } elif p[0] == CR {
+            r.at = H_AT_CHUNK_SIZE
+        } elif p[0] == H_CR {
             r.scan = end
             return HTTP_READY
         } else {
@@ -752,20 +752,20 @@ function h_chunks(r: ptr<HttpReader>) -> i32 {
 # a request, call http_reader_next. After a refusal, close the connection:
 # where the next request starts is not known.
 export function http_read(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> i32 {
-    if r.at == AT_HEAD {
+    if r.at == H_AT_HEAD {
         # An empty line before a request is allowed, as old clients send one
         # after a body.
-        while r.len >= 2 and r.data[0] == CR and r.data[1] == LF {
+        while r.len >= 2 and r.data[0] == H_CR and r.data[1] == H_LF {
             h_drop(r, 2)
             r.scan = 0
         }
         let mut end: i64 = 0
         while r.scan < r.len and end == 0 {
-            if r.data[r.scan] == LF {
-                if r.scan == 0 or r.data[r.scan - 1] != CR {
+            if r.data[r.scan] == H_LF {
+                if r.scan == 0 or r.data[r.scan - 1] != H_CR {
                     return 400
                 }
-                if r.scan >= 3 and r.data[r.scan - 2] == LF {
+                if r.scan >= 3 and r.data[r.scan - 2] == H_LF {
                     end = r.scan + 1
                 }
             }
@@ -789,20 +789,20 @@ export function http_read(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> i32 {
             return refused
         }
     }
-    if r.at == AT_BODY {
+    if r.at == H_AT_BODY {
         if r.len - r.body < r.left {
             return HTTP_MORE
         }
         r.body_end = r.body + r.left
         r.scan = r.body_end
-    } elif r.at != AT_DONE {
+    } elif r.at != H_AT_DONE {
         let state: i32 = h_chunks(r)
         if state != HTTP_READY {
             return state
         }
     }
-    if r.at != AT_DONE {
-        r.at = AT_DONE
+    if r.at != H_AT_DONE {
+        r.at = H_AT_DONE
         r.saved = r.data[r.body_end]
         r.data[r.body_end] = 0
         req.body_len = r.body_end - r.body
