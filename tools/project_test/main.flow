@@ -4,8 +4,11 @@
 #
 # A project test is either a native `test "name" { ... }` block or a
 # standalone program whose `main()` returns zero on success. Native blocks
-# run one at a time: the file is copied to a hidden wrapper where every test
-# header becomes a function and a generated main() calls the selected one.
+# run one at a time, each in a process of its own: the file is copied to a
+# hidden wrapper where every test header becomes a function and a generated
+# main() runs the test that FLOW_TEST_CASE names. The wrapper is compiled once
+# for a file and a backend. A property or `every` test, and any test of a file whose
+# wrapper does not build, gets a wrapper and a compile of its own.
 # Only the header text changes, so line numbers in test bodies stay put.
 #
 # Sibling goldens: foo.expected, foo.expected-stderr, foo.exitcode for a
@@ -963,8 +966,8 @@ function starts_clause(params: string, word: string) -> bool {
 
 # How a test's parameters get their values. No parameter list: the test is
 # an example and runs once. `every`: each value of a finite type. `reach`:
-# every state a model can get to. Any other parameter list is a property,
-# whose input is drawn at random.
+# every state a model can get to. `some`, or a tape parameter, is a
+# property, whose input is drawn at random.
 function test_kind(params: string) -> string {
     if t_len(params) == 0 {
         return "example"
@@ -1001,18 +1004,18 @@ function split_params(params: string) -> TList {
     return r
 }
 
-# The names and types of `every a: T, every b: U`. False when a parameter
-# is not written that way.
-function every_params(params: string, names: ptr<TList>, types: ptr<TList>) -> bool {
+# The names and types of `every a: T, every b: U`, or of `some` clauses.
+# False when a parameter is not written that way.
+function clause_params(params: string, word: string, names: ptr<TList>, types: ptr<TList>) -> bool {
     let parts: TList = split_params(params)
     let mut i: i32 = 0
     while i < parts.len {
         let part: string = tl_get(&parts, i)
         i = i + 1
-        if not starts_clause(part, "every") {
+        if not starts_clause(part, word) {
             return false
         }
-        let rest: string = t_strip(t_from(part, 5))
+        let rest: string = t_strip(t_from(part, t_len(word)))
         let colon: i32 = t_find_char(rest, 58)
         if colon <= 0 {
             return false
@@ -1021,6 +1024,72 @@ function every_params(params: string, names: ptr<TList>, types: ptr<TList>) -> b
         tl_push(types, t_strip(t_from(rest, colon + 1)))
     }
     return true
+}
+
+# The width of an integer type, negative for a signed one, or 0 when the
+# name is not an integer type.
+function integer_bits(name: string) -> i32 {
+    let names: TList = split_on("u8,u16,u32,u64,i8,i16,i32,i64", 44)
+    let at: i32 = tl_index(&names, name)
+    if at < 0 {
+        return 0
+    }
+    let bits: i32 = 8 << (at % 4)
+    return if at < 4 { bits } else { 0 - bits }
+}
+
+# The program that runs a `some` test: a property that draws each value from
+# the tape, so a failing case shrinks toward the first value of a type and
+# toward zero for an integer.
+function some_main(fname: string, names: ptr<TList>, types: ptr<TList>) -> string {
+    let n: i32 = names.len
+    let mut marker: string = ""
+    let mut i: i32 = 0
+    while i < n {
+        if integer_bits(tl_get(types, i)) == 0 {
+            if t_len(marker) > 0 {
+                marker = marker + ", "
+            }
+            marker = marker + tl_get(names, i) + ": " + tl_get(types, i)
+        }
+        i = i + 1
+    }
+    let mut tb: TBuf = tb_new()
+    tb_puts(&tb, "import std.proptest { Tape, tape_pick, tape_bool, tape_bits, prop_note, prop_run }\n")
+    if t_len(marker) > 0 {
+        tb_puts(&tb, "\n@finite_types(" + marker + ")\n")
+    }
+    tb_puts(&tb, "\nfunction __flow_some_property(flow_tape: ptr<Tape>) -> bool {\n    let mut flow_failed: i32 = 0\n")
+    let mut args: string = ""
+    i = 0
+    while i < n {
+        let k: string = t_int(i)
+        let ty: string = tl_get(types, i)
+        let bits: i32 = integer_bits(ty)
+        let mut shown: string = "flow_v" + k
+        if bits > 0 {
+            tb_puts(&tb, "    let flow_v" + k + ": " + ty + " = tape_bits(flow_tape, " + t_int(bits) + ") as " + ty + "\n")
+        } elif bits < 0 {
+            # A sign and a size, so that the shrinker can halve the size.
+            tb_puts(&tb, "    let flow_g" + k + ": bool = tape_bool(flow_tape)\n")
+            tb_puts(&tb, "    let flow_m" + k + ": i64 = tape_bits(flow_tape, " + t_int(0 - bits - 1) + ") as i64\n")
+            tb_puts(&tb, "    let flow_v" + k + ": " + ty + " = (if flow_g" + k + " { 0 - flow_m" + k + " - 1 } else { flow_m" + k + " }) as " + ty + "\n")
+        } else {
+            # A number that is not a value of the type moves to the next one.
+            tb_puts(&tb, "    let mut flow_i" + k + ": i64 = tape_pick(flow_tape, __flow_count_" + ty + "() as u64) as i64\n")
+            tb_puts(&tb, "    let mut flow_s" + k + ": i64 = 0\n")
+            tb_puts(&tb, "    while not __flow_ok_" + ty + "(flow_i" + k + ") and flow_s" + k + " < __flow_count_" + ty + "() {\n        flow_i" + k + " = (flow_i" + k + " + 1) % __flow_count_" + ty + "()\n        flow_s" + k + " = flow_s" + k + " + 1\n    }\n")
+            tb_puts(&tb, "    let flow_v" + k + ": " + ty + " = __flow_at_" + ty + "(flow_i" + k + ")\n")
+            shown = "__flow_show_" + ty + "(flow_v" + k + ")"
+        }
+        # The text is built only for the replay that prints it.
+        tb_puts(&tb, "    if flow_tape.show { prop_note(flow_tape, \"" + tl_get(names, i) + " = \" + " + shown + ") }\n")
+        args = args + "flow_v" + k + ", "
+        i = i + 1
+    }
+    tb_puts(&tb, "    " + fname + "(" + args + "&flow_failed)\n    flow_tape.failed_line = flow_failed\n    return flow_failed == 0\n}\n\n")
+    tb_puts(&tb, "function main() -> i32 {\n    return prop_run(" + prop_setting("FLOW_TEST_SEED", "42") + ", " + prop_setting("FLOW_TEST_CASES", "1000") + ", __flow_some_property)\n}\n")
+    return tb_str(&tb)
 }
 
 # The parts of `reach s: State from INIT, by a: Action -> EXPR`.
@@ -1206,10 +1275,36 @@ function prop_setting(name: string, fallback: string) -> string {
     return t_int(parsed)
 }
 
+# The main() of a program that holds every test of a file: it runs the test
+# whose index is in FLOW_TEST_CASE. A test with a parameter list has no branch
+# here; the runner compiles those on their own. getenv and atoi are declared unless the
+# file declares them itself.
+function dispatch_main(text: string, nt: ptr<Natives>) -> string {
+    let mut tb: TBuf = tb_new()
+    tb_puts(&tb, "\n\n# Generated by flow test; not written back to the project.\n")
+    if t_find(text, "function getenv(") < 0 {
+        tb_puts(&tb, "extern {\n    function getenv(name: string) -> string\n}\n")
+    }
+    if t_find(text, "function atoi(") < 0 {
+        tb_puts(&tb, "extern {\n    function atoi(text: string) -> i32\n}\n")
+    }
+    tb_puts(&tb, "\nfunction main() -> i32 {\n    let flow_test_case: i32 = atoi(getenv(\"FLOW_TEST_CASE\"))\n")
+    let mut i: i32 = 0
+    while i < nt.headers.len {
+        if t_len(nt.headers.items[i].params) == 0 {
+            tb_puts(&tb, "    if flow_test_case == " + t_int(i) + " {\n        " + tl_get(&nt.fnames, i) + "()\n    }\n")
+        }
+        i = i + 1
+    }
+    tb_puts(&tb, "    return 0\n}\n")
+    return tb_str(&tb)
+}
+
 # Every test header becomes a void function; main() is renamed; a new
-# main() calls the selected test. A test with a parameter list reports its
-# own failure: a property through the tape, which main() hands to prop_run,
-# and an `every` test through one more parameter.
+# main() calls the selected test. With `selected` below zero the new main()
+# is dispatch_main's, which can run any plain test. A test with a parameter
+# list reports its own failure: a property through the tape, which main()
+# hands to prop_run, and an `every` test through one more parameter.
 function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> string {
     let mut tb: TBuf = tb_new()
     let mut pos: i32 = 0
@@ -1232,10 +1327,10 @@ function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> stri
                     record = "flow_failed[0]"
                 }
             }
-            if t_eq(kind, "every") {
+            if t_eq(kind, "every") or starts_clause(h.params, "some") {
                 let mut names: TList = tl_new()
                 let mut types: TList = tl_new()
-                if every_params(h.params, &names, &types) {
+                if clause_params(h.params, kind, &names, &types) {
                     signature = ""
                     let mut k: i32 = 0
                     while k < names.len {
@@ -1277,12 +1372,22 @@ function rewrite_native(source: string, nt: ptr<Natives>, selected: i32) -> stri
         }
         lp = next_line(text, lp)
     }
+    if selected < 0 {
+        return text + dispatch_main(text, nt)
+    }
     let sel: Header = nt.headers.items[selected]
     if t_eq(test_kind(sel.params), "every") {
         let mut names: TList = tl_new()
         let mut types: TList = tl_new()
-        if every_params(sel.params, &names, &types) {
+        if clause_params(sel.params, "every", &names, &types) {
             return text + "\n\n# Generated by flow test; not written back to the project.\n" + every_main(tl_get(&nt.fnames, selected), &names, &types)
+        }
+    }
+    if starts_clause(sel.params, "some") {
+        let mut names: TList = tl_new()
+        let mut types: TList = tl_new()
+        if clause_params(sel.params, "some", &names, &types) {
+            return text + "\n\n# Generated by flow test; not written back to the project.\n" + some_main(tl_get(&nt.fnames, selected), &names, &types)
         }
     }
     if t_eq(test_kind(sel.params), "reach") {
@@ -1487,7 +1592,15 @@ struct Result {
 struct Ctx {
     driver: string,
     build_dir: string,
-    scratch: string
+    scratch: string,
+    # The program built for every test of one file on one backend
+    # (shared_program): its key, its wrapper source and its executable.
+    shared_key: string,
+    shared_wrapper: string,
+    shared_exe: string,
+    # The key of a file whose shared program did not build. Its tests are
+    # compiled one at a time, as they were before.
+    shared_refused: string
 }
 
 function fail_result(phase: string, message: string, started: f64) -> Result {
@@ -1545,6 +1658,76 @@ function remove_quiet(path: string) {
     remove(path)
 }
 
+# `flow compile` of one program for a backend, with the run's sanitizers and
+# profile.
+function compile_command(ctx: ptr<Ctx>, o: ptr<Opts>, program: string, backend: string) -> TList {
+    let mut cmd: TList = tl_new()
+    tl_push(&cmd, ctx.driver)
+    tl_push(&cmd, "compile")
+    tl_push(&cmd, program)
+    tl_push(&cmd, "--backend=" + backend)
+    if t_len(o.sanitize) > 0 {
+        tl_push(&cmd, "--sanitize=" + o.sanitize)
+    }
+    if t_len(o.profile) > 0 {
+        tl_push(&cmd, "--profile=" + o.profile)
+    }
+    return cmd
+}
+
+# Forget the shared program, and remove its wrapper and what the compiler
+# made from it unless --keep was given.
+function shared_drop(ctx: ptr<Ctx>, o: ptr<Opts>) {
+    if t_len(ctx.shared_wrapper) > 0 and not o.keep {
+        remove_quiet(ctx.shared_wrapper)
+        let generated: string = join_path(ctx.build_dir, stem(ctx.shared_wrapper))
+        remove_quiet(generated)
+        remove_quiet(generated + ".c")
+        remove_quiet(generated + ".ll")
+    }
+    ctx.shared_key = ""
+    ctx.shared_wrapper = ""
+    ctx.shared_exe = ""
+}
+
+# One program for every plain test of a file on one backend: each test is a
+# function and main() runs the one FLOW_TEST_CASE names. It is compiled when
+# the first test of the file is reached and reused for the rest, so a file
+# costs one compile where it cost one for each test. Returns the executable,
+# or "" when the program does not build; the caller then compiles the test on
+# its own, which reports the failure as it always did.
+function shared_program(ctx: ptr<Ctx>, o: ptr<Opts>, source: string, backend: string, nt: ptr<Natives>, text: string) -> string {
+    let key: string = source + "\n" + backend
+    if t_eq(ctx.shared_refused, key) {
+        return ""
+    }
+    if t_eq(ctx.shared_key, key) {
+        return ctx.shared_exe
+    }
+    shared_drop(ctx, o)
+    let tmpl: string = dirname(source) + "/.flow_test_" + stem(source) + "_all_XXXXXXXX.flow"
+    let buf: ptr<u8> = t_dup(tmpl) as ptr<u8>
+    let fd: i32 = flow_mkstemps(buf, 5)
+    if fd < 0 {
+        ctx.shared_refused = key
+        return ""
+    }
+    close(fd)
+    ctx.shared_wrapper = buf as string
+    t_write_file(ctx.shared_wrapper, rewrite_native(text, nt, -1))
+    let mut cmd: TList = compile_command(ctx, o, ctx.shared_wrapper, backend)
+    let compiled: Proc = spawn(&cmd, "", o.host, ctx.scratch + "/out", ctx.scratch + "/err", o.timeout)
+    let executable: string = join_path(ctx.build_dir, stem(ctx.shared_wrapper))
+    if compiled.timed_out or compiled.code != 0 or not is_file(executable) {
+        shared_drop(ctx, o)
+        ctx.shared_refused = key
+        return ""
+    }
+    ctx.shared_key = key
+    ctx.shared_exe = executable
+    return executable
+}
+
 function run_case(ctx: ptr<Ctx>, o: ptr<Opts>, source: string, backend: string, nt: ptr<Natives>, native: i32) -> Result {
     let started: f64 = now()
     let text: string = universal(t_read_file(source))
@@ -1564,45 +1747,46 @@ function run_case(ctx: ptr<Ctx>, o: ptr<Opts>, source: string, backend: string, 
 }
 
 function run_case_inner(ctx: ptr<Ctx>, o: ptr<Opts>, source: string, backend: string, nt: ptr<Natives>, native: i32, text: string, started: f64, temp: ptr<string>, program: ptr<string>) -> Result {
-    if native >= 0 {
-        let rewritten: string = rewrite_native(text, nt, native)
-        let tmpl: string = dirname(source) + "/.flow_test_" + stem(source) + "_" + t_int(native) + "_XXXXXXXX.flow"
-        let buf: ptr<u8> = t_dup(tmpl) as ptr<u8>
-        let fd: i32 = flow_mkstemps(buf, 5)
-        if fd < 0 {
-            return Result { passed: false, duration: 0.0, phase: "runner", message: "cannot create a test wrapper in " + dirname(source), stdout: "", stderr: "" }
-        }
-        close(fd)
-        temp[0] = buf as string
-        t_write_file(temp[0], rewritten)
-        program[0] = temp[0]
-    }
-
-    let mut cmd: TList = tl_new()
-    tl_push(&cmd, ctx.driver)
-    tl_push(&cmd, "compile")
-    tl_push(&cmd, program[0])
-    tl_push(&cmd, "--backend=" + backend)
-    if t_len(o.sanitize) > 0 {
-        tl_push(&cmd, "--sanitize=" + o.sanitize)
-    }
-    if t_len(o.profile) > 0 {
-        tl_push(&cmd, "--profile=" + o.profile)
-    }
     let out_path: string = ctx.scratch + "/out"
     let err_path: string = ctx.scratch + "/err"
-    let compiled: Proc = spawn(&cmd, "", o.host, out_path, err_path, o.timeout)
-    if compiled.timed_out {
-        return fail_result("compile", "compile timed out after " + fmt_g(o.timeout) + "s", started)
+    let mut executable: string = ""
+    if native >= 0 and t_len(nt.headers.items[native].params) == 0 {
+        executable = shared_program(ctx, o, source, backend, nt, text)
     }
-    let executable: string = join_path(ctx.build_dir, stem(program[0]))
-    if compiled.code != 0 or not is_file(executable) {
-        let mut r: Result = fail_result("compile", "compiler exited " + t_int(compiled.code), started)
-        r.stdout = universal(t_read_file(out_path))
-        r.stderr = universal(t_read_file(err_path))
-        return r
+    if t_len(executable) == 0 {
+        if native >= 0 {
+            let rewritten: string = rewrite_native(text, nt, native)
+            let tmpl: string = dirname(source) + "/.flow_test_" + stem(source) + "_" + t_int(native) + "_XXXXXXXX.flow"
+            let buf: ptr<u8> = t_dup(tmpl) as ptr<u8>
+            let fd: i32 = flow_mkstemps(buf, 5)
+            if fd < 0 {
+                return Result { passed: false, duration: 0.0, phase: "runner", message: "cannot create a test wrapper in " + dirname(source), stdout: "", stderr: "" }
+            }
+            close(fd)
+            temp[0] = buf as string
+            t_write_file(temp[0], rewritten)
+            program[0] = temp[0]
+        }
+
+        let mut cmd: TList = compile_command(ctx, o, program[0], backend)
+        let compiled: Proc = spawn(&cmd, "", o.host, out_path, err_path, o.timeout)
+        if compiled.timed_out {
+            return fail_result("compile", "compile timed out after " + fmt_g(o.timeout) + "s", started)
+        }
+        executable = join_path(ctx.build_dir, stem(program[0]))
+        if compiled.code != 0 or not is_file(executable) {
+            let mut r: Result = fail_result("compile", "compiler exited " + t_int(compiled.code), started)
+            r.stdout = universal(t_read_file(out_path))
+            r.stderr = universal(t_read_file(err_path))
+            return r
+        }
     }
 
+    # The shared program runs the test this names. A program built for one
+    # test does not read it.
+    if native >= 0 {
+        setenv("FLOW_TEST_CASE", t_int(native), 1)
+    }
     let mut run: TList = tl_new()
     tl_push(&run, executable)
     let ran: Proc = spawn(&run, dirname(source), "", out_path, err_path, o.timeout)
@@ -2070,7 +2254,7 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
     if flow_mkdtemp(sbuf) == null {
         return fatal("cannot create a scratch directory")
     }
-    let mut ctx: Ctx = Ctx { driver: resolve(t_env("FLOW_TEST_DRIVER", "flow")), build_dir: resolve(t_env("FLOW_TEST_BUILD_DIR", "build")), scratch: sbuf as string }
+    let mut ctx: Ctx = Ctx { driver: resolve(t_env("FLOW_TEST_DRIVER", "flow")), build_dir: resolve(t_env("FLOW_TEST_BUILD_DIR", "build")), scratch: sbuf as string, shared_key: "", shared_wrapper: "", shared_exe: "", shared_refused: "" }
 
     let mut failures: i32 = 0
     let mut passed: i32 = 0
@@ -2119,6 +2303,7 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
             break
         }
     }
+    shared_drop(&ctx, &o)
     t_run("rm -rf " + t_shq(ctx.scratch))
 
     let elapsed: f64 = now() - started
