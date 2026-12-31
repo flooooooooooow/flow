@@ -1,0 +1,59 @@
+# A call is typed by the function it calls, when another module declares an
+# overload, or a function of the same name, first (#2636). Exit 0 on success.
+
+import tests.fixtures.modules.testlib.typed_overloads { Narrow, shaped, lifted, measured_here }
+
+function measured() -> i32 {
+    return 7
+}
+
+struct Real { r: f64 }
+struct Whole { r: i32 }
+
+function here(x: f64) -> Real {
+    return Real { r: x }
+}
+
+function here(x: i32) -> Whole {
+    return Whole { r: x }
+}
+
+function main() -> i32 {
+    let x = shaped(7).v
+    if x - 7 != 0 {
+        return 1
+    }
+    if x / 2 * 2 != 6 {
+        return 7
+    }
+    let named: Narrow = shaped(7)
+    let y: i32 = named.v
+    if y != 7 {
+        return 2
+    }
+    let wide: f64 = shaped(2.5).v
+    if wide != 2.5 {
+        return 3
+    }
+    let z: f64 = lifted(2.5).v
+    if z != 2.5 {
+        return 4
+    }
+    let own = measured()
+    if own - 7 != 0 {
+        return 5
+    }
+    let theirs: f64 = measured_here()
+    if theirs != 1.5 {
+        return 6
+    }
+    let mine = here(7).r
+    if mine / 2 * 2 != 6 {
+        return 8
+    }
+    let whole = here(7)
+    if whole.r != 7 {
+        return 9
+    }
+    return x + y + own - 21
+}
