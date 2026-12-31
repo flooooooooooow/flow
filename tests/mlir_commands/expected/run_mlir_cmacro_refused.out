@@ -1,1 +1,2 @@
 flowc mlir: unsupported: C constant stderr has no integer value the MLIR backend can read at line 7
+❌ MLIR generation failed
