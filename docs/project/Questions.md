@@ -43,6 +43,10 @@ pointer. A body it cannot follow, such as a function value, is given the
 constant too. A copy the callee writes and keeps is on the heap and is never
 freed.
 
+One result changes for programs that ran before. When a callee has a write that
+does not run, and it returns the pointer, two calls used to return the same
+address. They now return the addresses of two copies.
+
 ### 2026-12-30: Four kinds of `test` block (#2527)
 
 **Context:** `test "name" { }` runs once and

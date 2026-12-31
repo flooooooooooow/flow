@@ -34,7 +34,7 @@ All notable changes to FLOW will be documented in this file.
   A function that only reads is still given the constant. So is a function value, a lambda or an
   `extern`, so a write through one of those still crashes. A `const` array now borrows as a span in C,
   and `let t = TABLE` compiles in the file that declares the constant. Covered by
-  `tests/lang/test_const_array_write.flow` and `tests/lang/test_const_array_kept.flow`.
+  `tests/lang/test_const_array_write.flow` and `tests/lang/test_const_array_write_kept.flow`.
 - C backend: a trap flushes stdout before it aborts, so lines printed before a failed bounds,
   arithmetic, refinement, effect or `@max_iterations` check reach a pipe or a file on Linux (#2538).
   Covered by the `tests/cgen/trap_flush_*` cases.
