@@ -140,6 +140,10 @@ export struct Mlg {
     nloc: i32,
     ret_mt: i32,
     ret_ft: i32,
+    # The function being emitted, and what it does with a pointer the current
+    # statement takes from a const array (bits of mlg_ptr_use).
+    cur_fn: i32,
+    hold: i32,
     inside_scf_for: i32,
     # loop stack
     lp_region: ptr<i32>,

@@ -1,0 +1,28 @@
+# Pointers bound to a const array and written (#2676): each binding has its
+# own copy, also in a function that calls itself, and the constant stays.
+const TABLE: array<i32, 4> = [10, 20, 30, 40]
+
+struct View { p: ptr<i32>, n: i32 }
+
+function made(add: i32) -> View {
+    let v: View = View { p: TABLE, n: 4 }
+    v.p[0] = v.p[0] + add
+    return v
+}
+
+function deep(n: i32) -> i32 {
+    let p: ptr<i32> = TABLE
+    p[1] = n
+    if n > 0 { let r: i32 = deep(n - 1) return p[1] + r }
+    return p[1]
+}
+
+function main() -> i32 {
+    let a: View = made(1)
+    let b: View = made(2)
+    a.p[3] = 99
+    let d: i32 = deep(4)
+    printf("%d %d %d %d\n", a.p[0], a.p[3], b.p[0], b.p[3])
+    printf("%d %d %d\n", d, TABLE[0], TABLE[1])
+    return 0
+}
