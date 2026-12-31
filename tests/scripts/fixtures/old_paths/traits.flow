@@ -1,0 +1,38 @@
+# A method of a trait impl called by its old name. `Shape.area(s)` is the
+# new spelling. `count` takes no self, so it has none. `Sq_make(2)` is the
+# old spelling of `Sq.make(2)` in a module that also holds `impl Shape for Sq`.
+trait Shape {
+    function area(self) -> i32
+    function scaled(self, by: i32) -> i32
+}
+
+struct Sq {
+    side: i32
+}
+
+impl Shape for Sq {
+    function area(self) -> i32 {
+        return self.side * self.side
+    }
+
+    function scaled(self, by: i32) -> i32 {
+        return Shape.area(self) * by
+    }
+
+    function count(n: i32) -> i32 {
+        return n
+    }
+}
+
+function Sq_make(side: i32) -> Sq {
+    return Sq { side: side }
+}
+
+function main() -> i32 {
+    let s: Sq = Sq_make(2)
+    let a: i32 = Sq_Shape_area(s)
+    let b: i32 = Sq_Shape_scaled(s, 3)
+    let c: i32 = Sq_Shape_count(5)
+    let d: i32 = Shape.area(s)
+    return a + b + c + d - 25
+}
