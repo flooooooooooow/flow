@@ -20,6 +20,9 @@ All notable changes to FLOW will be documented in this file.
 - Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
   results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
   `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
+- Compiler: a constant can name the size of an array: `array<f32, BANDS>` (#2594). The constant is one of
+  the file or one that an imported file exports. The name used to be dropped without an error, and the
+  program crashed. Covered by `tests/lang/test_array_size_const.flow` and `tests/scripts/array_size.flow`.
 - Standard library: `std.bigint` reads and writes decimal text and big-endian bytes, divides by a number
   of any size (`bigint_div_rem`), and has `bigint_mod_pow` with an exponent and a modulus of any size.
 - Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
