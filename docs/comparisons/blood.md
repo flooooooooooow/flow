@@ -1,12 +1,8 @@
 # Flow vs Blood
 
-Blood's eleven published examples, each beside the Flow program that does the same job.
-
-<div class="echo-hero">
-<p class="echo-word">FLOW</p>
-<p class="echo-lead">a language for things that change over time.<br>typed effects, a model checker and a property tester you can read in one sitting.<br>no garbage collector. compiles to C and MLIR.</p>
-<p class="echo-warning"><strong>the count, up front.</strong> blood's eleven examples take 555 lines. the flow ports take 542. the first ports took 1,595. the last table says what blood still has that flow lacks.</p>
-</div>
+We ported Blood's published examples to Flow. The work exposed gaps in
+Flow's compiler and libraries. The examples below show which tests pass
+and where the languages offer different guarantees.
 
 [Blood](https://blood-lang.org/) publishes eleven checked examples on a
 page laid out much like this one. The sections below follow the order of
@@ -24,16 +20,23 @@ version, with a live picture behind most of them.
 
 [← All language comparisons](../comparison.md)
 
-## really counted
+## How to read the examples
 
-<div class="echo-stats">
-<div><strong>11 / 11</strong><span>of blood's published examples ported, with the same assertions.</span></div>
-<div><strong>26, 20, 34, 56 ms</strong><span>blood's four concurrency timelines, reproduced to the millisecond.</span></div>
-<div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. a program writes more as templates, or as functions the compiler runs. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
-<div><strong>542 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. four ports are shorter than blood's, and six more are within three lines.</span></div>
-<div><strong>6</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
-<div><strong>8 / 9</strong><span>speed rows where flow is ahead of blood itself, both run on one machine: the grep and jq rows, float parsing, the json walk, deflate and inflate. jpeg decode is level. the speed section has the numbers.</span></div>
-</div>
+Open "Inspect Flow controls" below a demo on the interactive page. Use
+a control to see its WebAssembly call and read the Flow entry point.
+The browser adapter also handles DOM updates, audio and input. The graph
+illustrates compiler invalidation rules. Editing it does not invoke a compiler.
+
+Run `./flow tool blood_compare` from the repository root to list file lengths
+including tests and comments, check the generated page and run the Flow tests.
+Blood's combined examples file maps to three Flow files. The excerpts omit
+setup code. Matching the examples establishes behaviour on those inputs.
+It leaves questions such as lifetime guarantees and bounds checking open.
+
+The Flow tests also try truncated JSON, a null field and a URL containing
+an already escaped slash. The SIMD test moves a matching byte from just
+outside the search range to just inside it at different alignments.
+These additional cases only exercise Flow.
 
 ## how blood works
 
@@ -92,8 +95,6 @@ that is written out once for each struct that names it, or with
 on the type.
 
 ### json
-
-<p class="echo-count">blood 19 lines · flow 22</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -162,8 +163,6 @@ function main() -> i32 {
 `@derive(Json)` writes `Observation_json_encode` and `Observation_json_decode`. Both hold the optional crater in an `Option`. Flow needs no `omit_empty` on it: a `None` is left out of the text, and an absent key or a `null` reads back as `None`. `Option.None` in the struct literal takes its type from the field.
 
 ### a command line
-
-<p class="echo-count">blood 34 lines · flow 30</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -251,8 +250,6 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
 
 ### columns
 
-<p class="echo-count">blood 16 lines · flow 17</p>
-
 <div class="code-pair">
 <div class="code-pair-side">
 <p class="code-pair-label">Blood · <a href="https://blood-lang.org/derive-soa.blood.txt">derive-soa.blood.txt</a></p>
@@ -311,8 +308,6 @@ function main() -> i32 {
 
 ### an http route
 
-<p class="echo-count">blood 15 lines · flow 14</p>
-
 <div class="code-pair">
 <div class="code-pair-side">
 <p class="code-pair-label">Blood · <a href="https://blood-lang.org/derive-http.blood.txt">derive-http.blood.txt</a></p>
@@ -369,8 +364,6 @@ Blood derives the builder from a `service` method. Flow derives it from a struct
 ## model checking
 
 Blood: "an airlock. its doors must never both be open."
-
-<p class="echo-count">blood 53 lines · flow 35</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -467,8 +460,6 @@ and its drawing is ported in the page above.
 
 Blood: "a bank vault." Once locked, its balance must never go down.
 
-<p class="echo-count">blood 24 lines · flow 26</p>
-
 <div class="code-pair">
 <div class="code-pair-side">
 <p class="code-pair-label">Blood · <a href="https://blood-lang.org/shrinking.blood.txt">shrinking.blood.txt</a></p>
@@ -547,8 +538,6 @@ test "a locked balance never decreases" (random: ptr<Tape>) {
 ## effects
 
 Blood: "save_note uses a clock and a file system."
-
-<p class="echo-count">blood 26 lines · flow 29</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -634,8 +623,6 @@ Blood's `needs { Fs, Clock }` is Flow's `with Fs, Clock`. `provide` is `handle .
 
 Blood: "an online order."
 
-<p class="echo-count">blood 31 lines · flow 34</p>
-
 <div class="code-pair">
 <div class="code-pair-side">
 <p class="code-pair-label">Blood · <a href="https://blood-lang.org/incremental.blood.txt">incremental.blood.txt</a></p>
@@ -715,8 +702,6 @@ The program ports directly. flowc keeps a parse cache for each module, keyed on 
 
 Blood: "`where` limits the values a type accepts."
 
-<p class="echo-count">blood 53 lines · flow 45</p>
-
 <div class="code-pair">
 <div class="code-pair-side">
 <p class="code-pair-label">Blood · <a href="https://blood-lang.org/refinements.blood.txt">refinements.blood.txt</a></p>
@@ -785,8 +770,6 @@ pictures.
 
 Blood: "the compiler checks that a borrowed view can't outlive the value it borrows."
 
-<p class="echo-count">blood 7 lines · flow 12</p>
-
 <div class="code-pair">
 <div class="code-pair-side">
 <p class="code-pair-label">Blood · <a href="https://blood-lang.org/examples.blood.txt">examples.blood.txt</a></p>
@@ -838,8 +821,6 @@ Returning `longer_bytes(orbit[0..5], sun[0..3])` for two local arrays is refused
 ## concurrency
 
 Blood: "run tasks together, or race them and cancel the rest."
-
-<p class="echo-count">blood 241 lines · flow 226</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -961,11 +942,11 @@ function test_all() -> i32 {
 
 Flow has the same four blocks: `all { }`, `race { }`, `race_ok { }` and `scope(n) { }`. Each task runs on its own fiber, sleeps with `task_sleep`, and cleans up with `defer` when it is cancelled. The blocks are short for calls of `lib/stdlib/tasks.flow`, which schedules the fibers on a virtual clock. The two services are Flow effects. All four of Blood's timelines are asserted to the millisecond: 26, 20, 34 and 56 ms. A task is a call with any arguments, and `tasks_real_time(true)` swaps the virtual clock for the real one. A block gives its tasks' values to typed names: `let (a: i64, b: Reply) = all { size(EAST), ask(EU) }`.
 
-## zero unsafe
+## Searching 32 bytes at a time
+
+Blood passes a slice. Flow passes a pointer and a separate length. The caller must supply a valid allocation of at least that length. The loop checks how much remains in the declared range.
 
 Blood: "safe code can load 32 bytes at once."
-
-<p class="echo-count">blood 16 lines · flow 22</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -1009,7 +990,27 @@ function has_byte(data: ptr<u8>, len: i32, b: u8) -> bool {
 
 Blood's `std.simd.u8x32` is a vector type in the language. Flow's `U8x32` is a library type in `lib/stdlib/simd.flow`: each operation is a fixed loop over 32 bytes, and clang compiles `has_byte` to two `cmeq.16b` for each block on arm64. `u8x32_mask` turns a comparison into a 32-bit set of positions.
 
-## speed
+## Paired runs on 31 December
+
+[Raw pairs, input hashes, revisions and commands](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31)
+cover search, queries, decimal parsing and a JSON walk. Blood had lower median times
+for regex and decimal parsing. Flow had lower medians for both queries.
+The count interval reached parity. The JSON follow-up used one traversal per process. The machine was busy, and the NDJSON
+file was smaller than in the earlier run. The results are exploratory.
+
+## Historical measurements
+
+These runs used selected best times. The raw samples and complete build
+revisions are missing, so the tables cannot establish a repeatable lead.
+The grep driver searches a single file and the query driver implements a
+subset of jq. Results apply only to the listed operations. Flow adapted
+techniques from Blood for decimal parsing, compression and JPEG decoding.
+
+For a fresh comparison, record the compiler, project, harness and rival
+commits, timestamp, hardware, flags and input hashes. Verify outputs first.
+Alternate the programs on an idle machine and publish all paired samples,
+medians and a 95% confidence interval for the paired time ratio. Treat
+intervals spanning one as inconclusive. Separate different workloads.
 
 Blood's page lists seven benchmarks, each against a well-known program or
 library. The Flow programs for the same seven are in
@@ -1035,12 +1036,12 @@ Blood itself on the same machine.
 
 ### blood and flow on one machine
 
-Blood 0.0.28 was then run on the same Mac, on the same files, in the same
-session. The Blood programs are Blood's own: its `bgrep` and `bjq` tools
+Blood 0.0.28 was then run on the same Mac, on the same files across several
+sessions. The Blood programs are Blood's own: its `bgrep` and `bjq` tools
 and the drivers in `anomalyco/blood-benchmarks`, built with
-`blood build --release`. Outputs were compared first and are identical in
-every row, except that the two deflate outputs differ in size. All three
-columns are one thread.
+`blood build --release`. The JPEG drivers produce different pixel formats.
+Compression produces different byte streams and sizes. The JSON drivers
+differ in copying work. All three columns use one thread.
 
 | Workload | Blood 0.0.28 | Flow | Rival |
 | --- | --- | --- | --- |
@@ -1054,11 +1055,8 @@ columns are one thread.
 | Inflate of the same tar | 412 M cycles | 399 M | libdeflate 463 M |
 | Decode of the 3840x2160 JPEG | 53.8 M cycles | 53.9 M | libjpeg-turbo 61.7 M |
 
-Flow is ahead of Blood on the four search and query rows, by 5 to 29
-percent, on float parsing by 2 percent, and on the JSON walk, deflate and
-inflate by about 3 percent each. Flow's deflate output is also 15,395 bytes smaller. JPEG
-decode is level: six alternating rounds gave Blood 53.8 to 56.5 M cycles and
-Flow 53.9 to 55.4 M. Blood's driver writes RGBA and Flow's writes RGB.
+Blood's JPEG driver writes RGBA and Flow's writes RGB. Compare those
+decoders only after matching their output formats.
 
 Blood's page gives a factor for Blood against each library. On this machine
 one held, two came out higher and two lower:
@@ -1124,11 +1122,6 @@ amplitude of a short code, up to two coefficients a lookup, and a smaller
 transform for blocks that end after one or two coefficients. Pixels did not
 change. The decode went from 65 M cycles to 54 M.
 
-Read against the rivals, Flow is ahead on six and smaller on one. Read
-against Blood's own factors, Flow matches the ripgrep and jq rows, passes
-the fast_float and libdeflate rows, and is short on simdjson, libjpeg-turbo
-and the wasm size on one thread.
-
 Other numbers from the same runs:
 
 - ripgrep `-c ERROR` on the log: 7.2 ms against 10.1 ms.
@@ -1146,7 +1139,7 @@ three to seven runs.
 
 ## what flow adds
 
-Six more programs in `examples/blood/` take the same subjects further.
+Seven more programs in `examples/blood/` take the same subjects further.
 Two of them use a form Blood's examples have no counterpart for: a system
 that changes over time is a `flow` block, and the compiler writes the
 integrator.
@@ -1263,8 +1256,7 @@ Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/219
 ## why flow
 
 Both languages have typed effects, a model checker, property tests, task
-blocks and derive. Blood's eleven examples port to Flow in 542 lines
-against 555. These are the differences that remain.
+blocks and derive. The differences below matter when choosing a language.
 
 - **Change over time is in the language.** A `flow` block states how each
   quantity evolves and the compiler writes the integrator. An `always`
@@ -1277,8 +1269,7 @@ against 555. These are the differences that remain.
 - **The compiler can be read and rebuilt.** It is about 139,000 lines of
   Flow, it compiles itself to a fixed point on every change, and the
   repository takes pull requests, which Blood's does not.
-- **Search and query.** Flow's grep and jq programs are ahead of Blood's
-  own tools on the same files.
+
 
 ## when blood is the better choice
 

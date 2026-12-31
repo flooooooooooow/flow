@@ -1,7 +1,7 @@
 # Blood's examples in Flow
 
 [Blood](https://blood-lang.org/) publishes eleven checked examples. This
-directory ports each of them to Flow, then adds five programs that go
+directory ports each of them to Flow, then adds seven programs that go
 further.
 
 [Flow vs Blood](../../docs/comparisons/blood.md) shows each one beside its
@@ -14,6 +14,8 @@ assertions of the Blood test, with the same values. `airlock.flow`, `vault.flow`
 runs them.
 
 ## Running
+
+Run `./flow tool blood_compare` to list complete file lengths, check the generated page and run the Flow ports. The command checks local examples. It does not time Blood.
 
 ```
 flow test --project examples/blood/airlock.flow
@@ -63,7 +65,7 @@ It needs `emcc`. With `--check` it needs only a C compiler, and fails when
 
 Blood's `examples` file holds three programs. They are three files here.
 
-## Six more
+## Seven more
 
 | Program | What it adds |
 | --- | --- |

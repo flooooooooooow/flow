@@ -19,6 +19,8 @@ function main() -> i32 {
     if strcmp(link("Orion"), "/charts/Orion") != 0 { return 3 }
     # Past Blood's test: a name cannot climb out of its segment.
     if strcmp(link("../admin?x=1#top"), "/charts/..%2Fadmin%3Fx%3D1%23top") != 0 { return 4 }
+    if strcmp(link("a%2Fb"), "/charts/a%252Fb") != 0 { return 5 }
+    if strcmp(link("Málaga"), "/charts/M%C3%A1laga") != 0 { return 6 }
     println(link("Ursa Major"))
     return 0
 }

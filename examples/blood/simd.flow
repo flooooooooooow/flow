@@ -29,6 +29,16 @@ function main() -> i32 {
     if !has_byte(data, 33, 97) { return 1 }    # 'a', in the block
     if !has_byte(data, 33, 54) { return 2 }    # '6', in the tail
     if has_byte(data, 33, 33) { return 3 }     # '!', absent
+    # For each prefix, put the only match immediately outside it, then inside.
+    let mut bytes: [u8; 99] = [0; 99]
+    for offset in 0 to 32 {
+        for n in 0 to 66 {
+            bytes[offset + n] = 255
+            if has_byte(&bytes[offset], n, 255) { return 4 }
+            if !has_byte(&bytes[offset], n + 1, 255) { return 5 }
+            bytes[offset + n] = 0
+        }
+    }
     println("has_byte: block and tail both searched")
     return 0
 }
