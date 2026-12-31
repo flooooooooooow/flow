@@ -1,0 +1,49 @@
+# Blood dec_lossy counterpart. FILE [ITERATIONS] [RGBA_DUMP]
+import registry.packages.image.src.jpeg { img_jpeg_probe, img_jpg_decode_ijg }
+import std.io { FileRead, io_read_file, io_write_bytes }
+import std.string { str_parse_i64 }
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function malloc(n: i64) -> ptr<u8>
+    function printf(fmt: string, ...) -> i32
+}
+
+function main() -> i32 {
+    if proc_argc() < 2 {
+        return 2
+    }
+    let f: FileRead = io_read_file(proc_argv(1))
+    if f.ok == false {
+        return 2
+    }
+    let mut iters: i64 = 10
+    if proc_argc() > 2 {
+        iters = str_parse_i64(proc_argv(2)).value
+    }
+    if iters < 1 {
+        return 2
+    }
+    let buf: ptr<u8> = f.data as ptr<u8>
+    let mut w: i32 = 0
+    let mut h: i32 = 0
+    if img_jpeg_probe(buf, f.len, &w, &h) != 0 {
+        return 3
+    }
+    let cap: i64 = (w as i64) * (h as i64) * 4
+    let out: ptr<u8> = malloc(cap)
+    let mut it: i64 = 0
+    while it < iters {
+        if not img_jpg_decode_ijg(buf, f.len, out, cap) {
+            return 4
+        }
+        it = it + 1
+    }
+    if proc_argc() > 3 {
+        if io_write_bytes(proc_argv(3), out, cap) == false {
+            return 5
+        }
+    }
+    printf("ok w=%d h=%d bytes=%lld\n", w, h, cap)
+    return 0
+}

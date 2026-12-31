@@ -17,7 +17,8 @@
 import registry.packages.image.src.jpeg {
     img_jpeg_is,
     img_jpeg_probe,
-    img_jpeg_decode
+    img_jpeg_decode,
+    img_jpg_decode_ijg
 }
 import registry.packages.image.src.bytes {
     img_alloc,
@@ -277,6 +278,23 @@ function main() -> i32 {
     if jpeg_case(crc, ycc420, 545, 20, 17, 0x3fb845b7) != 0 {
         return 11
     }
+    # Independent RGBA checksums from Blood 0.0.28 and libjpeg-turbo
+    # 2.1.5. The odd dimensions exercise both padded output edges.
+    let exact: ptr<u8> = img_alloc(1361)
+    exact[1360] = 91
+    if not img_jpg_decode_ijg(ycc444, 476, exact, 360) or img_crc32(crc, exact, 0, 360) != 0x5a7b8ef7 {
+        return 101
+    }
+    if not img_jpg_decode_ijg(ycc420, 545, exact, 1360) or img_crc32(crc, exact, 0, 1360) != 0x2b08e9d7 {
+        return 102
+    }
+    if exact[1360] != 91 or img_jpg_decode_ijg(ycc420, 545, exact, 1359) {
+        return 103
+    }
+    if img_jpg_decode_ijg(prog, 723, exact, 1360) or img_jpg_decode_ijg(ycc444, 474, exact, 360) {
+        return 104
+    }
+    img_free(exact)
 
     # Progressive, chroma halved across, ten scans with refinement.
     let ycc422_prog_arr: array<u8, 722> = [

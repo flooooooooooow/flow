@@ -5,9 +5,10 @@
 # factors from 1 to 4 and restart intervals are supported. Arithmetic coding,
 # lossless and 12-bit files are refused.
 #
-# The inverse DCT, the chroma upsampling and the colour conversion use the
+# In img_jpeg_decode, the inverse DCT, upsampling and colour conversion use the
 # same integer arithmetic as stb_image 2.30, so a file both decoders accept
-# gives the same pixels.
+# gives the same pixels. The separate img_jpg_decode_ijg benchmark entry
+# uses IJG rounding and supports a narrower set of baseline files.
 #
 # Checks made on every file:
 #   - an image size limit applied before any allocation
@@ -2155,4 +2156,345 @@ export function img_jpeg_decode(bytes: ptr<u8>, len: i64, w: ptr<i32>, h: ptr<i3
         h[0] = jpg.height as i32
     }
     return rc
+}
+
+# Inverse DCT of the dequantised block `d`, written as 8x8 samples at `out`
+# with `stride` bytes per row. `v` is 64 words of scratch space. This is the
+# IJG slow integer transform with 13 fraction bits. The sums are unsigned, so they wrap on a damaged file where signed
+# sums would overflow.
+function jpg_ijg_idct(out: ptr<u8>, stride: i64, d: ptr<i16>, v: ptr<i32>) -> void {
+    # Columns. Each pass of this loop is one column and touches no other, so
+    # independent columns can run in one vector. A column whose AC terms
+    # are zero comes out as four times its DC term with no special case.
+    let mut i: i64 = 0
+    while i < 8 {
+        let s0: u32 = (d[i] as i32) as u32
+        let s1: u32 = (d[i + 8] as i32) as u32
+        let s2: u32 = (d[i + 16] as i32) as u32
+        let s3: u32 = (d[i + 24] as i32) as u32
+        let s4: u32 = (d[i + 32] as i32) as u32
+        let s5: u32 = (d[i + 40] as i32) as u32
+        let s6: u32 = (d[i + 48] as i32) as u32
+        let s7: u32 = (d[i + 56] as i32) as u32
+        let e1: u32 = (s2 + s6) * 4433
+        let e2: u32 = e1 - s6 * 15137
+        let e3: u32 = e1 + s2 * 6270
+        let e0: u32 = (s0 + s4) * 8192
+        let e4: u32 = (s0 - s4) * 8192
+        let x0: u32 = e0 + e3 + 1024
+        let x3: u32 = e0 - e3 + 1024
+        let x1: u32 = e4 + e2 + 1024
+        let x2: u32 = e4 - e2 + 1024
+        let q3: u32 = s7 + s3
+        let q4: u32 = s5 + s1
+        let q1: u32 = s7 + s1
+        let q2: u32 = s5 + s3
+        let q5: u32 = (q3 + q4) * 9633
+        let p1: u32 = q5 - q1 * 7373
+        let p2: u32 = q5 - q2 * 20995
+        let p3: u32 = q3 * 16069
+        let p4: u32 = q4 * 3196
+        let t3: u32 = s1 * 12299 + p1 - p4
+        let t2: u32 = s3 * 25172 + p2 - p3
+        let t1: u32 = s5 * 16819 + p2 - p4
+        let t0: u32 = s7 * 2446 + p1 - p3
+        # Transpose into eight contiguous samples per frequency.
+        v[i * 8] = ((x0 + t3) as i32) >> 11
+        v[i * 8 + 7] = ((x0 - t3) as i32) >> 11
+        v[i * 8 + 1] = ((x1 + t2) as i32) >> 11
+        v[i * 8 + 6] = ((x1 - t2) as i32) >> 11
+        v[i * 8 + 2] = ((x2 + t1) as i32) >> 11
+        v[i * 8 + 5] = ((x2 - t1) as i32) >> 11
+        v[i * 8 + 3] = ((x3 + t0) as i32) >> 11
+        v[i * 8 + 4] = ((x3 - t0) as i32) >> 11
+        i = i + 1
+    }
+    # The second pass runs across eight rows.
+    let mut px: [u8; 64]
+    i = 0
+    while i < 8 {
+        let r: i64 = i
+        let s0: u32 = v[r] as u32
+        let s1: u32 = v[r + 8] as u32
+        let s2: u32 = v[r + 16] as u32
+        let s3: u32 = v[r + 24] as u32
+        let s4: u32 = v[r + 32] as u32
+        let s5: u32 = v[r + 40] as u32
+        let s6: u32 = v[r + 48] as u32
+        let s7: u32 = v[r + 56] as u32
+        let e1: u32 = (s2 + s6) * 4433
+        let e2: u32 = e1 - s6 * 15137
+        let e3: u32 = e1 + s2 * 6270
+        let e0: u32 = (s0 + s4) * 8192
+        let e4: u32 = (s0 - s4) * 8192
+        # 131072 rounds the 18 - bit shift, and 128 << 18 adds the level shift.
+        let x0: u32 = e0 + e3 + 33685504
+        let x3: u32 = e0 - e3 + 33685504
+        let x1: u32 = e4 + e2 + 33685504
+        let x2: u32 = e4 - e2 + 33685504
+        let q3: u32 = s7 + s3
+        let q4: u32 = s5 + s1
+        let q1: u32 = s7 + s1
+        let q2: u32 = s5 + s3
+        let q5: u32 = (q3 + q4) * 9633
+        let p1: u32 = q5 - q1 * 7373
+        let p2: u32 = q5 - q2 * 20995
+        let p3: u32 = q3 * 16069
+        let p4: u32 = q4 * 3196
+        let t3: u32 = s1 * 12299 + p1 - p4
+        let t2: u32 = s3 * 25172 + p2 - p3
+        let t1: u32 = s5 * 16819 + p2 - p4
+        let t0: u32 = s7 * 2446 + p1 - p3
+        px[i] = img_jpg_clamp(((x0 + t3) as i32) >> 18)
+        px[i + 56] = img_jpg_clamp(((x0 - t3) as i32) >> 18)
+        px[i + 8] = img_jpg_clamp(((x1 + t2) as i32) >> 18)
+        px[i + 48] = img_jpg_clamp(((x1 - t2) as i32) >> 18)
+        px[i + 16] = img_jpg_clamp(((x2 + t1) as i32) >> 18)
+        px[i + 40] = img_jpg_clamp(((x2 - t1) as i32) >> 18)
+        px[i + 24] = img_jpg_clamp(((x3 + t0) as i32) >> 18)
+        px[i + 32] = img_jpg_clamp(((x3 - t0) as i32) >> 18)
+        i = i + 1
+    }
+    # px[k * 8 + i] is sample k of row i.
+    i = 0
+    while i < 8 {
+        let o: ptr<u8> = out + i * stride
+        o[0] = px[i]
+        o[1] = px[i + 8]
+        o[2] = px[i + 16]
+        o[3] = px[i + 24]
+        o[4] = px[i + 32]
+        o[5] = px[i + 40]
+        o[6] = px[i + 48]
+        o[7] = px[i + 56]
+        i = i + 1
+    }
+}
+
+# With only DC and the first two AC terms, the two waves add independently.
+function jpg_ijg_idct_cross(out: ptr<u8>, stride: i64, d: ptr<i16>) -> void {
+    let scale: array<i32, 8> = [11363, 9633, 6437, 2260, -2260, -6437, -9633, -11363]
+    let base: i32 = (d[0] as i32) * 8192 + 1024
+    let h: i32 = (d[1] as i32) * 4
+    let v: i32 = d[8] as i32
+    let mut y: i64 = 0
+    while y < 8 {
+        let r: i32 = ((base + scale[y] * v) >> 11) * 8192 + 33685504
+        let mut x: i64 = 0
+        while x < 8 {
+            out[y * stride + x] = img_jpg_clamp((r + scale[x] * h) >> 18)
+            x = x + 1
+        }
+        y = y + 1
+    }
+}
+
+# Little-endian aligned output for the x86 benchmark driver.
+function jpg_ijg_packed_row(out: ptr<u8>, y: ptr<u8>, pcb: ptr<u8>, pcr: ptr<u8>, count: i64) -> void {
+    let pixels: ptr<u32> = out as ptr<u32>
+    let mut i: i64 = 0
+    while i < count {
+        let l: i32 = y[i] as i32
+        let cb: i32 = (pcb[i] as i32) - 128
+        let cr: i32 = (pcr[i] as i32) - 128
+        let r: u8 = img_jpg_clamp(l + ((91881 * cr + 32768) >> 16))
+        let g: u8 = img_jpg_clamp(l + ((32768 - 22554 * cb - 46802 * cr) >> 16))
+        let b: u8 = img_jpg_clamp(l + ((116130 * cb + 32768) >> 16))
+        pixels[i] = 0xff000000 | (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+        i = i + 1
+    }
+}
+
+# The IJG triangle filter rounds half-way samples in opposite directions.
+function jpg_ijg_expand(out: ptr<u8>, closer: ptr<u8>, other: ptr<u8>, w: i64) -> void {
+    out[0] = ((3 * (closer[0] as i32) + (other[0] as i32) + 2) >> 2) as u8
+    let mut i: i64 = 1
+    while i < w {
+        let a: i32 = 3 * (closer[i - 1] as i32) + (other[i - 1] as i32)
+        let b: i32 = 3 * (closer[i] as i32) + (other[i] as i32)
+        out[2 * i - 1] = ((3 * a + b + 7) >> 4) as u8
+        out[2 * i] = ((3 * b + a + 8) >> 4) as u8
+        i = i + 1
+    }
+    out[2 * w - 1] = ((3 * (closer[w - 1] as i32) + (other[w - 1] as i32) + 1) >> 2) as u8
+}
+
+# Decodes one baseline block of component slot `c` and writes its samples at
+# block position (bx, by) of the component's plane.
+@always_inline
+function jpg_ijg_block(j: ptr<ImgJpeg>, n: i64, bx: i64, by: i64) -> bool {
+    let c: ptr<i64> = j[0].comp + n * 16
+    # Look up DC and an immediate AC end code without clearing a block.
+    # Commit the reader and predictor only when both prefixes are complete.
+    if n != 0 and j[0].code_bits >= 23 and j[0].nomore == 0 {
+        let buf: u64 = j[0].code_buffer
+        let dc: i32 = j[0].lut[IMG_JPG_DC_BASE + c[IMG_JPG_C_HD]*2048 + ((buf >> 53) as i64)] as i32
+        let bits: i32 = dc & 255
+        let prefix: i64 = ((buf << (bits as u64)) >> 52) as i64
+        let endcode: u32 = j[0].lut[c[IMG_JPG_C_HA]*4096 + prefix]
+        if bits != 0 and endcode != 0 and (endcode & 31) == 0 and (endcode >> 21) == 0 {
+            let used: i32 = bits + (((endcode >> 5) & 255) as i32)
+            let pred: i64 = c[IMG_JPG_C_PRED] + ((dc >> 8) as i64)
+            let coeff: i64 = pred * (j[0].dq[c[IMG_JPG_C_TQ]*64] as i64)
+            if pred < -2147483648 or pred > 2147483647 or coeff < -32768 or coeff > 32767 {
+                return false
+            }
+            c[IMG_JPG_C_PRED] = pred
+            j[0].code_bits = j[0].code_bits - used
+            j[0].code_buffer = buf << (used as u64)
+            let stride: i64 = c[IMG_JPG_C_W2]
+            img_jpg_idct_dc(j[0].planes + c[IMG_JPG_C_DATA] + stride * by * 8 + bx * 8, stride, coeff as i16)
+            return true
+        }
+    }
+    let data: ptr<i16> = j[0].blk
+    let mut next_zig: i32 = 0
+    if not img_jpg_block(j, data, c[IMG_JPG_C_HD], c[IMG_JPG_C_HA], n,
+                         c[IMG_JPG_C_TQ], &next_zig) {
+        return false
+    }
+    let w2: i64 = c[IMG_JPG_C_W2]
+    let out: ptr<u8> = j[0].planes + c[IMG_JPG_C_DATA] + w2 * by * 8 + bx * 8
+    # Sparse dispatch follows Blood's pkg / image (MIT, Anomaly).
+    if next_zig == 1 {
+        img_jpg_idct_dc(out, w2, data[0])
+    } elif next_zig <= 3 {
+        jpg_ijg_idct_cross(out, w2, data)
+    } else {
+        jpg_ijg_idct(out, w2, data, j[0].tmp)
+    }
+    return true
+}
+
+# Three strips keep the preceding and following chroma rows available.
+function jpg_ijg_stream(j: ptr<ImgJpeg>, out: ptr<u8>, cap: i64) -> bool {
+    if not img_jpg_header(j, false, 0) {
+        return false
+    }
+    let width: i64 = j[0].width
+    let h: i64 = j[0].height
+    if j[0].progressive != 0 or j[0].ncomp != 3 or width * h * 4 > cap {
+        return false
+    }
+    let mut m: i32 = img_jpg_marker(j)
+    while m != 0xda {
+        if m == IMG_JPG_NONE or m == 0xd9 or not img_jpg_segment(j, m) {
+            return false
+        }
+        m = img_jpg_marker(j)
+    }
+    if not img_jpg_scan_header(j) or j[0].scan_n != 3 or not img_jpg_scan_tables(j) {
+        return false
+    }
+    if j[0].restart_interval != 0 or j[0].rgb == 3 or (j[0].app14 == 0 and j[0].jfif == 0) {
+        return false
+    }
+    let c: ptr<i64> = j[0].comp
+    let s: i64 = c[IMG_JPG_C_H]
+    if (s != 1 and s != 2) or c[IMG_JPG_C_V] != s {
+        return false
+    }
+    let step: i64 = 8 * s
+    if width < 5 {
+        return false
+    }
+    let w: i64 = ((width + step - 1)/step)*step
+    let rows: i64 = (h + step - 1)/step
+    let cw: i64 = w / s
+    let ys: i64 = step * w
+    let cs: i64 = 8 * cw
+    let strip: i64 = ys + 2 * cs
+    let mut k: i64 = 0
+    while k < 3 {
+        if c[16 * k + IMG_JPG_C_ORDER] != k {
+            return false
+        }
+        if k > 0 and (c[16 * k + IMG_JPG_C_H] != 1 or c[16 * k + IMG_JPG_C_V] != 1) {
+            return false
+        }
+        c[16 * k + IMG_JPG_C_W2] = cw
+        k = k + 1
+    }
+    c[IMG_JPG_C_W2] = w
+    c[IMG_JPG_C_DATA] = 0
+    c[16 + IMG_JPG_C_DATA] = ys
+    c[32 + IMG_JPG_C_DATA] = ys + cs
+    let ring: ptr<u8> = img_alloc_raw(3 * strip + 2 * w)
+    if ring == null {
+        return false
+    }
+    let line: ptr<u8> = ring + 3 * strip
+    img_jpg_reset(j)
+    let mut row: i64 = 0
+    while row <= rows {
+        if row < rows {
+            j[0].planes = ring + (row%3)*strip
+            let mut x: i64 = 0
+            while x < w / step {
+                if not jpg_ijg_block(j, 0, x * s, 0) {
+                    img_free(ring)
+                    return false
+                }
+                if s == 2 {
+                    if not jpg_ijg_block(j, 0, x * 2 + 1, 0) or not jpg_ijg_block(j, 0, x * 2, 1) or not jpg_ijg_block(j, 0, x * 2 + 1, 1) {
+                        img_free(ring)
+                        return false
+                    }
+                }
+                if not jpg_ijg_block(j, 1, x, 0) or not jpg_ijg_block(j, 2, x, 0) {
+                    img_free(ring)
+                    return false
+                }
+                x = x + 1
+            }
+        }
+        if row > 0 {
+            let base: ptr<u8> = ring + ((row - 1)%3)*strip
+            let mut y: i64 = 0
+            while y < step and (row - 1)*step + y < h {
+                let py: i64 = (row - 1)*step + y
+                let dst: ptr<u8> = out + py * width * 4
+                if s == 1 {
+                    jpg_ijg_packed_row(dst, base + y * w, base + ys + y * w, base + ys + cs + y * w, width)
+                } else {
+                    let closer: ptr<u8> = base + ys + (y / 2)*cw
+                    let mut fy: i64 = py / 2 + 2 * (py%2)-1
+                    if fy < 0 or fy >= (h + 1)/2 {
+                        fy = py / 2
+                    }
+                    let other: ptr<u8> = ring + ((fy / 8)%3)*strip + ys + (fy%8)*cw
+                    jpg_ijg_expand(line, closer, other, (width + 1)/2)
+                    jpg_ijg_expand(line + w, closer + cs, other + cs, (width + 1)/2)
+                    jpg_ijg_packed_row(dst, base + y * w, line, line + w, width)
+                }
+                y = y + 1
+            }
+        }
+        row = row + 1
+    }
+    img_free(ring)
+    j[0].planes = null
+    if j[0].marker == IMG_JPG_NONE {
+        j[0].marker = img_jpg_skip_junk(j)
+    }
+    return img_jpg_marker(j) == 0xd9
+}
+
+# Internal benchmark entry for single-scan YCbCr 4:2:0 and 4:4:4, width >= 5,
+# Y/Cb/Cr scan order, no restart markers. Requires aligned little-endian
+# RGBA storage. Unsupported inputs return false, never stb - rounded pixels.
+export function img_jpg_decode_ijg(bytes: ptr<u8>, len: i64, out: ptr<u8>, cap: i64) -> bool {
+    let one: u32 = 1
+    let order: ptr<u8> = (&one) as ptr<u8>
+    if bytes == null or len <= 0 or out == null or cap <= 0 or ((out as u64) & 3) != 0 or order[0] != 1 {
+        return false
+    }
+    let work: ptr<u8> = img_jpg_work()
+    if work == null {
+        return false
+    }
+    let mut jpg: ImgJpeg = img_jpg_blank(bytes, len, work)
+    let ok: bool = jpg_ijg_stream(&jpg, out, cap)
+    img_free(work)
+    return ok
 }

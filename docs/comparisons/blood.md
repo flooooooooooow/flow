@@ -28,7 +28,7 @@ Anomaly.
 <div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. a program writes more as templates, or as functions the compiler runs. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
 <div><strong>542 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. four ports are shorter than blood's, and six more are within three lines.</span></div>
 <div><strong>6</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
-<div><strong>7 / 9</strong><span>speed rows where flow is ahead of blood itself, both run on one machine: the grep and jq rows, float parsing, deflate and inflate. jpeg decode is level. blood is ahead on the json walk by 2.5 percent. the speed section has the numbers.</span></div>
+<div><strong>7 / 9</strong><span>speed rows where flow is ahead of blood itself, both run on one machine: the grep and jq rows, float parsing, deflate and inflate. jpeg decode was level on the M4 Max. the separate EPYC run below compares identical RGBA bytes and puts Flow ahead on both JPEGs. blood is ahead on the json walk by 2.5 percent. the speed section has the numbers.</span></div>
 </div>
 
 ## how blood works
@@ -1039,8 +1039,9 @@ Blood itself on the same machine.
 Blood 0.0.28 was then run on the same Mac, on the same files, in the same
 session. The Blood programs are Blood's own: its `bgrep` and `bjq` tools
 and the drivers in `anomalyco/blood-benchmarks`, built with
-`blood build --release`. Outputs were compared first and are identical in
-every row, except that the two deflate outputs differ in size. All three
+`blood build --release`. The two deflate outputs differ in size. The original JPEG drivers used
+different output formats. The separate Linux test below checks all four
+channels against Blood and libjpeg-turbo. All three
 columns are one thread.
 
 | Workload | Blood 0.0.28 | Flow | Rival |
@@ -1103,13 +1104,13 @@ matches fused into one entry. Inflate went from 481 M cycles to 399 M. The
 routines credit Blood in their comments and `licenses/THIRD-PARTY-NOTICES.md`
 carries its notice.
 
-The JPEG row was 1.21 times in Blood's favour. Flow's decoder took two
+The M4 Max JPEG row was 1.21 times in Blood's favour. Flow's decoder took two
 designs from Blood's `pkg/image`: a Huffman table entry that carries the
 amplitude of a short code, up to two coefficients a lookup, and a smaller
 transform for blocks that end after one or two coefficients. Pixels did not
 change. The decode went from 65 M cycles to 54 M.
 
-Read against the rivals, Flow is ahead on six and smaller on one. Read
+On the M4 Max, Flow is ahead on six and smaller on one. Read
 against Blood's own factors, Flow matches the ripgrep and jq rows, passes
 the fast_float and libdeflate rows, and is short on simdjson, libjpeg-turbo
 and the wasm size on one thread.
@@ -1274,3 +1275,53 @@ backward compatibility before 1.0.
 Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),
 for effect handlers over a C-compatible core, and for the MLIR and GPU
 targets.
+
+### JPEG with identical RGBA output on Linux
+
+The [single-threaded driver](https://github.com/flooooooooooow/flow/blob/main/benchmarks/blood/jpeg_ijg.flow)
+decodes the same two files as Blood 0.0.28 and libjpeg-turbo 2.1.5. Every
+one of the 33,177,600 output bytes per image matched both references. The
+earlier M4 Max comparison used different drivers and remains separate.
+
+| 3840 × 2160, quality 85 | Flow | Blood | libjpeg-turbo | Blood time / Flow time | Flow wins against Blood |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4:2:0 | 33.01 ms | 45.77 ms | 45.61 ms | 1.39× | 21/24 |
+| 4:4:4 | 35.79 ms | 48.48 ms | 51.50 ms | 1.35× | 19/24 |
+
+Each cell gives median elapsed time per decode. After one warm-up batch,
+each of 24 rounds ran all three programs on one pinned AMD EPYC 9V74
+virtual CPU. Each program read the input once and decoded it ten times
+into reusable output. Timing includes process startup and allocation.
+The six possible orders ran once each per block. Flow had the lowest
+median in all four blocks for both inputs. Individual rounds varied on
+this shared host.
+
+| Median milliseconds by block | 1 | 2 | 3 | 4 |
+| --- | ---: | ---: | ---: | ---: |
+| Flow 4:2:0 | 26.94 | 34.24 | 45.36 | 32.83 |
+| Blood 4:2:0 | 40.44 | 40.75 | 46.90 | 48.32 |
+| Flow 4:4:4 | 37.48 | 35.79 | 34.72 | 35.68 |
+| Blood 4:4:4 | 50.66 | 48.74 | 46.86 | 43.71 |
+
+The decoder keeps three strips of minimum coded units so the chroma
+filter can read both neighbours. A short chroma DC code followed by
+end-of-block goes straight to a constant tile. The integer transform,
+alternating chroma rounding and packed RGBA conversion follow IJG
+rounding. The existing image API keeps its stb_image behaviour.
+
+The benchmark entry accepts single-scan, three-component baseline
+YCbCr in Y, Cb, Cr order with 4:2:0 or 4:4:4 sampling, width at least
+five, no restart interval and aligned little-endian output. It returns
+failure outside that path. These timings cover the two tested files.
+
+To repeat the comparison, use the [image harness](https://github.com/anomalyco/blood-benchmarks/tree/510e46f8465c8fdc10e6c19ef990510a5fadd637/benches/image)
+with the explicit image dependency in the benchmark package for Blood
+0.0.28. Build Blood in release mode for x86-64-v3 and the C driver with
+GCC at `-O3 -march=x86-64-v3`. Generate the corpus with `img-c gen`.
+Use the Flow bootstrap C backend and Clang 19.1.7 at
+`-O3 -march=x86-64-v3 -mprefer-vector-width=256 -fwrapv`.
+For each of `photo_4k_420_q85.jpg` and `photo_4k_444_q85.jpg`, pass
+`FILE 1 DUMP` to the Flow executable and `dec_lossy 1 DUMP FILE` to each
+reference. Compare the three dumps byte for byte. Time `FILE 10` and
+`dec_lossy 10 - FILE` without dumps. The reference drivers control their
+own scratch allocation, including a 64 MiB buffer in the C harness.

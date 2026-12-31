@@ -80,6 +80,36 @@ Build times were measured once per workload. Flow totals add transpilation and c
 
 C is Flow's most useful implementation baseline because Flow's production backend emits C. Both can use the same downstream compiler and native libraries. Flow adds a source language in which equations, effects and selected lifetime rules have explicit representations. C offers a standardized language and established systems toolchains. The choice depends on which layer needs to be maintained.
 
+### Keeping three rows in cache
+
+The [JPEG comparison](comparisons/blood.md#jpeg-with-identical-rgba-output-on-linux)
+uses three strips to avoid full-image component planes. The same approach
+works on three grayscale filters. Each horizontal pass computes a row
+of 16-bit values. As soon as three rows are ready, the vertical pass
+writes an output row and releases the oldest scratch row.
+
+| 4K filter | Full-frame C | Three-row C | Three-row Flow | Full-frame C time / Flow time |
+| --- | ---: | ---: | ---: | ---: |
+| Binomial blur | 3.87 ms | 3.02 ms | 2.87 ms | 1.35× |
+| Unsharp mask | 5.06 ms | 3.68 ms | 3.84 ms | 1.32× |
+| Sobel edge magnitude | 8.50 ms | 4.55 ms | 4.34 ms | 1.96× |
+
+The [Flow filters](https://github.com/flooooooooooow/flow/blob/main/benchmarks/blood/strip_filters.flow)
+and two C implementations used the green plane of the decoded 4:2:0
+photo above, excluding a one-pixel border from the output. All 8,282,404
+interior bytes per filter matched. The blur uses weights 1, 2, 1 along
+each axis, rounded once after both passes. Sharpening clamps twice the
+input minus the blur. Sobel clamps the sum of absolute gradients.
+
+These are median kernel times on one pinned EPYC 9V74 virtual CPU with
+preallocated buffers. Clang 19.1.7 compiled both C and Flow's emitted C
+with `-O3 -march=x86-64-v3 -mprefer-vector-width=256 -fwrapv`. Each of
+18 rounds timed ten calls per implementation after warm-up. All six
+orders ran three times. Flow beat full-frame C in 16, 17 and 16 rounds
+respectively. Against three-row C, Flow won 8 of 18 rounds on each
+filter. The repeatable gain here comes from reducing the working set.
+For Sobel, two 16-bit intermediate planes shrink from 31.64 MiB to 45 KiB.
+
 ### Programming model and numerical meaning
 
 Consider a decay model with initial value `1.0`, rate `0.5`, and derivative `-rate * value`. A C implementation stores the two numbers in a struct and implements an Euler update as `value += (-rate * value) * dt`. Flow's `flow Decay` declaration identifies state, a parameter and the derivative separately; the compiler emits initialization and stepping functions. The current call spelling is `Decay_new()` followed by `Decay_step(&model, dt)`. The [evolution tutorial](tutorials/evolution.md) documents explicit Euler as the default and an optional RK4 solver.
@@ -505,7 +535,7 @@ Rattle is a substantial reference for verification research. Flow is worth evalu
 
 ## Blood
 
-[Flow vs Blood](comparisons/blood.md) sets Blood's eleven published examples beside the Flow programs that do the same jobs.
+[Flow vs Blood](comparisons/blood.md) sets Blood's eleven published examples beside the Flow programs that do the same jobs. The [RGBA comparison](comparisons/blood.md#jpeg-with-identical-rgba-output-on-linux) measures both 4K JPEG fixtures with byte-for-byte checks.
 
 ## Funding and outlook
 
