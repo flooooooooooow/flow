@@ -1306,6 +1306,18 @@ MODIFIED NODAL ANALYSIS: a small circuit simulator core, in Flow.  WHY A MATRIX 
                                         dt_min: f64, dt_max: f64) -> f64` | Adaptive step by step doubling: one step of dt against two of dt/2. The error estimate is the largest normalized difference between the two results over the reactive state variables. Returns the step actually taken, or 0.0 on failure; circ_next_dt() suggests the next trial step. |
 | `circ_next_dt` | `() -> f64` | - |
 
+### `clock.flow`
+
+A clock that only goes forward, and waiting until a moment on it.  let mut next: i64 = clock_ns()
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `clock_ns` | `() -> i64` | Nanoseconds since some moment before the program started. |
+| `clock_sleep_until` | `(moment: i64) -> void` | Wait until clock_ns() is at least `moment`. One that has passed is no wait. A signal does not end the wait early. |
+| `clock_sleep` | `(ns: i64) -> void` | Wait for this many nanoseconds. |
+
 ### `collections.flow`
 
 FLOW Collections Standard Library HashMap, Set, Queue, Stack, Vector
@@ -2850,6 +2862,21 @@ Buffered file I/O for short jobs (#747).  Reads and writes use fread/fwrite of a
 | `io_read_text` | `(path: string) -> FileRead` | Read the file as UTF-8 text. Same buffered path as `io_read_file`, then a linear well-formedness scan. On invalid UTF-8, ok is false and `data` still holds the raw bytes so the caller can inspect them. A missing file is ok = false with len = 0. |
 | `io_read_into` | `(path: string, buf: ptr<u8>, cap: i64) -> i64` | Read up to `cap` bytes into a caller-owned buffer. Returns the number of bytes stored, or -1 on open failure. The buffer is not NUL-terminated. |
 
+### `json_path.flow`
+
+JSONPath (RFC 9535): find values in JSON text.  let m: JsonMatches = json_path(text, "$.store.book[?@.price < 10].title")
+
+**Structs:** `JsonMatches`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `json_path_bytes` | `(text: ptr<u8>, n: i64, path: string) -> JsonMatches` | The values of the n bytes of JSON at `text` that `path` names, in the order of RFC 9535. |
+| `json_path` | `(text: string, path: string) -> JsonMatches` | - |
+| `json_match` | `(m: ptr<JsonMatches>, i: i32) -> string` | Match i as it stands in the text, or "" when there is no such match. The string is good until the next call for the same matches. |
+| `json_matches_free` | `(m: ptr<JsonMatches>) -> void` | - |
+
 ### `json_pull.flow`
 
 std.json_pull: a pull parser for JSON text.  The parser reads one event at a time from a buffer and allocates nothing.
@@ -3782,6 +3809,21 @@ Real-Time Operating System (RTOS) and scheduler primitives.  Provides determinis
 | `ring_buffer_push` | `(rb: ptr<RtosRingBuffer>, item: i32) -> bool` | - |
 | `ring_buffer_pop` | `(rb: ptr<RtosRingBuffer>, out_val: ptr<i32>) -> bool` | - |
 
+### `rtree.flow`
+
+A static R-tree: which of many rectangles touch a given one.  let t: RTree = rtree_new(boxes, n)
+
+**Structs:** `RTree`, `RTreeHits`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `rtree_new` | `(boxes: ptr<f64>, n: i32) -> RTree` | Build the tree over n rectangles. They are copied. |
+| `rtree_free` | `(t: ptr<RTree>) -> void` | - |
+| `rtree_query` | `(t: ptr<RTree>, x0: f64, y0: f64, x1: f64, y1: f64) -> RTreeHits` | Look for the rectangles that touch this one. rtree_next goes through them, in no order that means something. |
+| `rtree_next` | `(h: ptr<RTreeHits>) -> bool` | Go to the next one. False when there is none. |
+
 ### `sdl2.flow`
 
 SDL2 bindings (minimal)  This is a deliberately tiny subset needed for simple 2D apps.
@@ -4345,4 +4387,25 @@ Vulkan Flow wrapper (macOS + MoltenVK demo bridge)
 | `renderer_set_trace` | `(r: Renderer, trace_on: bool) -> Renderer` | - |
 | `renderer_set_validation` | `(r: Renderer, validation_on: bool) -> Renderer` | - |
 | `renderer_run` | `(r: Renderer) -> i32` | - |
+
+### `wire.flow`
+
+Whole arrays of numbers as bytes, for files and networks.  wire_put_f32(out, samples, n)       # 4 * n bytes, lowest byte first
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `wire_put_f32` | `(out: ptr<u8>, src: ptr<f32>, n: i64) -> void` | - |
+| `wire_get_f32` | `(out: ptr<f32>, src: ptr<u8>, n: i64) -> void` | - |
+| `wire_put_f64` | `(out: ptr<u8>, src: ptr<f64>, n: i64) -> void` | - |
+| `wire_get_f64` | `(out: ptr<f64>, src: ptr<u8>, n: i64) -> void` | - |
+| `wire_put_i32` | `(out: ptr<u8>, src: ptr<i32>, n: i64) -> void` | - |
+| `wire_get_i32` | `(out: ptr<i32>, src: ptr<u8>, n: i64) -> void` | - |
+| `wire_put_f32_be` | `(out: ptr<u8>, src: ptr<f32>, n: i64) -> void` | - |
+| `wire_get_f32_be` | `(out: ptr<f32>, src: ptr<u8>, n: i64) -> void` | - |
+| `wire_put_f64_be` | `(out: ptr<u8>, src: ptr<f64>, n: i64) -> void` | - |
+| `wire_get_f64_be` | `(out: ptr<f64>, src: ptr<u8>, n: i64) -> void` | - |
+| `wire_put_i32_be` | `(out: ptr<u8>, src: ptr<i32>, n: i64) -> void` | - |
+| `wire_get_i32_be` | `(out: ptr<i32>, src: ptr<u8>, n: i64) -> void` | - |
 

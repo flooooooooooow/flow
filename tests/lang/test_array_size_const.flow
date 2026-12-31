@@ -1,0 +1,48 @@
+# A constant names the size of a fixed array: one of this file, one built
+# from others, and one that an imported file exports. The same names used to
+# compile to a pointer, and the program crashed (#2594).
+import tests.fixtures.array_size.sizes { BANDS, TABLE }
+
+const KINDS: i32 = 4
+const TWICE: i32 = KINDS * 2  # a comment after the value
+const HEX: i32 = 0x0A
+
+struct Counts {
+    by_kind: array<i32, KINDS>,
+    gain: array<f32, BANDS>
+}
+
+struct Grid { cell: array<array<i32, KINDS>, TWICE> }
+
+function sum(xs: array<i32, KINDS>) -> i32 {
+    let mut total: i32 = 0
+    for i in 0..KINDS {
+        total = total + xs[i]
+    }
+    return total
+}
+
+function main() -> i32 {
+    let mut t: array<i32, KINDS> = [1, 2, 3, 4]
+    if t[3] != 4 { return 1 }
+    t[0] = 10
+    if sum(t) != 19 { return 2 }
+
+    let mut c: Counts = Counts { by_kind: [0; KINDS], gain: [0.5; BANDS] }
+    c.by_kind[KINDS - 1] = 7
+    if c.by_kind[3] != 7 or c.by_kind[0] != 0 { return 3 }
+    if c.gain[BANDS - 1] != 0.5 { return 4 }
+    if BANDS != 6 { return 5 }
+
+    let mut g: Grid = Grid { cell: [[0; KINDS]; TWICE] }
+    g.cell[7][3] = 5
+    if g.cell[7][3] != 5 or g.cell[6][3] != 0 { return 6 }
+
+    let mut w: array<i64, TABLE> = [2; 16]
+    let mut h: array<u8, HEX> = [1; 10]
+    let mut n: i64 = 0
+    for i in 0..16 { n = n + w[i] }
+    for i in 0..10 { n = n + h[i] as i64 }
+    if n != 42 { return 7 }
+    return 0
+}
