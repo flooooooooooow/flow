@@ -3,7 +3,7 @@
 `std.http_server` answers HTTP/1.1 requests and `std.http_client` makes them.
 `std.http_message` holds the request, the response and the parser. Both pass
 its names on, so a program needs one import. `std.socket` holds the TCP
-sockets under them.
+sockets under them. `std.https` and `std.tls` add TLS.
 
 ## A server
 
@@ -181,12 +181,67 @@ A call without a `User-Agent` header says `flow`.
 
 `http_encode(out, text)` writes text so that it can be part of an address.
 
+## HTTPS
+
+`std.https` has the same client and server over TLS:
+
+```flow ignore="fetches a page from the network"
+import std.http_client { HttpReply, http_reply_free }
+import std.https { https_get }
+
+function main() -> i32 {
+    let mut reply: HttpReply = https_get("https://example.com/")
+    if reply.status == 0 {
+        println("no reply: " + reply.error)
+        return 1
+    }
+    println(reply.body)
+    http_reply_free(&reply)
+    return 0
+}
+```
+
+```flow ignore="a server runs until it is stopped"
+import std.http_server { HttpRequest, HttpResponse, http_text, HttpServer, http_server_run }
+import std.https { https_server_open, https_server_close }
+import std.tls { tls_error }
+
+function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
+    http_text(res, "Hello")
+}
+
+function main() -> i32 {
+    let mut server: HttpServer = https_server_open("0.0.0.0", 443, "chain.pem", "key.pem", site)
+    if server.listener < 0 {
+        println(tls_error())
+        return 1
+    }
+    let rc: i32 = http_server_run(&server)
+    https_server_close(&server)
+    return rc
+}
+```
+
+`https_client_new` gives an `HttpClient` that keeps its connection, for
+`http_client_fetch`. Free it with `https_client_free`.
+
+The client checks the certificate and the name in it, and nothing turns that
+off. For a server with a certificate of your own, set `client.layer` to
+`tls_client_trusting("ca.pem")`. `tls_self_signed(cert, key, host)` writes a
+pair for development.
+
+TLS 1.2 is the oldest version either side speaks. A reply without a length
+that stops before the session ends is an error, because it can have been cut.
+
+OpenSSL does the work. `flow` looks for it when it builds a program. A build
+without it refuses every `https` call with a text that says so.
+
+For another protocol over TLS, `sock_stream` in `std.socket` takes a layer
+from `tls_client` or `tls_server`.
+
 ## Limits
 
-- The client speaks plain HTTP, so an `https` address is refused.
-- The server speaks plain HTTP. For the open internet, put a proxy with TLS
-  in front of it.
-- Addresses are numeric.
+- The server's address is numeric.
 - There is no HTTP/2 and no compression.
 - A program's own function named like a C socket function, such as `send` or
   `connect`, clashes with the C library when it links `std.socket`.
@@ -204,3 +259,7 @@ A call without a `User-Agent` header says `flow`.
 One run each on 2026-12-31, with other work on the machine. Flow at 1496fd59a,
 built by the compiler of 195d3c5b9. ApacheBench uses one thread too, so it is
 part of the limit.
+
+The same test with a handler of two lines over TLS 1.2, C backend: 92,453
+requests a second, none failed. With a new connection and handshake for each
+of 4,000 requests, 953 a second. Flow at 752d11bf0, the same compiler and day.

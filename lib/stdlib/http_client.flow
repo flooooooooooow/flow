@@ -61,9 +61,15 @@ export struct HttpClient {
     max_head: i64,
     # 0 gives the redirect itself as the reply.
     max_redirects: i32,
-    fd: i32,
+    # For https: a layer of std.tls, which has to outlive the client. An
+    # https address is refused while it is null.
+    layer: ptr<SockLayer>,
+    stream: SockStream,
     host: ptr<ByteBuf>,
     port: i32,
+    secure: bool,
+    # The text of the last failure.
+    why: ptr<ByteBuf>,
     reader: HttpReader
 }
 
@@ -284,20 +290,19 @@ function hc_remove_dots(out: ptr<ByteBuf>, at: i32) -> void {
 export function http_client_new() -> HttpClient {
     return HttpClient {
         timeout_ms: 30000, max_body: 67108864, max_head: 65536, max_redirects: 10,
-        fd: 0 - 1, host: bb_new(64), port: 0, reader: http_reader_new(65536, 67108864)
+        layer: null, stream: sock_stream(0 - 1, null, ""), host: bb_new(64), port: 0, secure: false,
+        why: bb_new(64), reader: http_reader_new(65536, 67108864)
     }
 }
 
 function hc_hang_up(c: ptr<HttpClient>) -> void {
-    if c.fd >= 0 {
-        sock_close(c.fd)
-        c.fd = 0 - 1
-    }
+    sock_stream_close(&c.stream)
 }
 
 export function http_client_free(c: ptr<HttpClient>) -> void {
     hc_hang_up(c)
     bb_free(c.host)
+    bb_free(c.why)
     http_reader_free(&c.reader)
 }
 
@@ -314,12 +319,12 @@ function hc_left_ms(deadline: i64) -> i32 {
 
 # Connect, unless the open connection leads there and is still good. Returns
 # "" or what went wrong, and in `reused` whether the connection is old.
-function hc_reach(c: ptr<HttpClient>, host: string, port: i32, deadline: i64, reused: ptr<bool>) -> string {
+function hc_reach(c: ptr<HttpClient>, host: string, port: i32, secure: bool, deadline: i64, reused: ptr<bool>) -> string {
     reused[0] = false
-    if c.fd >= 0 and port == c.port and strcmp(bb_cstr(c.host), host) == 0 {
+    if c.stream.fd >= 0 and port == c.port and secure == c.secure and strcmp(bb_cstr(c.host), host) == 0 {
         # A server that closed it, or sent what nobody asked for, shows here.
         let mut byte: array<u8, 1> = [0]
-        if sock_read(c.fd, &byte[0], 1) == sock_again() as i64 {
+        if sock_stream_read(&c.stream, &byte[0], 1) == sock_again() as i64 {
             reused[0] = true
             return ""
         }
@@ -329,7 +334,16 @@ function hc_reach(c: ptr<HttpClient>, host: string, port: i32, deadline: i64, re
     if fd < 0 {
         return sock_error(fd)
     }
-    c.fd = fd
+    let mut layer: ptr<SockLayer> = null
+    if secure {
+        layer = c.layer
+    }
+    c.stream = sock_stream(fd, layer, host)
+    if not sock_stream_ok(&c.stream) {
+        hc_hang_up(c)
+        return "TLS cannot start for this host"
+    }
+    c.secure = secure
     bb_clear(c.host)
     bb_puts(c.host, host)
     c.port = port
@@ -344,7 +358,7 @@ function hc_exchange(c: ptr<HttpClient>, out: ptr<ByteBuf>, reply: ptr<HttpReque
     quiet[0] = true
     while true {
         if can_send and sent < out.len {
-            let n: i64 = sock_write(c.fd, out.p + sent, (out.len - sent) as i64)
+            let n: i64 = sock_stream_write(&c.stream, out.p + sent, (out.len - sent) as i64)
             if n >= 0 {
                 sent = sent + n as i32
             } elif n != sock_again() as i64 {
@@ -352,12 +366,14 @@ function hc_exchange(c: ptr<HttpClient>, out: ptr<ByteBuf>, reply: ptr<HttpReque
                 can_send = false
             }
         }
-        let n: i64 = sock_read(c.fd, http_reader_room(&c.reader, HC_READ_SIZE), HC_READ_SIZE)
+        let n: i64 = sock_stream_read(&c.stream, http_reader_room(&c.reader, HC_READ_SIZE), HC_READ_SIZE)
         if n > 0 {
             http_reader_fill(&c.reader, n)
             quiet[0] = false
         } elif n != 0 and n != sock_again() as i64 {
-            return sock_error(n as i32)
+            bb_clear(c.why)
+            bb_puts(c.why, sock_stream_error(&c.stream, n as i32))
+            return bb_cstr(c.why)
         }
         if n >= 0 {
             let got: i32 = http_read_reply(&c.reader, reply, no_body, n == 0)
@@ -384,10 +400,8 @@ function hc_exchange(c: ptr<HttpClient>, out: ptr<ByteBuf>, reply: ptr<HttpReque
         if hc_left_ms(deadline) == 0 {
             return "timed out"
         }
-        let mut wait: SockWait = SockWait { fd: c.fd, want: SOCK_READ as i16, got: 0 }
-        if can_send and sent < out.len {
-            wait.want = (SOCK_READ | SOCK_WRITE) as i16
-        }
+        let mut wait: SockWait = SockWait { fd: c.stream.fd, want: 0, got: 0 }
+        wait.want = sock_stream_wants(&c.stream, true, can_send and sent < out.len) as i16
         sock_poll(&wait, 1, hc_left_ms(deadline))
     }
     return ""
@@ -487,6 +501,7 @@ export function http_call_free(call: ptr<HttpCall>) -> void {
 export function http_reply_free(reply: ptr<HttpReply>) -> void {
     free(reply.owned as ptr<void>)
     reply.owned = null
+    reply.error = ""
     reply.body = ""
     reply.body_len = 0
     http_request_free(&reply.message)
@@ -546,14 +561,14 @@ export function http_client_fetch(c: ptr<HttpClient>, call: ptr<HttpCall>) -> Ht
             reply.error = "not an http address"
             break
         }
-        if a.secure {
-            reply.error = "https is not supported"
+        if a.secure and c.layer == null {
+            reply.error = "https needs std.https"
             break
         }
         bb_clear(host)
         bb_put_bytes(host, text as ptr<u8> +a.host, (a.host_end - a.host) as i32)
         let mut reused: bool = false
-        reply.error = hc_reach(c, bb_cstr(host), a.port, deadline, &reused)
+        reply.error = hc_reach(c, bb_cstr(host), a.port, a.secure, deadline, &reused)
         if strlen(reply.error) > 0 {
             break
         }
@@ -602,6 +617,13 @@ export function http_client_fetch(c: ptr<HttpClient>, call: ptr<HttpCall>) -> Ht
         trusted = trusted and b.ok and hc_same_server(call.url, &first, bb_cstr(next), &b)
         bb_clear(url)
         bb_puts(url, bb_cstr(next))
+    }
+    if strlen(reply.error) > 0 {
+        # The text can belong to the client.
+        let n: i64 = strlen(reply.error)
+        reply.owned = malloc(n + 1) as ptr<u8>
+        memcpy(reply.owned, reply.error as ptr<u8>, n + 1)
+        reply.error = reply.owned as string
     }
     bb_free(out)
     bb_free(host)

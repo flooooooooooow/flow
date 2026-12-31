@@ -75,6 +75,9 @@ All notable changes to FLOW will be documented in this file.
   `tests/cgen/negative_index_array.flow`.
 - `flow fmt`, `flow python` and the language server read a file with a refinement type or a checked
   conversion (`let m: Month = n else { ... }`). They stopped at `where` and at `else` (#2576).
+- Standard library: HTTPS. `std.https` runs the HTTP client and server over TLS 1.2 and 1.3, and
+  `std.tls` is the layer for other protocols. A client always checks the certificate and its name.
+  See `docs/library/http.md`.
 - Dynamics: `matrix_spectral_radius` works for a square matrix of any size. `ga_analyze_control_search` and
   `guide_state_evolution` read only the top left 2x2 of a larger plant. Covered by
   `tests/lang/test_spectral_radius.flow`.

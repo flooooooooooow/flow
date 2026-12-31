@@ -2803,6 +2803,21 @@ An HTTP/1.1 server.  import std.http_server
 | `http_server_close` | `(s: ptr<HttpServer>) -> void` | - |
 | `http_serve` | `(port: i32, handler: (ptr<HttpRequest>, ptr<HttpResponse>) -> void) -> i32` | Serve this machine at `port` until the program ends. Returns 1 after printing why when the port cannot be used. |
 
+### `https.flow`
+
+HTTPS: std.http_server and std.http_client with std.tls under them.  let reply: HttpReply = https_get("https://example.com/")
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `https_client_new` | `() -> HttpClient` | A client for http and https addresses. When TLS cannot be set up, https addresses are refused and tls_error says why. Free it with https_client_free. |
+| `https_client_free` | `(c: ptr<HttpClient>) -> void` | - |
+| `https_fetch` | `(call: ptr<HttpCall>) -> HttpReply` | One call on a connection of its own. |
+| `https_get` | `(url: string) -> HttpReply` | - |
+| `https_server_open` | `(host: string, port: i32, cert_file: string, key_file: string, handler: (ptr<HttpRequest>, ptr<HttpResponse>) -> void) -> HttpServer` | Take connections as http_server_open does, over TLS. The listener is negative when the address or a file cannot be used, and tls_error has the text for a file. Close it with https_server_close. |
+| `https_server_close` | `(s: ptr<HttpServer>) -> void` | - |
+
 ### `interrupt.flow`
 
 Interrupt management and hardware barriers for embedded and bare-metal systems.  Provides global interrupt control, critical sections,
@@ -3848,7 +3863,7 @@ FLOW Slice Type A slice is a view into a contiguous block of memory (ptr + lengt
 
 TCP sockets that do not block, for macOS and Linux.  let server: i32 = sock_listen("127.0.0.1", 8080)
 
-**Structs:** `SockWait`
+**Structs:** `SockWait`, `SockLayer`, `SockStream`
 
 **Constants:**
 
@@ -3873,6 +3888,14 @@ TCP sockets that do not block, for macOS and Linux.  let server: i32 = sock_list
 | `sock_clock_ms` | `() -> i64` | Milliseconds of a clock that only goes forward, for timeouts. |
 | `sock_again` | `() -> i32` | The result of a call that has to wait. |
 | `sock_error` | `(e: i32) -> string` | The text of a negative result. |
+| `sock_stream` | `(fd: i32, layer: ptr<SockLayer>, name: string) -> SockStream` | The stream has to be closed with sock_stream_close also when it failed to start, which sock_stream_ok tells. |
+| `sock_stream_ok` | `(s: ptr<SockStream>) -> bool` | - |
+| `sock_stream_read` | `(s: ptr<SockStream>, p: ptr<u8>, n: i64) -> i64` | - |
+| `sock_stream_write` | `(s: ptr<SockStream>, p: ptr<u8>, n: i64) -> i64` | - |
+| `sock_stream_wants` | `(s: ptr<SockStream>, reading: bool, writing: bool) -> i32` | What to wait for before the next read, the next write, or either. |
+| `sock_stream_finish` | `(s: ptr<SockStream>) -> void` | - |
+| `sock_stream_close` | `(s: ptr<SockStream>) -> void` | - |
+| `sock_stream_error` | `(s: ptr<SockStream>, e: i32) -> string` | The text of a negative result of a read or a write. |
 
 ### `sorting/core.flow`
 
@@ -4198,6 +4221,21 @@ The monotonic clock. The UTC calendar clock is `std.utc`.
 | Name | Signature | Docs |
 |------|-----------|------|
 | `get_time` | `() -> f64` | - |
+
+### `tls.flow`
+
+TLS as a layer over a socket: a SockLayer for std.socket's streams, for a program that speaks a protocol of its own. std.https has it ready for HTTP.
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `tls_client` | `() -> ptr<SockLayer>` | For connecting to servers that the system trusts. Null when it cannot be set up, and tls_error says why. |
+| `tls_client_trusting` | `(ca_file: string) -> ptr<SockLayer>` | For connecting to servers whose certificate is in ca_file, or signed by one that is. The file is PEM. No other certificate is trusted. |
+| `tls_server` | `(cert_file: string, key_file: string) -> ptr<SockLayer>` | For accepting connections, with a certificate chain and its key in PEM files. |
+| `tls_error` | `() -> string` | Why the last of the three calls above gave null. |
+| `tls_free` | `(layer: ptr<SockLayer>) -> void` | Every stream with this layer has to be closed first. |
+| `tls_self_signed` | `(cert_file: string, key_file: string, host: string) -> bool` | Write a key and a certificate for `host` that is signed by itself and good for 30 days, for development. Only its owner can read the key file. |
 
 ### `ui.flow`
 
