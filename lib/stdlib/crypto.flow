@@ -28,3 +28,55 @@ function secure_random(buf: ptr<i8>, len: i64) -> i32 {
 function hmac_sha256(key: ptr<i8>, key_len: i64, data: ptr<i8>, data_len: i64, out: ptr<i8>) -> void {
     flow_hmac_sha256(key, key_len, data, data_len, out)
 }
+
+# HKDF with SHA-256 (RFC 5869): keys of any length from one secret.
+
+# Step one: a 32-byte key at prk from the input secret ikm. The salt may be
+# empty (null, 0).
+function hkdf_sha256_extract(salt: ptr<i8>, salt_len: i64, ikm: ptr<i8>, ikm_len: i64, prk: ptr<i8>) -> void {
+    let mut zeros: array<i8, 32> = [0; 32]
+    if salt == null or salt_len == 0 {
+        flow_hmac_sha256(&zeros[0], 32, ikm, ikm_len, prk)
+    } else {
+        flow_hmac_sha256(salt, salt_len, ikm, ikm_len, prk)
+    }
+}
+
+# Step two: out_len bytes at out from the 32-byte key prk. info names the
+# use, so that two uses of one secret get different keys. False when
+# out_len is over 8160 bytes, or info over 1024.
+function hkdf_sha256_expand(prk: ptr<i8>, info: ptr<i8>, info_len: i64, out: ptr<i8>, out_len: i64) -> bool {
+    if out_len < 0 or out_len > 8160 or info_len < 0 or info_len > 1024 {
+        return false
+    }
+    # The text of each round: the last block, info, the round's number.
+    let mut text: array<i8, 1088> = [0; 1088]
+    let mut block: array<i8, 32> = [0; 32]
+    let mut had: i64 = 0
+    let mut done: i64 = 0
+    let mut round: i32 = 1
+    while done < out_len {
+        let mut n: i64 = 0
+        while n < had {
+            text[n] = block[n]
+            n = n + 1
+        }
+        let mut i: i64 = 0
+        while i < info_len {
+            text[n] = info[i]
+            n = n + 1
+            i = i + 1
+        }
+        text[n] = (round as u8) as i8
+        flow_hmac_sha256(prk, 32, &text[0], n + 1, &block[0])
+        had = 32
+        i = 0
+        while i < 32 and done < out_len {
+            out[done] = block[i]
+            done = done + 1
+            i = i + 1
+        }
+        round = round + 1
+    }
+    return true
+}

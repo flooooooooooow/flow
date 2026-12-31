@@ -1,0 +1,58 @@
+# flow:lenient - the crypto functions take ptr<i8>
+# HKDF with SHA-256 on the three SHA-256 vectors of RFC 5869, appendix A.
+import "stdlib/crypto.flow"
+
+function digit(c: u8) -> i32 {
+    if c >= 97 { return c as i32 - 87 }
+    return c as i32 - 48
+}
+
+# The bytes of hex text into out. Returns how many.
+function unhex(s: string, out: ptr<i8>) -> i64 {
+    let p: ptr<u8> = s as ptr<u8>
+    let mut n: i64 = 0
+    while p[2 * n] != 0 {
+        out[n] = ((digit(p[2 * n]) * 16 + digit(p[2 * n + 1])) as u8) as i8
+        n = n + 1
+    }
+    return n
+}
+
+function same(a: ptr<i8>, b: ptr<i8>, n: i64) -> bool {
+    let mut i: i64 = 0
+    while i < n {
+        if a[i] != b[i] { return false }
+        i = i + 1
+    }
+    return true
+}
+
+function check(ikm: string, salt: string, info: string, prk: string, okm: string) -> bool {
+    let mut k: array<i8, 128> = [0; 128]
+    let mut s: array<i8, 128> = [0; 128]
+    let mut f: array<i8, 128> = [0; 128]
+    let mut want: array<i8, 128> = [0; 128]
+    let mut key: array<i8, 32> = [0; 32]
+    let mut out: array<i8, 128> = [0; 128]
+    let kn: i64 = unhex(ikm, &k[0])
+    let sn: i64 = unhex(salt, &s[0])
+    let fn_: i64 = unhex(info, &f[0])
+    hkdf_sha256_extract(&s[0], sn, &k[0], kn, &key[0])
+    let pn: i64 = unhex(prk, &want[0])
+    if pn != 32 or not same(&key[0], &want[0], 32) { return false }
+    let n: i64 = unhex(okm, &want[0])
+    if not hkdf_sha256_expand(&key[0], &f[0], fn_, &out[0], n) { return false }
+    # Nothing past the length asked for is written.
+    return same(&out[0], &want[0], n) and out[n] == 0
+}
+
+function main() -> i32 {
+    if not check("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", "000102030405060708090a0b0c", "f0f1f2f3f4f5f6f7f8f9", "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5", "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865") { return 1 }
+    if not check("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f", "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf", "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", "06a6b88c5853361a06104c9ceb35b45cef760014904671014a193f40c15fc244", "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87") { return 2 }
+    if not check("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", "", "", "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04", "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8") { return 3 }
+    let mut key: array<i8, 32> = [0; 32]
+    let mut out: array<i8, 32> = [0; 32]
+    if hkdf_sha256_expand(&key[0], null, 0, &out[0], 8161) { return 4 }
+    if hkdf_sha256_expand(&key[0], &out[0], 1025, &out[0], 32) { return 5 }
+    return 0
+}
