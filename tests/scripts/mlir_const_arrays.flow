@@ -366,6 +366,19 @@ function check_kept_execution() -> i32 {
     return T_PASS
 }
 
+# A pointer bound to a const array and written (#2676).
+function check_bound_writes() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(c, t_root() + "/tests/scripts/fixtures/mlir_const_arrays/bound_writes.flow")
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    if a_true("each binding has its own copy", s_contains(read_text(t_out()), "11 99 12 40\n10 10 20\n")) == false { return T_FAIL }
+    return T_PASS
+}
+
 function check_argument_execution() -> i32 {
     if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
         return t_skip("MLIR execution requires mlir-opt and mlir-translate")
@@ -405,6 +418,7 @@ function main() -> i32 {
     t_end("const_array_argument_copies_from_the_global", check_argument_mlir())
     t_end("const_array_argument_program_runs", check_argument_execution())
     t_end("kept_pointers_into_a_const_array_stay_good", check_kept_execution())
+    t_end("written_pointers_to_a_const_array_have_a_copy_each", check_bound_writes())
     t_end("many_distinct_const_array_extents_compile_in_c", check_many_distinct_extents_c())
     t_end("many_distinct_const_array_extents_use_only_read_global", check_many_distinct_extents_mlir())
     t_end("many_distinct_const_array_extents_program_runs", check_many_distinct_extents_execution())
