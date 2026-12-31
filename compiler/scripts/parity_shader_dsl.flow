@@ -363,6 +363,10 @@ function main() -> i32 {
         if sl_has(examples, f) {
             want = "stub"
         }
+        # A shader beside ordinary code: the code is kept.
+        if s_eq(f, "tests/lang/test_shader_beside_code.flow") {
+            want = "other"
+        }
         let got: string = pl_cat(WORK + "/flowc/" + k + ".expand")
         if not s_eq(got, want) {
             corpus_fail = corpus_fail + 1

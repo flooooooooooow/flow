@@ -90,6 +90,23 @@ function check_vault_reach_proves_and_refutes() -> i32 {
     return T_PASS
 }
 
+# The airlock under `reach`: a proof with the interlock, and without it the
+# four actions that open both doors.
+function check_airlock_reach_proves_and_refutes() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let rc: i32 = t_run_argv(s_words("./flow test --project examples/blood/airlock.flow"))
+    if rc != 0 or not a_file_contains(t_out(), "2 passed; 0 failed") {
+        outln("flow test examples/blood/airlock.flow: status " + s_itoa(rc))
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 # `./flow run PROGRAM -- ARGS` and check the status and a line of output.
 function run_with(program: string, args: string, status: i32, line: string) -> i32 {
     let argv: ptr<ProcStrs> = s_words("./flow run examples/blood/" + program + ".flow -- " + args)
@@ -135,6 +152,22 @@ function check_kepler_runs_each_moon() -> i32 {
     return run_with("kepler", "-n 9", 2, "kepler: between 1 and 8 moons")
 }
 
+# site/vs-blood/ is the page examples/blood/page/build.flow writes. The sources it
+# prints are tests: the airlock and the safe are proved, every month has a
+# quarter, and a locked vault keeps its balance.
+function check_home_page_is_current() -> i32 {
+    if t_run_argv(s_words("./flow tool examples/blood/page/build.flow --check")) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if t_run_argv(s_words("./flow test --project examples/blood/page/src/airlock.flow examples/blood/page/src/month.flow examples/blood/page/src/proved.flow")) != 0 {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("blood_examples")
     t_start()
@@ -144,9 +177,13 @@ function main() -> i32 {
     t_start()
     t_end("vault_reach_proves_and_refutes", check_vault_reach_proves_and_refutes())
     t_start()
+    t_end("airlock_reach_proves_and_refutes", check_airlock_reach_proves_and_refutes())
+    t_start()
     t_end("orbit_reads_the_command_line", check_orbit_reads_the_command_line())
     t_start()
     t_end("kepler_runs_each_moon", check_kepler_runs_each_moon())
+    t_start()
+    t_end("home_page_is_current", check_home_page_is_current())
     t_done()
     return 0
 }

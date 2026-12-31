@@ -1,0 +1,44 @@
+import "stdlib/sys.flow"
+
+# A physiologist: a heart is an oscillator.
+flow Heart {
+    state v: f64 = 0.5
+    state w: f64 = 0.0
+    param drive: f64 = 1.0
+
+    solver { dt 5 ms method rk4 }
+
+    v evolves as drive * w
+    w evolves as drive * (3.0 * (1.0 - v * v) * w - v)
+}
+
+# An engineer: a dial that turns 240 degrees, and the rates it may set.
+type Turn = u8 where self <= 240
+type Rate = u8 where self >= 40 and self <= 180
+
+function dialled(degrees: u8) -> Rate {
+    if degrees < 40 { return 40 }
+    let rate: Rate = degrees else { return 180 }
+    return rate
+}
+
+# A tester: try every turn of the dial.
+test "the dial is always safe" (every turn: Turn) {
+    let r = dialled(turn)
+    expect r >= 40 and r <= 180
+}
+
+# A nurse: write the change down, with the time.
+@derive(Json)
+struct Entry { at: u64, rate: u8 }
+
+function set_rate(degrees: u8) -> Entry with Clock {
+    return Entry { at: Clock.now(), rate: dialled(degrees) as u8 }
+}
+
+# An artist: a heart, lit from the inside.
+function light(x: f32, y: f32, beat: f32) -> f32 {
+    let q = x * x + y * y - 1.0
+    let edge = x * x * y * y * y - q * q * q
+    return if edge > 0.0 { 0.16 + edge * (0.3 + beat) } else { 0.0 }
+}

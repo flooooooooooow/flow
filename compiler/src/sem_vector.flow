@@ -1,0 +1,209 @@
+# @module flowc.sem_vector
+# @means  The rules for vecN<T>: N lanes of one scalar type.
+#
+# A vecN<T> with an integer or float lane of 8 to 64 bits and a power of two
+# of lanes, 2 to 64, is a checked type (TK_VECTOR). This module holds its
+# rules, and sem_check.flow asks it at each place a vector can appear:
+#
+#   a + b, a & b, a << b   lane by lane, on two vectors of one type
+#   a == b, a < b          lane by lane. The result is a mask: a vector of
+#                          integer lanes of the same width, each all ones
+#                          where the comparison holds and zero elsewhere
+#   x as vecN<T>           N copies of the scalar x
+#   v as vecM<U>           the same bytes read as another vector type
+#   vec_load<V>(p)         the lanes at p, which needs no alignment
+#   vec_store(p, v)        write the lanes to p
+#   vec_any(m), vec_all(m) whether some lane, or every lane, is nonzero
+#   vec_mask(m)            bit i is the top bit of lane i, as a u64
+#
+# Any other vecN<T> (a lane that is itself a vector, three lanes) stays
+# unchecked, as it was before this module.
+
+import .sem_util { sem_s_eq, sem_s_itoa }
+import .sem_types {
+    SemTys, TK_VOID, TK_BOOL, TK_I32, TK_I64, TK_U64, TK_POINTER, TK_STRING, TK_UNKNOWN, TK_VECTOR,
+    sem_ty_mk, sem_ty_vector, sem_ty_eq, sem_ty_kind, sem_ty_str,
+    sem_tk_is_int, sem_tk_is_float, sem_tk_lane_bits
+}
+import .sem_model { Sem, sem_err }
+
+# Whether N lanes of a scalar of kind `lane` make a checked vector type.
+export function sem_vector_shape_ok(lane: i32, lanes: i32) -> bool {
+    if sem_tk_lane_bits(lane) == 0 {
+        return false
+    }
+    return lanes == 2 or lanes == 4 or lanes == 8 or lanes == 16 or lanes == 32 or lanes == 64
+}
+
+function sem_vector_bytes(t: ptr<SemTys>, ty: i32) -> i32 {
+    return t.size[ty] * (sem_tk_lane_bits(t.kind[t.elem[ty]]) / 8)
+}
+
+# The type a comparison of two `ty` gives: integer lanes of the same width.
+export function sem_vector_mask_type(c: ptr<Sem>, ty: i32) -> i32 {
+    let t: ptr<SemTys> = c.t
+    let lane: i32 = t.kind[t.elem[ty]]
+    if sem_tk_is_float(lane) == false {
+        return ty
+    }
+    if sem_tk_lane_bits(lane) == 64 {
+        return sem_ty_vector(t, sem_ty_mk(t, TK_I64), t.size[ty])
+    }
+    return sem_ty_vector(t, sem_ty_mk(t, TK_I32), t.size[ty])
+}
+
+function sem_vector_is_compare(op: string) -> bool {
+    return sem_s_eq(op, "==") or sem_s_eq(op, "!=") or sem_s_eq(op, "<") or sem_s_eq(op, ">") or sem_s_eq(op, "<=") or sem_s_eq(op, ">=")
+}
+
+# The type of `lt op rt` when one side is a vector.
+export function sem_vector_binary(c: ptr<Sem>, op: string, lt: i32, rt: i32) -> i32 {
+    let t: ptr<SemTys> = c.t
+    let mut v: i32 = lt
+    let mut other: i32 = rt
+    if sem_ty_kind(t, lt) != TK_VECTOR {
+        v = rt
+        other = lt
+    }
+    let ok: i32 = sem_ty_kind(t, other)
+    # A vector literal takes the lane type of the other operand.
+    let mut literal: bool = false
+    if ok == TK_VECTOR and t.size[lt] == t.size[rt] {
+        if t.lit[lt] == 1 and t.lit[rt] == 0 {
+            v = rt
+            literal = true
+        } elif t.lit[rt] == 1 {
+            v = lt
+            literal = true
+        }
+    }
+    if ok != TK_UNKNOWN and literal == false and sem_ty_eq(t, lt, rt) == false {
+        if sem_tk_is_int(ok) or sem_tk_is_float(ok) {
+            sem_err(c, "'" + op + "' takes two vectors of one type, got " + sem_ty_str(t, lt) + " and " + sem_ty_str(t, rt) + ": write the scalar as `x as " + sem_ty_str(t, v) + "`")
+        } else {
+            sem_err(c, "'" + op + "' takes two vectors of one type, got " + sem_ty_str(t, lt) + " and " + sem_ty_str(t, rt))
+        }
+    }
+    if sem_vector_is_compare(op) {
+        return sem_vector_mask_type(c, v)
+    }
+    if sem_s_eq(op, "+") or sem_s_eq(op, "-") or sem_s_eq(op, "*") or sem_s_eq(op, "/") {
+        return v
+    }
+    if sem_s_eq(op, "%") or sem_s_eq(op, "&") or sem_s_eq(op, "|") or sem_s_eq(op, "^") or sem_s_eq(op, "<<") or sem_s_eq(op, ">>") {
+        if sem_tk_is_float(t.kind[t.elem[v]]) {
+            sem_err(c, "'" + op + "' is not defined for float lanes, got " + sem_ty_str(t, v))
+        }
+        return v
+    }
+    sem_err(c, "'" + op + "' is not defined for a vector, got " + sem_ty_str(t, v))
+    return v
+}
+
+# A cast with a vector on either side: 1 when it is allowed, 0 when it is
+# refused (the error is reported here), and -1 when neither side is a
+# vector.
+export function sem_vector_cast(c: ptr<Sem>, actual: i32, target: i32) -> i32 {
+    let t: ptr<SemTys> = c.t
+    let ka: i32 = sem_ty_kind(t, actual)
+    let kt: i32 = sem_ty_kind(t, target)
+    if ka != TK_VECTOR and kt != TK_VECTOR {
+        return 0 - 1
+    }
+    if actual < 0 or target < 0 or ka == TK_UNKNOWN or kt == TK_UNKNOWN {
+        return 1
+    }
+    if kt == TK_VECTOR and (sem_tk_is_int(ka) or sem_tk_is_float(ka)) {
+        return 1
+    }
+    if ka == TK_VECTOR and kt == TK_VECTOR {
+        # A literal is written out with the lanes of the target type.
+        if t.lit[actual] == 1 {
+            if t.size[actual] == t.size[target] {
+                return 1
+            }
+            sem_err(c, "Cannot cast a vector literal of " + sem_s_itoa(t.size[actual] as i64) + " lanes to " + sem_ty_str(t, target))
+            return 0
+        }
+        if sem_vector_bytes(t, actual) == sem_vector_bytes(t, target) {
+            return 1
+        }
+        sem_err(c, "Cannot cast " + sem_ty_str(t, actual) + " to " + sem_ty_str(t, target) + ": the two vector types differ in size")
+        return 0
+    }
+    if ka == TK_VECTOR {
+        sem_err(c, "Cannot cast " + sem_ty_str(t, actual) + " to " + sem_ty_str(t, target) + ": read one lane with `v[i]`")
+        return 0
+    }
+    sem_err(c, "Cannot cast " + sem_ty_str(t, actual) + " to " + sem_ty_str(t, target))
+    return 0
+}
+
+export function sem_vector_builtin_name(name: string) -> bool {
+    return sem_s_eq(name, "vec_load") or sem_s_eq(name, "vec_store") or sem_s_eq(name, "vec_any") or sem_s_eq(name, "vec_all") or sem_s_eq(name, "vec_mask")
+}
+
+# Whether `p` can be the address of lanes of `v`: a pointer to the lane
+# type, or a pointer whose target is not known.
+function sem_vector_lane_ptr(t: ptr<SemTys>, p: i32, v: i32) -> bool {
+    let k: i32 = sem_ty_kind(t, p)
+    if p < 0 or k == TK_UNKNOWN {
+        return true
+    }
+    if k != TK_POINTER {
+        return false
+    }
+    let pe: i32 = t.elem[p]
+    if pe < 0 or t.kind[pe] == TK_VOID or t.kind[pe] == TK_UNKNOWN {
+        return true
+    }
+    return sem_ty_eq(t, pe, t.elem[v])
+}
+
+# Whether `m` can be a mask: a vector of integer lanes, or not known.
+function sem_vector_is_mask(t: ptr<SemTys>, m: i32) -> bool {
+    let k: i32 = sem_ty_kind(t, m)
+    if m < 0 or k == TK_UNKNOWN {
+        return true
+    }
+    return k == TK_VECTOR and sem_tk_is_int(t.kind[t.elem[m]])
+}
+
+# The type of a call of a vector builtin. `targ` is the type argument, or
+# -1 when the call has none. `a0` and `a1` are the types of the first two
+# arguments and `nargs` says how many there are.
+export function sem_vector_builtin(c: ptr<Sem>, name: string, targ: i32, nargs: i32, a0: i32, a1: i32) -> i32 {
+    let t: ptr<SemTys> = c.t
+    if sem_s_eq(name, "vec_load") {
+        if targ < 0 or sem_ty_kind(t, targ) != TK_VECTOR or nargs != 1 {
+            sem_err(c, "vec_load takes a vector type and one pointer: vec_load<vec32<u8>>(p)")
+            return sem_ty_mk(t, TK_UNKNOWN)
+        }
+        if sem_vector_lane_ptr(t, a0, targ) == false {
+            sem_err(c, "vec_load<" + sem_ty_str(t, targ) + "> reads from a ptr<" + sem_ty_str(t, t.elem[targ]) + ">, got " + sem_ty_str(t, a0))
+        }
+        return targ
+    }
+    if sem_s_eq(name, "vec_store") {
+        if nargs != 2 or targ >= 0 {
+            sem_err(c, "vec_store takes a pointer and a vector: vec_store(p, v)")
+            return sem_ty_mk(t, TK_VOID)
+        }
+        let vk: i32 = sem_ty_kind(t, a1)
+        if a1 >= 0 and vk != TK_UNKNOWN and vk != TK_VECTOR {
+            sem_err(c, "vec_store writes a vector, got " + sem_ty_str(t, a1))
+        } elif vk == TK_VECTOR and sem_vector_lane_ptr(t, a0, a1) == false {
+            sem_err(c, "vec_store of a " + sem_ty_str(t, a1) + " writes to a ptr<" + sem_ty_str(t, t.elem[a1]) + ">, got " + sem_ty_str(t, a0))
+        }
+        return sem_ty_mk(t, TK_VOID)
+    }
+    if nargs != 1 or targ >= 0 {
+        sem_err(c, name + " takes one vector: " + name + "(a == b)")
+    } elif sem_vector_is_mask(t, a0) == false {
+        sem_err(c, name + " takes a vector of integer lanes, such as the result of a comparison, got " + sem_ty_str(t, a0))
+    }
+    if sem_s_eq(name, "vec_mask") {
+        return sem_ty_mk(t, TK_U64)
+    }
+    return sem_ty_mk(t, TK_BOOL)
+}

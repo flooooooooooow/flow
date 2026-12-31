@@ -1,0 +1,23 @@
+import "heart.flow"
+
+# Ten thousand hearts on every core, each at its own rate, for ten seconds.
+#
+# flow run examples/heart/crowd.flow
+let mut counted: [i32; 10000] = [0; 10000]
+
+function live(i: i32) -> i32 {
+    let mut h: Heart = heart_at((40 + i % 141) as u8)
+    let mut n: i32 = 0
+    for ms in 0 to 10000 { if beats(&h) { n += 1 } }
+    return n
+}
+
+function main() -> i32 {
+    parallel for i in 0 to 10000 {
+        counted[i] = live(i)
+    }
+    let mut all: i32 = 0
+    for i in 0 to 10000 { all += counted[i] }
+    println(all)
+    return 0
+}
