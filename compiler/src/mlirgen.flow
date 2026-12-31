@@ -21,7 +21,7 @@
 
 import .fileio { flowc_write_file }
 import .deploy { flowc_deploy_member_where }
-import .cgen { flowc_cgen_is_libc_clash, flowc_cgen_next_impl_marker }
+import .cgen { flowc_cgen_is_libc_clash, flowc_cgen_impl_markers }
 import .proof_lower { flowc_proof_erase }
 import .type_id {
     flowc_type_id_builtin_kind, flowc_type_family_id, flowc_type_schema_id,
@@ -5025,15 +5025,24 @@ function mlg_is_import_alias(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
 # `recv.m(x)` where recv is a struct with `impl T for S` calls `S_T_m`
 # (#2534), as the C emitter does in flowc_cgen_bind_methods.
 function mlg_bind_impl_method(m: ptr<Mlg>, t: i32, recv: i32) {
+    # The markers are found once for the module, whose text does not move.
+    if m[0].nmarks < 0 {
+        let mut count: array<i32, 1> = [0]
+        m[0].marks = flowc_cgen_impl_markers(m[0].src, &count[0])
+        m[0].nmarks = count[0]
+    }
+    if m[0].nmarks == 0 {
+        return
+    }
     let k: i32 = mlg_ft_struct(m, mlg_ft_pointee(m, mlg_expr_ft(m, recv)))
     if k < 0 {
         return
     }
     let st: i32 = m[0].st_node[k]
     let mut found: i32 = AST_NONE
-    let mut span: array<i32, 4> = [0, 0, 0, 0]
-    let mut at: i32 = flowc_cgen_next_impl_marker(m[0].src, 0, &span[0])
-    while at >= 0 {
+    let mut j: i32 = 0
+    while j < m[0].nmarks * 4 {
+        let span: ptr<i32> = &m[0].marks[j]
         if mlg_span_eq(m, span[2], span[3], mlg_ns(m, st), mlg_ne(m, st)) == 1 {
             let tl: i32 = span[1] - span[0]
             let yl: i32 = span[3] - span[2]
@@ -5055,7 +5064,7 @@ function mlg_bind_impl_method(m: ptr<Mlg>, t: i32, recv: i32) {
                 i = i + 1
             }
         }
-        at = flowc_cgen_next_impl_marker(m[0].src, at, &span[0])
+        j = j + 4
     }
     if found != AST_NONE {
         m[0].arena.nodes[t].start = mlg_ns(m, found)
@@ -26227,7 +26236,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         pool: malloc(MLG_POOL_CAP as i64), pool_len: 0,
         s_off: mlg_alloc_i32(MLG_MAX_STRS), s_len: mlg_alloc_i32(MLG_MAX_STRS), nstr: 0,
         needs_printf: 0,
-        st_node: mlg_alloc_i32(MLG_MAX_STRUCTS), nst: 0, sugar: 0 - 1,
+        st_node: mlg_alloc_i32(MLG_MAX_STRUCTS), nst: 0, sugar: 0 - 1, marks: null, nmarks: 0 - 1,
         la_elem: mlg_alloc_i32(MLG_MAX_ARRS), la_n: mlg_alloc_i32(MLG_MAX_ARRS), nla: 0,
         mr_elem: mlg_alloc_i32(MLG_MAX_ARRS), mr_n: mlg_alloc_i32(MLG_MAX_ARRS), nmr: 0,
         fn_node: mlg_alloc_i32(MLG_MAX_FNS), fn_ext: mlg_alloc_i32(MLG_MAX_FNS), fn_ovl: mlg_alloc_i32(MLG_MAX_FNS), fn_exp: mlg_alloc_i32(MLG_MAX_FNS), fn_mod: mlg_alloc_i32(MLG_MAX_FNS), nfn: 0,
