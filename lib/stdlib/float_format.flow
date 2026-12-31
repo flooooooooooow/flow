@@ -1,0 +1,49 @@
+# std.float_format: f64 to text with a chosen number of digits.
+#
+#   float_fixed(v, digits, buf, cap)        3.14159 with 2 is "3.14"
+#   float_significant(v, digits, buf, cap)  1234.5 with 2 is "1.2e+03"
+#   float_hex(v, buf, cap)                  0.5 is "0x1p-1", every bit kept
+#
+# Each writes text ended by a zero byte and returns its length, or -1 when
+# the text does not fit in cap bytes or digits is out of range. The digits
+# are the exact value of v, rounded to nearest: digits past the 17th are
+# those of the double itself.
+
+extern {
+    function snprintf(buf: ptr<u8>, n: i64, fmt: string, ...) -> i32
+}
+
+# A double has no digit after this one.
+const FLOAT_MAX_DIGITS: i32 = 1074
+
+function ff_checked(n: i32, buf: ptr<u8>, cap: i32) -> i32 {
+    if n < 0 or n >= cap {
+        if cap > 0 {
+            buf[0] = 0
+        }
+        return 0 - 1
+    }
+    return n
+}
+
+# `digits` digits after the point, from 0 to 1074.
+export function float_fixed(v: f64, digits: i32, buf: ptr<u8>, cap: i32) -> i32 {
+    if digits < 0 or digits > FLOAT_MAX_DIGITS {
+        return ff_checked(0 - 1, buf, cap)
+    }
+    return ff_checked(snprintf(buf, cap as i64, "%.*f", digits, v), buf, cap)
+}
+
+# `digits` significant digits, from 1 to 1074. An exponent is written when
+# the number is under 0.0001 or has more digits before the point than that.
+export function float_significant(v: f64, digits: i32, buf: ptr<u8>, cap: i32) -> i32 {
+    if digits < 1 or digits > FLOAT_MAX_DIGITS {
+        return ff_checked(0 - 1, buf, cap)
+    }
+    return ff_checked(snprintf(buf, cap as i64, "%#.*g", digits, v), buf, cap)
+}
+
+# Hexadecimal, which strtod reads back to the same double.
+export function float_hex(v: f64, buf: ptr<u8>, cap: i32) -> i32 {
+    return ff_checked(snprintf(buf, cap as i64, "%a", v), buf, cap)
+}

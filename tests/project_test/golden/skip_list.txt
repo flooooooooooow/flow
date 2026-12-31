@@ -1,0 +1,12 @@
+exit=0
+--- stdout
+tests/a_robot.flow::arm (example) skipped: needs a "robot"
+tests/a_robot.flow::warm (example)
+tests/a_robot.flow::no reason (example) skipped
+tests/b/same.flow
+tests/c/same.flow
+tests/d_fails.flow::wrong (example)
+tests/e_last.flow::after the failure (example)
+
+7 test case(s)
+--- stderr

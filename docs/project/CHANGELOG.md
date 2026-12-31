@@ -8,9 +8,20 @@ All notable changes to FLOW will be documented in this file.
   enums. The C used its type before declaring it. A function named as the value of a field, in a
   struct literal or an assignment, is stored as a function value. It was stored as a bare pointer, and
   the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
+- `flow test`: `@skip("reason")` before a named test leaves it out of a normal run. `--skipped`, or the
+  full name of the test in `--filter`, runs it.
+- `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
+  several machines.
 - Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
   results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
   `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
+- Standard library: `std.bigint` reads and writes decimal text and big-endian bytes, divides by a number
+  of any size (`bigint_div_rem`), and has `bigint_mod_pow` with an exponent and a modulus of any size.
+- Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
+- Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
+- Standard library: `std.float_format` writes an `f64` with a chosen number of decimals or significant
+  digits, or in hexadecimal.
+- Standard library: `str_next_word` in `std.string` splits on Unicode white space.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and
@@ -44,6 +55,9 @@ All notable changes to FLOW will be documented in this file.
 
 Flow 2.1.0, with compiler 0.12.0.
 
+- MLIR backend: an integer constant from an `@cImport` header has its C value, read with clang. It was
+  written as `# Undefined variable`. A header name with no integer value refuses the program and is
+  named in the message (#2575).
 - Compiler: the old-spelling warning also reports a trait method called by its old name:
   `Sq_Shape_area(...)` where `Shape.area(...)` is meant (#2184). It no longer passes over
   `Type_fn(...)` in a module that holds `impl Trait for Type`.
