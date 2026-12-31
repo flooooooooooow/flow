@@ -91,6 +91,50 @@ tests/delay.flow::integer delay is exact
 
 A filter without glob metacharacters is a case-insensitive substring match. A filter containing `*`, `?` or `[` uses glob matching.
 
+## Skipping a test
+
+`@skip` with a reason marks a test that a normal run leaves out:
+
+```flow
+function arm_angle() -> i32 {
+    return 90
+}
+
+@skip("needs the robot on the bench")
+test "the arm reaches 90 degrees" {
+    expect arm_angle() == 90
+}
+```
+
+The run prints `skipped: needs the robot on the bench` and counts it. A
+skipped test runs when it is asked for by its full name, and `--skipped` runs
+all of them:
+
+```bash
+flow test --filter 'the arm reaches 90 degrees'
+flow test --skipped
+```
+
+The mark is for a named test. A program with `main()` has none.
+
+## Several files at once, several machines
+
+```bash
+flow test --jobs 4
+flow test -j 0
+flow test --shard 1/3
+```
+
+`--jobs` sets how many files are compiled and tested at the same time. The
+default is 1, and 0 means one for each core. The report has the same order as
+a run with one job. `jobs = 4` under `[test]` in `flow.toml` sets the
+default for a project. Tests that share a file on disk or a port need one job.
+
+`--shard K/N` runs part `K` of `N`. The files that hold a selected test are
+dealt out in turn, so the parts depend only on the options and the files, and
+together they are the whole set. A file is never split. A part with no file
+passes.
+
 ## Backends
 
 The normal project default is the portable C backend:
@@ -174,6 +218,104 @@ tests/graph.rejects_a_zero_delay_cycle.exitcode
 
 Most named tests should use `expect` rather than goldens. Goldens are intended for observable protocol/diagnostic/output contracts.
 
+## The four kinds
+
+There is one `test` keyword. The kind of a test is how its parameters get
+their values.
+
+| Header | Kind | Runs the body |
+|---|---|---|
+| `test "n"` | example | once |
+| `test "n" (some x: T)` | some | on values drawn at random, shrunk on failure |
+| `test "n" (every x: T)` | every | on each value of a finite type |
+| `test "n" (reach s: State from INIT, by a: Action -> EXPR)` | reach | on each state the model can get to |
+
+A finite type is `bool`, an enum with no payload, an integer refinement with
+a bounded range, or a struct whose fields are finite types. The compiler
+numbers its values, so a test writes no `encode` or `decode`.
+
+```flow
+type Month = u8 where self >= 1 and self <= 12
+
+function quarter(m: Month) -> u8 {
+    return ((m as u8) - 1) / 3 + 1
+}
+
+test "every month has a quarter" (every m: Month) {
+    expect quarter(m) >= 1 and quarter(m) <= 4
+}
+
+test "a quarter is three months" (some m: Month, some n: Month) {
+    expect (m as u8) != (n as u8) or quarter(m) == quarter(n)
+}
+```
+
+`every` with several parameters runs their product, the last parameter
+turning fastest. A failure names the values:
+
+```text
+every failed:
+  m = 7
+  expect failed (line 19)
+```
+
+`some` takes a finite type or an integer. A failing case shrinks toward the
+first value of a type and toward zero for an integer.
+
+`reach` starts at the state after `from` and applies the expression after
+`->` for each value of the action type. The expression has the state type, or
+`Option<State>`, where `Option.None` means the action is refused.
+
+```flow
+import std.sum
+
+enum Door { Shut, Open }
+struct State { inner: Door, outer: Door }
+enum Action { Inner, Outer }
+
+function next(s: State, a: Action) -> Option<State> {
+    let mut t: State = s
+    if a == Action.Inner {
+        if s.inner == Door.Shut and s.outer == Door.Open { return Option.None }
+        t.inner = Door.Open
+        if s.inner == Door.Open { t.inner = Door.Shut }
+    } else {
+        if s.outer == Door.Shut and s.inner == Door.Open { return Option.None }
+        t.outer = Door.Open
+        if s.outer == Door.Open { t.outer = Door.Shut }
+    }
+    return Option.Some(t)
+}
+
+function shut() -> State {
+    return State { inner: Door.Shut, outer: Door.Shut }
+}
+
+test "both doors are never open"
+    (reach s: State from shut(), by a: Action -> next(s, a)) {
+    expect !(s.inner == Door.Open and s.outer == Door.Open)
+}
+```
+
+A pass is a proof and prints its size, `reach proved: 3 states, 4
+transitions`. A failure prints the shortest run of actions from the start,
+each by name, and the state it reaches.
+
+`flow test --list` shows the kind of each test, and `--kind` selects one:
+
+```bash
+flow test --list
+flow test --kind reach
+```
+
+A finite type is declared in the file of the test. One type has at most
+1048576 values, and `every` runs at most 1048576 cases. A type that is not
+finite is a compile error that names the parameter or the field.
+
+A test that is expected to fail has no form of its own. It takes the sibling
+`.exitcode` and `.expected` files of a named test, which pin the printed
+trace.
+
 ## Properties
 
 A test block that takes a tape is a property. The runner calls it on many
@@ -229,11 +371,10 @@ A failing property prints its seed, so `--seed` with that number runs the
 same cases again. `FLOW_TEST_SEED` and `FLOW_TEST_CASES` set the same two
 values, and an option wins over its variable.
 
-There are three limits. The parameter is one `name: ptr<Tape>` on the header line. An
-`expect` is shrunk only when it starts a line of the block: one inside a
-helper function ends the process as it does in a plain test, and the failure
-is reported without a shrunk input. The block ends at the first `}` at the
-header's indentation.
+There are two limits. The parameter is one `name: ptr<Tape>`. An `expect` is
+shrunk only when it is a statement of the block: one inside a helper function
+ends the process as it does in a plain test, and the failure is reported
+without a shrunk input. The same holds for `every` and `reach`.
 
 A property that is expected to fail, such as a demonstration of a known bug,
 takes the same sibling `.exitcode` and `.expected` files as any named test.

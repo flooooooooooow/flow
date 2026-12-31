@@ -1,0 +1,8 @@
+# A refinement type and a function that takes it, for the files that import
+# them.
+
+export type Month = u8 where self >= 1 and self <= 12
+
+export function quarter(m: Month) -> i32 {
+    return ((m as u8) as i32 - 1) / 3 + 1
+}

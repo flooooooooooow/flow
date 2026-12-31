@@ -1,0 +1,250 @@
+<!-- One card for each section: Flow's code, why it reads that way, and Blood's
+     version on a slip. build.flow fills the slots from src/ and blood_code.html.
+     data-tab names the tab of the section that a listing belongs to. -->
+<!-- card: meta -->
+<div class="vs-flow">
+  <div data-tab="0">{{code observation}}</div>
+  <div data-tab="1">{{code orbit}}</div>
+  <div data-tab="2">{{code stars}}</div>
+  <div data-tab="3">{{code chart}}</div>
+</div>
+<ul class="vs-why">
+  <li>json, command lines, columns, urls, random draws and printing come with the compiler.</li>
+  <li>an empty <code>Option</code> is left out of the JSON. no setting asks for it.</li>
+  <li>write your own as a <code>derive function</code>. it runs at compile time, away from your files and network.</li>
+</ul>
+<!-- next: meta -->
+<h3>the orbit command prints moons. a <code>flow</code> block moves them.</h3>
+<figure class="pop-stage" data-show="0">
+  <canvas id="pop-moons" role="img" aria-label="Moons on elliptical orbits around a planet"></canvas>
+  <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.142857" value="0.428571" aria-label="Number of moons"></label>
+  <output></output>
+</figure>
+<div class="next-code">{{code moons}}<p>you write how each quantity changes. the compiler writes the integrator.</p></div>
+<!-- card: verify -->
+<div class="vs-flow">
+  <div data-tab="0">{{code airlock bug}}</div>
+  <div data-tab="1">{{code airlock test}}</div>
+</div>
+<ul class="vs-why">
+  <li>the test line is the whole specification: start shut, try each side, reach every state.</li>
+  <li>with the interlock off it fails, and prints the shortest way in.</li>
+  <li>with it on it passes, and a pass covers every state.</li>
+</ul>
+<!-- next: verify -->
+<h3>two doors have nine states. the air between them has a pressure, so check that too.</h3>
+<figure class="pop-stage" data-show="1">
+  <canvas id="pop-air" role="img" aria-label="Air leaving a chamber before the outer door opens, and the pressure over time"></canvas>
+  <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.01" value="0.28" aria-label="When the outer door opens"></label>
+  <output></output>
+</figure>
+<div class="next-code">{{code chamber}}<p><code>always</code> is checked at every step while the equation runs.</p></div>
+<!-- card: ui -->
+<div class="vs-flow">{{code drum}}</div>
+<ul class="vs-why">
+  <li>the page sends a <code>Msg</code> for every tap, and one <code>match</code> answers.</li>
+  <li>this listing is the drum's state. drawing it is a few hundred more lines of Flow.</li>
+  <li>blood is ahead here: it ships a UI library for macOS and Linux, and Flow has none yet.</li>
+</ul>
+<!-- next: ui -->
+<h3>a drum machine keeps one clock. give four drummers their own, and let them listen.</h3>
+<figure class="pop-stage" data-show="2">
+  <canvas id="pop-band" role="img" aria-label="Four drummers and their last few seconds of beats"></canvas>
+  <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.01" value="0" aria-label="How closely the drummers listen"></label>
+  <output></output>
+</figure>
+<div class="next-code">{{code drummers}}<p>nobody wrote the rhythm. it comes out of four equations.</p></div>
+<!-- card: shrinking -->
+<div class="vs-flow">{{code vault}}</div>
+<ul class="vs-why">
+  <li><code>@derive(Draw, Show)</code> makes the random actions and prints the failing run.</li>
+  <li>the runner found this bug and cut it down to three actions: deposit 1, lock, withdraw 1.</li>
+</ul>
+<!-- next: shrinking -->
+<h3>random runs look for a bug. make the safe small enough and search all of it.</h3>
+<figure class="pop-stage" data-show="3">
+  <canvas id="pop-proof" role="img" aria-label="Every state a small safe can reach"></canvas>
+  <label><span class="pop-means"></span><input type="range" min="0" max="1" step="1" value="1" aria-label="Whether taking a coin checks the seal"></label>
+  <output></output>
+</figure>
+<div class="next-code">{{code proved}}<p><code>Coins</code> holds 0 to 3 and nothing else, so the search ends.</p></div>
+<!-- card: effects -->
+<div class="vs-flow">
+  <div data-tab="0">{{code note main}}</div>
+  <div data-tab="1">{{code note test}}</div>
+  <div data-tab="2">{{code note fault}}</div>
+</div>
+<ul class="vs-why">
+  <li><code>with Fs, Clock</code> is part of the type. a caller that has neither does not compile.</li>
+  <li>the failing disk comes with the standard library: <code>SimFs(2, -1)</code> fails write 2.</li>
+</ul>
+<!-- next: effects -->
+<h3>one failed write is one test. here every disk operation fails in turn.</h3>
+<figure class="pop-stage" data-show="4">
+  <canvas id="pop-faults" role="img" aria-label="The note after a fault at each disk operation, for two ways of saving"></canvas>
+  <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.2" value="0.2" aria-label="Which operation fails"></label>
+  <output></output>
+</figure>
+<div class="next-code">{{code crashes}}<p>a <code>capability</code> can keep state, so this disk counts operations until it is time to fail.</p></div>
+<!-- card: store -->
+<div class="vs-flow"><div class="ic-diff">{{edits}}</div></div>
+<ul class="vs-why">
+  <li>flowc keeps the parse of each module and the check of each function.</li>
+  <li>building this program again reads 18 stored records and parses nothing.</li>
+  <li>flowc is written in Flow. it compiles itself on every change, and the outputs have to match.</li>
+</ul>
+<!-- card: refinements -->
+<div class="vs-flow">{{code month}}</div>
+<ul class="vs-why">
+  <li>the range on the type is also the test plan: <code>every m: Month</code> runs all twelve.</li>
+  <li>input from outside goes through a <code>let</code> with an <code>else</code>.</li>
+  <li><code>Option&lt;Month&gt;</code> is one byte. the empty case uses a number no month has.</li>
+</ul>
+<!-- card: wasm -->
+<div class="vs-flow">{{code fluid}}</div>
+<ul class="vs-why">
+  <li>this is the function that moves the drops above, copied from the program by the build.</li>
+  <li>every picture on this page is in one file of {{wasm size}} KB.</li>
+  <li>the method is Blood's. it was ported line by line, and the two move alike.</li>
+</ul>
+<!-- next: wasm -->
+<h3>three thousand storms start almost in one place.</h3>
+<figure class="pop-stage" data-show="5">
+  <canvas id="pop-storm" role="img" aria-label="Three thousand points tracing the Lorenz attractor"></canvas>
+  <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.01" value="0.3" aria-label="How far apart the storms start"></label>
+  <output></output>
+</figure>
+<div class="next-code">{{code storm}}<p>this is the whole model. the drawing is separate.</p></div>
+<!-- card: borrowing -->
+<div class="vs-flow">{{code longer}}</div>
+<ul class="vs-why">
+  <li>one <code>if</code>, used as a value. there is no view type to spell.</li>
+  <li>strict mode refuses a string, span or pointer into a local that leaves its function.</li>
+  <li>blood also stops you moving a string while something views it. Flow copies there, so there is no move to stop.</li>
+</ul>
+<!-- card: concurrency -->
+<div class="vs-flow">
+  <div data-tab="0">{{code all}}</div>
+  <div data-tab="1">{{code race}}</div>
+  <div data-tab="2">{{code race_ok}}</div>
+  <div data-tab="3">{{code scope}}</div>
+</div>
+<ul class="vs-why">
+  <li>a fetch is a call. the block around it decides who wins and who is cancelled.</li>
+  <li>the network is an effect, so a test can take down any mirror and run on a virtual clock.</li>
+</ul>
+<!-- next: concurrency -->
+<h3>so take them all down. four rules, sixteen ways for the mirrors to fail.</h3>
+<figure class="pop-grid"><figcaption>a blue cell returned ok, and the number is when, in ms.</figcaption>{{outages}}</figure>
+<!-- card: proof -->
+<div class="vs-flow">{{code bytes}}</div>
+<ul class="vs-why">
+  <li><code>U8x32</code> is a struct in the standard library. clang turns it into vector compares.</li>
+  <li>blood is ahead here: it checks a wide load for you. in Flow the loop's length test is yours to get right.</li>
+</ul>
+<!-- next: bench -->
+<h3>blood's lead over the same libraries: what its page says, and what this Mac measured.</h3>
+<div class="claims">{{claims}}</div>
+<ul class="vs-why">
+  <li>two leads came out smaller here, simdjson and libjpeg-turbo. two came out larger, and ripgrep held.</li>
+  <li>blood's benchmark repo names a cloud AMD EPYC and this is an M4 Max, which moves all five.</li>
+  <li>Flow took Blood's table layouts and parsers, with credit, and moved level or ahead. the lead belonged to the algorithm.</li>
+  <li>most of the JSON row is a checksum, and Flow's test program skips a copy that Blood's makes.</li>
+</ul>
+<!-- who -->
+<section id="who" class="bs-band"><div class="bs-rail"><h2>who flow is for</h2><p>people who think in more than one way.</p></div>
+<div class="bs-body bs-explain">
+  <p class="who-line">bring every way you think.</p>
+  <p class="who-lead">a physicist writes an equation. a tester writes a rule. an artist draws. most projects give each of them another language, and something gets lost at every crossing. in Flow each has its own notation, and they share one file, one set of types and one compiler.</p>
+  <h3>a heart, written by five people. all five can be you.</h3>
+  <div class="next">
+    <figure class="pop-stage" data-show="6">
+      <canvas id="pop-heart" role="img" aria-label="A heart beating at the rate on the dial, and the line it traces"></canvas>
+      <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.0125" value="0.3" aria-label="Turn of the dial"></label>
+      <output></output>
+      <p class="who-after">the picture runs the code beside it. turn the dial as far as it goes: the rate holds at 180, because the type says so.</p>
+    </figure>
+    <div class="next-code">{{code heart}}</div>
+  </div>
+  <h3 class="ways-head">one heart, thirteen ways to run it.</h3>
+  <p class="who-lead">the model is in <code>heart.flow</code>. ten of these run that file as it is. the browser and the GPU have a copy of its equation, and the shader draws its shape. the output is what each one printed.</p>
+  <div class="ways">
+    <div class="ways-tabs" role="tablist" aria-label="Ways to run the heart"><button type="button" role="tab" id="way-tab-0" aria-controls="way-0" aria-selected="true" tabindex="0">native</button><button type="button" role="tab" id="way-tab-1" aria-controls="way-1" aria-selected="false" tabindex="-1">the C</button><button type="button" role="tab" id="way-tab-2" aria-controls="way-2" aria-selected="false" tabindex="-1">MLIR</button><button type="button" role="tab" id="way-tab-3" aria-controls="way-3" aria-selected="false" tabindex="-1">in memory</button><button type="button" role="tab" id="way-tab-4" aria-controls="way-4" aria-selected="false" tabindex="-1">the browser</button><button type="button" role="tab" id="way-tab-5" aria-controls="way-5" aria-selected="false" tabindex="-1">every rate</button><button type="button" role="tab" id="way-tab-6" aria-controls="way-6" aria-selected="false" tabindex="-1">command line</button><button type="button" role="tab" id="way-tab-7" aria-controls="way-7" aria-selected="false" tabindex="-1">sound</button><button type="button" role="tab" id="way-tab-8" aria-controls="way-8" aria-selected="false" tabindex="-1">light</button><button type="button" role="tab" id="way-tab-9" aria-controls="way-9" aria-selected="false" tabindex="-1">the GPU</button><button type="button" role="tab" id="way-tab-10" aria-controls="way-10" aria-selected="false" tabindex="-1">every core</button><button type="button" role="tab" id="way-tab-11" aria-controls="way-11" aria-selected="false" tabindex="-1">a small device</button><button type="button" role="tab" id="way-tab-12" aria-controls="way-12" aria-selected="false" tabindex="-1">Python</button></div>
+    <div class="way" role="tabpanel" id="way-0" aria-labelledby="way-tab-0">
+      <div class="way-run"><p class="way-cmd">flow run run.flow</p><div class="way-out">12</div><p class="way-why">ten seconds at 72 a minute is twelve beats. Flow writes C and clang builds it.</p></div>
+      {{way run}}
+    </div>
+    <div class="way" role="tabpanel" id="way-1" aria-labelledby="way-tab-1" hidden>
+      <div class="way-run"><p class="way-cmd">flow compile run.flow</p><div class="way-out">build/run.c</div><p class="way-why">this is the C it writes for beats(). you can read it, step through it, or hand it to someone who has never heard of Flow.</p></div>
+      <pre class="code" tabindex="0"><code><span class="l"><i class="t">bool</i> beats(Heart* h) {</span><span class="l">  <i class="t">double</i> before = h-&gt;v;</span><span class="l">  Heart_step(h, <i class="n">0.001</i>);</span><span class="l">  <i class="k">return</i> before &lt; <i class="n">0.0</i> &amp;&amp; h-&gt;v &gt;= <i class="n">0.0</i>;</span><span class="l">}</span></code></pre>
+    </div>
+    <div class="way" role="tabpanel" id="way-2" aria-labelledby="way-tab-2" hidden>
+      <div class="way-run"><p class="way-cmd">flow run --backend=mlir run.flow</p><div class="way-out">12</div><p class="way-why">the same file through MLIR and LLVM. the same twelve beats.</p></div>
+      {{way run}}
+    </div>
+    <div class="way" role="tabpanel" id="way-3" aria-labelledby="way-tab-3" hidden>
+      <div class="way-run"><p class="way-cmd">flow jit run.flow</p><div class="way-out">12</div><p class="way-why">no program is written to disk. with --hot-reload it watches the file and swaps in what you change.</p></div>
+      {{way run}}
+    </div>
+    <div class="way" role="tabpanel" id="way-4" aria-labelledby="way-tab-4" hidden>
+      <div class="way-run"><p class="way-cmd">emcc page.c -o page.wasm</p><div class="way-out">you are looking at it</div><p class="way-why">the heart above is the same equation as WebAssembly, in steps of 5 ms.</p></div>
+      {{way heart}}
+    </div>
+    <div class="way" role="tabpanel" id="way-5" aria-labelledby="way-tab-5" hidden>
+      <div class="way-run"><p class="way-cmd">flow test heart.flow</p><div class="way-out">the heart keeps time ... ok</div><p class="way-why">one test, all 141 rates, a full minute each. every one is within a beat of its dial.</p></div>
+      {{way heart test}}
+    </div>
+    <div class="way" role="tabpanel" id="way-6" aria-labelledby="way-tab-6" hidden>
+      <div class="way-run"><p class="way-cmd">flow run chart.flow -- --rate 90 --seconds 3</p><div class="way-out">{"number":1,"at_ms":358}
+{"number":2,"at_ms":1024}
+{"number":3,"at_ms":1691}
+{"number":4,"at_ms":2358}</div><p class="way-why">two structs. one becomes the flags, the other becomes the JSON.</p></div>
+      {{way chart}}
+    </div>
+    <div class="way" role="tabpanel" id="way-7" aria-labelledby="way-tab-7" hidden>
+      <div class="way-run"><p class="way-cmd">flow run sound.flow</p><div class="way-out"><audio controls preload="none" src="heart.m4a" aria-label="The heart at 72 beats a minute"></audio></div><p class="way-why">press play. every thump is a beat of the equation, through a drum made of one sine wave.</p></div>
+      {{way sound}}
+    </div>
+    <div class="way" role="tabpanel" id="way-8" aria-labelledby="way-tab-8" hidden>
+      <div class="way-run"><p class="way-cmd">flow shader pulse.flow</p><div class="way-out"><canvas id="way-light" role="img" aria-label="A glowing heart drawn by a shader"></canvas></div><p class="way-why">a shader is a block in the language. this one runs on your GPU now, from the WGSL that Flow wrote.</p></div>
+      {{way pulse}}
+    </div>
+    <div class="way" role="tabpanel" id="way-9" aria-labelledby="way-tab-9" hidden>
+      <div class="way-run"><p class="way-cmd">flow gpu-lower thousand.flow --target metal --run --ulp 8192</p><div class="way-out">buffer 0 (f32 x1000): 180/1000 bit-identical, max 7478 ulp at [78]
+buffer 1 (f32 x1000): 129/1000 bit-identical, max 5471 ulp at [26]
+PASS metal examples/heart/thousand.flow</div><p class="way-why">one heart on each thread. the same kernel runs on the CPU to check it. after 1,000 steps they agree to within 0.1%.</p></div>
+      {{way thousand}}
+    </div>
+    <div class="way" role="tabpanel" id="way-10" aria-labelledby="way-tab-10" hidden>
+      <div class="way-run"><p class="way-cmd">flow run crowd.flow</p><div class="way-out">182434</div><p class="way-why">ten thousand hearts for ten seconds each. the change is one word: parallel.</p></div>
+      {{way crowd}}
+    </div>
+    <div class="way" role="tabpanel" id="way-11" aria-labelledby="way-tab-11" hidden>
+      <div class="way-run"><p class="way-cmd">flow run pacemaker_tick.flow</p><div class="way-out">a heart at 40 needs no pacing</div><p class="way-why">@rt_safe refuses a function that allocates, waits or prints. this one can sit in a timer interrupt.</p></div>
+      {{way pacemaker_tick}}
+    </div>
+    <div class="way" role="tabpanel" id="way-12" aria-labelledby="way-tab-12" hidden>
+      <div class="way-run"><p class="way-cmd">flow python pulse_rate.flow</p><div class="way-out">&gt;&gt;&gt; import pulse_rate
+&gt;&gt;&gt; pulse_rate.count_beats(72, 10)
+12</div><p class="way-why">it builds a wheel for pip. Python calls the function and the heart runs as compiled code.</p></div>
+      {{way pulse_rate}}
+    </div>
+  </div>
+  <div class="who">
+    <div><h3>what people do with it</h3><ul>
+      <li><b>move:</b> oscillators, circuits, neurons, planets, control loops.</li>
+      <li><b>sound and light:</b> synths, shaders, games.</li>
+      <li><b>be sure:</b> units, ranges, tests that try every case, proofs.</li>
+      <li><b>run things:</b> services, databases, files that survive a crash.</li>
+      <li><b>go anywhere:</b> C, WebAssembly, the GPU, and MLIR when you want it.</li>
+    </ul><p>around it an ecosystem is starting: a package registry, and a compiler written in Flow. it is early, and there is room to build the piece you wish existed.</p></div>
+    <div><h3>what is blood good for?</h3>
+      <p class="who-nothing">nothing, when you have flow.</p>
+      <p>fine. it has a native UI library, it checks wide loads, and it checks moves against views. we have seen them. they are on the list.</p>
+      <p>it also wrote some lovely table layouts. we took those.</p></div>
+  </div>
+  <div class="who-thanks"><h3>thank you, blood</h3>
+    <p>jokes aside, I am thankful for Blood. it showed me where Flow stands, and it gave me more direction. bounded types, derive templates and task blocks are in Flow because Blood set the bar.</p>
+    <p class="who-still">Flow is still the better choice.</p>
+  </div>
+</div></section>

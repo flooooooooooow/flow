@@ -1,0 +1,13 @@
+import "heart.flow"
+
+# The heart as a Python module.
+#
+# flow python examples/heart/pulse_rate.flow
+# python3 -c "import pulse_rate; print(pulse_rate.count_beats(72, 10))"
+export function count_beats(bpm: i32, seconds: i32) -> i32 {
+    let asked: i32 = if bpm > 255 { 255 } else { bpm }
+    let mut h: Heart = heart_at((if asked < 0 { 0 } else { asked }) as u8)
+    let mut n: i32 = 0
+    for ms in 0 to seconds * 1000 { if beats(&h) { n += 1 } }
+    return n
+}

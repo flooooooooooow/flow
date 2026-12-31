@@ -52,8 +52,8 @@ import .sem_types {
     SemTys, NO_SIZE,
     TK_VOID, TK_BOOL, TK_I8, TK_I16, TK_I32, TK_I64, TK_I128, TK_U8, TK_U16, TK_U32,
     TK_U64, TK_U128, TK_F32, TK_F64, TK_C64, TK_C128, TK_STRING, TK_STRUCT, TK_ARRAY,
-    TK_SPAN, TK_POINTER, TK_FUNCTION, TK_NULL, TK_TYPE_ALIAS, TK_DISTINCT, TK_UNKNOWN,
-    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_literal, sem_ty_settle, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
+    TK_SPAN, TK_POINTER, TK_FUNCTION, TK_NULL, TK_TYPE_ALIAS, TK_DISTINCT, TK_UNKNOWN, TK_VECTOR,
+    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_literal, sem_ty_vector_literal, sem_ty_settle, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
     sem_ty_nparams, sem_ty_param, sem_ty_add_param, sem_ty_neffects, sem_ty_effect, sem_ty_add_effect, sem_ty_str, sem_ty_eq,
     sem_tk_is_int, sem_tk_is_float, sem_tk_is_numeric,
     sem_span_is_mutable, sem_is_span_type_name, sem_span_element_name, sem_format_span_type,
@@ -69,6 +69,7 @@ import .rt_summary {
 }
 import .type_id { flowc_type_transport_blocker }
 import .sem_gpu { sem_gpu_check_literal, sem_gpu_check_call }
+import .sem_vector { sem_vector_binary, sem_vector_cast, sem_vector_builtin_name, sem_vector_builtin, sem_vector_shape_ok }
 import .region {
     flowc_region_check_on, flowc_region_call_unproven, flowc_region_call_why,
     flowc_region_fn_of_node, RI_WHY_SAME, RI_WHY_UNKNOWN
@@ -1786,7 +1787,7 @@ function sem_mark_exact_returns(c: ptr<Sem>, e0: i32, depth: i32) {
         return
     }
     if sem_is_function_call(c, e) {
-        let callee: string = sem_nname(c, e)
+        let callee: string = sem_callee_key(c, sem_nname(c, e))
         let mut arg: i32 = sem_na(c, e)
         let mut idx: i32 = 0
         while arg != AST_NONE {
@@ -2322,7 +2323,7 @@ function sem_store_note_call(c: ptr<Sem>, callee: string, args: ptr<SemIntVec>, 
                         if sem_sm_has(c.dyn_callee, callee) {
                             does = "' is a function value, which may store it in what "
                         }
-                        sem_scall_push(c, key, "pointer outlives local `" + origin + "`: '" + callee + does + pname + " points to, which the caller keeps" + sem_location_suffix(c, at), wkey)
+                        sem_scall_push(c, key, "pointer outlives local `" + origin + "`: '" + sem_callee_shown(callee) + does + pname + " points to, which the caller keeps" + sem_location_suffix(c, at), wkey)
                     } else {
                         let mut home: string = sem_value_origin(c, b, 0)
                         if home as ptr<u8> == null and sem_is_variable(c, sem_strip_casts(c, b)) {
@@ -2360,7 +2361,7 @@ function sem_store_note_call(c: ptr<Sem>, callee: string, args: ptr<SemIntVec>, 
                         if sem_sm_has(c.dyn_callee, callee) {
                             reads = "' is a function value, which may read it out of an argument and store it in what "
                         }
-                        sem_scall_push(c, rkey, "pointer outlives local `" + held + "`: '" + callee + reads + qname + " points to, which the caller keeps" + sem_location_suffix(c, at), rwkey)
+                        sem_scall_push(c, rkey, "pointer outlives local `" + held + "`: '" + sem_callee_shown(callee) + reads + qname + " points to, which the caller keeps" + sem_location_suffix(c, at), rwkey)
                     } else {
                         let mut rhome: string = sem_value_origin(c, b, 0)
                         if rhome as ptr<u8> == null and sem_is_variable(c, sem_strip_casts(c, b)) {
@@ -2406,7 +2407,7 @@ function sem_shold_report(c: ptr<Sem>, name: string, at: i32) {
             if sem_sm_has(c.dyn_callee, sem_sv_get(c.shold_callee, k)) {
                 did = "' is a function value, which may have stored it in '"
             }
-            sem_scall_push(c, sem_sv_get(c.shold_key, k), "pointer outlives local `" + sem_sv_get(c.shold_origin, k) + "`: '" + sem_sv_get(c.shold_callee, k) + did + name + "', which is returned" + sem_location_suffix(c, at), "")
+            sem_scall_push(c, sem_sv_get(c.shold_key, k), "pointer outlives local `" + sem_sv_get(c.shold_origin, k) + "`: '" + sem_callee_shown(sem_sv_get(c.shold_callee, k)) + did + name + "', which is returned" + sem_location_suffix(c, at), "")
         }
         k = k + 1
     }
@@ -2471,7 +2472,7 @@ function sem_pret_record(c: ptr<Sem>, e0: i32, what: string, depth: i32) {
     if sem_is_function_call(c, e) == false {
         return
     }
-    let callee: string = sem_nname(c, e)
+    let callee: string = sem_callee_key(c, sem_nname(c, e))
     if sem_is_arena_alloc_name(callee) {
         return
     }
@@ -2519,7 +2520,7 @@ function sem_ret_walk(c: ptr<Sem>, e: i32, parent: i32, cond: string, depth: i32
         return
     }
     if sem_is_function_call(c, e) {
-        let callee: string = sem_nname(c, e)
+        let callee: string = sem_callee_key(c, sem_nname(c, e))
         if sem_is_arena_alloc_name(callee) {
             return
         }
@@ -2698,6 +2699,30 @@ function sem_ru_int_field(s: string, k: i32) -> i32 {
         return 0 - v
     }
     return v
+}
+
+# True when `name` here is a local of function type. A call of it goes to the
+# local, whatever function has the same name (#2289).
+function sem_calls_local_value(c: ptr<Sem>, name: string) -> bool {
+    let s: i32 = sem_lookup(c, name)
+    return s >= 0 and sem_sym_kind(c, s) != SK_FUNCTION and sem_tkind(c, sem_sym_type(c, s)) == TK_FUNCTION
+}
+
+# The name the borrow facts of a call are kept under. A local that hides a
+# function has facts of its own, apart from the function's.
+function sem_callee_key(c: ptr<Sem>, name: string) -> string {
+    if sem_calls_local_value(c, name) and sem_sm_has(c.function_decls, name) {
+        return name + "\x04"
+    }
+    return name
+}
+
+function sem_callee_shown(key: string) -> string {
+    let cut: i32 = sem_s_index_byte(key, 4)
+    if cut < 0 {
+        return key
+    }
+    return sem_s_slice(key, 0, cut)
 }
 
 function sem_apply_dom_site(c: ptr<Sem>, fn: string, name: string) {
@@ -3076,6 +3101,9 @@ function sem_binary_types(c: ptr<Sem>, e: i32, op: string, lt: i32, rt: i32) -> 
     }
     let lk: i32 = sem_tkind(c, lt)
     let rk: i32 = sem_tkind(c, rt)
+    if lk == TK_VECTOR or rk == TK_VECTOR {
+        return sem_vector_binary(c, op, lt, rt)
+    }
     if lk == TK_UNKNOWN or rk == TK_UNKNOWN {
         if sem_is_compare_op(op) or sem_s_eq(op, "&&") or sem_s_eq(op, "||") or sem_s_eq(op, "in") {
             return sem_tmk(c, TK_BOOL)
@@ -3235,7 +3263,7 @@ function sem_check_unary_op(c: ptr<Sem>, e: i32) -> i32 {
         if sem_is_dual(c, ot) {
             return ot
         }
-        let numeric: bool = ok == TK_I8 or ok == TK_I16 or ok == TK_I32 or ok == TK_I64 or ok == TK_U8 or ok == TK_U16 or ok == TK_U32 or ok == TK_U64 or ok == TK_F32 or ok == TK_F64
+        let numeric: bool = ok == TK_I8 or ok == TK_I16 or ok == TK_I32 or ok == TK_I64 or ok == TK_U8 or ok == TK_U16 or ok == TK_U32 or ok == TK_U64 or ok == TK_F32 or ok == TK_F64 or ok == TK_VECTOR
         if numeric == false {
             sem_err(c, "Unary '-' requires numeric type, got " + sem_tstr(c, ot))
         }
@@ -3657,17 +3685,23 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
             sem_check_rt_safe_call(c, name)
         }
     }
-    sem_check_safe_call(c, name)
-    sem_check_domain_call(c, name)
+    # The attributes and the domain of a function say nothing about a local
+    # that shares its name.
+    let through_local: bool = sem_calls_local_value(c, name)
+    let key: string = sem_callee_key(c, name)
+    if through_local == false {
+        sem_check_safe_call(c, name)
+        sem_check_domain_call(c, name)
+    }
     # A `cfn` value is a call into C, which is trusted to keep nothing, as a
     # direct call into C is.
     if sym >= 0 and sem_tkind(c, sem_sym_type(c, sym)) == TK_FUNCTION and sem_sym_kind(c, sym) != SK_FUNCTION and c.current_function_name as ptr<u8> != null and sem_s_starts(sem_tname(c, sem_sym_type(c, sym)), "cfn_") == false {
-        sem_dynamic_callee_facts(c, name, args.len)
+        sem_dynamic_callee_facts(c, key, args.len)
     }
     if stmt >= 0 {
-        sem_store_note_call(c, name, args, stmt)
+        sem_store_note_call(c, key, args, stmt)
     } else {
-        sem_store_note_call(c, name, args, node)
+        sem_store_note_call(c, key, args, node)
     }
     if sem_s_eq(name, "__flow_dbg") {
         if args.len != 1 {
@@ -3764,7 +3798,10 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
     }
     if c.check_effect_rows {
         let needed: ptr<SemStrVec> = sem_sv_new()
-        let frow: ptr<SemStrVec> = sem_function_effect_row(c, name)
+        let mut frow: ptr<SemStrVec> = null
+        if through_local == false {
+            frow = sem_function_effect_row(c, name)
+        }
         if frow != null {
             let mut r2: i32 = 0
             while r2 < frow.len {
@@ -3809,7 +3846,7 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
     }
     let vfi: i32 = sem_sm_get(c.function_decls, name)
     let mut variadic: bool = false
-    if vfi >= 0 and sem_iv_get(c.fi_variadic, vfi) == 1 {
+    if through_local == false and vfi >= 0 and sem_iv_get(c.fi_variadic, vfi) == 1 {
         variadic = true
     }
     # A struct value fits a ptr<T> parameter only as a method receiver,
@@ -3856,7 +3893,7 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
     if matching >= 0 {
         # Keep the semantic overload decision on the call node for the native
         # C emitter. The declaration id is local to this arena by construction.
-        if node >= 0 {
+        if node >= 0 and through_local == false {
             let bound: i32 = sem_local_ast_fn_for_candidate(c, name, matching)
             if bound >= 0 and bound < c.ar.len and c.ar.nodes[bound].kind == AST_FN {
                 c.ar.nodes[node].aux_id = bound
@@ -3875,14 +3912,14 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
                     let arg: i32 = args.data[idx]
                     let pi: i32 = sem_root_parameter_index(c, arg)
                     if pi >= 0 {
-                        let ck: string = name + "\x01" + sem_s_itoa(idx as i64)
+                        let ck: string = key + "\x01" + sem_s_itoa(idx as i64)
                         let param: string = c.current_function_name + "\x01" + sem_s_itoa(pi as i64)
                         sem_ru_j_op(SEM_OP_PROP, ck, param, "", "")
                         sem_apply_prop(c, ck, param)
                     }
                     let origin: string = sem_local_borrow_origin(c, arg)
                     if origin as ptr<u8> != null and sem_sv_has(c.local_storage, origin) {
-                        sem_ref_site(c, node, stmt, name, idx, origin)
+                        sem_ref_site(c, node, stmt, key, idx, origin)
                     }
                 }
                 idx = idx + 1
@@ -4101,6 +4138,32 @@ function sem_is_pipe_find(c: ptr<Sem>, e: i32) -> bool {
     return i > 0 and c.src[i] == 62 and c.src[i - 1] == 124
 }
 
+# A call of a vector builtin: check each argument, then ask sem_vector.flow
+# for the rule.
+function sem_check_vector_builtin(c: ptr<Sem>, e: i32) -> i32 {
+    let mut targ: i32 = 0 - 1
+    if sem_nb(c, e) != AST_NONE {
+        targ = sem_parse_type(c, sem_pt_of_ast(c, sem_nb(c, e)))
+    }
+    let mut a0: i32 = 0 - 1
+    let mut a1: i32 = 0 - 1
+    let mut n: i32 = 0
+    let mut x: i32 = sem_na(c, e)
+    while x != AST_NONE {
+        let xt: i32 = sem_check_expression(c, x)
+        if n == 0 {
+            a0 = xt
+        }
+        if n == 1 {
+            a1 = xt
+        }
+        n = n + 1
+        x = sem_nnext(c, x)
+    }
+    sem_set_pos(c, e)
+    return sem_vector_builtin(c, sem_nname(c, e), targ, n, a0, a1)
+}
+
 function sem_check_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     let iv: i32 = sem_nival(c, e)
     if iv >= 2 and iv <= 4 and sem_nname_is(c, e, "sum") {
@@ -4111,6 +4174,11 @@ function sem_check_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     }
     if sem_is_pipe_find(c, e) {
         return sem_check_find_expr(c, sem_na(c, e), sem_nnext(c, sem_na(c, e)))
+    }
+    # vec_load<V>(p), vec_store(p, v), vec_any(m), vec_all(m), vec_mask(m):
+    # the vector builtins, unless the program declares the name.
+    if sem_vector_builtin_name(sem_nname(c, e)) and sem_lookup(c, sem_nname(c, e)) < 0 {
+        return sem_check_vector_builtin(c, e)
     }
     # sizeof<T>() is the byte size of T as an i64, as cgen emits it (#952).
     # With no user function of that name it is not a generic instance.
@@ -4182,7 +4250,9 @@ function sem_check_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     }
     let rt: i32 = sem_check_function_call(c, nm, sem_call_args(c, sem_na(c, e)), e, stmt)
     # A GPU stage-interface declaration (#811).
-    sem_gpu_check_call(c, e, nm)
+    if sem_calls_local_value(c, nm) == false {
+        sem_gpu_check_call(c, e, nm)
+    }
     return rt
 }
 
@@ -4590,6 +4660,11 @@ function sem_check_slice_expr(c: ptr<Sem>, e: i32) -> i32 {
 function sem_check_cast(c: ptr<Sem>, e: i32) -> i32 {
     let st: i32 = sem_check_expression(c, sem_na(c, e))
     let tt: i32 = sem_parse_type(c, sem_pt_of_ast(c, sem_nb(c, e)))
+    # A scalar cast to a vector fills every lane, and a vector cast to a
+    # vector of the same size keeps its bytes (sem_vector.flow).
+    if sem_vector_cast(c, st, tt) >= 0 {
+        return tt
+    }
     if sem_can_cast(c, st, tt) == false {
         sem_err(c, "Cannot cast " + sem_tstr(c, st) + " to " + sem_tstr(c, tt))
     }
@@ -4845,8 +4920,13 @@ function sem_check_vector_literal(c: ptr<Sem>, e: i32) -> i32 {
         x = sem_nnext(c, x)
     }
     let mut el: string = "i32"
+    let mut lane: i32 = TK_I32
     if any_float {
         el = "f32"
+        lane = TK_F32
+    }
+    if sem_vector_shape_ok(lane, n) {
+        return sem_ty_vector_literal(c.t, sem_tmk(c, lane), n)
     }
     return sem_ty_named(c.t, TK_UNKNOWN, "vec" + sem_s_itoa(n as i64) + "_" + el)
 }
@@ -5041,7 +5121,7 @@ function sem_check_expression_stmt(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
         if bk == TK_STRING {
             return sem_tmk(c, TK_U8)
         }
-        if bk == TK_ARRAY or bk == TK_POINTER or bk == TK_SPAN {
+        if bk == TK_ARRAY or bk == TK_POINTER or bk == TK_SPAN or bk == TK_VECTOR {
             let el: i32 = sem_telem(c, bt)
             if el >= 0 {
                 return el
@@ -7179,7 +7259,7 @@ function sem_verify_parameter_escapes(c: ptr<Sem>) {
             let ck: string = sem_sv_get(c.ref_key, i)
             if sem_sm_has(c.domain_reported, ck) == false {
                 sem_sm_put(c.domain_reported, ck, 1)
-                sem_err(c, "lifetime domain escape: local `" + sem_sv_get(c.ref_origin, i) + "` is passed to parameter of '" + sem_sv_get(c.ref_callee, i) + "', which escapes to a static/global scope" + sem_sv_get(c.ref_loc, i))
+                sem_err(c, "lifetime domain escape: local `" + sem_sv_get(c.ref_origin, i) + "` is passed to parameter of '" + sem_callee_shown(sem_sv_get(c.ref_callee, i)) + "', which escapes to a static/global scope" + sem_sv_get(c.ref_loc, i))
             }
         }
         i = i + 1
@@ -7236,7 +7316,7 @@ function sem_verify_returned_borrows(c: ptr<Sem>) {
                 if sem_sm_has(c.dyn_callee, sem_s_slice(pk, 0, cut)) {
                     gives = "' is a function value, which may return its argument, and the result is returned"
                 }
-                sem_err(c, sem_sv_get(c.pret_what, p) + " outlives local `" + sem_sv_get(c.pret_origin, p) + "`: '" + sem_s_slice(pk, 0, cut) + gives)
+                sem_err(c, sem_sv_get(c.pret_what, p) + " outlives local `" + sem_sv_get(c.pret_origin, p) + "`: '" + sem_callee_shown(sem_s_slice(pk, 0, cut)) + gives)
                 c.cm = keep_mod2
                 c.pos = keep_pos2
             }
@@ -7263,7 +7343,7 @@ function sem_verify_returned_borrows(c: ptr<Sem>) {
                 let keep_pos: i32 = c.pos
                 c.cm = sem_iv_get(c.ret_mod, hit)
                 c.pos = sem_iv_get(c.ret_pos, hit)
-                sem_err(c, "span outlives borrowed storage `" + sem_sv_get(c.ref_origin, i) + "`: '" + sem_sv_get(c.ref_callee, i) + "' returns a span of its argument, and the result is returned")
+                sem_err(c, "span outlives borrowed storage `" + sem_sv_get(c.ref_origin, i) + "`: '" + sem_callee_shown(sem_sv_get(c.ref_callee, i)) + "' returns a span of its argument, and the result is returned")
                 c.cm = keep_mod
                 c.pos = keep_pos
             }
