@@ -176,3 +176,12 @@
   .ways-tabs button { padding: 0 3px !important; font-size: 13px; }
   .way { grid-template-columns: minmax(0, 1fr); gap: 24px; min-height: 0; }
 }
+
+/* On a phone the bars are drawn on a second line, under the label, in rows of
+   62 px (art/bars.flow). The served rows are 46 px, for a wide screen. */
+@media (max-width: 640px) {
+  #bench .bs-canvas-layer { height: 248px !important; }
+  #bench .bs-stage { height: 130px !important; overflow: hidden; }
+  #bench .bs-row-text { height: 62px !important; }
+  #bench .bs-row-text:nth-child(2) { top: 62px !important; }
+}

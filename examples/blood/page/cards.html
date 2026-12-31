@@ -149,7 +149,11 @@
   <li>two leads came out smaller here, simdjson and libjpeg-turbo. two came out larger, and ripgrep held.</li>
   <li>blood's benchmark repo names a cloud AMD EPYC and this is an M4 Max, which moves all five.</li>
   <li>Flow took Blood's table layouts and parsers, with credit, and moved level or ahead. the lead belonged to the algorithm.</li>
-  <li>most of the JSON row is a checksum, and Flow's test program skips a copy that Blood's makes.</li>
+  <li>a lead under 5% is called level. these runs were on a busy Mac, and one program differs by that much between runs.</li>
+  <li>most of the JSON row is a checksum, and the two test programs do not write it the same way.</li>
+  <li>Flow's test programs read through raw pointers, which nothing checks. Blood's are checked. checked Flow versions are next.</li>
+  <li>the size tab is six small functions. Blood's page claims 1.36x over Rust for six bigger workloads, which Flow has not built yet.</li>
+  <li>Blood 0.0.28, and Flow at 08984b873, 03d0eebe2 and 52805ba2a. December 2026, best of at least three runs, one thread.</li>
 </ul>
 <!-- who -->
 <section id="who" class="bs-band"><div class="bs-rail"><h2>who flow is for</h2><p>people who think in more than one way.</p></div>

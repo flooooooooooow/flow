@@ -183,12 +183,11 @@ const fix = (x, n = 2) => x.toFixed(n);
   flow.bench_start();
   const me = part(canvas, {
     rest: forever,
-    size: () => { const b = box(canvas); flow.bench_size(b.width, b.height, ratio()); },
+    size: () => { const b = box(canvas); flow.bench_size(b.width, b.height, ratio(), matchMedia('(max-width: 640px)').matches ? 1 : 0); },
     tick: (ms) => { flow.bench_tick(ms); canvas.style.opacity = 1; $('.bs-fallback-bars', at).style.display = 'none'; },
   });
   const sets = JSON.parse($('#bench-rows').textContent);
   const lines = $$('.bs-row-text', at), heads = $$('.bench-headlines p', at);
-  // The markup holds no measurements of ours, so the first tab is filled too.
   function fill(i) {
     const set = sets[i];
     heads[0].innerHTML = heads[i + 1].innerHTML;

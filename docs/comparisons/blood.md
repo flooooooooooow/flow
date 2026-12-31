@@ -32,7 +32,7 @@ version, with a live picture behind most of them.
 <div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. a program writes more as templates, or as functions the compiler runs. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
 <div><strong>542 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. four ports are shorter than blood's, and six more are within three lines.</span></div>
 <div><strong>6</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
-<div><strong>8 / 9</strong><span>speed rows where flow is ahead of blood itself, both run on one machine: the grep and jq rows, float parsing, the json walk, deflate and inflate. jpeg decode is level. the speed section has the numbers.</span></div>
+<div><strong>4 / 9</strong><span>speed rows where flow is ahead of blood itself by 5 to 29 percent, both run on one machine: the grep and jq rows. the other five are within 4 percent, which is level. the speed section has the numbers and what is not equal yet.</span></div>
 </div>
 
 ## how blood works
@@ -1055,10 +1055,23 @@ columns are one thread.
 | Decode of the 3840x2160 JPEG | 53.8 M cycles | 53.9 M | libjpeg-turbo 61.7 M |
 
 Flow is ahead of Blood on the four search and query rows, by 5 to 29
-percent, on float parsing by 2 percent, and on the JSON walk, deflate and
-inflate by about 3 percent each. Flow's deflate output is also 15,395 bytes smaller. JPEG
+percent. Float parsing, the JSON walk, deflate and inflate came out 2 to 4
+percent ahead, which is level. Flow's deflate output is also 15,395 bytes smaller. JPEG
 decode is level: six alternating rounds gave Blood 53.8 to 56.5 M cycles and
-Flow 53.9 to 55.4 M. Blood's driver writes RGBA and Flow's writes RGB.
+Flow 53.9 to 55.4 M. Both write four bytes a pixel.
+
+Three things in this table are not equal yet:
+
+- **Checks.** Flow's programs and the library code under them read through
+  `ptr<T>`, which has no bounds check. Blood's drivers use no `std.Unsafe`,
+  and Blood's own [method](https://github.com/anomalyco/blood-benchmarks/blob/main/METHODOLOGY.md)
+  keeps checked and unchecked programs in separate tables. Flow's checked type
+  is `span<T>`.
+- **Runs.** Each figure is the best of three to seven runs on a machine with
+  other work. Runs of one program differ by a few percent, so a lead under
+  5 percent is read as level.
+- **The JSON checksum.** Flow's driver hashes eight bytes a turn of the loop
+  and Blood's hashes one.
 
 Blood's page gives a factor for Blood against each library. On this machine
 one held, two came out higher and two lower:
@@ -1126,8 +1139,10 @@ change. The decode went from 65 M cycles to 54 M.
 
 Read against the rivals, Flow is ahead on six and smaller on one. Read
 against Blood's own factors, Flow matches the ripgrep and jq rows, passes
-the fast_float and libdeflate rows, and is short on simdjson, libjpeg-turbo
-and the wasm size on one thread.
+the fast_float and libdeflate rows, and is short on simdjson and
+libjpeg-turbo on one thread. The wasm rows are not the same test: Blood's 1.36
+times is for six workloads such as CSV, regular expressions and SHA-256, after
+gzip, and Flow's six are small functions.
 
 Other numbers from the same runs:
 

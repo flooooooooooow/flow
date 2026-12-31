@@ -202,15 +202,45 @@ function speeds_json() -> string {
     return json + "]"
 }
 
+# The table as it is served, before page.js runs: the first tab's rows, and no
+# text in the rows it does not use.
+function bench_slots(html: string) -> string {
+    let mut out: string = fill(html, "bench rival", "ripgrep")
+    for k in 0 to 6 {
+        let used: bool = speeds[k].tab == 0
+        let s: Speed = speeds[k]
+        let at: string = " " + s_itoa(k)
+        out = fill(out, "bench what" + at, if used { s.what } else { "" })
+        out = fill(out, "bench gain" + at, if used { shown(s.rival / s.flow) } else { "" })
+        out = fill(out, "bench ours" + at, if used { shown(s.flow) } else { "" })
+        out = fill(out, "bench theirs" + at, if used { shown(s.rival) } else { "" })
+        if used { out = fill(out, "bench width" + at, shown(s.flow / s.rival * 100.0)) }
+    }
+    return out
+}
+
+# A figure typed into the table by hand belongs to nobody's measurement.
+function refuse_typed_figures(html: string) {
+    let from: i32 = s_find(html, "id=\"bench\"", 0)
+    let table: string = s_slice(html, from, s_find(html, "{{card bench}}", from))
+    for digit in 0 to 10 {
+        if s_contains(table, "class=\"bn-copy\">" + s_itoa(digit)) {
+            errln("build: page.html has a figure in the speed table. The numbers come from art/speeds.flow.")
+            cli_exit(1)
+        }
+    }
+}
+
 # Blood and Flow on the same machine, as two bars a row. The slower of the two
-# fills the row. JPEG is a tie: the runs overlap.
+# fills the row. Runs of one program differ by a few percent on this machine,
+# so a lead under five percent is called level.
 function duel_bars() -> string {
     let mut html: string = "<div class=duel><p class=duel-key><b>flow</b> and <s>blood</s>, one thread each, the same files on one M4 Max. Flow goes through its C backend here. shorter is faster.</p>"
     for i in 0 to 9 {
         let d: Duel = duels[i]
         let most: f64 = if d.flow > d.blood { d.flow } else { d.blood }
         let lead: i32 = ((d.blood / d.flow - 1.0) * 100.0 + 0.5) as i32
-        let said: string = if lead < 1 { "level" } else { s_itoa(lead) + "% faster" }
+        let said: string = if lead < 5 { "level" } else { s_itoa(lead) + "% faster" }
         html = html + "<div class=duel-row><span class=duel-what>" + d.what + "</span><span class=duel-bars>" + bar("flow", d.flow, most, d.unit) + bar("blood", d.blood, most, d.unit) + "</span><span class=duel-lead>" + said + "</span></div>"
     }
     return html + "</div>"
@@ -350,6 +380,7 @@ function main() -> i32 {
     cards = fill(cards, "claims", claims_table())
     cards = fill(cards, "wasm size", s_itoa(((file_size(SITE + "page.wasm") + 512) / 1024) as i32))
     let mut html: string = read_text(HERE + "page.html")
+    refuse_typed_figures(html)
     let theirs: string = read_text(HERE + "blood_code.html")
     let sections: ptr<ProcStrs> = s_words("bench meta verify ui shrinking effects store refinements wasm borrowing concurrency proof")
     for i in 0 to sl_len(sections) {
@@ -360,6 +391,7 @@ function main() -> i32 {
     html = fill(html, "duel", duel_bars())
     html = fill(html, "code note", note_code())
     html = fill(html, "speeds", speeds_json())
+    html = bench_slots(html)
     let files: ptr<ProcStrs> = plain_files()
     if checking {
         let mut same: bool = s_eq(html, read_text(SITE + "index.html"))
