@@ -7,7 +7,7 @@ sockets under them. `std.https` and `std.tls` add TLS.
 
 ## A server
 
-```flow ignore="a server runs until it is stopped"
+```flow no-run="a server runs until it is stopped"
 import std.http_server { HttpRequest, HttpResponse, http_route, http_text, http_add, http_param, http_error, http_serve }
 
 function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
@@ -67,7 +67,7 @@ The server writes `Date`, `Content-Length` and `Connection`.
 `http_server_open` takes the address. The limits are fields of the
 `HttpServer` it returns.
 
-```flow ignore="a server runs until it is stopped"
+```flow no-run="a server runs until it is stopped"
 import std.http_server { HttpRequest, HttpResponse, http_text, HttpServer, http_server_open, http_server_run, http_server_close }
 
 struct App {
@@ -126,7 +126,7 @@ transfer coding other than `chunked` 501.
 
 ## A client
 
-```flow ignore="fetches a page from the network"
+```flow no-run="fetches a page from the network"
 import std.http_client { HttpReply, http_get, http_reply_free }
 
 function main() -> i32 {
@@ -185,7 +185,7 @@ A call without a `User-Agent` header says `flow`.
 
 `std.https` has the same client and server over TLS:
 
-```flow ignore="fetches a page from the network"
+```flow no-run="fetches a page from the network"
 import std.http_client { HttpReply, http_reply_free }
 import std.https { https_get }
 
@@ -201,7 +201,7 @@ function main() -> i32 {
 }
 ```
 
-```flow ignore="a server runs until it is stopped"
+```flow no-run="a server runs until it is stopped"
 import std.http_server { HttpRequest, HttpResponse, http_text, HttpServer, http_server_run }
 import std.https { https_server_open, https_server_close }
 import std.tls { tls_error }
