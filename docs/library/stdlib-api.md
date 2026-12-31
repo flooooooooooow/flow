@@ -2863,6 +2863,28 @@ Buffered file I/O for short jobs (#747).  Reads and writes use fread/fwrite of a
 | `io_read_text` | `(path: string) -> FileRead` | Read the file as UTF-8 text. Same buffered path as `io_read_file`, then a linear well-formedness scan. On invalid UTF-8, ok is false and `data` still holds the raw bytes so the caller can inspect them. A missing file is ok = false with len = 0. |
 | `io_read_into` | `(path: string, buf: ptr<u8>, cap: i64) -> i64` | Read up to `cap` bytes into a caller-owned buffer. Returns the number of bytes stored, or -1 on open failure. The buffer is not NUL-terminated. |
 
+### `json_index.flow`
+
+std.json_index: where the parts of a JSON text are.  A JSON parser spends most of its time finding things: the end of a string,
+
+**Structs:** `JsonIndex`
+
+**Constants:**
+
+- `JSON_INDEX_AHEAD: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `json_index` | `(src: ptr<u8>, n: i32) -> JsonIndex` | The index of the n bytes at src. The bytes have to stay until it is closed. |
+| `ji_need` | `(ix: ptr<JsonIndex>) -> void` | - |
+| `ji_more` | `(ix: ptr<JsonIndex>) -> bool` | - |
+| `ji_place` | `(ix: ptr<JsonIndex>, k: i32) -> i32` | - |
+| `ji_byte` | `(ix: ptr<JsonIndex>, k: i32) -> u8` | - |
+| `ji_skip` | `(ix: ptr<JsonIndex>, k: i32) -> void` | - |
+| `ji_close` | `(ix: ptr<JsonIndex>) -> void` | - |
+
 ### `json_path.flow`
 
 JSONPath (RFC 9535): find values in JSON text.  let m: JsonMatches = json_path(text, "$.store.book[?@.price < 10].title")

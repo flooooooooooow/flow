@@ -37,6 +37,7 @@
 
 import "tools/lsp/json.flow"
 import "benchmarks/blood/mapfile.flow"
+import std.json_index { JsonIndex, json_index, ji_more, ji_byte, ji_skip, ji_close }
 import "benchmarks/blood/outbuf.flow"
 import std.process { proc_argc, proc_argv }
 
@@ -943,7 +944,11 @@ function main() -> i32 {
         complain("cannot read the file")
         return 2
     }
-    let mut pos: i64 = 0
+    if f.len > 2147483647 {
+        complain("the file is larger than 2 GiB")
+        return 2
+    }
+    let mut ix: JsonIndex = json_index(f.data, f.len as i32)
     let mut rc: i32 = 0
     let mut failed: bool = false
     # One node table for every value read.
@@ -952,21 +957,19 @@ function main() -> i32 {
     # time: the table holds an element, never the whole array.
     let by_element: bool = p.ns > 0 and p.sk[0] == S_ITER
     let mut in_array: bool = false
-    while pos < f.len and rc == 0 {
-        let c: i32 = f.data[pos] as i32
-        if c == 32 or c == 10 or c == 13 or c == 9 {
-            pos = pos + 1
-        } elif in_array and c == 93 {
+    while rc == 0 and ji_more(&ix) {
+        let c: i32 = ji_byte(&ix, 0) as i32
+        if in_array and c == 93 {
             in_array = false
-            pos = pos + 1
+            ji_skip(&ix, 1)
         } elif in_array and c == 44 {
-            pos = pos + 1
+            ji_skip(&ix, 1)
         } elif by_element and in_array == false and c == 91 {
             in_array = true
             failed = false
-            pos = pos + 1
+            ji_skip(&ix, 1)
         } else {
-            json_parse_into(&d, &f.data[pos], (f.len - pos) as i32)
+            json_read(&d, &ix)
             if d.err != 0 {
                 ob_flush(p.out)
                 complain("the input is not JSON")
@@ -990,7 +993,6 @@ function main() -> i32 {
                     complain(p.fail)
                     p.fail = ""
                 }
-                pos = pos + (d.pos as i64)
             }
         }
     }
@@ -1000,6 +1002,7 @@ function main() -> i32 {
         rc = 2
     }
     json_free(&d)
+    ji_close(&ix)
     ob_flush(p.out)
     if rc == 0 and failed {
         return 5
