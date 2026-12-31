@@ -4932,7 +4932,6 @@ function flowc_resolve_add_ret_stubs(arena: AstArena, root: i32, src: ptr<u8>, o
         }
         if flowc_cgen_count_overloads(arena, src, ns, ne) >= 2 {
             let mut prm: i32 = arena.nodes[d].a
-            let mut first: bool = true
             while prm != AST_NONE {
                 let ty: i32 = arena.nodes[prm].a
                 if ty != AST_NONE {
