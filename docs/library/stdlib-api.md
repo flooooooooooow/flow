@@ -76,11 +76,11 @@ Async primitives via algebraic effects  Call sites perform `Async` / `AsyncIO` o
 | `cont_arm_resume` | `(value: i32) -> void` | - |
 | `cont_resume` | `(value: i32) -> i32` | - |
 | `cont_has_pending` | `() -> i32` | - |
-| `async_delay` | `(ms: i32) -> void` | Thin helpers (same ops; clearer call sites) |
-| `async_spawn` | `(task_id: i32) -> void` | - |
-| `async_join` | `(task_id: i32) -> i32` | - |
-| `async_sleep_ms` | `(ms: i32) -> void` | - |
-| `async_poll_read` | `(fd: i32, timeout_ms: i32) -> i32` | - |
+| `async_delay` | `(ms: i32) -> void with Async` | Thin helpers (same ops; clearer call sites) |
+| `async_spawn` | `(task_id: i32) -> void with Async` | - |
+| `async_join` | `(task_id: i32) -> i32 with Async` | - |
+| `async_sleep_ms` | `(ms: i32) -> void with AsyncIO` | - |
+| `async_poll_read` | `(fd: i32, timeout_ms: i32) -> i32 with AsyncIO` | - |
 
 ### `audio/clock.flow`
 

@@ -528,8 +528,8 @@ Algebraic-effect async surface (`lib/stdlib/async.flow`). Full honesty notes:
 
 | Function | Description |
 |----------|-------------|
-| `async_delay` / `async_spawn` / `async_join` | Thin `Async.*` wrappers |
-| `async_sleep_ms` / `async_poll_read` | Thin `AsyncIO.*` wrappers |
+| `async_delay` / `async_spawn` / `async_join` | Thin `Async.*` wrappers, declared `with Async` |
+| `async_sleep_ms` / `async_poll_read` | Thin `AsyncIO.*` wrappers, declared `with AsyncIO` |
 | `async_set_maxprocs(n)` / `async_maxprocs()` | Fiber worker count (`FLOW_MAXPROCS`; `< 1` clamps to 1) |
 
 ---

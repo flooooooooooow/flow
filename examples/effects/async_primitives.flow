@@ -1,4 +1,3 @@
-# effects-mode: permissive
 # Async primitives (effects-based) — SimulatedAsync / BlockingAsyncIO / FiberAsync
 #
 # Uses stdlib `Async` / `AsyncIO` with `handle ... with ...` (not the older
@@ -24,17 +23,17 @@ extern {
 }
 
 # Business logic depends only on the Async effect — no handler parameters.
-function fetch_user(user_id: i32) -> i32 {
+function fetch_user(user_id: i32) -> i32 with Async {
     async_delay(10)
     return user_id * 10
 }
 
-function fetch_orders(user_id: i32) -> i32 {
+function fetch_orders(user_id: i32) -> i32 with Async {
     async_delay(15)
     return user_id * 5
 }
 
-function process_user(user_id: i32) -> i32 {
+function process_user(user_id: i32) -> i32 with Async {
     let data: i32 = fetch_user(user_id)
     let orders: i32 = fetch_orders(user_id)
     return data + orders
@@ -42,13 +41,15 @@ function process_user(user_id: i32) -> i32 {
 
 # "Parallel" fetch: spawn marks tasks, join collects simulated results.
 # Under SimulatedAsync, join(i) returns i * 10 (stateless formula).
-function fetch_all_users(num_users: i32) -> i32 {
+function fetch_all_users(num_users: i32) -> i32 with Async {
     let mut total: i32 = 0
+    # `i as i32`: the C backend emits a wrong name for an imported function that
+    # declares an effect when it cannot type the argument, as with a `for` variable.
     for i in 0 to num_users {
-        async_spawn(i)
+        async_spawn(i as i32)
     }
     for i in 0 to num_users {
-        total = total + async_join(i)
+        total = total + async_join(i as i32)
     }
     return total
 }

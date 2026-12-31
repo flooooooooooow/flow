@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- `stdlib/async`: the helpers declare their effects (#2479). `async_delay`, `async_spawn` and
+  `async_join` are `with Async`. `async_sleep_ms` and `async_poll_read` are `with AsyncIO`. A strict
+  program can now import the module. A call with no handler has to declare the effect. Covered by
+  `tests/scripts/async_effects_declared.flow`.
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
   its costliest overload. They kept only the last overload, so the bound could be too low.
 - Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into
