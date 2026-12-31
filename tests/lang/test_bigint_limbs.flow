@@ -1,0 +1,27 @@
+# std.bigint with limbs of 2^31 and more. The products and remainders were
+# formed in signed 64 bits, which do not hold them.
+import "stdlib/bigint.flow"
+
+function main() -> i32 {
+    # (2^32 - 1)^2 = 18446744065119617025 = 4294967294 * 2^32 + 1
+    let m: BigInt = bigint_from_i64(4294967295)
+    let p: BigInt = bigint_mul(m, m)
+    if p.len != 2 or p.limbs[0] != 1 or p.limbs[1] != 4294967294 { return 1 }
+
+    # (2^32 - 1)^4 = [1, 4294967292, 5, 4294967292] in limbs
+    let q: BigInt = bigint_mul(p, p)
+    if q.len != 4 or q.limbs[0] != 1 or q.limbs[1] != 4294967292 { return 2 }
+    if q.limbs[2] != 5 or q.limbs[3] != 4294967292 { return 3 }
+
+    # Division gives it back, one factor at a time.
+    let d1: BigInt = bigint_div_u32(q, 4294967295)
+    let d2: BigInt = bigint_div_u32(d1, 4294967295)
+    if bigint_cmp(d2, p) != 0 { return 4 }
+    if bigint_mod_u32(q, 4294967291) != 256 { return 5 }
+    if bigint_mod_pow_u32(m, 4, 4294967291) != 256 { return 6 }
+
+    # The lowest i64 has a magnitude that no i64 holds.
+    let low: BigInt = bigint_from_i64(0 - 9223372036854775807 - 1)
+    if low.sign != 0 - 1 or low.len != 2 or low.limbs[1] != 2147483648 { return 7 }
+    return 0
+}

@@ -27,6 +27,7 @@ import .jsgen { flowc_jsgen_emit }
 import .mlirgen { flowc_mlirgen_emit }
 import .mlir_bundle { flowc_mlir_emit_program, flowc_mlir_wants_modules }
 import .mlir_obligations { FLOWC_TEST_OBLIGATIONS_ENV }
+import .refine { flowc_refine_relax_in_place }
 import .fmt { flowc_fmt_emit, flowc_fmt_source, flowc_fmt_token_dump }
 import .wasm_gen { flowc_wasm_gen_compile }
 import .bpf_gen { flowc_bpf_gen_compile }
@@ -669,16 +670,28 @@ function flowc_fmt_mode(in_path: string, dump: i32) -> i32 {
     }
     src[nsrc] = 0
     if dump == 0 {
-        let mut p: Parser = flowc_parser_new(src, nsrc, nsrc + 4096)
+        # The parser reads a copy without the refinements. The text that is
+        # formatted keeps them.
+        let plain: ptr<u8> = malloc((nsrc + 1) as i64)
+        if plain == null {
+            puts("flowc fmt: malloc src failed")
+            free(src)
+            return 1
+        }
+        memcpy(plain, src, (nsrc + 1) as i64)
+        flowc_refine_relax_in_place(plain, nsrc)
+        let mut p: Parser = flowc_parser_new(plain, nsrc, nsrc + 4096)
         p.keep_source = 1
         let root: i32 = flowc_parse_program(&p)
         if root < 0 or p.err != 0 {
             flowc_parser_print_error(p, in_path)
             flowc_parser_free(p)
+            free(plain)
             free(src)
             return 1
         }
         flowc_parser_free(p)
+        free(plain)
     }
     # Indentation can grow a line; every token keeps its bytes.
     let out_cap: i32 = nsrc * 4 + 65536

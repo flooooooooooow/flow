@@ -7,6 +7,9 @@ All notable changes to FLOW will be documented in this file.
 - Compiler: a constant can name the size of an array: `array<f32, BANDS>` (#2594). The constant is one of
   the file or one that an imported file exports. The name used to be dropped without an error, and the
   program crashed. Covered by `tests/lang/test_array_size_const.flow` and `tests/scripts/array_size.flow`.
+- Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
+  results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
+  `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and
@@ -18,6 +21,8 @@ All notable changes to FLOW will be documented in this file.
   to 32 bits. The MLIR backend did the same with the `i64` index. Covered by
   `tests/lang/test_index_out_of_range.flow`, `tests/cgen/negative_index_span.flow` and
   `tests/cgen/negative_index_array.flow`.
+- `flow fmt`, `flow python` and the language server read a file with a refinement type or a checked
+  conversion (`let m: Month = n else { ... }`). They stopped at `where` and at `else` (#2576).
 - Dynamics: `matrix_spectral_radius` works for a square matrix of any size. `ga_analyze_control_search` and
   `guide_state_evolution` read only the top left 2x2 of a larger plant. Covered by
   `tests/lang/test_spectral_radius.flow`.
