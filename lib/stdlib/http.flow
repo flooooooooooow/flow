@@ -1,0 +1,1013 @@
+# HTTP/1.1 messages: read a request from bytes, build a response, write it.
+#
+# Nothing here opens a socket. std.http_server does, and calls a handler of
+# this shape for every request:
+#
+#   function hello(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
+#       if http_route(req, "GET", "/hello/:name") {
+#           http_text(res, "Hello, " + http_param(req, "name"))
+#       } else {
+#           http_error(res, 404)
+#       }
+#   }
+#
+# A string of a request is valid until the handler returns.
+#
+# The reader follows RFC 9112 and refuses what two programs could read in
+# two ways: a line that ends without a carriage return, a blank before the
+# colon of a header, a folded header, two lengths that differ, or a length
+# beside a transfer coding.
+
+import std.bytebuf { ByteBuf, bb_new, bb_free, bb_clear, bb_putc, bb_puts, bb_put_bytes, bb_put_i64 }
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function realloc(p: ptr<void>, size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function memcpy(out: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+    function memmove(out: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+    function strlen(s: string) -> i64
+    function strcmp(a: string, b: string) -> i32
+}
+
+const CR: u8 = 13
+const LF: u8 = 10
+
+# A request has at most this many header lines.
+const HTTP_MAX_HEADERS: i32 = 100
+
+export struct HttpRequest {
+    method: string,
+    # As sent, so `%20` is still three characters. http_route and http_param
+    # decode it.
+    path: string,
+    # The text after `?`, or "". http_query decodes one value of it.
+    query: string,
+    # 10 or 11.
+    version: i32,
+    names: ptr<string>,
+    values: ptr<string>,
+    header_count: i32,
+    # The body, with a zero byte after it that body_len does not count.
+    body: string,
+    body_len: i64,
+    keep_alive: bool,
+    # Whatever the program gave the server for its handlers.
+    context: ptr<void>,
+    route: string,
+    head: ptr<u8>,
+    kept: ptr<u8>
+}
+
+export struct HttpResponse {
+    status: i32,
+    # Header lines, each with its line end.
+    head: ptr<ByteBuf>,
+    # The type of the body, or empty.
+    content_type: ptr<ByteBuf>,
+    body: ptr<ByteBuf>,
+    # Close the connection after this response.
+    close: bool
+}
+
+# ---------------------------------------------------------------------------
+# Characters and names
+
+function h_lower(c: u8) -> u8 {
+    if c >= 65 and c <= 90 {
+        return c + 32
+    }
+    return c
+}
+
+# The characters of a method or a header name.
+function h_is_token(c: u8) -> bool {
+    if (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 94 and c <= 122) {
+        return true
+    }
+    return c == 33 or (c >= 35 and c <= 39) or c == 42 or c == 43 or c == 45 or c == 46 or c == 124 or c == 126
+}
+
+function h_hex(c: u8) -> i32 {
+    if c >= 48 and c <= 57 {
+        return c as i32 - 48
+    }
+    let l: u8 = h_lower(c)
+    if l >= 97 and l <= 102 {
+        return l as i32 - 87
+    }
+    return 0 - 1
+}
+
+function h_same_name(a: string, b: string) -> bool {
+    let x: ptr<u8> = a as ptr<u8>
+    let y: ptr<u8> = b as ptr<u8>
+    let mut i: i32 = 0
+    while x[i] != 0 and h_lower(x[i]) == h_lower(y[i]) {
+        i = i + 1
+    }
+    return h_lower(x[i]) == h_lower(y[i])
+}
+
+# Whether `word` is one of the comma separated words of `list`.
+function h_lists(list: string, word: string) -> bool {
+    let p: ptr<u8> = list as ptr<u8>
+    let w: ptr<u8> = word as ptr<u8>
+    let n: i32 = strlen(word) as i32
+    let mut i: i32 = 0
+    while p[i] != 0 {
+        while p[i] == 32 or p[i] == 9 or p[i] == 44 {
+            i = i + 1
+        }
+        let mut k: i32 = 0
+        while k < n and h_lower(p[i + k]) == w[k] {
+            k = k + 1
+        }
+        if k == n {
+            let after: u8 = p[i + k]
+            if after == 0 or after == 32 or after == 9 or after == 44 {
+                return true
+            }
+        }
+        while p[i] != 0 and p[i] != 44 {
+            i = i + 1
+        }
+    }
+    return false
+}
+
+# ---------------------------------------------------------------------------
+# Requests
+
+export function http_request_new() -> HttpRequest {
+    let table: ptr<string> = malloc(HTTP_MAX_HEADERS as i64 * 16) as ptr<string>
+    return HttpRequest {
+        method: "", path: "", query: "", version: 11,
+        names: table, values: table + HTTP_MAX_HEADERS, header_count: 0,
+        body: "", body_len: 0, keep_alive: false, context: null,
+        route: "", head: null, kept: null
+    }
+}
+
+# n bytes that live as long as the request.
+function h_keep(req: ptr<HttpRequest>, n: i64) -> ptr<u8> {
+    let block: ptr<u8> = malloc(n + 8) as ptr<u8>
+    let link: ptr<ptr<u8>> = block as ptr<ptr<u8>>
+    link[0] = req.kept
+    req.kept = block
+    return block + 8
+}
+
+# Drop what belongs to the last request. The struct is then ready for the
+# next one.
+export function http_request_clear(req: ptr<HttpRequest>) -> void {
+    while req.kept != null {
+        let link: ptr<ptr<u8>> = req.kept as ptr<ptr<u8>>
+        let next: ptr<u8> = link[0]
+        free(req.kept)
+        req.kept = next
+    }
+    if req.head != null {
+        free(req.head)
+        req.head = null
+    }
+    req.method = ""
+    req.path = ""
+    req.query = ""
+    req.route = ""
+    req.header_count = 0
+    req.body = ""
+    req.body_len = 0
+    req.keep_alive = false
+}
+
+export function http_request_free(req: ptr<HttpRequest>) -> void {
+    http_request_clear(req)
+    free(req.names as ptr<void>)
+}
+
+# The value of a header, or "". Upper and lower case are the same in `name`.
+export function http_header(req: ptr<HttpRequest>, name: string) -> string {
+    let mut i: i32 = 0
+    while i < req.header_count {
+        if h_same_name(req.names[i], name) {
+            return req.values[i]
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+export function http_has_header(req: ptr<HttpRequest>, name: string) -> bool {
+    let mut i: i32 = 0
+    while i < req.header_count {
+        if h_same_name(req.names[i], name) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# p[s, e) with `%41` as `A`, and `+` as a blank when `plus` is set.
+function h_decode(req: ptr<HttpRequest>, p: ptr<u8>, s: i64, e: i64, plus: bool) -> string {
+    let out: ptr<u8> = h_keep(req, e - s + 1)
+    let mut o: i64 = 0
+    let mut i: i64 = s
+    while i < e {
+        let c: u8 = p[i]
+        if c == 37 and i + 2 < e and h_hex(p[i + 1]) >= 0 and h_hex(p[i + 2]) >= 0 {
+            out[o] = (h_hex(p[i + 1]) * 16 + h_hex(p[i + 2])) as u8
+            i = i + 3
+        } elif c == 43 and plus {
+            out[o] = 32
+            i = i + 1
+        } else {
+            out[o] = c
+            i = i + 1
+        }
+        o = o + 1
+    }
+    out[o] = 0
+    return out as string
+}
+
+# Whether `path` has the shape of `pattern`. The part of the path that the
+# parameter `want` stands for goes to at[0] and at[1].
+function h_match(pattern: string, path: string, want: string, at: ptr<i64>) -> bool {
+    let t: ptr<u8> = pattern as ptr<u8>
+    let p: ptr<u8> = path as ptr<u8>
+    let w: ptr<u8> = want as ptr<u8>
+    let mut i: i64 = 0
+    let mut j: i64 = 0
+    while t[i] != 0 {
+        if t[i] == 42 and t[i + 1] == 0 {
+            if strcmp(want, "*") == 0 {
+                at[0] = j
+                at[1] = j + strlen((p + j) as string)
+            }
+            return true
+        }
+        if t[i] == 58 and i > 0 and t[i - 1] == 47 {
+            let name: i64 = i + 1
+            i = name
+            while t[i] != 0 and t[i] != 47 {
+                i = i + 1
+            }
+            let start: i64 = j
+            while p[j] != 0 and p[j] != 47 {
+                j = j + 1
+            }
+            if j == start {
+                return false
+            }
+            let mut k: i64 = 0
+            while name + k < i and w[k] == t[name + k] {
+                k = k + 1
+            }
+            if name + k == i and w[k] == 0 {
+                at[0] = start
+                at[1] = j
+            }
+        } else {
+            let mut c: u8 = p[j]
+            if c == 0 {
+                return false
+            }
+            if c == 37 {
+                c = (h_hex(p[j + 1]) * 16 + h_hex(p[j + 2])) as u8
+                # An escaped slash is part of a name.
+                if c == 47 {
+                    return false
+                }
+                j = j + 2
+            }
+            if c != t[i] {
+                return false
+            }
+            i = i + 1
+            j = j + 1
+        }
+    }
+    return p[j] == 0
+}
+
+# Whether the request is `method` on a path of this shape. `:name` stands
+# for one part of the path, and `*` at the end for the rest of it. A GET
+# route also takes HEAD.
+export function http_route(req: ptr<HttpRequest>, method: string, pattern: string) -> bool {
+    if strcmp(req.method, method) != 0 and not (strcmp(method, "GET") == 0 and strcmp(req.method, "HEAD") == 0) {
+        return false
+    }
+    let mut at: array<i64, 2> = [0, 0]
+    if not h_match(pattern, req.path, "", &at[0]) {
+        return false
+    }
+    req.route = pattern
+    return true
+}
+
+# The part of the path that `:name` (or "*") stands for in the route that
+# matched, decoded. "" when the route has no such name.
+export function http_param(req: ptr<HttpRequest>, name: string) -> string {
+    let mut at: array<i64, 2> = [0, 0]
+    if not h_match(req.route, req.path, name, &at[0]) {
+        return ""
+    }
+    return h_decode(req, req.path as ptr<u8>, at[0], at[1], false)
+}
+
+# The value of `name` in text of the form a=1&b=2, or null.
+function h_pair(req: ptr<HttpRequest>, text: string, len: i64, name: string) -> string {
+    let p: ptr<u8> = text as ptr<u8>
+    let mut i: i64 = 0
+    while i < len {
+        let mut e: i64 = i
+        while e < len and p[e] != 38 {
+            e = e + 1
+        }
+        let mut eq: i64 = i
+        while eq < e and p[eq] != 61 {
+            eq = eq + 1
+        }
+        if strcmp(h_decode(req, p, i, eq, true), name) == 0 {
+            let mut from_at: i64 = eq + 1
+            if from_at > e {
+                from_at = e
+            }
+            return h_decode(req, p, from_at, e, true)
+        }
+        i = e + 1
+    }
+    return null as string
+}
+
+function h_or_empty(s: string) -> string {
+    if s as ptr<u8> == null {
+        return ""
+    }
+    return s
+}
+
+# The value of `name` in the query, decoded, or "".
+export function http_query(req: ptr<HttpRequest>, name: string) -> string {
+    return h_or_empty(h_pair(req, req.query, strlen(req.query), name))
+}
+
+export function http_has_query(req: ptr<HttpRequest>, name: string) -> bool {
+    return h_pair(req, req.query, strlen(req.query), name) as ptr<u8> != null
+}
+
+# The value of `name` in a form that a browser posted, decoded, or "".
+export function http_form(req: ptr<HttpRequest>, name: string) -> string {
+    return h_or_empty(h_pair(req, req.body, req.body_len, name))
+}
+
+# ---------------------------------------------------------------------------
+# Reading
+
+# What http_read returns. Any other result is the status to refuse with.
+export const HTTP_MORE: i32 = 0
+export const HTTP_READY: i32 = 1
+
+const AT_HEAD: i32 = 0
+const AT_BODY: i32 = 1
+const AT_CHUNK_SIZE: i32 = 2
+const AT_CHUNK_DATA: i32 = 3
+const AT_CHUNK_END: i32 = 4
+const AT_TRAILER: i32 = 5
+const AT_DONE: i32 = 6
+
+# The bytes of one connection. Put them in with http_reader_room and
+# http_reader_fill, or http_reader_put. They can arrive in any pieces.
+export struct HttpReader {
+    data: ptr<u8>,
+    len: i64,
+    cap: i64,
+    max_head: i64,
+    max_body: i64,
+    at: i32,
+    # Next byte to look at.
+    scan: i64,
+    # Where the body starts, where its decoded bytes end, and what is left
+    # of it or of its current chunk.
+    body: i64,
+    body_end: i64,
+    left: i64,
+    # The byte that the zero after the body replaced.
+    saved: u8
+}
+
+export function http_reader_new(max_head: i64, max_body: i64) -> HttpReader {
+    return HttpReader {
+        data: malloc(4096) as ptr<u8>, len: 0, cap: 4096,
+        max_head: max_head, max_body: max_body,
+        at: AT_HEAD, scan: 0, body: 0, body_end: 0, left: 0, saved: 0
+    }
+}
+
+export function http_reader_free(r: ptr<HttpReader>) -> void {
+    free(r.data)
+    r.data = null
+}
+
+# Room for n more bytes. Write them there, then call http_reader_fill with
+# how many there are.
+export function http_reader_room(r: ptr<HttpReader>, n: i64) -> ptr<u8> {
+    if r.len + n + 1 > r.cap {
+        let mut cap: i64 = r.cap * 2
+        while r.len + n + 1 > cap {
+            cap = cap * 2
+        }
+        r.data = realloc(r.data, cap) as ptr<u8>
+        r.cap = cap
+    }
+    return r.data + r.len
+}
+
+export function http_reader_fill(r: ptr<HttpReader>, n: i64) -> void {
+    r.len = r.len + n
+}
+
+export function http_reader_put(r: ptr<HttpReader>, p: ptr<u8>, n: i64) -> void {
+    memcpy(http_reader_room(r, n), p, n)
+    r.len = r.len + n
+}
+
+# Whether part of a request has arrived.
+export function http_reader_started(r: ptr<HttpReader>) -> bool {
+    return r.at != AT_HEAD or r.len > 0
+}
+
+# Whether the head is in and the body is not.
+export function http_reader_in_body(r: ptr<HttpReader>) -> bool {
+    return r.at != AT_HEAD and r.at != AT_DONE
+}
+
+function h_drop(r: ptr<HttpReader>, n: i64) -> void {
+    memmove(r.data, r.data + n, r.len - n)
+    r.len = r.len - n
+}
+
+# Go to the next request of the connection. Its first bytes can be here.
+export function http_reader_next(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> void {
+    http_request_clear(req)
+    r.data[r.body_end] = r.saved
+    h_drop(r, r.scan)
+    r.at = AT_HEAD
+    r.scan = 0
+}
+
+# The number at the start of a header value that has to be all digits, or -1.
+function h_length(s: string) -> i64 {
+    let p: ptr<u8> = s as ptr<u8>
+    let mut v: i64 = 0
+    let mut i: i32 = 0
+    while p[i] >= 48 and p[i] <= 57 {
+        if v > 100000000000000000 {
+            return 0 - 1
+        }
+        v = v * 10 + (p[i] as i64 - 48)
+        i = i + 1
+    }
+    if i == 0 or p[i] != 0 {
+        return 0 - 1
+    }
+    return v
+}
+
+# Split the target of the request line, p, into path and query.
+function h_target(req: ptr<HttpRequest>, p: ptr<u8>) -> bool {
+    let mut path: ptr<u8> = p
+    if p[0] == 42 and p[1] == 0 {
+        req.path = "*"
+        return strcmp(req.method, "OPTIONS") == 0
+    }
+    if p[0] != 47 {
+        # http://host/path, which a proxy sends.
+        let mut i: i32 = 0
+        while h_is_token(p[i]) {
+            i = i + 1
+        }
+        if i == 0 or p[i] != 58 or p[i + 1] != 47 or p[i + 2] != 47 {
+            return false
+        }
+        i = i + 3
+        while p[i] != 0 and p[i] != 47 and p[i] != 63 {
+            i = i + 1
+        }
+        path = p + i
+    }
+    let mut k: i32 = 0
+    while path[k] != 0 {
+        let c: u8 = path[k]
+        if c == 35 {
+            return false
+        }
+        if c == 37 {
+            if h_hex(path[k + 1]) < 0 or h_hex(path[k + 2]) < 0 or (path[k + 1] == 48 and path[k + 2] == 48) {
+                return false
+            }
+        }
+        k = k + 1
+    }
+    k = 0
+    while path[k] != 0 and path[k] != 63 {
+        k = k + 1
+    }
+    if path[k] == 63 {
+        path[k] = 0
+        req.query = (path + k + 1) as string
+    }
+    if k == 0 {
+        req.path = "/"
+    } else {
+        req.path = path as string
+    }
+    return true
+}
+
+# Read the n bytes of a head, the empty line included. Returns 0, or the
+# status to refuse with. The strings of the request are cut out of a copy.
+function h_head(req: ptr<HttpRequest>, from_p: ptr<u8>, n: i64) -> i32 {
+    let p: ptr<u8> = malloc(n + 1) as ptr<u8>
+    memcpy(p, from_p, n)
+    p[n] = 0
+    req.head = p
+
+    # GET /path HTTP/1.1
+    let mut i: i64 = 0
+    while h_is_token(p[i]) {
+        i = i + 1
+    }
+    if i == 0 or p[i] != 32 {
+        return 400
+    }
+    p[i] = 0
+    req.method = p as string
+    let target: i64 = i + 1
+    i = target
+    while p[i] > 32 and p[i] < 127 {
+        i = i + 1
+    }
+    if i == target or p[i] != 32 {
+        return 400
+    }
+    p[i] = 0
+    let v: ptr<u8> = p + i + 1
+    if i + 11 > n or v[0] != 72 or v[1] != 84 or v[2] != 84 or v[3] != 80 or v[4] != 47 or v[6] != 46 or v[8] != CR {
+        return 400
+    }
+    if v[5] != 49 or (v[7] != 48 and v[7] != 49) {
+        return 505
+    }
+    req.version = 10 + (v[7] as i32 - 48)
+    if not h_target(req, p + target) {
+        return 400
+    }
+    i = i + 11
+
+    # Name: value
+    while p[i] != CR {
+        if req.header_count == HTTP_MAX_HEADERS {
+            return 431
+        }
+        let name: i64 = i
+        while h_is_token(p[i]) {
+            i = i + 1
+        }
+        if i == name or p[i] != 58 {
+            return 400
+        }
+        p[i] = 0
+        i = i + 1
+        while p[i] == 32 or p[i] == 9 {
+            i = i + 1
+        }
+        let value: i64 = i
+        while p[i] >= 32 or p[i] == 9 {
+            if p[i] == 127 {
+                return 400
+            }
+            i = i + 1
+        }
+        if p[i] != CR or p[i + 1] != LF {
+            return 400
+        }
+        let mut e: i64 = i
+        while e > value and (p[e - 1] == 32 or p[e - 1] == 9) {
+            e = e - 1
+        }
+        p[e] = 0
+        req.names[req.header_count] = (p + name) as string
+        req.values[req.header_count] = (p + value) as string
+        req.header_count = req.header_count + 1
+        i = i + 2
+    }
+    return 0
+}
+
+# How the body arrives. Returns 0, or the status to refuse with.
+function h_framing(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> i32 {
+    let mut hosts: i32 = 0
+    let mut length: i64 = 0 - 1
+    let mut coded: bool = false
+    req.keep_alive = req.version == 11
+    let mut i: i32 = 0
+    while i < req.header_count {
+        let name: string = req.names[i]
+        let value: string = req.values[i]
+        if h_same_name(name, "host") {
+            hosts = hosts + 1
+        } elif h_same_name(name, "content-length") {
+            let v: i64 = h_length(value)
+            if v < 0 or (length >= 0 and length != v) {
+                return 400
+            }
+            length = v
+        } elif h_same_name(name, "transfer-encoding") {
+            if coded or not h_same_name(value, "chunked") {
+                return 501
+            }
+            coded = true
+        } elif h_same_name(name, "connection") {
+            if h_lists(value, "close") {
+                req.keep_alive = false
+            } elif req.version == 10 and h_lists(value, "keep-alive") {
+                req.keep_alive = true
+            }
+        }
+        i = i + 1
+    }
+    if hosts > 1 or (hosts == 0 and req.version == 11) {
+        return 400
+    }
+    if coded and (length >= 0 or req.version == 10) {
+        return 400
+    }
+    if length > r.max_body {
+        return 413
+    }
+    if coded {
+        r.at = AT_CHUNK_SIZE
+        r.left = 0
+    } else {
+        r.at = AT_BODY
+        r.left = 0
+        if length > 0 {
+            r.left = length
+        }
+    }
+    return 0
+}
+
+# The end of the line at r.scan (the byte after its line feed), 0 when it is
+# not all here, or -1 when it is malformed or longer than a head may be.
+function h_line(r: ptr<HttpReader>) -> i64 {
+    let mut i: i64 = r.scan
+    while i < r.len {
+        if r.data[i] == LF {
+            if i == r.scan or r.data[i - 1] != CR {
+                return 0 - 1
+            }
+            return i + 1
+        }
+        i = i + 1
+    }
+    if i - r.scan > r.max_head {
+        return 0 - 1
+    }
+    return 0
+}
+
+function h_chunks(r: ptr<HttpReader>) -> i32 {
+    while true {
+        if r.at == AT_CHUNK_DATA {
+            let mut n: i64 = r.len - r.scan
+            if n > r.left {
+                n = r.left
+            }
+            memmove(r.data + r.body_end, r.data + r.scan, n)
+            r.body_end = r.body_end + n
+            r.scan = r.scan + n
+            r.left = r.left - n
+            if r.left > 0 {
+                return HTTP_MORE
+            }
+            r.at = AT_CHUNK_END
+        }
+        let end: i64 = h_line(r)
+        if end < 0 {
+            return 400
+        }
+        if end == 0 {
+            return HTTP_MORE
+        }
+        let p: ptr<u8> = r.data + r.scan
+        if r.at == AT_CHUNK_SIZE {
+            let mut size: i64 = 0
+            let mut i: i32 = 0
+            while h_hex(p[i]) >= 0 {
+                if i == 15 {
+                    return 413
+                }
+                size = size * 16 + h_hex(p[i]) as i64
+                i = i + 1
+            }
+            # An extension after `;` has no meaning here.
+            if i == 0 or (p[i] != CR and p[i] != 59 and p[i] != 32 and p[i] != 9) {
+                return 400
+            }
+            if r.body_end - r.body + size > r.max_body {
+                return 413
+            }
+            r.left = size
+            if size == 0 {
+                r.at = AT_TRAILER
+            } else {
+                r.at = AT_CHUNK_DATA
+            }
+        } elif r.at == AT_CHUNK_END {
+            if p[0] != CR {
+                return 400
+            }
+            r.at = AT_CHUNK_SIZE
+        } elif p[0] == CR {
+            r.scan = end
+            return HTTP_READY
+        } else {
+            # Trailers are read and dropped, up to the size of a head.
+            r.left = r.left + end - r.scan
+            if r.left > r.max_head {
+                return 431
+            }
+        }
+        r.scan = end
+    }
+    return 400
+}
+
+# Look at the bytes that arrived. HTTP_READY when `req` is a whole request,
+# HTTP_MORE when more bytes are needed, else the status to refuse with. After
+# a request, call http_reader_next. After a refusal, close the connection:
+# where the next request starts is not known.
+export function http_read(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> i32 {
+    if r.at == AT_HEAD {
+        # An empty line before a request is allowed, as old clients send one
+        # after a body.
+        while r.len >= 2 and r.data[0] == CR and r.data[1] == LF {
+            h_drop(r, 2)
+            r.scan = 0
+        }
+        let mut end: i64 = 0
+        while r.scan < r.len and end == 0 {
+            if r.data[r.scan] == LF {
+                if r.scan == 0 or r.data[r.scan - 1] != CR {
+                    return 400
+                }
+                if r.scan >= 3 and r.data[r.scan - 2] == LF {
+                    end = r.scan + 1
+                }
+            }
+            r.scan = r.scan + 1
+        }
+        if end > r.max_head or (end == 0 and r.len > r.max_head) {
+            return 431
+        }
+        if end == 0 {
+            return HTTP_MORE
+        }
+        let bad: i32 = h_head(req, r.data, end)
+        if bad != 0 {
+            return bad
+        }
+        r.scan = end
+        r.body = end
+        r.body_end = end
+        let refused: i32 = h_framing(r, req)
+        if refused != 0 {
+            return refused
+        }
+    }
+    if r.at == AT_BODY {
+        if r.len - r.body < r.left {
+            return HTTP_MORE
+        }
+        r.body_end = r.body + r.left
+        r.scan = r.body_end
+    } elif r.at != AT_DONE {
+        let state: i32 = h_chunks(r)
+        if state != HTTP_READY {
+            return state
+        }
+    }
+    if r.at != AT_DONE {
+        r.at = AT_DONE
+        r.saved = r.data[r.body_end]
+        r.data[r.body_end] = 0
+        req.body_len = r.body_end - r.body
+    }
+    # The buffer can have moved since the last call.
+    req.body = (r.data + r.body) as string
+    return HTTP_READY
+}
+
+# ---------------------------------------------------------------------------
+# Responses
+
+export function http_response_new() -> HttpResponse {
+    return HttpResponse { status: 200, head: bb_new(256), content_type: bb_new(64), body: bb_new(1024), close: false }
+}
+
+export function http_response_clear(res: ptr<HttpResponse>) -> void {
+    res.status = 200
+    res.close = false
+    bb_clear(res.head)
+    bb_clear(res.content_type)
+    bb_clear(res.body)
+}
+
+export function http_response_free(res: ptr<HttpResponse>) -> void {
+    bb_free(res.head)
+    bb_free(res.content_type)
+    bb_free(res.body)
+}
+
+# Add a header. A name or a value that would break the message, such as one
+# with a line end in it, is left out and gives false. So are Content-Length,
+# Transfer-Encoding and Connection, which http_write takes care of.
+export function http_set_header(res: ptr<HttpResponse>, name: string, value: string) -> bool {
+    let n: ptr<u8> = name as ptr<u8>
+    let v: ptr<u8> = value as ptr<u8>
+    let mut i: i32 = 0
+    while h_is_token(n[i]) {
+        i = i + 1
+    }
+    if i == 0 or n[i] != 0 {
+        return false
+    }
+    i = 0
+    while v[i] != 0 {
+        if (v[i] < 32 and v[i] != 9) or v[i] == 127 {
+            return false
+        }
+        i = i + 1
+    }
+    if h_same_name(name, "content-length") or h_same_name(name, "transfer-encoding") or h_same_name(name, "connection") {
+        return false
+    }
+    if h_same_name(name, "content-type") {
+        bb_clear(res.content_type)
+        bb_puts(res.content_type, value)
+        return true
+    }
+    bb_puts(res.head, name)
+    bb_puts(res.head, ": ")
+    bb_puts(res.head, value)
+    bb_puts(res.head, "\r\n")
+    return true
+}
+
+# n bytes of the given type as the whole body. A file put into the program
+# with embed_file goes out this way.
+export function http_bytes(res: ptr<HttpResponse>, content_type: string, p: ptr<u8>, n: i64) -> void {
+    bb_clear(res.body)
+    bb_put_bytes(res.body, p, n as i32)
+    http_set_header(res, "Content-Type", content_type)
+}
+
+export function http_text(res: ptr<HttpResponse>, text: string) -> void {
+    http_bytes(res, "text/plain; charset=utf-8", text as ptr<u8>, strlen(text))
+}
+
+export function http_html(res: ptr<HttpResponse>, text: string) -> void {
+    http_bytes(res, "text/html; charset=utf-8", text as ptr<u8>, strlen(text))
+}
+
+# `text` is JSON already.
+export function http_json(res: ptr<HttpResponse>, text: string) -> void {
+    http_bytes(res, "application/json", text as ptr<u8>, strlen(text))
+}
+
+# A status and its name as the body, in place of what was there.
+export function http_error(res: ptr<HttpResponse>, status: i32) -> void {
+    bb_clear(res.head)
+    http_text(res, http_status_name(status))
+    res.status = status
+}
+
+# Send the browser to another address. 303 makes it a GET, 308 repeats the
+# request there.
+export function http_redirect(res: ptr<HttpResponse>, status: i32, to_url: string) -> void {
+    http_response_clear(res)
+    res.status = status
+    if not http_set_header(res, "Location", to_url) {
+        http_error(res, 500)
+    }
+}
+
+export function http_status_name(status: i32) -> string {
+    if status == 200 { return "OK" }
+    if status == 201 { return "Created" }
+    if status == 202 { return "Accepted" }
+    if status == 204 { return "No Content" }
+    if status == 206 { return "Partial Content" }
+    if status == 301 { return "Moved Permanently" }
+    if status == 302 { return "Found" }
+    if status == 303 { return "See Other" }
+    if status == 304 { return "Not Modified" }
+    if status == 307 { return "Temporary Redirect" }
+    if status == 308 { return "Permanent Redirect" }
+    if status == 400 { return "Bad Request" }
+    if status == 401 { return "Unauthorized" }
+    if status == 403 { return "Forbidden" }
+    if status == 404 { return "Not Found" }
+    if status == 405 { return "Method Not Allowed" }
+    if status == 408 { return "Request Timeout" }
+    if status == 409 { return "Conflict" }
+    if status == 413 { return "Content Too Large" }
+    if status == 415 { return "Unsupported Media Type" }
+    if status == 422 { return "Unprocessable Content" }
+    if status == 429 { return "Too Many Requests" }
+    if status == 431 { return "Request Header Fields Too Large" }
+    if status == 500 { return "Internal Server Error" }
+    if status == 501 { return "Not Implemented" }
+    if status == 502 { return "Bad Gateway" }
+    if status == 503 { return "Service Unavailable" }
+    if status == 505 { return "HTTP Version Not Supported" }
+    return "Status"
+}
+
+function h_two(out: ptr<ByteBuf>, v: i64) -> void {
+    bb_putc(out, (48 + v / 10) as u8)
+    bb_putc(out, (48 + v % 10) as u8)
+}
+
+# Seconds since 1970 as "Sun, 06 Nov 1994 08:49:37 GMT".
+export function http_date(out: ptr<ByteBuf>, seconds: i64) -> void {
+    let days: i64 = seconds / 86400
+    let clock: i64 = seconds % 86400
+    # The civil date, counted in years that start in March.
+    let z: i64 = days + 719468
+    let era: i64 = z / 146097
+    let doe: i64 = z % 146097
+    let yoe: i64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy: i64 = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp: i64 = (5 * doy + 2) / 153
+    let day: i64 = doy - (153 * mp + 2) / 5 + 1
+    let mut month: i64 = mp + 3
+    let mut year: i64 = yoe + era * 400
+    if month > 12 {
+        month = month - 12
+        year = year + 1
+    }
+    let names: ptr<u8> = "ThuFriSatSunMonTueWed" as ptr<u8>
+    let months: ptr<u8> = "JanFebMarAprMayJunJulAugSepOctNovDec" as ptr<u8>
+    bb_put_bytes(out, names + (days % 7) * 3, 3)
+    bb_puts(out, ", ")
+    h_two(out, day)
+    bb_putc(out, 32)
+    bb_put_bytes(out, months + (month - 1) * 3, 3)
+    bb_putc(out, 32)
+    bb_put_i64(out, year)
+    bb_putc(out, 32)
+    h_two(out, clock / 3600)
+    bb_putc(out, 58)
+    h_two(out, clock / 60 % 60)
+    bb_putc(out, 58)
+    h_two(out, clock % 60)
+    bb_puts(out, " GMT")
+}
+
+# Append the response to `out` as it goes over the wire. `keep` says that
+# the connection stays open after it, and `seconds` is the time now.
+export function http_write(out: ptr<ByteBuf>, req: ptr<HttpRequest>, res: ptr<HttpResponse>, keep: bool, seconds: i64) -> void {
+    bb_puts(out, "HTTP/1.1 ")
+    bb_put_i64(out, res.status as i64)
+    bb_putc(out, 32)
+    bb_puts(out, http_status_name(res.status))
+    bb_puts(out, "\r\nDate: ")
+    http_date(out, seconds)
+    bb_puts(out, "\r\n")
+    let bodiless: bool = res.status < 200 or res.status == 204 or res.status == 304
+    if not bodiless {
+        bb_puts(out, "Content-Length: ")
+        bb_put_i64(out, res.body.len as i64)
+        bb_puts(out, "\r\n")
+    }
+    if res.content_type.len > 0 and not bodiless {
+        bb_puts(out, "Content-Type: ")
+        bb_put_bytes(out, res.content_type.p, res.content_type.len)
+        bb_puts(out, "\r\n")
+    }
+    if not keep {
+        bb_puts(out, "Connection: close\r\n")
+    } elif req.version == 10 {
+        bb_puts(out, "Connection: keep-alive\r\n")
+    }
+    bb_put_bytes(out, res.head.p, res.head.len)
+    bb_puts(out, "\r\n")
+    if not bodiless and strcmp(req.method, "HEAD") != 0 {
+        bb_put_bytes(out, res.body.p, res.body.len)
+    }
+}

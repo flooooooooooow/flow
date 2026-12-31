@@ -1,0 +1,411 @@
+# An HTTP/1.1 server.
+#
+#   import std.http { HttpRequest, HttpResponse, http_text }
+#   import std.http_server { http_serve }
+#
+#   function hello(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
+#       http_text(res, "Hello")
+#   }
+#
+#   function main() -> i32 {
+#       return http_serve(8080, hello)
+#   }
+#
+# http_serve answers this machine only. http_server_open takes the address,
+# the limits can be set on the HttpServer it returns, and http_server_step
+# does one round of work, for a program that has a loop of its own.
+#
+# One thread serves every connection and waits for none of them: a client
+# that sends or reads slowly holds up nobody else. A handler runs to its
+# end before the next request is looked at, so a long computation does hold
+# up the others.
+
+import std.bytebuf { ByteBuf, bb_new, bb_free, bb_clear, bb_puts }
+import std.http
+import std.socket
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function realloc(p: ptr<void>, size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function strcmp(a: string, b: string) -> i32
+    function time(at: ptr<void>) -> i64
+}
+
+const OPEN: i32 = 0
+# The last response is on its way out.
+const ENDING: i32 = 1
+# All is sent. What the client still sends is dropped, because closing on
+# unread bytes can destroy a response before the client has read it.
+const DRAINING: i32 = 2
+const GONE: i32 = 3
+
+const READ_SIZE: i64 = 16384
+# Requests that wait in one connection are answered until this much output
+# is waiting too.
+const OUT_FULL: i32 = 262144
+const DRAIN_MS: i64 = 1000
+
+struct HttpConn {
+    fd: i32,
+    state: i32,
+    reader: HttpReader,
+    req: HttpRequest,
+    res: HttpResponse,
+    out: ptr<ByteBuf>,
+    sent: i32,
+    # The client was told to send its body.
+    continued: bool,
+    # When the connection is given up, in milliseconds.
+    deadline: i64
+}
+
+export struct HttpServer {
+    # The listening socket, or a negative number that sock_error has the
+    # text of.
+    listener: i32,
+    # The port in use, which matters when the program asked for port 0.
+    port: i32,
+    handler: (ptr<HttpRequest>, ptr<HttpResponse>) -> void,
+    # Given to every handler as req.context.
+    context: ptr<void>,
+    # More clients than this wait to be accepted.
+    max_connections: i32,
+    # Limits in bytes for a connection, read when it is accepted.
+    max_head: i64,
+    max_body: i64,
+    # How long a connection may do nothing between two requests, and how
+    # long the head of a request, or any part of its body, may take.
+    idle_ms: i64,
+    request_ms: i64,
+    stopped: bool,
+    conns: ptr<ptr<HttpConn>>,
+    waits: ptr<SockWait>,
+    count: i32,
+    cap: i32,
+    # No accept before this time: the last one failed.
+    accept_after: i64
+}
+
+# Take connections at a numeric address. "127.0.0.1" is this machine alone,
+# and "0.0.0.0" every network it is on. The listener of the result is
+# negative when the address cannot be used.
+export function http_server_open(host: string, port: i32, handler: (ptr<HttpRequest>, ptr<HttpResponse>) -> void) -> HttpServer {
+    let fd: i32 = sock_listen(host, port)
+    let mut bound: i32 = port
+    if fd >= 0 {
+        bound = sock_port(fd)
+    }
+    return HttpServer {
+        listener: fd, port: bound, handler: handler, context: null,
+        max_connections: 1024, max_head: 32768, max_body: 1048576,
+        idle_ms: 30000, request_ms: 10000, stopped: false,
+        conns: null, waits: null, count: 0, cap: 0, accept_after: 0
+    }
+}
+
+function conn_new(s: ptr<HttpServer>, fd: i32, now: i64) -> ptr<HttpConn> {
+    let c: ptr<HttpConn> = malloc(sizeof<HttpConn>()) as ptr<HttpConn>
+    c[0] = HttpConn {
+        fd: fd, state: OPEN,
+        reader: http_reader_new(s.max_head, s.max_body),
+        req: http_request_new(), res: http_response_new(),
+        out: bb_new(1024), sent: 0, continued: false,
+        deadline: now + s.idle_ms
+    }
+    c.req.context = s.context
+    return c
+}
+
+function conn_free(c: ptr<HttpConn>) -> void {
+    sock_close(c.fd)
+    http_reader_free(&c.reader)
+    http_request_free(&c.req)
+    http_response_free(&c.res)
+    bb_free(c.out)
+    free(c)
+}
+
+# Answer with an error and end the connection.
+function conn_refuse(c: ptr<HttpConn>, status: i32) -> void {
+    http_response_clear(&c.res)
+    http_error(&c.res, status)
+    http_write(c.out, &c.req, &c.res, false, time(null))
+    c.state = ENDING
+}
+
+# Answer the requests that are here. Returns how many.
+function conn_answer(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> i32 {
+    let mut answered: i32 = 0
+    while c.state == OPEN and c.out.len - c.sent < OUT_FULL {
+        let got: i32 = http_read(&c.reader, &c.req)
+        if got == HTTP_MORE {
+            if http_reader_in_body(&c.reader) and not c.continued {
+                c.continued = true
+                if strcmp(http_header(&c.req, "Expect"), "100-continue") == 0 {
+                    bb_puts(c.out, "HTTP/1.1 100 Continue\r\n\r\n")
+                }
+            }
+            break
+        }
+        if got != HTTP_READY {
+            conn_refuse(c, got)
+            break
+        }
+        http_response_clear(&c.res)
+        let handler: (ptr<HttpRequest>, ptr<HttpResponse>) -> void = s.handler
+        handler(&c.req, &c.res)
+        let keep: bool = c.req.keep_alive and not c.res.close and not s.stopped
+        http_write(c.out, &c.req, &c.res, keep, time(null))
+        http_reader_next(&c.reader, &c.req)
+        c.continued = false
+        c.deadline = now + s.idle_ms
+        answered = answered + 1
+        if not keep {
+            c.state = ENDING
+        }
+    }
+    return answered
+}
+
+# Send what is waiting, as far as the socket takes it.
+function conn_send(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> void {
+    while c.sent < c.out.len {
+        let n: i64 = sock_write(c.fd, c.out.p + c.sent, (c.out.len - c.sent) as i64)
+        if n == sock_again() as i64 {
+            return
+        }
+        if n < 0 {
+            c.state = GONE
+            return
+        }
+        c.sent = c.sent + n as i32
+        c.deadline = now + s.idle_ms
+    }
+    bb_clear(c.out)
+    c.sent = 0
+    if c.state == ENDING {
+        sock_finish(c.fd)
+        c.state = DRAINING
+        c.deadline = now + DRAIN_MS
+    }
+}
+
+# Take in what the client sent. A few reads at most, so that one fast client
+# leaves room for the others.
+function conn_receive(s: ptr<HttpServer>, c: ptr<HttpConn>, now: i64) -> i32 {
+    let mut answered: i32 = 0
+    for round in 0..4 {
+        let fresh: bool = not http_reader_started(&c.reader)
+        let n: i64 = sock_read(c.fd, http_reader_room(&c.reader, READ_SIZE), READ_SIZE)
+        if n == sock_again() as i64 {
+            break
+        }
+        if n <= 0 {
+            c.state = GONE
+            break
+        }
+        if c.state == DRAINING {
+            continue
+        }
+        http_reader_fill(&c.reader, n)
+        # A head has one deadline from its first byte. Each part of a body
+        # moves it.
+        if fresh or http_reader_in_body(&c.reader) {
+            c.deadline = now + s.request_ms
+        }
+        answered = answered + conn_answer(s, c, now)
+        if c.state != OPEN or c.out.len > 0 {
+            break
+        }
+    }
+    return answered
+}
+
+function server_accept(s: ptr<HttpServer>, now: i64) -> void {
+    while s.count < s.max_connections {
+        let fd: i32 = sock_accept(s.listener)
+        if fd < 0 {
+            if fd != sock_again() {
+                # Out of descriptors, most likely. Serve those who are here.
+                s.accept_after = now + 100
+            }
+            return
+        }
+        if s.count + 1 >= s.cap {
+            s.cap = s.cap * 2 + 16
+            s.conns = realloc(s.conns, s.cap as i64 * 8) as ptr<ptr<HttpConn>>
+            s.waits = realloc(s.waits, s.cap as i64 * sizeof<SockWait>()) as ptr<SockWait>
+        }
+        s.conns[s.count] = conn_new(s, fd, now)
+        s.count = s.count + 1
+    }
+}
+
+# Wait for the network for at most timeout_ms milliseconds and do what there
+# is to do. Returns how many requests were answered, or a negative number
+# when the wait failed.
+export function http_server_step(s: ptr<HttpServer>, timeout_ms: i32) -> i32 {
+    let mut now: i64 = sock_clock_ms()
+    if s.waits == null {
+        s.cap = 16
+        s.conns = malloc(s.cap as i64 * 8) as ptr<ptr<HttpConn>>
+        s.waits = malloc(s.cap as i64 * sizeof<SockWait>()) as ptr<SockWait>
+    }
+
+    # The listener is first, then one entry for each connection.
+    let mut wait: i64 = timeout_ms as i64
+    let mut listener: i32 = s.listener
+    if s.stopped or s.count >= s.max_connections or now < s.accept_after {
+        listener = 0 - 1
+        if now < s.accept_after and (wait < 0 or wait > 100) {
+            wait = 100
+        }
+    }
+    s.waits[0] = SockWait { fd: listener, want: SOCK_READ as i16, got: 0 }
+    let mut i: i32 = 0
+    while i < s.count {
+        let c: ptr<HttpConn> = s.conns[i]
+        let mut want: i32 = SOCK_READ
+        if c.out.len > 0 {
+            want = SOCK_WRITE
+        }
+        s.waits[i + 1] = SockWait { fd: c.fd, want: want as i16, got: 0 }
+        let mut left: i64 = c.deadline - now
+        if left < 0 {
+            left = 0
+        }
+        if wait < 0 or left < wait {
+            wait = left
+        }
+        i = i + 1
+    }
+    let ready: i32 = sock_poll(s.waits, s.count + 1, wait as i32)
+    if ready < 0 {
+        return ready
+    }
+
+    now = sock_clock_ms()
+    let mut answered: i32 = 0
+    let polled: i32 = s.count
+    i = 0
+    while i < polled {
+        let c: ptr<HttpConn> = s.conns[i]
+        let got: i32 = s.waits[i + 1].got as i32
+        if got != 0 {
+            if c.out.len == 0 {
+                answered = answered + conn_receive(s, c, now)
+            }
+            if c.state != GONE and c.out.len > 0 {
+                conn_send(s, c, now)
+            }
+            # Requests that arrived together can still be waiting here.
+            while c.state == OPEN and c.out.len == 0 and http_reader_started(&c.reader) {
+                let more: i32 = conn_answer(s, c, now)
+                answered = answered + more
+                if c.out.len == 0 {
+                    break
+                }
+                conn_send(s, c, now)
+            }
+        } elif now >= c.deadline {
+            if c.state == OPEN and c.out.len == 0 and http_reader_started(&c.reader) {
+                conn_refuse(c, 408)
+                conn_send(s, c, now)
+            } else {
+                c.state = GONE
+            }
+        }
+        i = i + 1
+    }
+
+    # Close what is done. The last connection takes the free place.
+    i = 0
+    while i < s.count {
+        if s.conns[i].state == GONE {
+            conn_free(s.conns[i])
+            s.count = s.count - 1
+            s.conns[i] = s.conns[s.count]
+        } else {
+            i = i + 1
+        }
+    }
+    if s.waits[0].got != 0 {
+        server_accept(s, now)
+    }
+    return answered
+}
+
+# Serve until a handler calls http_server_stop. Returns 0, or a negative
+# number when waiting for the network failed.
+export function http_server_run(s: ptr<HttpServer>) -> i32 {
+    while not s.stopped {
+        let n: i32 = http_server_step(s, 0 - 1)
+        if n < 0 {
+            return n
+        }
+    }
+    # The responses that are on their way out.
+    let end: i64 = sock_clock_ms() + DRAIN_MS
+    while server_sending(s) and sock_clock_ms() < end {
+        if http_server_step(s, 100) < 0 {
+            break
+        }
+    }
+    return 0
+}
+
+function server_sending(s: ptr<HttpServer>) -> bool {
+    let mut i: i32 = 0
+    while i < s.count {
+        if s.conns[i].out.len > 0 {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# Leave http_server_run once the current round is over.
+export function http_server_stop(s: ptr<HttpServer>) -> void {
+    s.stopped = true
+}
+
+export function http_server_close(s: ptr<HttpServer>) -> void {
+    let mut i: i32 = 0
+    while i < s.count {
+        conn_free(s.conns[i])
+        i = i + 1
+    }
+    s.count = 0
+    free(s.conns)
+    free(s.waits)
+    s.conns = null
+    s.waits = null
+    if s.listener >= 0 {
+        sock_close(s.listener)
+        s.listener = 0 - 1
+    }
+}
+
+# Serve this machine at `port` until the program ends. Returns 1 after
+# printing why when the port cannot be used.
+export function http_serve(port: i32, handler: (ptr<HttpRequest>, ptr<HttpResponse>) -> void) -> i32 {
+    let mut s: HttpServer = http_server_open("127.0.0.1", port, handler)
+    if s.listener < 0 {
+        print("cannot serve port ")
+        print(port)
+        print(": ")
+        println(sock_error(s.listener))
+        return 1
+    }
+    print("serving http://127.0.0.1:")
+    println(s.port)
+    let rc: i32 = http_server_run(&s)
+    http_server_close(&s)
+    if rc < 0 {
+        println(sock_error(rc))
+        return 1
+    }
+    return 0
+}
