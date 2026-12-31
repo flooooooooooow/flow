@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Standard library: an HTTP/1.1 client, `std.http_client`, with redirects, a time limit for the whole
+  call and a connection that is kept for the next one. See `docs/library/http.md`.
 - Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
   and timeouts, `std.http` reads requests and builds responses, and `std.socket` has the TCP sockets.
   See `docs/library/http.md` and `examples/net/http_hello.flow`.

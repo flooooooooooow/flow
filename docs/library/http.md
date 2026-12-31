@@ -1,7 +1,10 @@
-# HTTP server
+# HTTP
 
-`std.http_server` answers HTTP/1.1 requests. `std.http` holds the request,
-the response and the parser. `std.socket` holds the TCP sockets under them.
+`std.http_server` answers HTTP/1.1 requests and `std.http_client` makes them.
+`std.http` holds the request, the response and the parser. `std.socket` holds
+the TCP sockets under them.
+
+## A server
 
 ```flow
 import std.http { HttpRequest, HttpResponse, http_route, http_text, http_add, http_param, http_error }
@@ -122,8 +125,65 @@ It answers 400 and closes, and reads nothing after it. A body over the limit
 gets 413, a head over the limit 431, a client that takes too long 408, and a
 transfer coding other than `chunked` 501.
 
+## A client
+
+```flow
+import std.http_client { HttpReply, http_get, http_reply_free }
+
+function main() -> i32 {
+    let mut reply: HttpReply = http_get("http://example.com/")
+    if reply.status == 0 {
+        println("no reply: " + reply.error)
+        return 1
+    }
+    println(reply.body)
+    http_reply_free(&reply)
+    return 0
+}
+```
+
+A reply with status 0 did not arrive, and `error` says why. Any other status
+is what the server answered, 404 and 500 included.
+
+`http_post(url, type, body)` sends a body. For another method or for headers,
+build the call. Its `message` is built like a response:
+
+```flow
+import std.http { http_json, http_set_header, http_header }
+import std.http_client { HttpCall, HttpReply, HttpClient, http_call_new, http_client_new, http_client_fetch, http_client_free }
+
+function main() -> i32 {
+    let mut client: HttpClient = http_client_new()
+    client.timeout_ms = 5000
+
+    let mut call: HttpCall = http_call_new("PUT", "http://127.0.0.1:8080/items/7")
+    http_json(&call.message, "[1, 2]")
+    http_set_header(&call.message, "Authorization", "Bearer abc")
+
+    let reply: HttpReply = http_client_fetch(&client, &call)
+    println(http_header(&reply.message, "Content-Type"))
+    http_client_free(&client)
+    return 0
+}
+```
+
+An `HttpClient` keeps its connection open for the next call to the same
+server. Its limits are fields:
+
+| Field | Default |
+|---|---|
+| `timeout_ms` | 30 seconds for the whole call, redirects included. The lookup of a host name can take longer |
+| `max_body`, `max_head` | 67,108,864 and 65,536 bytes |
+| `max_redirects` | 10. With 0 the redirect itself is the reply |
+
+`Authorization` and `Cookie` go to the server in the call. A redirect to
+another host, port or scheme leaves them out.
+
+`http_encode(out, text)` writes text so that it can be part of an address.
+
 ## Limits
 
+- The client speaks plain HTTP, so an `https` address is refused.
 - The server speaks plain HTTP. For the open internet, put a proxy with TLS
   in front of it.
 - Addresses are numeric.

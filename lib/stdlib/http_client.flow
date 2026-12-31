@@ -547,7 +547,7 @@ export function http_client_fetch(c: ptr<HttpClient>, call: ptr<HttpCall>) -> Ht
             break
         }
         bb_clear(host)
-        bb_put_bytes(host, text as ptr<u8> + a.host, (a.host_end - a.host) as i32)
+        bb_put_bytes(host, text as ptr<u8> +a.host, (a.host_end - a.host) as i32)
         let mut reused: bool = false
         reply.error = hc_reach(c, bb_cstr(host), a.port, deadline, &reused)
         if strlen(reply.error) > 0 {

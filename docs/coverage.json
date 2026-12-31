@@ -223,6 +223,7 @@
     "stdlib:hardware": "language/mlir-opt-flags.md",
     "stdlib:heap": "language/lifetime-domains.md",
     "stdlib:http": "library/http.md",
+    "stdlib:http_client": "library/http.md",
     "stdlib:http_server": "library/http.md",
     "stdlib:interrupt": "library/stdlib-api.md",
     "stdlib:io": "library/stdlib-api.md",

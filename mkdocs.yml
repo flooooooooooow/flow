@@ -92,7 +92,7 @@ nav:
     - API Reference: library/stdlib-reference.md
     - Core: library/core.md
     - Processes: library/process.md
-    - HTTP Server: library/http.md
+    - HTTP: library/http.md
     - Regular Expressions: library/regex.md
     - errno and Signals: library/os.md
     - Byte Buffer: library/bytebuf.md
