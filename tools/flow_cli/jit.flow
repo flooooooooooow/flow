@@ -223,12 +223,15 @@ function gfx_inputs(work: string, headless: bool) -> ptr<ProcStrs> {
         sl_extend(a, backend)
         sl_extend(a, gfx_backend_ldflags())
     }
-    if is_file(root() + "/third_party/miniaudio.h") {
+    # One audio device: the one written in Flow is in the runtime archive, and
+    # defines the same names as the one in C.
+    let audio_flow: bool = audio_device_in_flow()
+    if not audio_flow and is_file(root() + "/third_party/miniaudio.h") {
         sl_push2(a, "-I" + root() + "/third_party", "-DFLOW_AUDIO_BACKEND_MINIAUDIO")
         sl_push(a, root() + "/runtime/audio_miniaudio.c")
-        if s_eq(uname_s(), "Darwin") {
-            sl_extend(a, s_words("-framework CoreAudio -framework AudioToolbox -framework AudioUnit"))
-        }
+    }
+    if s_eq(uname_s(), "Darwin") {
+        sl_extend(a, s_words("-framework CoreAudio -framework AudioToolbox -framework AudioUnit"))
     }
     return a
 }
@@ -271,7 +274,7 @@ function support_library(program: string, gfx: bool, work: string) -> string {
         env_set("FLOW_CFLAGS", env("FLOW_CFLAGS") + " -fPIC")
     }
     let headless: bool = gfx and s_eq(env("FLOW_GFX_HEADLESS"), "1")
-    if gfx and is_file(root() + "/third_party/miniaudio.h") {
+    if gfx and (audio_device_in_flow() or is_file(root() + "/third_party/miniaudio.h")) {
         set_skip_audio_stub()
     }
     collect_cflags()

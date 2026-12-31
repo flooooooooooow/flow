@@ -181,6 +181,31 @@ function check_cache() -> i32 {
     return T_PASS
 }
 
+# A program with a window and sound gets one audio device. The one written in
+# Flow and the one in C define the same names, so both do not link.
+const WINDOW_AND_SOUND: string = "import \"stdlib/gfx.flow\"
+import \"stdlib/audio/io.flow\"
+
+function main() -> i32 {
+    let g: Gfx = gfx_open(64, 64, \"sound\")
+    println(audio_probe_devices())
+    gfx_close(g)
+    println(\"both\")
+    return 0
+}
+"
+
+function check_window_and_sound() -> i32 {
+    let p: string = program_file("window_and_sound.flow", WINDOW_AND_SOUND)
+    env_set("FLOW_GFX_HEADLESS", "1")
+    let rc: i32 = jit("c", p, null)
+    env_unset("FLOW_GFX_HEADLESS")
+    if not a_eq_int(rc, 0, "exit status") { return T_FAIL }
+    if not a_contains(output(), "both") { return T_FAIL }
+    if not a_true("the audio device is not the stub", not s_contains(output(), "audio backend not built")) { return T_FAIL }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("jit_in_memory")
     let need: i32 = t_need("mlir-opt mlir-translate clang")
@@ -196,6 +221,8 @@ function main() -> i32 {
     t_end("arguments_mlir", check_arguments("mlir"))
     t_start()
     t_end("same_process", check_same_process())
+    t_start()
+    t_end("window_and_sound", check_window_and_sound())
     t_start()
     t_end("locals_in_a_loop", check_locals_in_a_loop())
     t_start()
