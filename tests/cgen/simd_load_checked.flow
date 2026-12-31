@@ -1,0 +1,9 @@
+# A wide load whose last byte is past the end of the span stops the program.
+import "stdlib/simd.flow"
+
+function main() -> i32 {
+    let mut room: [u8; 40] = [255; 40]
+    let all: span<u8> = room[0..40]
+    if not u8x32_all(u8x32_load(all, 8)) { return 1 }
+    return u8x32_count(u8x32_load(all, 9))
+}
