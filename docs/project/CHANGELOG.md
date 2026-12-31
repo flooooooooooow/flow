@@ -6,8 +6,8 @@ All notable changes to FLOW will be documented in this file.
 
 - `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in
   `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
-- C backend: a failed index check calls a function kept out of line, and the memory profiler no longer counts
-  the copy of a struct of up to 64 bytes. A loop over 32-byte vectors runs in under a third of the cycles.
+- MLIR backend: a loop counter combined with a 64-bit or 128-bit value gives a result of that width.
+  `big + i` and `(1 as u64) << i` were computed in 32 bits.
 
 ## [2.1.0] - 2026-12-31
 
