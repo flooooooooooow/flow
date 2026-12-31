@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
+  accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
+  parse there. Covered by `tests/lang/test_refinement_import.flow` and
+  `tests/scripts/refinement_import.flow`.
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
   its costliest overload. They kept only the last overload, so the bound could be too low.
 - Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into

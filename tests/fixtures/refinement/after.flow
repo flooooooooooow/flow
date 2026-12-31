@@ -1,0 +1,7 @@
+# Takes a Month, which another file declares.
+
+import .months { Month }
+
+export function after(m: Month) -> i32 {
+    return ((m as u8) as i32) % 12 + 1
+}
