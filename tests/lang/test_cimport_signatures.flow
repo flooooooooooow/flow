@@ -1,11 +1,19 @@
 # A C function from an @cImport header is called with the types the header
 # gives it: a pointer or a double comes back whole, and an int argument is
-# widened where the function takes a long.
+# widened where the function takes a long. A variadic function gets its extra
+# arguments where C puts them.
 
 @cImport("sys/mman.h")
 @cImport("math.h")
 @cImport("stdlib.h")
 @cImport("string.h")
+@cImport("fcntl.h")
+
+extern {
+    function close(fd: i32) -> i32
+    function unlink(path: string) -> i32
+    function access(path: string, mode: i32) -> i32
+}
 
 function main() -> i32 {
     # mmap returns a pointer, and one above 4 GiB on 64-bit systems.
@@ -26,5 +34,14 @@ function main() -> i32 {
     # A pointer into a string.
     let at: ptr<u8> = strpbrk("a,b;c", ";") as ptr<u8>
     if at[1] != 99 { return 7 }
+
+    # The third argument of open is the mode of a file it makes.
+    let path: string = "build/cimport_signatures.tmp"
+    unlink(path)
+    let fd: i32 = open(path, O_CREAT | O_WRONLY, 384)
+    if fd < 0 { return 8 }
+    close(fd)
+    if access(path, 6) != 0 or access(path, 1) == 0 { return 9 }
+    unlink(path)
     return 0
 }

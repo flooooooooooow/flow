@@ -12,7 +12,7 @@
 import .mlir_core {
     MT_NONE, MT_I1, MT_I8, MT_I16, MT_I32, MT_I64, MT_I128, MT_F32, MT_F64, MT_PTR, MT_VOID
 }
-import .sem_util { sem_s_eq, sem_s_len, sem_s_span, sem_s_span_is, sem_s_starts }
+import .sem_util { sem_s_len, sem_s_span_is, sem_s_starts }
 
 extern {
     function popen(cmd: string, mode: string) -> ptr<void>
@@ -123,11 +123,11 @@ function csig_ask(includes: string, dir: string, name: string) -> CSig {
     return sig
 }
 
-# The place in the table of the signature of `name`, or -1 when it was not
-# asked for yet.
-export function csig_find(name: string) -> i32 {
+# The place in the table of the signature of src[ns..ne], or -1 when it was
+# not asked for yet.
+export function csig_find(src: ptr<u8>, ns: i32, ne: i32) -> i32 {
     for i in 0 to csig_n {
-        if sem_s_eq(csig_names[i], name) { return i }
+        if sem_s_span_is(src, ns, ne, csig_names[i]) { return i }
     }
     return 0 - 1
 }
