@@ -16,14 +16,14 @@ const BYTES: string = embed_file("../fixtures/embed/bytes.bin")
 const BYTES_SIZE: i32 = embed_size("../fixtures/embed/bytes.bin")
 
 function main() -> i32 {
-    if strlen(NOTE) != NOTE_SIZE or NOTE_SIZE != 54 {
+    if strlen(NOTE) != NOTE_SIZE or NOTE_SIZE != 63 {
         return 1
     }
     let note: ptr<u8> = NOTE as ptr<u8>
-    if note[9] != 34 or note[15] != 92 or note[53] != 10 {
+    if note[9] != 34 or note[15] != 92 or note[62] != 10 {
         return 2
     }
-    if strcmp(NOTE, PART) != 0 or part_size() != 54 {
+    if strcmp(NOTE, PART) != 0 or part_size() != 63 {
         return 3
     }
 

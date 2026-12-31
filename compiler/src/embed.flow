@@ -156,7 +156,8 @@ function em_hex(v: i32) -> u8 {
 }
 
 # The bytes as a string literal at out, which has room for 4 * len + 2.
-# A text file keeps its letters, so the generated C can be read.
+# A text file keeps its letters, so the generated C can be read. Braces and
+# dollar signs are escaped, because `{name}` in a string is a value.
 function em_literal(bytes: ptr<u8>, len: i32, out: ptr<u8>) -> i32 {
     out[0] = 34
     let mut o: i32 = 1
@@ -167,7 +168,7 @@ function em_literal(bytes: ptr<u8>, len: i32, out: ptr<u8>) -> i32 {
             out[o] = 92
             out[o + 1] = 110
             o = o + 2
-        } elif c < 32 or c > 126 or c == 34 or c == 92 {
+        } elif c < 32 or c > 126 or c == 34 or c == 92 or c == 36 or c == 123 or c == 125 {
             out[o] = 92
             out[o + 1] = 120
             out[o + 2] = em_hex(c / 16)
