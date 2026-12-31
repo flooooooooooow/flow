@@ -194,8 +194,9 @@ function jp_string(p: ptr<JsonPull>) -> bool {
         # it, because the length of a string is hard to predict.
         let mut found: bool = false
         if i + 16 <= n {
-            let k0: i32 = bits_ctz64(jp_stops(jp_word(buf, i))) >> 3
-            let k1: i32 = bits_ctz64(jp_stops(jp_word(buf, i + 8))) >> 3
+            let two: span<u8> = buf[i..i + 16]
+            let k0: i32 = bits_ctz64(jp_stops(jp_word(two, 0))) >> 3
+            let k1: i32 = bits_ctz64(jp_stops(jp_word(two, 8))) >> 3
             let mut k: i32 = k0
             if k0 == 8 {
                 k = 8 + k1
@@ -490,7 +491,9 @@ export function json_pull_next(p: ptr<JsonPull>) -> i32 {
 # The last number as a double, correctly rounded.
 export function json_pull_f64(p: ptr<JsonPull>) -> f64 {
     let mut v: f64 = 0.0
-    let _used: i64 = float_parse(p.buf[p.at..p.at + p.len], &v)
+    # The byte after the number ends it, so the parser may see the rest of the
+    # text. With 32 bytes to read it takes its short path.
+    let _used: i64 = float_parse(p.buf[p.at..p.buf.len], &v)
     return v
 }
 

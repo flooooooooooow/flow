@@ -21,10 +21,11 @@ extern {
 # Four consecutive steps on the same FNV-1a accumulator.
 @always_inline
 function fnv4(h: u64, s: span<u8>, i: i64) -> u64 {
-    let a: u64 = (h ^ (s[i] as u64)) * 1099511628211
-    let b: u64 = (a ^ (s[i + 1] as u64)) * 1099511628211
-    let c: u64 = (b ^ (s[i + 2] as u64)) * 1099511628211
-    return (c ^ (s[i + 3] as u64)) * 1099511628211
+    let four: span<u8> = s[i..i + 4]
+    let a: u64 = (h ^ (four[0] as u64)) * 1099511628211
+    let b: u64 = (a ^ (four[1] as u64)) * 1099511628211
+    let c: u64 = (b ^ (four[2] as u64)) * 1099511628211
+    return (c ^ (four[3] as u64)) * 1099511628211
 }
 
 @always_inline
@@ -33,8 +34,9 @@ function fnv1a(seed: u64, s: span<u8>) -> u64 {
     let mut h: u64 = seed
     let mut i: i64 = 0
     while i + 8 <= n {
-        h = fnv4(h, s, i)
-        h = fnv4(h, s, i + 4)
+        let eight: span<u8> = s[i..i + 8]
+        h = fnv4(h, eight, 0)
+        h = fnv4(h, eight, 4)
         i = i + 8
     }
     if i + 4 <= n {
@@ -153,6 +155,6 @@ function main() -> i32 {
         it = it + 1
     }
     printf("objs=%llu arrs=%llu keys=%llu strs=%llu nums=%llu trues=%llu falses=%llu nulls=%llu key_bytes=%llu str_bytes=%llu key_hash=%016llx str_hash=%016llx num_bits=%016llx\n",
-           objs, arrs, keys, strs, nums, trues, falses, nulls, key_bytes, str_bytes, key_hash, str_hash, num_bits)
+        objs, arrs, keys, strs, nums, trues, falses, nulls, key_bytes, str_bytes, key_hash, str_hash, num_bits)
     return 0
 }
