@@ -105,7 +105,7 @@ static PyObject* py_mixed(PyObject* self, PyObject* args) {
 static PyObject* py_nothing(PyObject* self, PyObject* args) {
 
     
-    if (!PyArg_ParseTuple(args, "", )) {
+    if (!PyArg_ParseTuple(args, "")) {
         return NULL;
     }
     

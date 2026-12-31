@@ -1,0 +1,382 @@
+# Build the page: `flow tool examples/blood/page/build.flow`
+#
+# With --check it writes nothing and fails when site/vs-blood/ is not what this
+# program would write. That needs no emcc: it leaves page.wasm alone.
+#
+#   1. Join art/*.flow and the models in src/ into one module and compile it
+#      to WebAssembly. Needs emcc on PATH.
+#   2. Run outages.flow, which records src/mirrors.flow under each outage.
+#   3. Fill page.html and cards.html with the highlighted sources and the
+#      speeds of art/speeds.flow, and write site/vs-blood/.
+
+import "tools/flow_cli/sys.flow"
+import "examples/blood/page/art/speeds.flow"
+
+const HERE: string = "examples/blood/page/"
+const SITE: string = "site/vs-blood/"
+# From src/, where code() looks, to the heart's own folder.
+const HEART: string = "../../../heart/"
+const WORK: string = "build/page_src/"
+
+# ---- One module --------------------------------------------------------------
+
+# In the order the module needs them. memory.flow stays a module of its own.
+const ART: string = "ink shared airlock desk drums graph hero loan months moon speeds bars tape tasks vault water"
+const MODELS: string = "moons chamber drummers storm proved crashes heart"
+const PAGE_ART: string = "stage pop"
+
+function joined(folder: string, names: string) -> string {
+    let mut body: string = ""
+    let files: ptr<ProcStrs> = s_words(names)
+    for f in 0 to sl_len(files) {
+        let lines: ptr<ProcStrs> = s_lines(read_text(HERE + folder + sl_get(files, f) + ".flow"))
+        for k in 0 to sl_len(lines) {
+            if !s_starts(sl_get(lines, k), "import ") { body = body + sl_get(lines, k) + "\n" }
+        }
+        body = body + "\n"
+    }
+    return body
+}
+
+function join_sources() -> string {
+    let imports: string = "import std.sum\nimport \"stdlib/sys.flow\"\nimport \"" + HERE + "art/memory.flow\"\n\nextern { function sqrt(x: f64) -> f64  function sin(x: f64) -> f64  function cos(x: f64) -> f64  function floor(x: f64) -> f64 }\n\n"
+    return imports + joined("art/", ART) + joined("src/", MODELS) + joined("art/", PAGE_ART)
+}
+
+function run_or_stop(argv: ptr<ProcStrs>) {
+    let c: ptr<ProcCmd> = proc_cmd(sl_get(argv, 0))
+    for i in 1 to sl_len(argv) { proc_arg(c, sl_get(argv, i)) }
+    let rc: i32 = proc_status(c)
+    if rc != 0 {
+        errln("build: " + sl_get(argv, 0) + " exited " + rc)
+        cli_exit(1)
+    }
+}
+
+# The names after `export function` are the ones the page may call.
+function exported(source: string) -> string {
+    let mut names: string = "_malloc,_free"
+    let lines: ptr<ProcStrs> = s_lines(source)
+    for k in 0 to sl_len(lines) {
+        let line: string = sl_get(lines, k)
+        if s_starts(line, "export function ") {
+            names = names + ",_" + s_slice(line, 16, s_find(line, "(", 0))
+        }
+    }
+    return names
+}
+
+function host_command() -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = proc_cmd("./flow")
+    proc_arg(c, "tool")
+    proc_arg(c, "compiler/scripts/flowc_host.flow")
+    return c
+}
+
+function compile_page() {
+    let source: string = join_sources()
+    let _w: bool = write_text(WORK + "page.flow", source)
+    # `flow compile` would also link a program for this machine, and page_draw
+    # exists in the browser only. So call flowc and stop at the C.
+    let host: ptr<ProcStrs> = s_lines(s_chomp_all(proc_output(host_command())))
+    let flowc: ptr<ProcCmd> = proc_cmd(sl_get(host, sl_len(host) - 1))
+    proc_env(flowc, "FLOWC_BUNDLE", "1")
+    proc_env(flowc, "FLOWC_DIR", ".")
+    proc_env(flowc, "FLOWC_IN", WORK + "page.flow")
+    proc_env(flowc, "FLOWC_OUT", "build/page.c")
+    let rc: i32 = proc_status(flowc)
+    if rc != 0 {
+        errln("build: flowc exited " + rc)
+        cli_exit(1)
+    }
+    let cc: ptr<ProcStrs> = s_words("emcc build/page.c -O3 -w -msimd128 -fwrapv -Iruntime --no-entry -sSTANDALONE_WASM -sALLOW_MEMORY_GROWTH -sERROR_ON_UNDEFINED_SYMBOLS=0")
+    sl_push(cc, "-sEXPORTED_FUNCTIONS=" + exported(source))
+    sl_push2(cc, "-o", SITE + "page.wasm")
+    run_or_stop(cc)
+}
+
+# ---- Highlighting ------------------------------------------------------------
+
+function is_word(c: i32) -> bool {
+    return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95
+}
+
+function escaped(s: string) -> string {
+    return s_replace(s_replace(s_replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
+}
+
+function span(kind: string, s: string) -> string {
+    return "<i class=" + kind + ">" + escaped(s) + "</i>"
+}
+
+const WORDS: string = "flow state param solver evolves always capability self function let mut return if else elif while for in to match enum struct type where and or not import test every some reach from by expect with handle effect all race race_ok scope fork defer true false as null"
+
+function highlighted(line: string) -> string {
+    let words: ptr<ProcStrs> = s_words(WORDS)
+    let n: i32 = s_len(line)
+    let mut html: string = ""
+    let mut i: i32 = 0
+    while i < n {
+        let c: i32 = s_byte(line, i)
+        let mut j: i32 = i + 1
+        if c == 35 {
+            return html + span("c", s_from(line, i))
+        } elif c == 34 {
+            while j < n and s_byte(line, j) != 34 { j = j + 1 }
+            j = j + 1
+            html = html + span("s", s_slice(line, i, j))
+        } elif c == 64 {
+            while j < n and is_word(s_byte(line, j)) { j = j + 1 }
+            html = html + span("a", s_slice(line, i, j))
+        } elif is_word(c) {
+            while j < n and is_word(s_byte(line, j)) { j = j + 1 }
+            let word: string = s_slice(line, i, j)
+            if c >= 48 and c <= 57 {
+                html = html + span("n", word)
+            } elif sl_has(words, word) {
+                html = html + span("k", word)
+            } elif c >= 65 and c <= 90 {
+                html = html + span("t", word)
+            } else {
+                html = html + word
+            }
+        } else {
+            html = html + escaped(s_slice(line, i, j))
+        }
+        i = j
+    }
+    return html
+}
+
+# The first line of a listing: past the imports and the space after them.
+function first_line(name: string) -> i32 {
+    let lines: ptr<ProcStrs> = s_lines(read_text(HERE + "src/" + name + ".flow"))
+    let mut at: i32 = 0
+    while s_starts(sl_get(lines, at), "import ") or s_len(sl_get(lines, at)) == 0 { at = at + 1 }
+    return at + 1
+}
+
+# The source of one file from line `first`, up to `last` or the end.
+function code(name: string, first: i32, last: i32) -> string {
+    let lines: ptr<ProcStrs> = s_lines(s_chomp_all(read_text(HERE + "src/" + name + ".flow")))
+    let mut html: string = "<pre class=code tabindex=0><code>"
+    for k in 0 to sl_len(lines) {
+        if k + 1 >= first and (last == 0 or k + 1 <= last) {
+            html = html + "<span class=l>" + highlighted(sl_get(lines, k)) + "</span>"
+        }
+    }
+    return html + "</code></pre>"
+}
+
+# ---- Speeds ------------------------------------------------------------------
+
+# Three figures when the number is small, whole numbers above a hundred.
+function shown(v: f64) -> string {
+    if v >= 100.0 { return s_itoa((v + 0.5) as i32) }
+    let cents: i32 = (v * 100.0 + 0.5) as i32
+    let part: i32 = cents % 100
+    if part % 10 == 0 { return s_itoa(cents / 100) + "." + s_itoa(part / 10) }
+    return s_itoa(cents / 100) + "." + (if part < 10 { "0" } else { "" }) + s_itoa(part)
+}
+
+function text_field(name: string, value: string) -> string {
+    return "\"" + name + "\":\"" + value + "\""
+}
+
+# What page.js puts beside the bars, one entry for each tab.
+function speeds_json() -> string {
+    let heads: ptr<ProcStrs> = s_words("search walk compress parse decode size")
+    let rivals: ptr<ProcStrs> = s_words("ripgrep simdjson libdeflate fast_float libjpeg-turbo Rust")
+    let mut json: string = "["
+    for t in 0 to 6 {
+        let mut rows: string = ""
+        for i in 0 to 8 {
+            let s: Speed = speeds[i]
+            if s.tab != t { continue }
+            if s_len(rows) > 0 { rows = rows + "," }
+            rows = rows + "{" + text_field("what", s.what) + "," + text_field("gain", shown(s.rival / s.flow)) + "," + text_field("word", if t == 5 { "x smaller" } else { "x faster" }) + "," + text_field("ours", shown(s.flow)) + "," + text_field("theirs", shown(s.rival)) + "," + text_field("unit", s.unit) + "}"
+        }
+        if t > 0 { json = json + "," }
+        json = json + "{" + text_field("head", sl_get(heads, t)) + "," + text_field("rival", sl_get(rivals, t)) + ",\"rows\":[" + rows + "]}"
+    }
+    return json + "]"
+}
+
+# Blood and Flow on the same machine, as two bars a row. The slower of the two
+# fills the row. JPEG is a tie: the runs overlap.
+function duel_bars() -> string {
+    let mut html: string = "<div class=duel><p class=duel-key><b>flow</b> and <s>blood</s>, one thread each, the same files on one M4 Max. Flow goes through its C backend here. shorter is faster.</p>"
+    for i in 0 to 9 {
+        let d: Duel = duels[i]
+        let most: f64 = if d.flow > d.blood { d.flow } else { d.blood }
+        let lead: i32 = ((d.blood / d.flow - 1.0) * 100.0 + 0.5) as i32
+        let said: string = if lead < 1 { "level" } else { s_itoa(lead) + "% faster" }
+        html = html + "<div class=duel-row><span class=duel-what>" + d.what + "</span><span class=duel-bars>" + bar("flow", d.flow, most, d.unit) + bar("blood", d.blood, most, d.unit) + "</span><span class=duel-lead>" + said + "</span></div>"
+    }
+    return html + "</div>"
+}
+
+function bar(who: string, v: f64, most: f64, unit: string) -> string {
+    return "<i class=duel-" + who + " style=\"--w:" + shown(v / most * 100.0) + "%\"><em>" + shown(v) + " " + unit + "</em></i>"
+}
+
+# Blood's published lead over a library, and the lead of Blood 0.0.28 here.
+function claims_table() -> string {
+    let whats: ptr<ProcStrs> = s_words("ripgrep simdjson libdeflate fast_float libjpeg-turbo")
+    let said: ptr<ProcStrs> = s_words("2.37 1.42 1.38 1.40 1.23")
+    let from: [i32; 5] = [0, 2, 3, 5, 6]
+    let mut html: string = "<table><thead><tr><th>against</th><th>its page</th><th>measured</th></tr></thead><tbody>"
+    for i in 0 to 5 {
+        let s: Speed = speeds[from[i]]
+        html = html + "<tr><td>" + sl_get(whats, i) + "</td><td>" + sl_get(said, i) + "x</td><td>" + shown(s.rival / s.blood) + "x</td></tr>"
+    }
+    return html + "</tbody></table>"
+}
+
+# ---- The cards ---------------------------------------------------------------
+
+# What a file holds under the heading `<!-- name -->`, up to the next heading.
+function under(file: string, name: string) -> string {
+    let mark: string = "<!-- " + name + " -->\n"
+    let at: i32 = s_find(file, mark, 0)
+    if at < 0 { return "" }
+    let from: i32 = at + s_len(mark)
+    let to: i32 = s_find(file, "\n<!-- ", from)
+    return if to < 0 { s_from(file, from) } else { s_slice(file, from, to) }
+}
+
+# A section's card: Flow's code, the notes, Blood's version on a slip, and the
+# demo that goes one step further when there is one.
+function card(cards: string, theirs: string, id: string) -> string {
+    let mut html: string = ""
+    let ours: string = under(cards, "card: " + id)
+    if s_len(ours) > 0 {
+        html = "<div class=vs id=vs-" + id + ">" + ours + "<div class=vs-slip><button type=button class=vs-tab aria-expanded=false aria-controls=slip-" + id + "><span>blood's version</span></button><div class=vs-blood id=slip-" + id + " inert>" + under(theirs, "blood: " + id) + "</div></div></div>"
+    }
+    let more: string = under(cards, "next: " + id)
+    if s_len(more) > 0 { html = html + "<div class=next data-next=" + id + ">" + more + "</div>" }
+    return html
+}
+
+# The edits of the call graph, one scene for each function and kind of edit.
+function edits_html() -> string {
+    let scenes: ptr<ProcStrs> = s_split(s_replace(read_text(HERE + "edits.diff"), "@@\n", "@"), 64)
+    let mut html: string = "<div class=home-source><div class=ink-pages>"
+    for i in 0 to sl_len(scenes) {
+        html = html + "<div class=ink-scene" + (if i == 2 { "" } else { " aria-hidden=true inert style=visibility:hidden" }) + "><div>"
+        let lines: ptr<ProcStrs> = s_lines(s_chomp_all(sl_get(scenes, i)))
+        for k in 0 to sl_len(lines) {
+            let line: string = sl_get(lines, k)
+            let mark: string = s_slice(line, 0, 1)
+            html = html + "<span class=ic-line data-mark=\"" + mark + "\"><span class=ic-mark aria-hidden=true>" + mark + "</span><span class=source-row><code class=source-text>" + highlighted(s_from(line, 1)) + "</code></span></span>"
+        }
+        html = html + "</div></div>"
+    }
+    return html + "</div></div>"
+}
+
+# save_note with the two words the wires of the picture are tied to.
+function note_code() -> string {
+    let anchor: string = "<span class=eff-anchor></span>"
+    let html: string = s_replace(code("note", 4, 9), "</i>.now()", "</i>.now()" + anchor)
+    return s_replace(html, ".write_atomic(path, body)", ".write_atomic(path, body)" + anchor)
+}
+
+# One function of a file, from its first line to the brace that closes it.
+function function_code(file: string, name: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(read_text(HERE + file))
+    let mut html: string = "<pre class=code tabindex=0><code>"
+    let mut on: bool = false
+    for k in 0 to sl_len(lines) {
+        if s_starts(sl_get(lines, k), "function " + name + "(") { on = true }
+        if on { html = html + "<span class=l>" + highlighted(sl_get(lines, k)) + "</span>" }
+        if on and s_eq(sl_get(lines, k), "}") { on = false }
+    }
+    return html + "</code></pre>"
+}
+
+# ---- The page ----------------------------------------------------------------
+
+function fill(html: string, slot: string, text: string) -> string {
+    if !s_contains(html, "{{" + slot + "}}") {
+        errln("build: page.html has no {{" + slot + "}}")
+        cli_exit(1)
+    }
+    return s_replace(html, "{{" + slot + "}}", text)
+}
+
+# Every file that goes to the site as it is.
+function plain_files() -> ptr<ProcStrs> {
+    return s_words("page.css pop.css page.js pop.js ink.js shaders.js beat-still.png")
+}
+
+function main() -> i32 {
+    let checking: bool = proc_argc() > 1 and s_eq(proc_argv(1), "--check")
+    mkdir_p_or_exit(WORK)
+    if !checking {
+        mkdir_p_or_exit(SITE + "fonts")
+        compile_page()
+    }
+    let mut cards: string = read_text(HERE + "cards.html")
+    let whole: ptr<ProcStrs> = s_words("observation orbit stars chart moons chamber drum drummers proved crashes storm heart longer bytes")
+    for i in 0 to sl_len(whole) {
+        let name: string = sl_get(whole, i)
+        cards = fill(cards, "code " + name, code(name, first_line(name), 0))
+    }
+    # The files of examples/heart, one for each way to run it.
+    let ways: ptr<ProcStrs> = s_words("run chart sound pulse crowd pacemaker_tick heart")
+    for i in 0 to sl_len(ways) {
+        let name: string = sl_get(ways, i)
+        cards = fill(cards, "way " + name, code(HEART + name, first_line(HEART + name), 0))
+    }
+    cards = fill(cards, "way heart test", code(HEART + "heart", 46, 0))
+    cards = fill(cards, "way thousand", code(HEART + "thousand", 6, 21))
+    cards = fill(cards, "code airlock test", code("airlock", 30, 0))
+    # The broken airlock is the same test with the interlock off.
+    cards = fill(cards, "code airlock bug", s_replace(code("airlock", 30, 0), "true", "false"))
+    cards = fill(cards, "code vault", code("vault", 3, 0))
+    cards = fill(cards, "code month", code("month", 1, 0))
+    cards = fill(cards, "code note main", code("note", 11, 15))
+    cards = fill(cards, "code note test", code("note", 17, 25))
+    cards = fill(cards, "code note fault", code("note", 27, 0))
+    cards = fill(cards, "code fluid", function_code("art/water.flow", "move_fluid"))
+    cards = fill(cards, "code all", code("mirrors", 34, 41))
+    cards = fill(cards, "code race", code("mirrors", 43, 50))
+    cards = fill(cards, "code race_ok", code("mirrors", 52, 59))
+    cards = fill(cards, "code scope", code("mirrors", 61, 0))
+    run_or_stop(s_words("./flow compile examples/blood/page/outages.flow"))
+    cards = fill(cards, "outages", s_chomp_all(proc_output(proc_cmd("build/outages"))))
+    cards = fill(cards, "edits", edits_html())
+    cards = fill(cards, "claims", claims_table())
+    cards = fill(cards, "wasm size", s_itoa(((file_size(SITE + "page.wasm") + 512) / 1024) as i32))
+    let mut html: string = read_text(HERE + "page.html")
+    let theirs: string = read_text(HERE + "blood_code.html")
+    let sections: ptr<ProcStrs> = s_words("bench meta verify ui shrinking effects store refinements wasm borrowing concurrency proof")
+    for i in 0 to sl_len(sections) {
+        let id: string = sl_get(sections, i)
+        html = fill(html, "card " + id, card(cards, theirs, id))
+    }
+    html = fill(html, "who", under(cards, "who"))
+    html = fill(html, "duel", duel_bars())
+    html = fill(html, "code note", note_code())
+    html = fill(html, "speeds", speeds_json())
+    let files: ptr<ProcStrs> = plain_files()
+    if checking {
+        let mut same: bool = s_eq(html, read_text(SITE + "index.html"))
+        for i in 0 to sl_len(files) { same = same and same_bytes(HERE + sl_get(files, i), SITE + sl_get(files, i)) }
+        if !same {
+            errln("site/vs-blood is stale. Run `flow tool examples/blood/page/build.flow`.")
+            return 1
+        }
+        outln("site/vs-blood is up to date")
+        return 0
+    }
+    let mut wrote: bool = write_text(SITE + "index.html", html)
+    for i in 0 to sl_len(files) { wrote = wrote and copy_file(HERE + sl_get(files, i), SITE + sl_get(files, i)) }
+    if !wrote {
+        errln("build: cannot write " + SITE)
+        return 1
+    }
+    outln("wrote " + SITE)
+    return 0
+}

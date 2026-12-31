@@ -1,0 +1,66 @@
+# Run the four groups of src/mirrors.flow under all sixteen outages and print
+# the grid as HTML. A filled cell got its files, a hollow one did not. The
+# number is when the group returned, in ms on the virtual clock.
+
+import "examples/blood/page/src/mirrors.flow"
+
+let mut mask: i32 = 0
+let mut closed: i32 = 0
+
+capability Silent {
+    effect Trace,
+    function saw(m: i32, what: string) -> void {
+        if strcmp(what, "closed") == 0 { closed = closed + 1 }
+    },
+}
+
+capability Outage {
+    effect Network,
+    function reply(m: i32) -> Reply {
+        let mut ms: i64 = 12
+        if m == 1 { ms = 24 }
+        if m == 2 { ms = 32 }
+        if m == 3 { ms = 38 }
+        return Reply { ms: ms, down: ((mask >> m) & 1) == 1 }
+    },
+}
+
+function main() -> i32 {
+    let kinds: array<string, 4> = ["all", "race", "race_ok", "scope"]
+    let mut html: string = "<div class=pop-dots role=img aria-label='Sixteen outages for each of four rules'><span>down</span>"
+    for o in 0 to 16 {
+        let mut who: string = ""
+        if (o & 1) != 0 { who = who + "east " }
+        if (o & 2) != 0 { who = who + "eu " }
+        if (o & 4) != 0 { who = who + "west " }
+        if (o & 8) != 0 { who = who + "asia" }
+        html = html + "<em>" + (if o == 0 { "none" } else { who }) + "</em>"
+    }
+    for k in 0 to 4 {
+        html = html + "<span>" + kinds[k] + "</span>"
+        for o in 0 to 16 {
+            mask = o
+            closed = 0
+            tasks_reset_clock()
+            let mut good: bool = false
+            handle Network, Trace with Outage, Silent {
+                let mut r: GroupResult = sync_all()
+                good = r.outcome == TASK_OK
+            }
+            if k > 0 {
+                closed = 0
+                tasks_reset_clock()
+                handle Network, Trace with Outage, Silent {
+                    if k == 1 { good = first_reply().outcome == TASK_OK }
+                    if k == 2 { good = first_ok().outcome == TASK_OK }
+                    if k == 3 { good = two_at_a_time().outcome == TASK_OK }
+                }
+            }
+            # Every mirror closes before a group returns.
+            if closed != 4 { return 1 }
+            html = html + "<i" + (if good { "" } else { " class=lost" }) + ">" + tasks_now_ms() + "</i>"
+        }
+    }
+    println(html + "</div>")
+    return 0
+}

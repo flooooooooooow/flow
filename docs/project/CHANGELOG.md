@@ -23,6 +23,9 @@ All notable changes to FLOW will be documented in this file.
 - Dynamics: `matrix_spectral_radius` works for a square matrix of any size. `ga_analyze_control_search` and
   `guide_state_evolution` read only the top left 2x2 of a larger plant. Covered by
   `tests/lang/test_spectral_radius.flow`.
+- `flow python` leaves out a function that takes or returns a struct and exports the others. One such
+  function used to stop the whole module. A function with no parameters builds: its wrapper did not
+  compile.
 - Compiler (C backend): a number with a leading zero is decimal. `010` was read as 8, and `0099` did not
   compile. Covered by `tests/lang/test_leading_zero.flow`.
 

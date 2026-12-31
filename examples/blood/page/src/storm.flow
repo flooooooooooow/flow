@@ -1,0 +1,11 @@
+flow Storm {
+    state x: f64 = 1.0
+    state y: f64 = 1.0
+    state z: f64 = 20.0
+
+    solver { dt 5 ms method rk4 }
+
+    x evolves as 10.0 * (y - x)
+    y evolves as x * (28.0 - z) - y
+    z evolves as x * y - 8.0 * z / 3.0
+}
