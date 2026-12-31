@@ -89,6 +89,7 @@ import .mlir_type {
     mlg_starts_i, mlg_is_int_mt, mlg_width, mlg_llarr_of, mlg_memref_of,
     mlg_vector_of, mlg_type_put
 }
+import .ast_index { AstIndex, flowc_ast_ix_shape }
 import .mlir_cast { mlg_cast_scalar }
 import .mlir_effects {
     mlg_find_effect, mlg_find_cap, mlg_has_fiber_cap, mlg_chain_named, mlg_add_effect,
@@ -16309,10 +16310,39 @@ function mlg_buf(m: ptr<Mlg>, buf: ptr<u8>, s: i32, e: i32) {
     }
 }
 
-# ` attributes {flow.deploy = "Board", flow.partition = "core", flow.target = "cortex-m4"}`
-# on a function in a `deploy` partition (docs/design/deploy-partitions.md,
-# slice 4). A function outside every partition adds nothing.
-function mlg_put_deploy_attr(m: ptr<Mlg>, f: i32) {
+# What @noinline, @always_inline and @inline on function f ask of LLVM, or "".
+# LLVM 23 reads the first form from func.func and LLVM 20 the second. As in C,
+# @noinline wins.
+function mlg_inline_attr(m: ptr<Mlg>, f: i32) -> string {
+    let mut found: string = ""
+    let ix: ptr<AstIndex> = flowc_ast_ix_shape(m[0].arena)
+    let mut at: i32 = if ix != null { ix[0].attr_first[f] } else { 0 }
+    while at != AST_NONE and at < f {
+        let i: i32 = at
+        at = if ix != null { ix[0].attr_next[i] } else { i + 1 }
+        if m[0].arena.nodes[i].kind == AST_ATTR and m[0].arena.nodes[i].b == f {
+            let ns: i32 = mlg_ns(m, i)
+            let ne: i32 = mlg_ne(m, i)
+            if mlg_span_is(m, ns, ne, "noinline") == 1 { return "llvm.no_inline, passthrough = [\"noinline\"]" }
+            if mlg_span_is(m, ns, ne, "always_inline") == 1 { found = "llvm.always_inline, passthrough = [\"alwaysinline\"]" }
+            if mlg_span_is(m, ns, ne, "inline") == 1 and found[0] == 0 { found = "llvm.inline_hint, passthrough = [\"inlinehint\"]" }
+        }
+    }
+    return found
+}
+
+# The attributes of function f: how to inline it, and
+# `flow.deploy = "Board", flow.partition = "core", flow.target = "cortex-m4"`
+# in a `deploy` partition (docs/design/deploy-partitions.md, slice 4). A
+# function with neither adds nothing.
+function mlg_put_fn_attrs(m: ptr<Mlg>, f: i32) {
+    let inlining: string = mlg_inline_attr(m, f)
+    let mut open: bool = false
+    if inlining[0] != 0 {
+        mlg_s(m, " attributes {")
+        mlg_s(m, inlining)
+        open = true
+    }
     let buf: ptr<u8> = malloc(512) as ptr<u8>
     let n: i32 = flowc_deploy_member_where(m[0].arena, m[0].src, f, buf, 512)
     if n > 0 {
@@ -16327,15 +16357,17 @@ function mlg_put_deploy_attr(m: ptr<Mlg>, f: i32) {
             k = k + 1
         }
         if cnt == 2 {
-            mlg_s(m, " attributes {flow.deploy = \"")
+            mlg_s(m, if open { ", flow.deploy = \"" } else { " attributes {flow.deploy = \"" })
+            open = true
             mlg_buf(m, buf, 0, sp[0])
             mlg_s(m, "\", flow.partition = \"")
             mlg_buf(m, buf, sp[0] + 1, sp[1])
             mlg_s(m, "\", flow.target = \"")
             mlg_buf(m, buf, sp[1] + 1, n)
-            mlg_s(m, "\"}")
+            mlg_s(m, "\"")
         }
     }
+    if open { mlg_s(m, "}") }
     free(buf)
 }
 
@@ -16441,7 +16473,7 @@ function mlg_emit_function(m: ptr<Mlg>, f: i32) {
     }
     mlg_s(m, ") -> ")
     mlg_put_type(m, rt)
-    mlg_put_deploy_attr(m, f)
+    mlg_put_fn_attrs(m, f)
     mlg_s(m, " {")
     mlg_nl(m)
     mlg_hoist_begin(m)

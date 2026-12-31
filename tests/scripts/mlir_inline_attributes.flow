@@ -1,0 +1,48 @@
+# @always_inline, @inline and @noinline reach LLVM from the MLIR backend.
+# LLVM versions read different spellings, so this looks at the LLVM IR.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_env }
+
+const PROGRAM: string = "@always_inline
+function twice(x: i32) -> i32 { return x * 2 }
+
+@inline
+function thrice(x: i32) -> i32 { return x * 3 }
+
+@noinline
+function next(x: i32) -> i32 { return x + 1 }
+
+function main() -> i32 { return twice(next(4)) + thrice(next(1)) }
+"
+
+function check_attributes() -> i32 {
+    let src: string = t_tmp() + "/inlining.flow"
+    if not write_text(src, PROGRAM) { return T_FAIL }
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", src)
+    sl_push(argv, "--backend=mlir")
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    let build: string = t_tmp() + "/build"
+    proc_env(c, "FLOW_BUILD_ROOT", build)
+    if t_run(c) != 0 {
+        if s_contains(read_text(t_out()) + read_text(t_err()), "not found") {
+            return t_skip("requires mlir-opt and mlir-translate")
+        }
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let ir: string = read_text(build + "/inlining.ll")
+    if not a_contains(ir, " alwaysinline ") or not a_contains(ir, " inlinehint ") or not a_contains(ir, " noinline ") {
+        return T_FAIL
+    }
+    return if t_run(t_cmd(sl_of1(build + "/inlining"))) == 16 { T_PASS } else { T_FAIL }
+}
+
+function main() -> i32 {
+    t_begin("mlir_inline_attributes")
+    t_start()
+    t_end("attributes_reach_llvm", check_attributes())
+    t_done()
+    return 0
+}
