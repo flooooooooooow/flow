@@ -4382,6 +4382,12 @@ function flowc_cgen_write_lit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         return 0
     }
     let kind: i32 = arena.nodes[init].kind
+    # `let block = vec_load<vec32<u8>>(data, at)`, `let hit = block == needle`:
+    # the C compiler has the vector type at hand.
+    if (kind == AST_BINOP or kind == AST_UNARY or kind == AST_CALL) and flowc_cgen_vec_type(w, arena, src, init, 0) != AST_NONE {
+        flowc_cgen_puts(w, "__auto_type")
+        return 1
+    }
     if kind == AST_STRING {
         flowc_cgen_puts(w, "const char*")
         return 1
@@ -10248,10 +10254,34 @@ function flowc_cgen_vec_emit_cast(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
     return 1
 }
 
+# The pointer of a load or a store on a span, `(data).data + at`, as the end
+# of a statement expression that has set __flowc_vd to the span and
+# __flowc_vi to the position. The whole block has to be inside: the test is
+# one compare of the position and one of what is left. A failed one names the
+# position, or the last lane when the position itself is inside.
+function flowc_cgen_vec_span_at(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, data: i32, at: i32, vector: string) {
+    flowc_cgen_puts(w, "__typeof__(")
+    flowc_cgen_emit_expr(w, arena, src, data)
+    flowc_cgen_puts(w, ") __flowc_vd = (")
+    flowc_cgen_emit_expr(w, arena, src, data)
+    flowc_cgen_puts(w, "); int64_t __flowc_vi = (")
+    flowc_cgen_emit_expr(w, arena, src, at)
+    flowc_cgen_puts(w, "); ")
+    if w[0].checks != 1 {
+        return
+    }
+    flowc_cgen_puts(w, "int64_t __flowc_vn = (int64_t)(sizeof(")
+    flowc_cgen_puts(w, vector)
+    flowc_cgen_puts(w, ") / sizeof((")
+    flowc_cgen_puts(w, vector)
+    flowc_cgen_puts(w, ")[0])); if (__builtin_expect((uint64_t)__flowc_vi > (uint64_t)__flowc_vd.len || (int64_t)__flowc_vd.len - __flowc_vi < __flowc_vn, 0)) flow_span_fault((uint64_t)__flowc_vi >= (uint64_t)__flowc_vd.len ? __flowc_vi : __flowc_vi + __flowc_vn - 1, (long long)__flowc_vd.len); ")
+}
+
 # vec_load<V>(p), vec_store(p, v), vec_any(m), vec_all(m), vec_mask(m),
 # unless the program declares a function of that name. A load and a store
-# go through memcpy, so the address needs no alignment. 1 when the call was
-# written.
+# go through memcpy, so the address needs no alignment. On a span they are
+# vec_load<V>(data, at) and vec_store(data, at, v), and are checked. 1 when
+# the call was written.
 function flowc_cgen_vec_emit_builtin(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     let ns: i32 = arena.nodes[id].name_start
     let ne: i32 = arena.nodes[id].name_end
@@ -10265,9 +10295,26 @@ function flowc_cgen_vec_emit_builtin(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
     if flowc_cgen_span_is(src, ns, ne, "vec_load") == 1 and arena.nodes[id].b != AST_NONE {
         flowc_cgen_puts(w, "(__extension__ ({ ")
         flowc_cgen_emit_type(w, arena, src, arena.nodes[id].b)
+        if arena.nodes[a0].next != AST_NONE {
+            flowc_cgen_puts(w, " __flowc_vl; ")
+            flowc_cgen_vec_span_at(w, arena, src, a0, arena.nodes[a0].next, "__flowc_vl")
+            flowc_cgen_puts(w, "__builtin_memcpy(&__flowc_vl, __flowc_vd.data + __flowc_vi, sizeof(__flowc_vl)); __flowc_vl; }))")
+            return 1
+        }
         flowc_cgen_puts(w, " __flowc_vl; __builtin_memcpy(&__flowc_vl, (")
         flowc_cgen_emit_expr(w, arena, src, a0)
         flowc_cgen_puts(w, "), sizeof(__flowc_vl)); __flowc_vl; }))")
+        return 1
+    }
+    if flowc_cgen_span_is(src, ns, ne, "vec_store") == 1 and arena.nodes[a0].next != AST_NONE and arena.nodes[arena.nodes[a0].next].next != AST_NONE {
+        let value: i32 = arena.nodes[arena.nodes[a0].next].next
+        flowc_cgen_puts(w, "(__extension__ ({ __typeof__(")
+        flowc_cgen_emit_expr(w, arena, src, value)
+        flowc_cgen_puts(w, ") __flowc_vs = (")
+        flowc_cgen_emit_expr(w, arena, src, value)
+        flowc_cgen_puts(w, "); ")
+        flowc_cgen_vec_span_at(w, arena, src, a0, arena.nodes[a0].next, "__flowc_vs")
+        flowc_cgen_puts(w, "__builtin_memcpy(__flowc_vd.data + __flowc_vi, &__flowc_vs, sizeof(__flowc_vs)); }))")
         return 1
     }
     if flowc_cgen_span_is(src, ns, ne, "vec_store") == 1 and arena.nodes[a0].next != AST_NONE {

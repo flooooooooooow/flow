@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- `vec_load<vec32<u8>>(data, i)` and `vec_store(data, i, v)` read and write a vector in a span and stop the
+  program when a lane is outside it. `u8x32_load` and `u8x32_store` in `std.simd` take a span too. A `let`
+  whose value is a vector needs no type on the C backend.
+
 - C backend: a failed index check calls a function kept out of line, and the memory profiler no longer counts
   the copy of a struct of up to 64 bytes. A loop over 32-byte vectors runs in under a third of the cycles.
 
