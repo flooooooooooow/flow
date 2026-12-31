@@ -5332,7 +5332,29 @@ function mlg_abi_shim(m: ptr<Mlg>, k: i32) -> i32
 
 function mlg_emit_abi_call(m: ptr<Mlg>, k: i32, vals: ptr<i32>, exp: ptr<i32>, n: i32, ret: i32) -> i32
 
+# 1 when call `e` is a vector builtin (sem_vector.flow): one of the five
+# names, with no function of that name declared.
+function mlg_is_vector_builtin(m: ptr<Mlg>, e: i32) -> i32 {
+    let ns: i32 = mlg_ns(m, e)
+    let ne: i32 = mlg_ne(m, e)
+    # The generics pass has renamed `vec_load<vec32<u8>>` to
+    # `vec_load_vec32_u8` by now.
+    if mlg_span_is(m, ns, ne, "vec_load") == 0 and mlg_span_prefix(m, ns, ne, "vec_load_vec") == 0 and mlg_span_is(m, ns, ne, "vec_store") == 0 and mlg_span_is(m, ns, ne, "vec_any") == 0 and mlg_span_is(m, ns, ne, "vec_all") == 0 and mlg_span_is(m, ns, ne, "vec_mask") == 0 {
+        return 0
+    }
+    if mlg_find_fn(m, ns, ne) >= 0 {
+        return 0
+    }
+    return 1
+}
+
 function mlg_emit_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
+    # The C backend compiles the vector builtins. They are not lowered here
+    # yet (docs/language/vectors.md).
+    if mlg_is_vector_builtin(m, e) == 1 {
+        mlg_refuse(m, e, "vector builtin")
+        return V_NONE
+    }
     if mlg_is_array_ctor(m, e) == 1 {
         return mlg_emit_array_ctor(m, e)
     }
@@ -7107,6 +7129,10 @@ function mlg_emit_index(m: ptr<Mlg>, e: i32) -> i32 {
         return mlg_emit_slice(m, e)
     }
     let arr: i32 = m[0].arena.nodes[e].a
+    if mlg_is_vector_mt(mlg_expr_mt(m, arr)) == 1 {
+        mlg_refuse(m, e, "vector lane access")
+        return V_NONE
+    }
     let mut av: i32 = V_NONE
     if mlg_kind(m, arr) == AST_IDENT and mlg_find_local(m, mlg_ns(m, arr), mlg_ne(m, arr)) < 0 {
         let ck: i32 = mlg_find_const(m, mlg_ns(m, arr), mlg_ne(m, arr))
@@ -8358,6 +8384,12 @@ function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
     let op: i32 = m[0].arena.nodes[e].ival
     let l: i32 = m[0].arena.nodes[e].a
     let r: i32 = m[0].arena.nodes[e].b
+    if op == TOK_EQEQ or op == TOK_NE or op == TOK_LT or op == TOK_LE or op == TOK_GT or op == TOK_GE {
+        if mlg_is_vector_mt(mlg_expr_mt(m, l)) == 1 or mlg_is_vector_mt(mlg_expr_mt(m, r)) == 1 {
+            mlg_refuse(m, e, "vector comparison")
+            return V_NONE
+        }
+    }
     if op == TOK_PLUS and (mlg_expr_is_string(m, l) == 1 or mlg_expr_is_string(m, r) == 1) {
         # String `+`: pairwise __flow_str_concat, or one-allocation strcat
         # for a chain of three or more parts (C's __flowc_str_concatn).
@@ -9036,6 +9068,21 @@ function mlg_emit_cast_expr(m: ptr<Mlg>, e: i32) -> i32 {
     let v: i32 = mlg_emit_expr(m, a)
     let from: i32 = mlg_expr_mt(m, a)
     let dst: i32 = mlg_ft_to_mt(m, tt, e)
+    # A scalar cast to a vector fills its lanes, and a vector cast to
+    # another vector type keeps its bytes. Neither is lowered here yet. A
+    # literal is converted lane by lane, as the C backend writes it.
+    if mlg_is_vector_mt(dst) == 1 {
+        let mut lowered: i32 = if from == dst { 1 } else { 0 }
+        if mlg_kind(m, a) == AST_VECTOR_LIT and mlg_is_vector_mt(from) == 1 {
+            if m[0].vc_n[from - MT_VECTOR] == m[0].vc_n[dst - MT_VECTOR] {
+                lowered = 1
+            }
+        }
+        if lowered == 0 {
+            mlg_refuse(m, e, "cast to a vector")
+            return V_NONE
+        }
+    }
     # A memref target (an unknown type name is memref<16xi8> to Python)
     # takes _emit_cast's fallback: the value unchanged.
     if dst == MT_NONE or dst == MT_VOID {

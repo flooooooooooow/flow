@@ -1,0 +1,1078 @@
+# A clock, a disk and the wires to them.
+#
+# Ported from Blood's home page (site/app in github.com/anomalyco/blood, tag
+# v0.0.28). Copyright (c) 2026 Anomaly, MIT. licenses/THIRD-PARTY-NOTICES.md
+# has the notice.
+
+import "ink.flow"
+import "shared.flow"
+
+struct EffectsState {
+    mode: u32,
+    stage_l: f32,
+    stage_t: f32,
+    stage_w: f32,
+    stage_h: f32,
+    a0_l: f32,
+    a0_t: f32,
+    a0_h: f32,
+    a1_l: f32,
+    a1_t: f32,
+    a1_h: f32,
+    c_l: f32,
+    c_t: f32,
+    c_w: f32,
+    c_h: f32,
+    d_l: f32,
+    d_t: f32,
+    d_w: f32,
+    d_h: f32,
+    cw: f32,
+    ch: f32,
+    cdpr: f32,
+    dw: f32,
+    dh: f32,
+    ddpr: f32,
+    ms: bool,
+    ma0: bool,
+    ma1: bool,
+    mc: bool,
+    md: bool,
+    wall: f32,
+    elapsed: f32,
+    finished: f32,
+    phase: u32,
+    ink_x: f32,
+    ink_v: f32,
+    hx: [f32; 3],
+    hv: [f32; 3],
+    slack_x: f32,
+    slack_v: f32,
+    radius_x: f32,
+    radius_v: f32,
+    lift_x: f32,
+    lift_v: f32,
+    speed_x: f32,
+    speed_v: f32,
+    first_x: f32,
+    first_v: f32,
+    fail_x: f32,
+    fail_v: f32,
+    spin: f32,
+    length: f32,
+    partial: f32,
+    start: f32,
+    bad_start: f32,
+    contact: f32,
+    existing: f32,
+    clock_pulse: f32,
+    disk_pulse: f32,
+    wires_live: bool,
+    last_slack: f32,
+    reduced: bool,
+    visible: bool,
+    hidden: bool,
+    arrived: bool,
+    raf_on: bool,
+    want: bool,
+    plates: bool,
+    kplates: bool,
+    muted: bool,
+    kawaii: bool,
+    dancing: bool,
+    df: DanceFrame,
+    clock_synced: bool,
+    last_spark_beat: i32,
+    chant: u8,
+    chant_bar: i32
+}
+
+struct EffectsWire {
+    d: Vec<f32>,
+    ghost: Vec<f32>,
+    dot_x: f32,
+    dot_y: f32,
+    sock_x: f32,
+    sock_y: f32,
+    plug_x: f32,
+    plug_y: f32,
+    pulse: f32,
+    sparked: bool
+}
+
+function effects_paint(s: ptr<EffectsState>) {
+    let mut c: Canvas = canvas_new()
+    if not s.plates { effects_art_plates_clock(&c) }
+    effects_art_draw_clock(s[0], &c)
+    let cb: Canvas = c
+    canvas_show("#cv-effects-clock", &cb)
+    let mut d: Canvas = canvas_new()
+    if not s.plates { effects_art_plates_disk(&d) }
+    effects_art_draw_disk(s[0], &d)
+    let db: Canvas = d
+    canvas_show("#cv-effects-disk", &db)
+    s.plates = true
+}
+
+function effects_step(s: ptr<EffectsState>, dt: f32) -> bool {
+    let real: bool = s.mode == 0
+    let fault: bool = s.mode == 2
+    let reduced: bool = s.reduced
+    s.wall += dt
+    if s.wall >= 43200.0 { s.wall -= 43200.0 }
+    s.elapsed += dt
+    if reduced {
+        s.phase = 3
+        s.length = 6.2831853
+        s.partial = 0.0
+        s.finished = s.elapsed - 1.0
+    }
+    let got_1: T_f32_f32 = effects_spring_step(s.ink_x, s.ink_v, if real { 1.0 } else { 0.0 }, dt, 0.46, reduced)
+    let ix: f32 = got_1.v0
+    let iv: f32 = got_1.v1
+    s.ink_x = ix
+    s.ink_v = iv
+    let turns: [f32; 3] = effects_turns_at(s.wall)
+    let mut i: u64 = 0
+    while i < 3 {
+        let from_v: f32 = s.hx[i]
+        let goal: f32 = if real { turns[i] } else { 0.0 }
+        let to_v: f32 = goal + roundf(from_v - goal)
+        let got_2: T_f32_f32 = effects_spring_step(from_v, s.hv[i], to_v, dt, 0.23, reduced)
+        let nx: f32 = got_2.v0
+        let nv: f32 = got_2.v1
+        s.hx[i] = nx
+        s.hv[i] = nv
+        i += 1
+    }
+    s.clock_pulse = effects_pulse_step(s.clock_pulse, dt, reduced)
+    s.disk_pulse = effects_pulse_step(s.disk_pulse, dt, reduced)
+    let r: f32 = if fault { 25.0 } else { 37.0 }
+    let seeking: bool = s.phase == 1
+    let writing: bool = s.phase == 2
+    let parked: bool = s.phase == 3
+    let jammed: bool = parked and fault
+    let after: f32 = s.elapsed - s.finished
+    let got_3: T_f32_f32 = effects_spring_step(s.slack_x, s.slack_v, if jammed { 1.0 } else { 0.0 }, dt, 0.28, reduced)
+    let slx: f32 = got_3.v0
+    let slv: f32 = got_3.v1
+    s.slack_x = slx
+    s.slack_v = slv
+    let lift_target: f32 = if s.phase == 0 or seeking and s.elapsed < 0.16 or parked and after > 0.07 { 1.0 } else { 0.0 }
+    let got_4: T_f32_f32 = effects_spring_step(s.lift_x, s.lift_v, lift_target, dt, 0.15, reduced)
+    let lfx: f32 = got_4.v0
+    let lfv: f32 = got_4.v1
+    s.lift_x = lfx
+    s.lift_v = lfv
+    let radius_target: f32 = if seeking or writing or parked and after < 0.15 { r } else { 54.0 }
+    let got_5: T_f32_f32 = effects_spring_step(s.radius_x, s.radius_v, radius_target, dt, 0.23, reduced)
+    let rdx: f32 = got_5.v0
+    let rdv: f32 = got_5.v1
+    s.radius_x = rdx
+    s.radius_v = rdv
+    let mut pick_6: f32 = 0.0
+    if seeking or writing {
+        pick_6 = 8.4
+    } elif real {
+        pick_6 = 1.0
+    } else {
+        pick_6 = 0.0
+    }
+    let speed_target: f32 = pick_6
+    let got_7: T_f32_f32 = effects_spring_step(s.speed_x, s.speed_v, speed_target, dt, 0.29, reduced)
+    let spx: f32 = got_7.v0
+    let spv: f32 = got_7.v1
+    s.speed_x = spx
+    s.speed_v = spv
+    if not jammed and not reduced { s.spin += s.speed_x * dt }
+    if fault and seeking {
+        let t: f32 = effects_art_unit(s.elapsed / 0.25)
+        let sm: f32 = t * t * (3.0 - 2.0 * t)
+        s.length = s.existing + (6.2831853 - s.existing) * sm
+    }
+    let got_8: T_f32_f32 = effects_spring_step(s.first_x, s.first_v, if fault or writing or parked { 1.0 } else { 0.0 }, dt, 0.18, reduced)
+    let frx: f32 = got_8.v0
+    let frv: f32 = got_8.v1
+    s.first_x = frx
+    s.first_v = frv
+    let fail_target: f32 = if fault and (writing or parked and after < 0.28) { 1.0 } else { 0.0 }
+    let got_9: T_f32_f32 = effects_spring_step(s.fail_x, s.fail_v, fail_target, dt, 0.30, reduced)
+    let fax: f32 = got_9.v0
+    let fav: f32 = got_9.v1
+    s.fail_x = fax
+    s.fail_v = fav
+    if seeking and s.elapsed >= 0.32 {
+        s.contact = s.spin
+        let a: f32 = effects_tip_angle(r) - s.spin
+        if fault {
+            s.bad_start = a
+            s.partial = 0.0
+        } else {
+            s.start = a
+            s.length = 0.0
+        }
+        s.phase = 2
+    }
+    if writing {
+        let limit: f32 = if fault { 6.2831853 * 0.61 } else { 6.2831853 }
+        let swept: f32 = minf(s.spin - s.contact, limit)
+        if fault {
+            s.partial = swept
+        } else {
+            s.length = swept
+        }
+        if swept >= limit {
+            if fault {
+                s.spin = s.contact + limit
+                s.speed_x = 0.0
+                s.speed_v = 0.0
+            }
+            s.phase = 3
+            s.finished = s.elapsed
+        }
+    }
+    return not reduced and (real or not parked or after < 0.85 or s.clock_pulse < 1.0 or s.disk_pulse < 1.0)
+}
+
+function effects_new(init: ptr<u8>) -> EffectsState {
+    let raw: ptr<u8> = ""
+    let mode: u32 = 0
+    let clock_idx: u32 = if mode == 0 { 0 } else { 1 }
+    let h0: [f32; 3] = effects_turns_at(1648.0)
+    return EffectsState { mode: mode, stage_l: 0.0, stage_t: 0.0, stage_w: 600.0, stage_h: 460.0, a0_l: 0.0, a0_t: 0.0, a0_h: 16.0, a1_l: 0.0, a1_t: 0.0, a1_h: 16.0, c_l: 0.0, c_t: 0.0, c_w: 224.0, c_h: 200.0, d_l: 0.0, d_t: 0.0, d_w: 224.0, d_h: 200.0, cw: 224.0, ch: 200.0, cdpr: 2.0, dw: 224.0, dh: 200.0, ddpr: 2.0, ms: false, ma0: false, ma1: false, mc: false, md: false, wall: 1648.0, elapsed: 0.0, finished: 0.0, phase: 0, ink_x: 1.0, ink_v: 0.0, hx: h0, hv: [0.0, 0.0, 0.0], slack_x: 0.0, slack_v: 0.0, radius_x: 54.0, radius_v: 0.0, lift_x: 1.0, lift_v: 0.0, speed_x: 0.0, speed_v: 0.0, first_x: 0.0, first_v: 0.0, fail_x: 0.0, fail_v: 0.0, spin: 0.0, length: 0.0, partial: 0.0, start: 0.0, bad_start: 0.0, contact: 0.0, existing: 0.0, clock_pulse: 1.0, disk_pulse: 1.0, wires_live: false, last_slack: 0.0, reduced: false, visible: true, hidden: false, arrived: false, raf_on: false, want: true, plates: false, kplates: false, muted: false, kawaii: false, dancing: false, df: kw_rest_frame(), clock_synced: false, last_spark_beat: -1, chant: 0, chant_bar: 0 }
+}
+
+function effects_wire(s: EffectsState, which: u32, ready: bool) -> EffectsWire {
+    let pulse: f32 = if which == 0 { s.clock_pulse } else { s.disk_pulse }
+    if not ready { return EffectsWire { d: vec_new<f32>(0), ghost: vec_new<f32>(0), dot_x: 0.0, dot_y: 0.0, sock_x: 0.0, sock_y: 0.0, plug_x: 0.0, plug_y: 0.0, pulse: pulse, sparked: s.wires_live } }
+    let narrow: bool = fabsf(s.c_t - s.d_t) < 1.0
+    let csc: f32 = minf(s.c_w / 146.0, s.c_h / 136.0)
+    let dsc: f32 = minf(s.d_w / 146.0, s.d_h / 136.0)
+    let cpx: f32 = s.c_l - s.stage_l + s.c_w * 0.5 - (if narrow { 0.0 } else { 62.0 * csc })
+    let cpy: f32 = s.c_t - s.stage_t + s.c_h * 0.5 - (if narrow { 62.0 * csc } else { 0.0 })
+    let dpx: f32 = s.d_l - s.stage_l + s.d_w * 0.5 - (if narrow { 0.0 } else { 61.0 * dsc })
+    let dpy: f32 = s.d_t - s.stage_t + s.d_h * 0.5 - (if narrow { 65.0 * dsc } else { 0.0 })
+    let a0x: f32 = s.a0_l + 8.0 - s.stage_l
+    let a0y: f32 = s.a0_t + s.a0_h * 0.52 - s.stage_t
+    let a1x: f32 = s.a1_l + 8.0 - s.stage_l
+    let a1y: f32 = s.a1_t + s.a1_h * 0.52 - s.stage_t
+    let mut xs: [f32; 7] = [0.0; 7]
+    let mut ys: [f32; 7] = [0.0; 7]
+    let mut npts: u64 = 4
+    let mut seed: f32 = 7.0
+    let dot_x: f32 = if which == 0 { a0x } else { a1x }
+    let dot_y: f32 = if which == 0 { a0y } else { a1y }
+    let sock_x: f32 = if which == 0 { cpx } else { dpx }
+    let sock_y: f32 = if which == 0 { cpy } else { dpy }
+    let mut plug_x: f32 = sock_x
+    let mut plug_y: f32 = sock_y
+    if which == 0 {
+        xs[0] = a0x
+        ys[0] = a0y
+        if narrow {
+            let gut: f32 = minf(s.stage_w - 8.0, maxf(a1x + 24.0, cpx + 48.0))
+            xs[1] = a0x + 24.0
+            ys[1] = a0y
+            xs[2] = gut
+            ys[2] = a0y - 2.0
+            xs[3] = gut
+            ys[3] = a0y + 34.0
+            xs[4] = gut
+            ys[4] = cpy - 28.0
+            xs[5] = cpx
+            ys[5] = cpy - 22.0
+            xs[6] = cpx
+            ys[6] = cpy
+            npts = 7
+        } else {
+            let dx: f32 = cpx - a0x
+            xs[1] = a0x + dx * 0.64
+            ys[1] = a0y
+            xs[2] = cpx - dx * 0.34
+            ys[2] = cpy
+            xs[3] = cpx
+            ys[3] = cpy
+        }
+        seed = 7.0
+    } else {
+        let drop: f32 = s.slack_x
+        xs[0] = a1x
+        ys[0] = a1y
+        if narrow {
+            let ex: f32 = dpx + drop * 24.0
+            let ey: f32 = dpy - drop * 18.0
+            xs[1] = a1x - 2.0
+            ys[1] = a1y + 38.0
+            xs[2] = ex + 4.0
+            ys[2] = a1y + 26.0 + drop * 34.0
+            xs[3] = ex
+            ys[3] = ey
+            plug_x = ex
+            plug_y = ey
+        } else {
+            let ex2: f32 = dpx - 21.0 * drop
+            let ey2: f32 = dpy + 26.0 * drop
+            xs[1] = a1x + (ex2 - a1x) * 0.6
+            ys[1] = a1y
+            xs[2] = ex2 - (ex2 - a1x) * 0.35
+            ys[2] = ey2 - 40.0 * drop
+            xs[3] = ex2
+            ys[3] = ey2
+            plug_x = ex2
+            plug_y = ey2
+        }
+        seed = 19.0
+    }
+    let d: Vec<f32> = effects_scribble_pts(xs, ys, npts, seed, 2.1, false)
+    let ghost: Vec<f32> = effects_scribble_pts(xs, ys, npts, seed, 2.1, true)
+    return EffectsWire { d: d, ghost: ghost, dot_x: dot_x, dot_y: dot_y, sock_x: sock_x, sock_y: sock_y, plug_x: plug_x, plug_y: plug_y, pulse: pulse, sparked: s.wires_live }
+}
+
+function effects_spark_opacity(p: f32) -> f32 {
+    if p >= 1.0 or p <= 0.0 { return 0.0 }
+    return maxf(0.0, sinf(3.1415927 * p))
+}
+
+function effects_spark_dash(p: f32) -> f32 {
+    if p >= 1.0 { return -1.0 }
+    return 0.2 - p * 1.2
+}
+
+function effects_turns_at(wall: f32) -> [f32; 3] {
+    let whole: f32 = floorf(wall)
+    let mins_total: f32 = floorf(whole / 60.0)
+    let h: f32 = floorf(mins_total / 60.0)
+    let minutes: f32 = mins_total - h * 60.0
+    let secs: f32 = whole - mins_total * 60.0
+    let h12: f32 = h - floorf(h / 12.0) * 12.0
+    let m: f32 = minutes + secs / 60.0
+    return [(h12 + m / 60.0) / 12.0, m / 60.0, secs / 60.0]
+}
+
+function stage_effects_pick(s: ptr<EffectsState>, mode: u32) {
+    s.mode = mode
+    effects_begin(s)
+}
+
+function effects_art_plates_clock(c: ptr<Canvas>) {
+    canvas_offscreen_begin(c, 1, 657, 612)
+    canvas_set_transform(c, 4.5, 0.0, 0.0, 4.5, 328.5, 306.0)
+    canvas_clear_rect(c, -73.0, -68.0, 146.0, 136.0)
+    effects_art_dial(c, false)
+    canvas_offscreen_end(c)
+    canvas_offscreen_begin(c, 2, 657, 612)
+    canvas_set_transform(c, 4.5, 0.0, 0.0, 4.5, 328.5, 306.0)
+    canvas_clear_rect(c, -73.0, -68.0, 146.0, 136.0)
+    effects_art_dial(c, true)
+    canvas_offscreen_end(c)
+    effects_art_bake_hand(c, 0, 5, 6)
+    effects_art_bake_hand(c, 1, 7, 8)
+    effects_art_bake_hand(c, 2, 9, 10)
+}
+
+function effects_art_draw_clock(s: EffectsState, c: ptr<Canvas>) {
+    effects_art_begin(c, s.cw, s.ch, s.cdpr)
+    let d: DanceFrame = if s.reduced { kw_rest_frame() } else { s.df }
+    let dg: f32 = if d.active { d.gain } else { 0.0 }
+    let par: f32 = (d.parity as f32)
+    let sec_tick: f32 = if d.active { (sinf(d.phase * 3.1415927) * 0.16 + d.kick * 0.34) * par * dg } else { 0.0 }
+    let min_tick: f32 = if d.active { d.snare * par * 0.14 * dg } else { 0.0 }
+    let hr_tick: f32 = if d.active { d.sway * 0.08 * dg } else { 0.0 }
+    effects_art_surface(c, 1, 2, s.ink_x)
+    if s.ink_x < 0.2 {
+        canvas_alpha(c, effects_art_smooth(1.0 - s.ink_x * 5.0))
+        canvas_fill_rgba(c, 237, 236, 231, 1.0)
+        canvas_text_align(c, 1)
+        canvas_text_baseline(c, 2)
+        canvas_font(c, "700 22px \"OpenMono Kinky\", \"Open Mono\", ui-monospace, monospace")
+        canvas_fill_text(c, "0", 0.0, 26.0)
+        canvas_alpha(c, 1.0)
+    }
+    let depth: f32 = s.ink_x
+    effects_art_hand(c, 0, s.hx[0] * 6.2831853 + hr_tick, 1.1, depth)
+    effects_art_hand(c, 1, s.hx[1] * 6.2831853 + min_tick, 1.75, depth)
+    effects_art_hand(c, 2, s.hx[2] * 6.2831853 + sec_tick, 2.4, depth)
+    canvas_fill_rgba(c, 12, 12, 12, 1.0)
+    effects_art_disc(c, 0.0, 0.0, 3.8)
+    effects_art_ring(c, 0.0, 0.0, 3.8, 237, 236, 231, 1.0, 0.65)
+    canvas_fill_rgba(c, 42, 132, 244, 1.0)
+    effects_art_disc(c, 0.0, 0.0, 2.2)
+    canvas_fill_rgba(c, 237, 236, 231, 1.0)
+    effects_art_disc(c, -0.35, -0.35, 0.8)
+}
+
+function effects_art_plates_disk(c: ptr<Canvas>) {
+    canvas_offscreen_begin(c, 1, 657, 612)
+    canvas_set_transform(c, 4.5, 0.0, 0.0, 4.5, 328.5, 306.0)
+    canvas_clear_rect(c, -73.0, -68.0, 146.0, 136.0)
+    effects_art_drive(c, false)
+    canvas_offscreen_end(c)
+    canvas_offscreen_begin(c, 2, 657, 612)
+    canvas_set_transform(c, 4.5, 0.0, 0.0, 4.5, 328.5, 306.0)
+    canvas_clear_rect(c, -73.0, -68.0, 146.0, 136.0)
+    effects_art_drive(c, true)
+    canvas_offscreen_end(c)
+    canvas_offscreen_begin(c, 5, 558, 126)
+    canvas_set_transform(c, 4.5, 0.0, 0.0, 4.5, 279.0, 63.0)
+    canvas_clear_rect(c, -62.0, -14.0, 124.0, 28.0)
+    effects_art_lever(c, false)
+    canvas_offscreen_end(c)
+    effects_art_bake_shadow(c, 5, 6, 558, 126, 124.0, 28.0)
+}
+
+function effects_art_draw_disk(s: EffectsState, c: ptr<Canvas>) {
+    effects_art_begin(c, s.dw, s.dh, s.ddpr)
+    let d: DanceFrame = if s.reduced { kw_rest_frame() } else { s.df }
+    let dg: f32 = if d.active { d.gain } else { 0.0 }
+    let spin_draw: f32 = s.spin + (if d.active { (d.sway * 0.42 + d.kick * 0.36) * dg } else { 0.0 })
+    let arm_add: f32 = if d.active { (d.snare * 0.16 - d.kick * 0.09) * dg } else { 0.0 }
+    effects_art_surface(c, 1, 2, s.ink_x)
+    canvas_save(c)
+    canvas_translate(c, -4.0, -7.0)
+    canvas_save(c)
+    canvas_rotate(c, spin_draw)
+    let mut i: u64 = 0
+    while i < 6 {
+        canvas_rotate(c, 6.2831853 / 6.0)
+        canvas_fill_rgba(c, 12, 12, 12, 1.0)
+        effects_art_disc(c, 0.0, 9.5, 1.65)
+        effects_art_ring(c, 0.0, 9.5, 1.65, 204, 202, 196, 1.0, 0.55)
+        i += 1
+    }
+    canvas_begin_path(c)
+    canvas_arc(c, 0.0, 0.0, 46.0, 0.0, 0.23, false)
+    canvas_stroke_rgba(c, 21, 21, 21, 0.667)
+    canvas_line_width(c, 2.6)
+    canvas_stroke(c)
+    canvas_stroke_rgba(c, 237, 236, 231, 0.8)
+    canvas_line_width(c, 1.3)
+    canvas_stroke(c)
+    canvas_begin_path(c)
+    canvas_arc(c, 0.0, 0.0, 46.0, 2.3, 3.1, false)
+    canvas_stroke_rgba(c, 25, 25, 25, 0.6)
+    canvas_line_width(c, 0.9)
+    canvas_stroke(c)
+    canvas_restore(c)
+    effects_art_track(c, 37.0, s.start, s.length, s.first_x, spin_draw, 237, 236, 231)
+    effects_art_track(c, 25.0, s.bad_start, s.partial, s.fail_x, spin_draw, 239, 36, 65)
+    canvas_restore(c)
+    canvas_save(c)
+    canvas_translate(c, 40.0, 44.0)
+    let ang: f32 = effects_art_arm_angle(s.radius_x) + arm_add
+    let reach_v: f32 = 1.0 - s.lift_x * 0.04
+    let lift: f32 = 1.6 + s.lift_x * 3.5
+    let depth: f32 = 0.5 + s.ink_x * 0.5
+    canvas_save(c)
+    canvas_translate(c, lift * 0.77, lift)
+    canvas_alpha(c, 0.42 * depth)
+    canvas_rotate(c, ang)
+    canvas_scale(c, reach_v, 1.0)
+    canvas_draw_offscreen(c, 6, -62.0, -14.0, 124.0, 28.0)
+    canvas_restore(c)
+    canvas_save(c)
+    canvas_rotate(c, ang)
+    canvas_scale(c, reach_v, 1.0)
+    canvas_draw_offscreen(c, 5, -62.0, -14.0, 124.0, 28.0)
+    canvas_restore(c)
+    canvas_fill_rgba(c, 12, 12, 12, 1.0)
+    effects_art_disc(c, 0.0, 0.0, 9.4)
+    effects_art_ring(c, 0.0, 0.0, 8.0, 237, 236, 231, 1.0, 1.25)
+    effects_art_ring(c, 0.0, 0.0, 5.0, 169, 168, 162, 1.0, 1.4)
+    canvas_fill_rgba(c, 237, 236, 231, 1.0)
+    effects_art_disc(c, 0.0, 0.0, 2.25)
+    canvas_begin_path(c)
+    canvas_arc(c, 0.0, 0.0, 6.0, 2.6, 5.1, false)
+    canvas_stroke_rgba(c, 237, 236, 231, 1.0)
+    canvas_line_width(c, 1.2)
+    canvas_stroke(c)
+    canvas_rotate(c, ang)
+    let tip_a: f32 = maxf(1.0 - s.lift_x, if d.active { d.kick * dg } else { 0.0 })
+    canvas_alpha(c, tip_a)
+    canvas_fill_rgba(c, 42, 132, 244, 1.0)
+    effects_art_disc(c, 55.0 * reach_v, 0.0, 2.1 + d.kick * dg * 1.1)
+    canvas_restore(c)
+}
+
+function effects_spring_step(x: f32, v: f32, target: f32, dt: f32, duration: f32, reduced: bool) -> T_f32_f32 {
+    if reduced { return T_f32_f32 { v0: target, v1: 0.0 } }
+    let w: f32 = 6.2831853 / duration
+    let offset: f32 = x - target
+    let k: f32 = v + w * offset
+    let decay: f32 = expf(0.0 - w * dt)
+    let nx: f32 = target + (offset + k * dt) * decay
+    let nv: f32 = (v - w * k * dt) * decay
+    if fabsf(nx - target) < 0.001 and fabsf(nv) < 0.01 { return T_f32_f32 { v0: target, v1: 0.0 } }
+    return T_f32_f32 { v0: nx, v1: nv }
+}
+
+function effects_pulse_step(p: f32, dt: f32, reduced: bool) -> f32 {
+    if p >= 1.0 { return p }
+    if reduced { return 1.0 }
+    return minf(1.0, p + dt / 0.26)
+}
+
+function effects_art_unit(x: f32) -> f32 {
+    if x < 0.0 {
+        return 0.0
+    }
+    if x > 1.0 { return 1.0 }
+    return x
+}
+
+function effects_tip_angle(r: f32) -> f32 {
+    let a: f32 = effects_art_arm_angle(r)
+    let tx: f32 = 40.0 + 55.0 * cosf(a)
+    let ty: f32 = 44.0 + 55.0 * sinf(a)
+    return atan2f(ty + 7.0, tx + 4.0)
+}
+
+function effects_scribble_pts(xs: [f32; 7], ys: [f32; 7], npts: u64, seed: f32, wobble: f32, ghost: bool) -> Vec<f32> {
+    let mut lx: [f32; 32] = [0.0; 32]
+    let mut ly: [f32; 32] = [0.0; 32]
+    lx[0] = xs[0]
+    ly[0] = ys[0]
+    let mut cnt: u64 = 1
+    let nseg: u64 = (npts - 1) / 3
+    let mut sgi: u64 = 0
+    while sgi < nseg {
+        let base: u64 = sgi * 3
+        let ax: f32 = xs[base]
+        let ay: f32 = ys[base]
+        let bx: f32 = xs[base + 1]
+        let by_v: f32 = ys[base + 1]
+        let cx2: f32 = xs[base + 2]
+        let cy2: f32 = ys[base + 2]
+        let ex: f32 = xs[base + 3]
+        let ey: f32 = ys[base + 3]
+        let mut i: u64 = 1
+        while i <= 13 {
+            let t: f32 = (i as f32) / 13.0
+            let m: f32 = 1.0 - t
+            let m2: f32 = m * m
+            let t2: f32 = t * t
+            let m3: f32 = m2 * m
+            let t3: f32 = t2 * t
+            lx[cnt] = m3 * ax + 3.0 * m2 * t * bx + 3.0 * m * t2 * cx2 + t3 * ex
+            ly[cnt] = m3 * ay + 3.0 * m2 * t * by_v + 3.0 * m * t2 * cy2 + t3 * ey
+            cnt += 1
+            i += 1
+        }
+        sgi += 1
+    }
+    let n: u64 = cnt - 1
+    let mut px: [f32; 32] = [0.0; 32]
+    let mut py: [f32; 32] = [0.0; 32]
+    let mut idx: u64 = 0
+    while idx < cnt {
+        let env: f32 = sqrtf(maxf(0.0, sinf(3.1415927 * (idx as f32) / (n as f32))))
+        let dx: f32 = effects_jitter((seed as f64) * 19.0 + (idx as f64) * 3.1) * wobble * env
+        let dy: f32 = effects_jitter((seed as f64) * 29.0 + (idx as f64) * 5.7) * wobble * env
+        if ghost {
+            px[idx] = lx[idx] - dx * 0.8 + effects_jitter((seed as f64) + (idx as f64) * 7.0) * 1.1 * env
+            py[idx] = ly[idx] + dy * 0.65 + effects_jitter((seed as f64) + (idx as f64) * 11.0) * 1.6 * env
+        } else {
+            px[idx] = lx[idx] + dx
+            py[idx] = ly[idx] + dy
+        }
+        idx += 1
+    }
+    let mut path: Vec<f32> = vec_new<f32>(64)
+    for at in 0 to cnt {
+        vec_push<f32>(&path, px[at])
+        vec_push<f32>(&path, py[at])
+    }
+    return path
+}
+
+function effects_begin(s: ptr<EffectsState>) {
+    s.phase = 1
+    s.elapsed = 0.0
+    s.existing = s.length
+    if s.clock_pulse >= 1.0 { s.clock_pulse = 0.0 }
+    if s.disk_pulse >= 1.0 { s.disk_pulse = -0.28 }
+    s.wires_live = true
+    if s.reduced {
+        effects_step(s, 0.0)
+    } else {
+        s.want = true
+    }
+}
+
+function effects_art_dial(c: ptr<Canvas>, outline: bool) {
+    canvas_begin_path(c)
+    canvas_round_rect(c, 59.0, -7.0, 11.0, 14.0, 2.0)
+    canvas_fill_rgba(c, 12, 12, 12, 1.0)
+    canvas_fill(c)
+    canvas_stroke_rgba(c, 172, 169, 161, 1.0)
+    canvas_line_width(c, 0.8)
+    canvas_stroke(c)
+    let mut y: f32 = -5.0
+    while y <= 5.0 {
+        let w: f32 = if outline { 0.55 } else { 1.15 }
+        if y < 0.0 {
+            effects_art_line(c, 61.0, y, 69.0, y, 237, 236, 231, 1.0, w)
+        } else {
+            effects_art_line(c, 61.0, y, 69.0, y, 130, 127, 120, 1.0, w)
+        }
+        y += 2.0
+    }
+    canvas_begin_path(c)
+    canvas_arc(c, 0.0, 0.0, 62.0, 0.0, 6.2831853, false)
+    effects_art_shade(c, 0, outline)
+    if outline {
+        effects_art_ring(c, 0.0, 0.0, 61.7, 237, 236, 231, 1.0, 0.72)
+    } else {
+        effects_art_ring(c, 0.0, 0.0, 61.7, 182, 181, 174, 1.0, 0.72)
+        effects_art_ring(c, 0.0, 0.0, 59.5, 222, 219, 209, 1.0, 0.45)
+    }
+    if outline {
+        effects_art_ring(c, 0.0, 0.0, 52.3, 170, 168, 163, 1.0, 1.15)
+        effects_art_ring(c, 0.0, 0.0, 50.7, 107, 105, 101, 1.0, 0.55)
+    } else {
+        effects_art_ring(c, 0.0, 0.0, 52.3, 12, 12, 12, 1.0, 1.15)
+        effects_art_ring(c, 0.0, 0.0, 50.7, 87, 86, 81, 1.0, 0.55)
+    }
+    let ir: u8 = if outline { 237 } else { 12 }
+    let ig: u8 = if outline { 236 } else { 12 }
+    let ib: u8 = if outline { 231 } else { 12 }
+    canvas_save(c)
+    let mut i: u64 = 1
+    while i <= 60 {
+        canvas_rotate(c, 6.2831853 / 60.0)
+        let major: bool = i % 5 == 0
+        if i == 60 {
+            canvas_fill_rgba(c, (ir as i32), (ig as i32), (ib as i32), 1.0)
+            canvas_fill_rect(c, -2.4, -48.0, 1.7, 7.0)
+            canvas_fill_rect(c, 0.7, -48.0, 1.7, 7.0)
+        } else {
+            let y1_v: f32 = if major { -41.0 } else { -45.6 }
+            let w2: f32 = if major { 1.9 } else { 0.82 }
+            effects_art_line(c, 0.0, -48.0, 0.0, y1_v, ir, ig, ib, 1.0, w2)
+        }
+        if outline and not major { effects_art_line(c, 0.0, -58.5, 0.0, -56.0, 169, 168, 162, 1.0, 0.65) }
+        i += 1
+    }
+    canvas_restore(c)
+    if not outline {
+        canvas_fill_rgba(c, 12, 12, 12, 1.0)
+        canvas_text_align(c, 1)
+        canvas_text_baseline(c, 2)
+        canvas_font(c, "700 10.6px \"OpenMono Kinky\", \"Open Mono\", ui-monospace, monospace")
+        canvas_fill_text(c, "12", 0.0, -33.0)
+        canvas_fill_text(c, "3", 34.0, 1.0)
+        canvas_fill_text(c, "6", 0.0, 34.5)
+        canvas_fill_text(c, "9", -34.0, 1.0)
+    }
+}
+
+function effects_art_bake_hand(c: ptr<Canvas>, kind: u32, face_slot: u32, sh_slot: u32) {
+    canvas_offscreen_begin(c, face_slot, 81, 450)
+    canvas_set_transform(c, 4.5, 0.0, 0.0, 4.5, 40.5, 225.0)
+    canvas_clear_rect(c, -9.0, -50.0, 18.0, 100.0)
+    if kind == 0 {
+        effects_art_blade(c, 25.0, 2.65, false)
+        effects_art_line(c, 0.0, -20.0, 0.0, -8.0, 237, 236, 231, 1.0, 1.59)
+    } elif kind == 1 {
+        effects_art_blade(c, 37.0, 1.9, false)
+        effects_art_line(c, 0.0, -32.0, 0.0, -8.0, 237, 236, 231, 1.0, 1.14)
+    } else {
+        effects_art_line(c, 0.0, -44.0, 0.0, 9.0, 239, 36, 65, 1.0, 1.15)
+        effects_art_ring(c, 0.0, 10.2, 1.9, 239, 36, 65, 1.0, 1.5)
+    }
+    canvas_offscreen_end(c)
+    effects_art_bake_shadow(c, face_slot, sh_slot, 81, 450, 18.0, 100.0)
+}
+
+function effects_art_begin(c: ptr<Canvas>, w: f32, h: f32, dpr: f32) {
+    canvas_offscreen_begin(c, 1, 657, 612)
+    canvas_offscreen_end(c)
+    canvas_offscreen_begin(c, 2, 657, 612)
+    canvas_offscreen_end(c)
+    canvas_size(c, w, h, dpr)
+    canvas_clear_rect(c, 0.0 - w, 0.0 - h, w * 3.0, h * 3.0)
+    let sc: f32 = minf(w / 146.0, h / 136.0)
+    let pw: f32 = floorf(w * dpr + 0.5)
+    let ph: f32 = floorf(h * dpr + 0.5)
+    canvas_set_transform(c, sc * dpr, 0.0, 0.0, sc * dpr, pw * 0.5, ph * 0.5)
+}
+
+function effects_art_surface(c: ptr<Canvas>, slot_fill: u32, slot_out: u32, fill: f32) {
+    canvas_clear_rect(c, -73.0, -68.0, 146.0, 136.0)
+    if fill > 0.0 { canvas_draw_offscreen(c, slot_fill, -73.0, -68.0, 146.0, 136.0) }
+    if fill >= 1.0 { return }
+    if fill > 0.0 {
+        let y: f32 = 97.0 - 194.0 * fill
+        canvas_composite(c, "destination-out")
+        canvas_linear_grad_fill(c, 0.0, y - 21.0, 6.0, y + 21.0, "#000000", "rgba(0,0,0,0)")
+        canvas_fill_rect(c, -73.0, -68.0, 146.0, 136.0)
+        canvas_composite(c, "destination-over")
+    }
+    canvas_draw_offscreen(c, slot_out, -73.0, -68.0, 146.0, 136.0)
+    canvas_composite(c, "source-over")
+}
+
+function effects_art_smooth(t: f32) -> f32 {
+    let x: f32 = effects_art_unit(t)
+    return x * x * (3.0 - 2.0 * x)
+}
+
+function effects_art_hand(c: ptr<Canvas>, kind: u32, angle: f32, lift: f32, depth: f32) {
+    let mut pick_1: u32 = 0
+    if kind == 0 {
+        pick_1 = 5
+    } elif kind == 1 {
+        pick_1 = 7
+    } else {
+        pick_1 = 9
+    }
+    let face_slot: u32 = pick_1
+    let sh_slot: u32 = face_slot + 1
+    canvas_save(c)
+    canvas_translate(c, lift * 0.77, lift)
+    canvas_alpha(c, 0.42 * depth)
+    canvas_rotate(c, angle)
+    canvas_draw_offscreen(c, sh_slot, -9.0, -50.0, 18.0, 100.0)
+    canvas_restore(c)
+    canvas_save(c)
+    canvas_rotate(c, angle)
+    canvas_draw_offscreen(c, face_slot, -9.0, -50.0, 18.0, 100.0)
+    canvas_restore(c)
+}
+
+function effects_art_disc(c: ptr<Canvas>, x: f32, y: f32, rad: f32) {
+    canvas_begin_path(c)
+    canvas_arc(c, x, y, rad, 0.0, 6.2831853, false)
+    canvas_fill(c)
+}
+
+function effects_art_ring(c: ptr<Canvas>, x: f32, y: f32, rad: f32, r: u8, g: u8, b: u8, a: f32, w: f32) {
+    canvas_begin_path(c)
+    canvas_arc(c, x, y, rad, 0.0, 6.2831853, false)
+    canvas_stroke_rgba(c, (r as i32), (g as i32), (b as i32), a)
+    canvas_line_width(c, w)
+    canvas_stroke(c)
+}
+
+function effects_art_drive(c: ptr<Canvas>, outline: bool) {
+    canvas_begin_path(c)
+    canvas_round_rect(c, -61.0, -65.0, 122.0, 130.0, 12.0)
+    effects_art_shade(c, 1, outline)
+    if outline {
+        canvas_stroke_rgba(c, 237, 236, 231, 1.0)
+    } else {
+        canvas_stroke_rgba(c, 173, 170, 163, 1.0)
+    }
+    canvas_line_width(c, 0.85)
+    canvas_stroke(c)
+    canvas_begin_path(c)
+    canvas_round_rect(c, -56.0, -60.0, 112.0, 120.0, 7.0)
+    if outline {
+        canvas_stroke_rgba(c, 121, 119, 113, 1.0)
+    } else {
+        canvas_stroke_rgba(c, 12, 12, 12, 1.0)
+    }
+    canvas_line_width(c, 0.86)
+    canvas_stroke(c)
+    let mut sx: u64 = 0
+    while sx < 2 {
+        let x: f32 = if sx == 0 { -50.0 } else { 50.0 }
+        let mut sy: u64 = 0
+        while sy < 2 {
+            let y: f32 = if sy == 0 { -54.0 } else { 54.0 }
+            canvas_fill_rgba(c, 12, 12, 12, 1.0)
+            effects_art_disc(c, x, y, 4.35)
+            if outline {
+                effects_art_ring(c, x, y, 2.95, 196, 193, 185, 1.0, 0.85)
+            } else {
+                effects_art_ring(c, x, y, 2.95, 237, 236, 231, 1.0, 1.6)
+            }
+            effects_art_line(c, x - 1.5, y - 0.8, x + 1.5, y + 0.8, 145, 142, 134, 1.0, 0.95)
+            sy += 1
+        }
+        sx += 1
+    }
+    canvas_begin_path(c)
+    canvas_arc(c, -4.0, -7.0, 50.0, 0.0, 6.2831853, false)
+    effects_art_shade(c, 2, outline)
+    if outline {
+        effects_art_ring(c, -4.0, -7.0, 50.0, 237, 236, 231, 1.0, 0.8)
+    } else {
+        effects_art_ring(c, -4.0, -7.0, 50.0, 189, 187, 181, 1.0, 0.8)
+    }
+    effects_art_ring(c, -4.0, -7.0, 48.0, 12, 12, 12, 1.0, 0.9)
+    if outline {
+        effects_art_ring(c, -4.0, -7.0, 14.0, 188, 186, 180, 1.0, 1.0)
+    } else {
+        effects_art_ring(c, -4.0, -7.0, 14.0, 40, 39, 34, 1.0, 1.0)
+        effects_art_ring(c, -4.0, -7.0, 13.0, 237, 236, 231, 1.0, 0.75)
+    }
+    if outline {
+        effects_art_ring(c, -4.0, -7.0, 5.0, 237, 236, 231, 1.0, 0.9)
+    } else {
+        effects_art_ring(c, -4.0, -7.0, 5.0, 218, 216, 210, 1.0, 0.9)
+    }
+    let mut ri: u64 = 0
+    while ri < 21 {
+        let rr: f32 = 17.0 + (ri as f32) * 1.45
+        if outline {
+            effects_art_ring(c, -4.0, -7.0, rr, 237, 236, 231, 0.133, 0.32)
+        } else {
+            effects_art_ring(c, -4.0, -7.0, rr, 8, 8, 8, 0.278, 0.32)
+        }
+        ri += 1
+    }
+    if outline {
+        canvas_line_dash(c, 0.85, 2.3)
+        effects_art_ring(c, -4.0, -7.0, 45.0, 172, 169, 163, 1.0, 1.4)
+        canvas_line_dash(c, 0.0, 0.0)
+    }
+}
+
+function effects_art_lever(c: ptr<Canvas>, silhouette: bool) {
+    canvas_begin_path(c)
+    canvas_move_to(c, 0.0, -8.0)
+    canvas_line_to(c, 38.0, -3.4)
+    canvas_line_to(c, 42.0, -1.6)
+    canvas_line_to(c, 53.0, -1.4)
+    canvas_line_to(c, 53.0, 1.4)
+    canvas_line_to(c, 42.0, 1.6)
+    canvas_line_to(c, 38.0, 3.4)
+    canvas_line_to(c, 0.0, 8.0)
+    canvas_close_path(c)
+    canvas_move_to(c, 12.0, -4.0)
+    canvas_line_to(c, 12.0, 4.0)
+    canvas_line_to(c, 35.0, 0.0)
+    canvas_close_path(c)
+    if silhouette {
+        canvas_fill_rgba(c, 12, 12, 12, 1.0)
+        canvas_fill(c)
+        return
+    }
+    canvas_fill_rgba(c, 237, 236, 231, 1.0)
+    canvas_fill(c)
+    canvas_stroke_rgba(c, 12, 12, 12, 1.0)
+    canvas_line_width(c, 1.0)
+    canvas_stroke(c)
+    effects_art_line(c, 9.0, 6.5, 38.0, 2.8, 152, 150, 142, 1.0, 1.4)
+    canvas_fill_rgba(c, 12, 12, 12, 1.0)
+    canvas_fill_rect(c, 51.0, -2.5, 6.8, 5.0)
+    effects_art_ring(c, 55.0, 0.0, 2.8, 237, 236, 231, 1.0, 0.9)
+}
+
+function effects_art_bake_shadow(c: ptr<Canvas>, face_slot: u32, sh_slot: u32, pw: u32, ph: u32, w: f32, h: f32) {
+    canvas_offscreen_begin(c, sh_slot, pw, ph)
+    canvas_set_transform(c, 4.5, 0.0, 0.0, 4.5, (pw as f32) * 0.5, (ph as f32) * 0.5)
+    canvas_composite(c, "source-over")
+    canvas_filter(c, "none")
+    canvas_clear_rect(c, 0.0 - w * 0.5, 0.0 - h * 0.5, w, h)
+    canvas_filter(c, "blur(4px)")
+    canvas_draw_offscreen(c, face_slot, 0.0 - w * 0.5, 0.0 - h * 0.5, w, h)
+    canvas_filter(c, "none")
+    canvas_composite(c, "source-in")
+    canvas_fill_rgba(c, 0, 0, 0, 1.0)
+    canvas_fill_rect(c, 0.0 - w * 0.5, 0.0 - h * 0.5, w, h)
+    canvas_composite(c, "source-over")
+    canvas_offscreen_end(c)
+}
+
+function effects_art_track(c: ptr<Canvas>, r: f32, a: f32, extent: f32, alpha: f32, spin: f32, cr: u8, cg: u8, cb: u8) {
+    if alpha <= 0.0 or extent == 0.0 { return }
+    canvas_alpha(c, alpha)
+    canvas_line_cap(c, 1)
+    let tail: f32 = if extent >= 6.2831853 { 0.0 } else { a + spin }
+    canvas_begin_path(c)
+    canvas_arc(c, 0.0, 0.0, r, tail - extent, tail, false)
+    canvas_stroke_rgba(c, 9, 9, 10, 0.929)
+    canvas_line_width(c, 5.2)
+    canvas_stroke(c)
+    canvas_stroke_rgba(c, (cr as i32), (cg as i32), (cb as i32), 1.0)
+    canvas_line_width(c, 3.0)
+    canvas_stroke(c)
+}
+
+function effects_art_arm_angle(r: f32) -> f32 {
+    let pdx: f32 = -44.0
+    let pdy: f32 = -51.0
+    let pd: f32 = hypotf(pdx, pdy)
+    let arg: f32 = (55.0 * 55.0 + pd * pd - r * r) / (2.0 * 55.0 * pd)
+    let cl: f32 = minf(1.0, maxf(-1.0, arg))
+    return atan2f(pdy, pdx) + acosf(cl)
+}
+
+function effects_jitter(s: f64) -> f32 {
+    let v: f64 = sin(s * 127.1 + 311.7) * 43758.5453
+    let f: f64 = v - floor(v)
+    return ((f * 2.0 - 1.0) as f32)
+}
+
+function effects_art_line(c: ptr<Canvas>, x0: f32, y0_v: f32, x1: f32, y1_v: f32, r: u8, g: u8, b: u8, a: f32, w: f32) {
+    canvas_begin_path(c)
+    canvas_move_to(c, x0, y0_v)
+    canvas_line_to(c, x1, y1_v)
+    canvas_stroke_rgba(c, (r as i32), (g as i32), (b as i32), a)
+    canvas_line_width(c, w)
+    canvas_stroke(c)
+}
+
+function effects_art_shade(c: ptr<Canvas>, kind: u32, outline: bool) {
+    canvas_save(c)
+    canvas_clip(c)
+    canvas_fill_rgba(c, 12, 12, 12, 1.0)
+    canvas_fill(c)
+    canvas_fill_rgba(c, 237, 236, 231, 1.0)
+    canvas_rotate(c, 3.1415927 / 9.0)
+    effects_art_screen(c, kind, outline)
+    canvas_restore(c)
+}
+
+function effects_art_blade(c: ptr<Canvas>, length: f32, width: f32, silhouette: bool) {
+    canvas_begin_path(c)
+    canvas_move_to(c, 0.0, 0.0 - length)
+    canvas_line_to(c, width, 0.0 - (length - 6.0))
+    canvas_line_to(c, width * 0.8, 5.0)
+    canvas_line_to(c, 0.0, 7.0)
+    canvas_line_to(c, 0.0 - width * 0.8, 5.0)
+    canvas_line_to(c, 0.0 - width, 0.0 - (length - 6.0))
+    canvas_close_path(c)
+    if not silhouette {
+        canvas_stroke_rgba(c, 237, 236, 231, 1.0)
+        canvas_line_width(c, 1.0)
+        canvas_stroke(c)
+    }
+    canvas_fill_rgba(c, 12, 12, 12, 1.0)
+    canvas_fill(c)
+}
+
+function effects_art_screen(c: ptr<Canvas>, kind: u32, outline: bool) {
+    let step: f32 = 10.0 / 9.0
+    let ang: f32 = 3.1415927 / 9.0
+    let co: f32 = cosf(ang)
+    let si: f32 = sinf(ang)
+    let mut seed: u32 = 451
+    let mut rects: Vec<f32> = vec_new<f32>(60000)
+    let mut jj: u64 = 0
+    while jj < 163 {
+        let jf: f32 = (jj as f32) - 81.0
+        let half: f32 = if jj % 2 == 0 { 0.5 } else { 0.0 }
+        let mut ii: u64 = 0
+        while ii < 163 {
+            seed = seed * 16807
+            let rand: f32 = (((seed as f64) / 4294967296.0) as f32)
+            let x: f32 = ((ii as f32) - 81.0 + half) * step
+            let y: f32 = jf * step
+            let wx: f32 = x * co - y * si
+            let wy: f32 = x * si + y * co
+            let mut pick_1: bool = false
+            if kind == 0 {
+                pick_1 = hypotf(wx, wy) <= 64.5
+            } elif kind == 1 {
+                pick_1 = fabsf(wx) <= 63.5 and fabsf(wy) <= 67.5
+            } else {
+                pick_1 = hypotf(wx + 4.0, wy + 7.0) <= 52.5
+            }
+            let inside: bool = pick_1
+            if inside {
+                let t: f32 = effects_art_tone(kind, wx, wy, outline)
+                let lit: f32 = sqrtf(effects_art_unit(t)) * (0.94 + 0.12 * rand)
+                let d: f32 = step * minf(1.05, lit)
+                if d > 0.065 {
+                    vec_push<f32>(&rects, x - d * 0.5)
+                    vec_push<f32>(&rects, y - d * 0.5)
+                    vec_push<f32>(&rects, d)
+                    vec_push<f32>(&rects, d)
+                }
+            }
+            ii += 1
+        }
+        jj += 1
+    }
+    if rects.len > 0 { canvas_fill_rects_batch(c, rects) }
+}
+
+function effects_art_tone(kind: u32, x: f32, y: f32, outline: bool) -> f32 {
+    if kind == 0 {
+        let d: f32 = hypotf(x, y)
+        let n: f32 = effects_art_light(x, y) / (if d > 0.0 { d } else { 1.0 })
+        if d > 52.0 {
+            if outline { return 0.02 + 0.26 * effects_art_unit(0.0 - n) * effects_art_unit((d - 55.0) / 6.0) }
+            if d > 60.7 { return 0.19 + 0.68 * effects_art_unit(n + 0.12) }
+            if d > 59.8 { return 0.045 }
+            if d > 53.4 { return effects_art_steel(n, (d - 56.6) / 3.2) }
+            return 0.05 + 0.59 * effects_art_unit(0.0 - n)
+        }
+        if outline { return 0.015 + 0.14 * effects_art_smooth((d - 41.0) / 10.0) * effects_art_unit(n) }
+        let sh: f32 = effects_art_smooth((hypotf(x - 2.4, y - 2.1) - 46.0) / 5.0)
+        let dd: f32 = d / 52.0
+        return (0.94 + effects_art_light(x, y) * 0.003 - 0.045 * dd * dd) * (1.0 - 0.72 * sh)
+    }
+    if kind == 1 {
+        let dx: f32 = maxf(0.0, fabsf(x) - 61.0 + 12.0)
+        let dy: f32 = maxf(0.0, fabsf(y) - 65.0 + 12.0)
+        let edge: f32 = 12.0 - hypotf(dx, dy)
+        if edge < 5.0 {
+            let mut pick_1: f32 = 0.0
+            if x > 0.0 {
+                pick_1 = 1.0
+            } elif x < 0.0 {
+                pick_1 = -1.0
+            } else {
+                pick_1 = 0.0
+            }
+            let sx: f32 = pick_1
+            let mut pick_2: f32 = 0.0
+            if y > 0.0 {
+                pick_2 = 1.0
+            } elif y < 0.0 {
+                pick_2 = -1.0
+            } else {
+                pick_2 = 0.0
+            }
+            let sy: f32 = pick_2
+            let den: f32 = 12.0 - edge
+            let n2: f32 = effects_art_light(dx * sx, dy * sy) / (if den > 0.0 { den } else { 1.0 })
+            if outline { return 0.17 * effects_art_unit(0.0 - n2) }
+            if edge < 1.2 { return 0.28 + 0.62 * effects_art_unit(n2) }
+            if edge < 4.2 { return effects_art_steel(n2, (2.7 - edge) / 1.5) }
+            return 0.025
+        }
+        let r: f32 = hypotf(x + 4.0, y + 7.0)
+        if r < 52.0 or hypotf(x - 40.0, y - 44.0) < 11.0 { return 0.01 }
+        if r < 55.0 {
+            let lv: f32 = effects_art_light(x + 4.0, y + 7.0) / (if r > 0.0 { r } else { 1.0 })
+            return 0.02 + (if outline { 0.15 } else { 0.55 }) * effects_art_unit(0.0 - lv)
+        }
+        if outline { return 0.014 }
+        return (0.22 + effects_art_light(x, y) * 0.0018) * effects_art_smooth((hypotf(x + 2.0, y + 4.0) - 50.0) / 7.0)
+    }
+    let px: f32 = x + 4.0
+    let py: f32 = y + 7.0
+    let r2: f32 = hypotf(px, py)
+    let n3: f32 = effects_art_light(px, py) / (if r2 > 0.0 { r2 } else { 1.0 })
+    if r2 > 50.0 { return 0.0 }
+    if r2 > 48.0 { return effects_art_steel(n3, r2 - 49.0) }
+    if r2 < 5.0 { return 0.02 }
+    if r2 < 14.0 {
+        if outline { return 0.02 }
+        return 0.2 + effects_art_steel(n3, (r2 - 9.5) / 4.5)
+    }
+    let un: f32 = effects_art_unit(n3)
+    let up: f32 = effects_art_unit(0.0 - n3)
+    let xr: f32 = px / (if r2 > 0.0 { r2 } else { 1.0 })
+    let x2: f32 = xr * xr
+    let sheen: f32 = 0.105 + 1.14 * powf(un, 5.0) + 0.91 * powf(up, 7.0) + 0.21 * x2 * x2
+    if outline { return 0.002 + 0.022 * sheen }
+    return sheen * (0.88 + 0.105 * cosf(3.6 * r2) + 0.06 * cosf(7.1 * r2)) * effects_art_smooth((hypotf(px - 1.3, py - 2.0) - 14.0) / 4.0)
+}
+
+function effects_art_light(x: f32, y: f32) -> f32 {
+    return 0.0 - 0.77 * x - 0.64 * y
+}
+
+function effects_art_steel(normal: f32, u: f32) -> f32 {
+    let z: f32 = sqrtf(maxf(0.0, 1.0 - u * u))
+    let n: f32 = normal * u
+    let a: f32 = effects_art_unit(n + 0.56 * z)
+    let b: f32 = effects_art_unit(0.85 * z + 0.53 * n)
+    let c: f32 = effects_art_unit(0.0 - n)
+    return 0.07 + 0.56 * a + 0.8 * powf(b, 12.0) + 0.27 * powf(c, 6.0)
+}

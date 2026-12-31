@@ -1,0 +1,299 @@
+import "memory.flow"
+
+# Drawing from Flow. A picture is a list of 32-bit words: a command number, then
+# its numbers. page.js reads the list onto a canvas or a WebGL2 context.
+
+extern {
+    # memory.flow: bytes for one frame, or to keep.
+    function room_for(bytes: u64, kept: bool) -> ptr<u8>
+    function keeping() -> bool
+    function malloc(n: i64) -> ptr<void>
+    function memcpy(to_at: ptr<void>, from_at: ptr<void>, n: i64) -> ptr<void>
+    function free(p: ptr<void>)
+    function strlen(s: ptr<u8>) -> i64
+    function sinf(x: f32) -> f32
+    function cosf(x: f32) -> f32
+    function tanf(x: f32) -> f32
+    function sqrtf(x: f32) -> f32
+    function floorf(x: f32) -> f32
+    function ceilf(x: f32) -> f32
+    function roundf(x: f32) -> f32
+    function fabsf(x: f32) -> f32
+    function expf(x: f32) -> f32
+    function logf(x: f32) -> f32
+    function powf(x: f32, y: f32) -> f32
+    function tanhf(x: f32) -> f32
+    function acosf(x: f32) -> f32
+    function atan2f(y: f32, x: f32) -> f32
+    function hypotf(x: f32, y: f32) -> f32
+    function sin(x: f64) -> f64
+    function cos(x: f64) -> f64
+    function sqrt(x: f64) -> f64
+    function floor(x: f64) -> f64
+    function exp(x: f64) -> f64
+    function pow(x: f64, y: f64) -> f64
+    function fabs(x: f64) -> f64
+    # The page draws the list on the canvas with this id.
+    function page_draw(id: ptr<u8>, at: ptr<u32>, words: u32)
+}
+
+function maxf(a: f32, b: f32) -> f32 { return if a > b { a } else { b } }
+function minf(a: f32, b: f32) -> f32 { return if a < b { a } else { b } }
+function clampf(x: f32, lo: f32, hi: f32) -> f32 { return minf(hi, maxf(lo, x)) }
+function maxd(a: f64, b: f64) -> f64 { return if a > b { a } else { b } }
+function mind(a: f64, b: f64) -> f64 { return if a < b { a } else { b } }
+
+# The bits of a float.
+function bits_of(x: f32) -> u32 {
+    let mut keep: f32 = x
+    let p: ptr<u32> = (&keep) as ptr<u32>
+    return p[0]
+}
+
+# A fixed shuffle of the counting numbers.
+function splitmix(seed: u64, i: u64) -> u64 {
+    let mut z: u64 = seed + (i + 1) * 0x9E3779B97F4A7C15
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+    return z ^ (z >> 31)
+}
+
+# ---- Lists -------------------------------------------------------------------
+
+struct Vec<T> { at: ptr<T>, len: u64, cap: u64, kept: bool }
+
+function vec_new<T>(n: u64) -> Vec<T> {
+    let one: ptr<T> = 16 as ptr<T>
+    let size: u64 = ((&one[1]) as u64) - 16
+    return Vec<T> { at: room_for(n * size, keeping()) as ptr<T>, len: 0, cap: n, kept: keeping() }
+}
+
+function vec_push<T>(v: ptr<Vec<T>>, x: T) {
+    if v.len == v.cap {
+        let cap: u64 = v.cap * 2 + 8
+        let one: ptr<T> = 16 as ptr<T>
+        let size: u64 = ((&one[1]) as u64) - 16
+        let more: ptr<u8> = room_for(cap * size, v.kept)
+        memcpy(more as ptr<void>, v.at as ptr<void>, (v.len * size) as i64)
+        if v.kept { free(v.at as ptr<void>) }
+        v.at = more as ptr<T>
+        v.cap = cap
+    }
+    v.at[v.len] = x
+    v.len += 1
+}
+
+function vec_filled<T>(n: u64, x: T) -> Vec<T> {
+    let mut v: Vec<T> = vec_new<T>(n)
+    for i in 0 to n { v.at[i] = x }
+    v.len = n
+    return v
+}
+
+function vec_part<T>(at: ptr<T>, from_i: u64, n: u64) -> Vec<T> {
+    return Vec<T> { at: &at[from_i], len: n, cap: n, kept: false }
+}
+
+function vec_clear<T>(v: ptr<Vec<T>>) { v.len = 0 }
+function vec_cut<T>(v: ptr<Vec<T>>, n: u64) { if n < v.len { v.len = n } }
+
+# ---- The command list --------------------------------------------------------
+
+struct Canvas { words: Vec<u32> }
+
+function canvas_new() -> Canvas { return Canvas { words: vec_new<u32>(8192) } }
+function canvas_show(id: ptr<u8>, c: ptr<Canvas>) { page_draw(id, c.words.at, c.words.len as u32) }
+
+function put_u(c: ptr<Canvas>, x: u32) { vec_push<u32>(&c.words, x) }
+function put_f(c: ptr<Canvas>, x: f32) { vec_push<u32>(&c.words, bits_of(x)) }
+function put_list(c: ptr<Canvas>, at: ptr<void>, n: u64) {
+    put_u(c, (at as u64) as u32)
+    put_u(c, n as u32)
+}
+
+function put_text(c: ptr<Canvas>, s: ptr<u8>) { put_list(c, s as ptr<void>, strlen(s) as u64) }
+
+const GPU_BLEND_NONE: u32 = 0
+const GPU_BLEND_ALPHA: u32 = 1
+const GPU_BLEND_PREMUL: u32 = 2
+const GPU_POINTS: u32 = 0
+
+function text_len(s: ptr<u8>) -> u64 { return strlen(s) as u64 }
+
+# `a` then `b`, as one text that lasts until the next frame.
+function beside(a: ptr<u8>, b: ptr<u8>) -> ptr<u8> {
+    let n: u64 = text_len(a)
+    let m: u64 = text_len(b)
+    let s: ptr<u8> = room_for(n + m + 1, false)
+    for i in (0 as u64) to n { s[i] = a[i] }
+    for i in (0 as u64) to m { s[n + i] = b[i] }
+    s[n + m] = 0
+    return s
+}
+
+# A number from 0 to 9999 as text, with one decimal place when it needs one.
+function digits(x: f32) -> ptr<u8> {
+    let tenths: u32 = (x * 10.0 + 0.5) as u32
+    let s: ptr<u8> = room_for(8, false)
+    let mut whole: u32 = tenths / 10
+    let mut places: u64 = 1
+    let mut top: u32 = 10
+    while whole >= top {
+        top *= 10
+        places += 1
+    }
+    for i in (0 as u64) to places {
+        s[places - 1 - i] = (48 + whole % 10) as u8
+        whole /= 10
+    }
+    if tenths % 10 == 0 {
+        s[places] = 0
+        return s
+    }
+    s[places] = 46
+    s[places + 1] = (48 + tenths % 10) as u8
+    s[places + 2] = 0
+    return s
+}
+
+# ---- Colour -------------------------------------------------------------------
+
+# The art is drawn in reds and greys. Greys stay as they are. A red becomes the
+# blue that looks as bright, and each answer is kept for the next frame.
+const TONES: i32 = 4096
+let mut tone_from: [u32; 4096] = [0; 4096]
+let mut tone_to: [u32; 4096] = [0; 4096]
+
+function light_of(x: f32) -> f32 {
+    if x <= 0.04045 { return x / 12.92 }
+    return powf((x + 0.055) / 1.055, 2.4)
+}
+
+function hue_part(n: f32, hue: f32, light: f32, rich: f32) -> f32 {
+    let mut k: f32 = n + hue / 30.0
+    if k >= 12.0 { k -= 12.0 }
+    let reach_v: f32 = maxf(-1.0, minf(minf(k - 3.0, 9.0 - k), 1.0))
+    return light - rich * minf(light, 1.0 - light) * reach_v
+}
+
+function blue_of(red: u32, green: u32, blue: u32) -> u32 {
+    let same: u32 = red * 65536 + green * 256 + blue
+    let r: f32 = red as f32 / 255.0
+    let g: f32 = green as f32 / 255.0
+    let b: f32 = blue as f32 / 255.0
+    let top: f32 = maxf(r, maxf(g, b))
+    let low: f32 = minf(r, minf(g, b))
+    let span: f32 = top - low
+    if span < 0.055 or r < top { return same }
+    let light: f32 = (top + low) / 2.0
+    let rich: f32 = span / (if light > 0.5 { 2.0 - top - low } else { top + low })
+    let turn: f32 = (g - b) / span * 60.0
+    if rich < 0.22 or turn < -36.0 or turn > 14.0 { return same }
+    let goal: f32 = 1.18 * (0.2126 * light_of(r) + 0.7152 * light_of(g) + 0.0722 * light_of(b))
+    let hue: f32 = 213.0 + (turn + 9.0) * 0.4
+    let deep: f32 = minf(1.0, rich * 1.04)
+    let mut lo: f32 = 0.0
+    let mut hi: f32 = 1.0
+    for i in 0 to 12 {
+        let mid: f32 = (lo + hi) / 2.0
+        let seen: f32 = 0.2126 * light_of(hue_part(0.0, hue, mid, deep)) + 0.7152 * light_of(hue_part(8.0, hue, mid, deep)) + 0.0722 * light_of(hue_part(4.0, hue, mid, deep))
+        if seen < goal { lo = mid } else { hi = mid }
+    }
+    let nr: u32 = (hue_part(0.0, hue, lo, deep) * 255.0 + 0.5) as u32
+    let ng: u32 = (hue_part(8.0, hue, lo, deep) * 255.0 + 0.5) as u32
+    let nb: u32 = (hue_part(4.0, hue, lo, deep) * 255.0 + 0.5) as u32
+    return nr * 65536 + ng * 256 + nb
+}
+
+function put_colour(c: ptr<Canvas>, r: i32, g: i32, b: i32) {
+    let raw: u32 = r as u32 * 65536 + g as u32 * 256 + b as u32
+    let slot: u32 = (raw ^ (raw >> 7) ^ (raw >> 13)) & 4095
+    if tone_from[slot] != raw + 1 {
+        tone_from[slot] = raw + 1
+        tone_to[slot] = blue_of(r as u32, g as u32, b as u32)
+    }
+    let to: u32 = tone_to[slot]
+    put_u(c, to >> 16)
+    put_u(c, (to >> 8) & 255)
+    put_u(c, to &255)
+}
+
+# A list the caller may go on to change, so its numbers are copied.
+function put_copy(c: ptr<Canvas>, v: Vec<f32>) {
+    let to: ptr<f32> = room_for(v.len * 4 + 4, false) as ptr<f32>
+    for i in 0 to v.len { to[i] = v.at[i] }
+    put_list(c, to as ptr<void>, v.len)
+}
+
+function canvas_size(k: ptr<Canvas>, a: f32, b: f32, c: f32) { put_u(k, 1) put_f(k, a) put_f(k, b) put_f(k, c) }
+function canvas_clear_rect(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32) { put_u(k, 2) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) }
+function canvas_fill_rect(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32) { put_u(k, 3) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) }
+function canvas_stroke_rect(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32) { put_u(k, 4) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) }
+function canvas_begin_path(k: ptr<Canvas>) { put_u(k, 5) }
+function canvas_close_path(k: ptr<Canvas>) { put_u(k, 6) }
+function canvas_move_to(k: ptr<Canvas>, a: f32, b: f32) { put_u(k, 7) put_f(k, a) put_f(k, b) }
+function canvas_line_to(k: ptr<Canvas>, a: f32, b: f32) { put_u(k, 8) put_f(k, a) put_f(k, b) }
+function canvas_quad_to(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32) { put_u(k, 9) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) }
+function canvas_bezier_to(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32) { put_u(k, 10) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) put_f(k, e) put_f(k, f) }
+function canvas_arc(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32, e: f32, f: bool) { put_u(k, 11) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) put_f(k, e) put_u(k, if f { 1 } else { 0 }) }
+function canvas_ellipse(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32, g: f32, h: bool) { put_u(k, 12) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) put_f(k, e) put_f(k, f) put_f(k, g) put_u(k, if h { 1 } else { 0 }) }
+function canvas_rect(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32) { put_u(k, 13) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) }
+function canvas_round_rect(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32, e: f32) { put_u(k, 14) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) put_f(k, e) }
+function canvas_fill(k: ptr<Canvas>) { put_u(k, 15) }
+function canvas_stroke(k: ptr<Canvas>) { put_u(k, 16) }
+function canvas_clip(k: ptr<Canvas>) { put_u(k, 17) }
+function canvas_save(k: ptr<Canvas>) { put_u(k, 18) }
+function canvas_restore(k: ptr<Canvas>) { put_u(k, 19) }
+function canvas_translate(k: ptr<Canvas>, a: f32, b: f32) { put_u(k, 20) put_f(k, a) put_f(k, b) }
+function canvas_rotate(k: ptr<Canvas>, a: f32) { put_u(k, 21) put_f(k, a) }
+function canvas_scale(k: ptr<Canvas>, a: f32, b: f32) { put_u(k, 22) put_f(k, a) put_f(k, b) }
+function canvas_set_transform(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32) { put_u(k, 23) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) put_f(k, e) put_f(k, f) }
+function canvas_fill_rgba(k: ptr<Canvas>, a: i32, b: i32, c: i32, d: f32) { put_u(k, 24) put_colour(k, a, b, c) put_f(k, d) }
+function canvas_stroke_rgba(k: ptr<Canvas>, a: i32, b: i32, c: i32, d: f32) { put_u(k, 25) put_colour(k, a, b, c) put_f(k, d) }
+function canvas_fill_style(k: ptr<Canvas>, a: ptr<u8>) { put_u(k, 26) put_text(k, a) }
+function canvas_stroke_style(k: ptr<Canvas>, a: ptr<u8>) { put_u(k, 27) put_text(k, a) }
+function canvas_line_width(k: ptr<Canvas>, a: f32) { put_u(k, 28) put_f(k, a) }
+function canvas_line_cap(k: ptr<Canvas>, a: u32) { put_u(k, 29) put_u(k, a) }
+function canvas_line_join(k: ptr<Canvas>, a: u32) { put_u(k, 30) put_u(k, a) }
+function canvas_line_dash(k: ptr<Canvas>, a: f32, b: f32) { put_u(k, 31) put_f(k, a) put_f(k, b) }
+function canvas_alpha(k: ptr<Canvas>, a: f32) { put_u(k, 32) put_f(k, a) }
+function canvas_composite(k: ptr<Canvas>, a: ptr<u8>) { put_u(k, 33) put_text(k, a) }
+function canvas_font(k: ptr<Canvas>, a: ptr<u8>) { put_u(k, 34) put_text(k, a) }
+function canvas_text_align(k: ptr<Canvas>, a: u32) { put_u(k, 35) put_u(k, a) }
+function canvas_text_baseline(k: ptr<Canvas>, a: u32) { put_u(k, 36) put_u(k, a) }
+function canvas_fill_text(k: ptr<Canvas>, a: ptr<u8>, b: f32, c: f32) { put_u(k, 37) put_text(k, a) put_f(k, b) put_f(k, c) }
+function canvas_stroke_text(k: ptr<Canvas>, a: ptr<u8>, b: f32, c: f32) { put_u(k, 38) put_text(k, a) put_f(k, b) put_f(k, c) }
+function canvas_shadow(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: ptr<u8>) { put_u(k, 39) put_f(k, a) put_f(k, b) put_f(k, c) put_text(k, d) }
+function canvas_linear_grad_fill(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32, e: ptr<u8>, f: ptr<u8>) { put_u(k, 40) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) put_text(k, e) put_text(k, f) }
+function canvas_radial_grad_fill(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32, g: ptr<u8>, h: ptr<u8>) { put_u(k, 41) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) put_f(k, e) put_f(k, f) put_text(k, g) put_text(k, h) }
+function canvas_offscreen_begin(k: ptr<Canvas>, a: u32, b: u32, c: u32) { put_u(k, 42) put_u(k, a) put_u(k, b) put_u(k, c) }
+function canvas_offscreen_end(k: ptr<Canvas>) { put_u(k, 43) }
+function canvas_draw_offscreen(k: ptr<Canvas>, a: u32, b: f32, c: f32, d: f32, e: f32) { put_u(k, 44) put_u(k, a) put_f(k, b) put_f(k, c) put_f(k, d) put_f(k, e) }
+function canvas_draw_offscreen_sub(k: ptr<Canvas>, a: u32, b: f32, c: f32, d: f32, e: f32, f: f32, g: f32, h: f32, i: f32) { put_u(k, 45) put_u(k, a) put_f(k, b) put_f(k, c) put_f(k, d) put_f(k, e) put_f(k, f) put_f(k, g) put_f(k, h) put_f(k, i) }
+function canvas_fill_rects_batch(k: ptr<Canvas>, a: Vec<f32>) { put_u(k, 46) put_copy(k, a) }
+function canvas_linear_grad_stops(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32, e: Vec<f32>) { put_u(k, 47) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) put_copy(k, e) }
+function canvas_radial_grad_stops(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32, g: Vec<f32>) { put_u(k, 48) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) put_f(k, e) put_f(k, f) put_copy(k, g) }
+function canvas_filter(k: ptr<Canvas>, a: ptr<u8>) { put_u(k, 49) put_text(k, a) }
+
+# The same list, read by a WebGL2 context.
+function gpu_resize(k: ptr<Canvas>, a: f32, b: f32, c: f32) { put_u(k, 50) put_f(k, a) put_f(k, b) put_f(k, c) }
+function gpu_create_frag_program(k: ptr<Canvas>, a: u32, b: ptr<u8>) { put_u(k, 51) put_u(k, a) put_text(k, b) }
+function gpu_create_program(k: ptr<Canvas>, a: u32, b: ptr<u8>, c: ptr<u8>) { put_u(k, 52) put_u(k, a) put_text(k, b) put_text(k, c) }
+function gpu_create_texture_rgba(k: ptr<Canvas>, a: u32, b: u32, c: u32, d: Vec<u8>, e: bool, f: bool) { put_u(k, 53) put_u(k, a) put_u(k, b) put_u(k, c) put_list(k, d.at as ptr<void>, d.len) put_u(k, if e { 1 } else { 0 }) put_u(k, if f { 1 } else { 0 }) }
+function gpu_update_texture_rgba(k: ptr<Canvas>, a: u32, b: u32, c: u32, d: Vec<u8>) { put_u(k, 54) put_u(k, a) put_u(k, b) put_u(k, c) put_list(k, d.at as ptr<void>, d.len) }
+function gpu_create_buffer(k: ptr<Canvas>, a: u32, b: Vec<f32>, c: bool) { put_u(k, 55) put_u(k, a) put_list(k, b.at as ptr<void>, b.len) put_u(k, if c { 1 } else { 0 }) }
+function gpu_update_buffer(k: ptr<Canvas>, a: u32, b: u32, c: Vec<f32>) { put_u(k, 56) put_u(k, a) put_u(k, b) put_list(k, c.at as ptr<void>, c.len) }
+function gpu_bind_attrib(k: ptr<Canvas>, a: u32, b: u32, c: u32, d: u32, e: u32) { put_u(k, 57) put_u(k, a) put_u(k, b) put_u(k, c) put_u(k, d) put_u(k, e) }
+function gpu_use_program(k: ptr<Canvas>, a: u32) { put_u(k, 58) put_u(k, a) }
+function gpu_bind_texture(k: ptr<Canvas>, a: u32, b: u32, c: ptr<u8>) { put_u(k, 59) put_u(k, a) put_u(k, b) put_text(k, c) }
+function gpu_uniform_1f(k: ptr<Canvas>, a: ptr<u8>, b: f32) { put_u(k, 60) put_text(k, a) put_f(k, b) }
+function gpu_uniform_2f(k: ptr<Canvas>, a: ptr<u8>, b: f32, c: f32) { put_u(k, 61) put_text(k, a) put_f(k, b) put_f(k, c) }
+function gpu_uniform_3f(k: ptr<Canvas>, a: ptr<u8>, b: f32, c: f32, d: f32) { put_u(k, 62) put_text(k, a) put_f(k, b) put_f(k, c) put_f(k, d) }
+function gpu_uniform_4f(k: ptr<Canvas>, a: ptr<u8>, b: f32, c: f32, d: f32, e: f32) { put_u(k, 63) put_text(k, a) put_f(k, b) put_f(k, c) put_f(k, d) put_f(k, e) }
+function gpu_uniform_1i(k: ptr<Canvas>, a: ptr<u8>, b: u32) { put_u(k, 64) put_text(k, a) put_u(k, b) }
+function gpu_uniform_1fv(k: ptr<Canvas>, a: ptr<u8>, b: Vec<f32>) { put_u(k, 65) put_text(k, a) put_copy(k, b) }
+function gpu_uniform_4fv(k: ptr<Canvas>, a: ptr<u8>, b: Vec<f32>) { put_u(k, 66) put_text(k, a) put_copy(k, b) }
+function gpu_clear_color(k: ptr<Canvas>, a: f32, b: f32, c: f32, d: f32) { put_u(k, 67) put_f(k, a) put_f(k, b) put_f(k, c) put_f(k, d) }
+function gpu_set_blend(k: ptr<Canvas>, a: u32) { put_u(k, 68) put_u(k, a) }
+function gpu_draw_fullscreen(k: ptr<Canvas>) { put_u(k, 69) }
+function gpu_draw_arrays(k: ptr<Canvas>, a: u32, b: u32, c: u32) { put_u(k, 70) put_u(k, a) put_u(k, b) put_u(k, c) }

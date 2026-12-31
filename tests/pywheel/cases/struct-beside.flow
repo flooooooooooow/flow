@@ -1,0 +1,23 @@
+# A function that takes a struct is left out, and the others are exported. One
+# of them has no parameters.
+
+struct Vec2 {
+    x: f64,
+    y: f64
+}
+
+function vec2_length(v: Vec2) -> f64 {
+    return sqrt(v.x * v.x + v.y * v.y)
+}
+
+function hypotenuse(x: f64, y: f64) -> f64 {
+    return vec2_length(Vec2 { x: x, y: y })
+}
+
+function answer() -> i32 {
+    return 42
+}
+
+function main() -> i32 {
+    return 0
+}

@@ -1,0 +1,168 @@
+# vecN<T>: N lanes of one scalar type, checked in strict mode.
+#
+# Lanes are read and written with an index. Operators work lane by lane on
+# two vectors of one type. A comparison gives a mask: integer lanes of the
+# same width, all ones where it holds. `x as vecN<T>` fills every lane with
+# x. vec_load and vec_store need no alignment. vec_any, vec_all and
+# vec_mask read a mask.
+
+struct Pair {
+    lo: vec4<i32>,
+    hi: vec4<i32>
+}
+
+function add4(a: vec4<i32>, b: vec4<i32>) -> vec4<i32> {
+    return a + b
+}
+
+function ramp4(start: i32, step: i32) -> vec4<i32> {
+    let mut v: vec4<i32> = 0 as vec4<i32>
+    for i in 0 to 4 {
+        v[i] = start + i * step
+    }
+    return v
+}
+
+# The example from the comparison with Blood: 32 bytes for each step.
+function has_byte(data: ptr<u8>, len: i32, b: u8) -> bool {
+    let needle: vec32<u8> = b as vec32<u8>
+    let mut pos: i32 = 0
+    while pos + 32 <= len {
+        if vec_any(vec_load<vec32<u8>>(&data[pos]) == needle) { return true }
+        pos = pos + 32
+    }
+    while pos < len {
+        if data[pos] == b { return true }
+        pos = pos + 1
+    }
+    return false
+}
+
+# The index of the first byte equal to b, or len.
+function find_byte(data: ptr<u8>, len: i32, b: u8) -> i32 {
+    let needle: vec16<u8> = b as vec16<u8>
+    let mut pos: i32 = 0
+    while pos + 16 <= len {
+        let mut bits: u64 = vec_mask(vec_load<vec16<u8>>(&data[pos]) == needle)
+        if bits != 0 {
+            let mut at: i32 = 0
+            while (bits & 1) == 0 {
+                bits = bits >> 1
+                at = at + 1
+            }
+            return pos + at
+        }
+        pos = pos + 16
+    }
+    while pos < len {
+        if data[pos] == b { return pos }
+        pos = pos + 1
+    }
+    return len
+}
+
+function main() -> i32 {
+    # Lanes.
+    let a: vec4<i32> = ramp4(1, 1)
+    let b: vec4<i32> = ramp4(10, 10)
+    if a[0] != 1 or a[3] != 4 or b[2] != 30 { return 1 }
+
+    # Arithmetic, lane by lane.
+    let s: vec4<i32> = add4(a, b)
+    if s[0] != 11 or s[1] != 22 or s[2] != 33 or s[3] != 44 { return 2 }
+    let d: vec4<i32> = b - a
+    if d[0] != 9 or d[3] != 36 { return 3 }
+    let p: vec4<i32> = a * b
+    if p[1] != 40 or p[3] != 160 { return 4 }
+    let n: vec4<i32> = -a
+    if n[0] != -1 or n[3] != -4 { return 5 }
+
+    # A struct holds vectors.
+    let pr: Pair = Pair { lo: a, hi: b }
+    let both: vec4<i32> = pr.lo + pr.hi
+    if both[2] != 33 { return 6 }
+
+    # A comparison is a mask of the same lane width.
+    let three: vec4<i32> = 3 as vec4<i32>
+    let lt: vec4<i32> = a < three
+    if lt[0] != -1 or lt[1] != -1 or lt[2] != 0 or lt[3] != 0 { return 7 }
+    if vec_mask(lt) != 3 { return 8 }
+    if vec_any(lt) == false or vec_all(lt) { return 9 }
+    if vec_all(a < b) == false { return 10 }
+    if vec_any(a == b) { return 11 }
+
+    # Bytes: the lanes of a u8 vector compare as unsigned.
+    let mut bytes: [u8; 80]
+    for i in 0 to 80 {
+        bytes[i] = (i * 3) as u8
+    }
+    let v: vec32<u8> = vec_load<vec32<u8>>(&bytes[1])
+    if v[0] != 3 or v[31] != 96 { return 12 }
+    let big: vec32<u8> = 200 as vec32<u8>
+    let small: vec32<u8> = 100 as vec32<u8>
+    if vec_any(big < small) { return 13 }
+    if vec_all(small < big) == false { return 14 }
+    let eq: vec32<u8> = v == (9 as vec32<u8>)
+    if eq[2] != 255 or eq[3] != 0 { return 15 }
+    if vec_mask(eq) != 4 { return 16 }
+
+    # Bit operations.
+    let low: vec32<u8> = v & (15 as vec32<u8>)
+    if low[5] != 2 or low[6] != 5 { return 17 }
+    let or1: vec32<u8> = low | (64 as vec32<u8>)
+    if or1[5] != 66 { return 18 }
+    let x1: vec32<u8> = v ^ v
+    if vec_any(x1) { return 19 }
+    let sh: vec4<i32> = a << (2 as vec4<i32>)
+    if sh[0] != 4 or sh[3] != 16 { return 20 }
+
+    # A store at an address with no alignment, then a load of it.
+    vec_store(&bytes[41], big)
+    if bytes[40] != 120 or bytes[41] != 200 or bytes[72] != 200 or bytes[73] != 219 { return 21 }
+    let back: vec32<u8> = vec_load<vec32<u8>>(&bytes[41])
+    if vec_all(back == big) == false { return 22 }
+
+    # Sixty-four lanes: the mask fills a u64.
+    let mut wide: [u8; 64]
+    for i in 0 to 64 {
+        wide[i] = 0
+    }
+    wide[0] = 7
+    wide[63] = 7
+    let w: vec64<u8> = vec_load<vec64<u8>>(&wide[0])
+    let wm: u64 = vec_mask(w == (7 as vec64<u8>))
+    if wm != 0x8000000000000001 { return 23 }
+
+    # Sixteen-bit lanes.
+    let mut words: [u16; 8]
+    for i in 0 to 8 {
+        words[i] = (i * 1000) as u16
+    }
+    let wv: vec8<u16> = vec_load<vec8<u16>>(&words[0])
+    let over: vec8<u16> = wv > (3500 as vec8<u16>)
+    if vec_mask(over) != 0xF0 { return 24 }
+
+    # Float lanes compare to a mask of i32 lanes.
+    let f: vec4<f32> = <1.0, 2.0, 3.0, 4.0>
+    let g: vec4<f32> = f * (2.0 as vec4<f32>)
+    if g[3] != 8.0 { return 25 }
+    let fm: vec4<i32> = g > (5.0 as vec4<f32>)
+    if vec_mask(fm) != 12 { return 26 }
+
+    # The same bytes read as another vector type.
+    let mut ones: [u8; 32]
+    for i in 0 to 32 {
+        ones[i] = 1
+    }
+    let q: vec4<u64> = vec_load<vec32<u8>>(&ones[0]) as vec4<u64>
+    if q[0] != 0x0101010101010101 or q[3] != 0x0101010101010101 { return 27 }
+
+    # The byte search.
+    if has_byte(&bytes[0], 40, 117) == false { return 28 }
+    if has_byte(&bytes[0], 40, 118) { return 29 }
+    if has_byte(&bytes[0], 39, 117) { return 30 }
+    if find_byte(&bytes[0], 40, 63) != 21 { return 31 }
+    if find_byte(&bytes[0], 40, 111) != 37 { return 32 }
+    if find_byte(&bytes[0], 40, 1) != 40 { return 33 }
+    return 0
+}

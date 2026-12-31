@@ -1,0 +1,27 @@
+extern { function malloc(n: i64) -> ptr<void> }
+
+# ---- Memory for one frame ----------------------------------------------------
+
+# While a frame is painted, lists come from one block that the next frame reuses.
+const FRAME_BYTES: u64 = 25165824
+let mut frame_at: ptr<u8> = null
+let mut frame_used: u64 = 0
+let mut painting: bool = false
+
+function frame_begin() {
+    if frame_at == null { frame_at = malloc(FRAME_BYTES as i64) as ptr<u8> }
+    frame_used = 0
+    painting = true
+}
+
+function frame_end() { painting = false }
+
+export function room_for(bytes: u64, kept: bool) -> ptr<u8> {
+    let n: u64 = (bytes + 31) / 16 * 16
+    if kept or frame_at == null or frame_used + n > FRAME_BYTES { return malloc(n as i64) as ptr<u8> }
+    let p: ptr<u8> = &frame_at[frame_used]
+    frame_used += n
+    return p
+}
+
+export function keeping() -> bool { return not painting }

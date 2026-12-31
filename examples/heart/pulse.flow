@@ -1,0 +1,12 @@
+# The same heart as light: the shape is an equation too.
+#
+# flow shader examples/heart/pulse.flow
+shader fill pulse {
+    let p = vec2(uv.x - 0.5, 0.52 - uv.y) * 2.7
+    let q = p.x * p.x + p.y * p.y - 1.0
+    let edge = p.x * p.x * p.y * p.y * p.y - q * q * q
+    let beat = exp(-5.0 * fract(time * 1.2))
+    let inside = smoothstep(0.0, 0.0004, edge)
+    let lit = inside * (0.22 + clamp(edge, 0.0, 1.0) * (0.3 + beat))
+    color = vec4(lit * 0.16, lit * 0.52, lit, 1.0)
+}
