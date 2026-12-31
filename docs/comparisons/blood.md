@@ -366,7 +366,7 @@ Blood derives the builder from a `service` method. Flow derives it from a struct
 
 Blood: "an airlock. its doors must never both be open."
 
-<p class="echo-count">blood 53 lines · flow 55</p>
+<p class="echo-count">blood 53 lines · flow 35</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -441,24 +441,16 @@ function next(m: Airlock, s: State, a: Action) -> Option<State> {
 ```
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/airlock.flow"
-function explore(lock: Airlock) -> McReport {
-    let step: (i64, i32) -> i64 = |code: i64, a: i32| -> i64 {
-        let Option.Some(s) = next(lock, decode(code), Action { tag: a }) else { return 0 - 1 }
-        return encode(s)
-    }
-    return mc_explore(encode(State { inner: Door.Shut, outer: Door.Shut }), 2, 9, step, both_open)
+test "both doors must never be open together"
+    (reach s: State from shut(), by a: Action -> next(Airlock { interlock: true }, s, a)) {
+    expect !(s.inner == Door.Open and s.outer == Door.Open)
 }
-
-function main() -> i32 {
-    # "both doors must never be open together"
-    let safe: McReport = explore(Airlock { interlock: true })
-    if safe.verdict != MC_PROVED { return 1 }
 ```
 
 </div>
 </div>
 
-Both declare `Door` and match on it, both return an `Option`, and both read it with a `let ... else`. Flow takes `Option<T>` from `std.sum`. Blood implements a `verify.Model` trait. Flow passes a step function and an invariant to the checker in `lib/stdlib/modelcheck.flow`, which holds a state as a number, so the port has an `encode` and a `decode`. The Flow program also removes the interlock and checks that the rule breaks four steps in.
+Both declare `Door` and match on it, both return an `Option`, and both read it with a `let ... else`. Flow takes `Option<T>` from `std.sum`. Blood implements a `verify.Model` trait. Flow writes the model in the test: `reach` starts from `shut()`, applies `next` for every `Action`, and runs the body on every state it gets to. The compiler numbers the states. A second test removes the interlock and prints the four actions that open both doors.
 
 ## native UI
 
