@@ -203,6 +203,14 @@
 > 9 item {"label": "sock_clock_ms", "kind": 3, "detail": "() -> i64", "documentation": "Milliseconds of a clock that only goes forward, for timeouts.\n\nstdlib: lib/stdlib/socket.flow"}
 > 9 item {"label": "sock_again", "kind": 3, "detail": "() -> i32", "documentation": "The result of a call that has to wait.\n\nstdlib: lib/stdlib/socket.flow"}
 > 9 item {"label": "sock_error", "kind": 3, "detail": "(e: i32) -> string", "documentation": "The text of a negative result.\n\nstdlib: lib/stdlib/socket.flow"}
+> 9 item {"label": "sock_stream", "kind": 3, "detail": "(fd: i32, layer: ptr<SockLayer>, name: string) -> SockStream", "documentation": "The stream has to be closed with sock_stream_close also when it failed to\nstart, which sock_stream_ok tells.\n\nstdlib: lib/stdlib/socket.flow"}
+> 9 item {"label": "sock_stream_ok", "kind": 3, "detail": "(s: ptr<SockStream>) -> bool", "documentation": "stdlib: lib/stdlib/socket.flow"}
+> 9 item {"label": "sock_stream_read", "kind": 3, "detail": "(s: ptr<SockStream>, p: ptr<u8>, n: i64) -> i64", "documentation": "stdlib: lib/stdlib/socket.flow"}
+> 9 item {"label": "sock_stream_write", "kind": 3, "detail": "(s: ptr<SockStream>, p: ptr<u8>, n: i64) -> i64", "documentation": "stdlib: lib/stdlib/socket.flow"}
+> 9 item {"label": "sock_stream_wants", "kind": 3, "detail": "(s: ptr<SockStream>, reading: bool, writing: bool) -> i32", "documentation": "What to wait for before the next read, the next write, or either.\n\nstdlib: lib/stdlib/socket.flow"}
+> 9 item {"label": "sock_stream_finish", "kind": 3, "detail": "(s: ptr<SockStream>) -> void", "documentation": "stdlib: lib/stdlib/socket.flow"}
+> 9 item {"label": "sock_stream_close", "kind": 3, "detail": "(s: ptr<SockStream>) -> void", "documentation": "stdlib: lib/stdlib/socket.flow"}
+> 9 item {"label": "sock_stream_error", "kind": 3, "detail": "(s: ptr<SockStream>, e: i32) -> string", "documentation": "The text of a negative result of a read or a write.\n\nstdlib: lib/stdlib/socket.flow"}
 > 9 item {"label": "sort_scratch", "kind": 3, "detail": "(n: i64) -> span<i32>", "documentation": "A mutable view of the first `n` elements of the merge scratch.\nReturns a zero-length span when `n` exceeds the documented capacity, which\nevery caller checks before relying on it.\n\nstdlib: lib/stdlib/sorting/core.flow"}
 > 9 item {"label": "sort_tags", "kind": 3, "detail": "(n: i64) -> span<i32>", "documentation": "A mutable view of the first `n` elements of the tag scratch.\n\nstdlib: lib/stdlib/sorting/core.flow"}
 > 9 item {"label": "sort_counts", "kind": 3, "detail": "(k: i64) -> span<i32>", "documentation": "A mutable view of the first `k` histogram slots, zeroed.\n\nstdlib: lib/stdlib/sorting/core.flow"}
@@ -254,9 +262,9 @@
 > 11 item {"label": "float_hex", "kind": 3, "detail": "(v: f64, buf: ptr<u8>, cap: i32) -> i32", "documentation": "Hexadecimal, which strtod reads back to the same double.\n\nstdlib: lib/stdlib/float_format.flow"}
 > 11 item {"label": "float_pow5_word", "kind": 3, "detail": "(i: i32) -> u64", "documentation": "Word i of the table of powers of five, for the test that checks it.\n\nstdlib: lib/stdlib/float_parse.flow"}
 > 11 item {"label": "float_bits_from_decimal", "kind": 3, "detail": "(w: u64, q: i64) -> u64", "documentation": "The bits of the double nearest w * 10^q, sign clear. w is at most 19\ndigits.\n\nstdlib: lib/stdlib/float_parse.flow"}
-> 11 item {"label": "float_parse", "kind": 3, "detail": "(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64", "documentation": "Reads the number at the start of the n bytes at p into out. Returns the\nbytes used, or 0 when no number starts there.\n\nstdlib: lib/stdlib/float_parse.flow"}
-> 11 item {"label": "float_line_end", "kind": 3, "detail": "(p: ptr<u8>, n: i64) -> i64", "documentation": "The offset of the first newline in the n bytes at p, or n. Three words\ncover a line of 24 bytes without a call.\n\nstdlib: lib/stdlib/float_parse.flow"}
+> 11 item {"label": "float_line_end", "kind": 3, "detail": "(p: ptr<u8>, n: i64) -> i64", "documentation": "The offset of the first newline in the n bytes at p, or n. One comparison\ncovers a line of up to 31 bytes.\n\nstdlib: lib/stdlib/float_parse.flow"}
 > 11 item {"label": "float_parse_span", "kind": 3, "detail": "(p: ptr<u8>, n: i64, out: ptr<f64>) -> bool", "documentation": "Reads the number that is exactly the n bytes at p into out. False when\nthe bytes are not one number. A caller that knows where the number ends,\nfrom float_line_end or from a field separator, should call this and not\nfloat_parse: the usual shapes are read without a loop.\n\nstdlib: lib/stdlib/float_parse.flow"}
+> 11 item {"label": "float_parse", "kind": 3, "detail": "(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64", "documentation": "Reads the number at the start of the n bytes at p into out. Returns the\nbytes used, or 0 when no number starts there.\n\nstdlib: lib/stdlib/float_parse.flow"}
 @@
 < 11 item {"label": "fmm2d_set_particles", "kind": 3, "detail": "(n: i32, x: ptr<ptr_f64>, y: ptr<ptr_f64>, q: ptr<ptr_f64>) -> bool", "documentation": "stdlib: lib/stdlib/fmm2d.flow"}
 ---

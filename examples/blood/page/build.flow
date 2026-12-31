@@ -9,6 +9,7 @@
 #   3. Fill page.html and cards.html with the highlighted sources and the
 #      speeds of art/speeds.flow, and write site/vs-blood/.
 
+import std.float_parse { parse_f64 }
 import "tools/flow_cli/sys.flow"
 import "examples/blood/page/art/speeds.flow"
 
@@ -202,18 +203,80 @@ function speeds_json() -> string {
     return json + "]"
 }
 
+# The table as it is served, before page.js runs: the first tab's rows, and no
+# text in the rows it does not use.
+function bench_slots(html: string) -> string {
+    let mut out: string = fill(html, "bench rival", "ripgrep")
+    for k in 0 to 6 {
+        let used: bool = speeds[k].tab == 0
+        let s: Speed = speeds[k]
+        let at: string = " " + s_itoa(k)
+        out = fill(out, "bench what" + at, if used { s.what } else { "" })
+        out = fill(out, "bench gain" + at, if used { shown(s.rival / s.flow) } else { "" })
+        out = fill(out, "bench ours" + at, if used { shown(s.flow) } else { "" })
+        out = fill(out, "bench theirs" + at, if used { shown(s.rival) } else { "" })
+        if used { out = fill(out, "bench width" + at, shown(s.flow / s.rival * 100.0)) }
+    }
+    return out
+}
+
+# A figure typed into the table by hand belongs to nobody's measurement.
+function refuse_typed_figures(html: string) {
+    let from: i32 = s_find(html, "id=\"bench\"", 0)
+    let table: string = s_slice(html, from, s_find(html, "{{card bench}}", from))
+    for digit in 0 to 10 {
+        if s_contains(table, "class=\"bn-copy\">" + s_itoa(digit)) {
+            errln("build: page.html has a figure in the speed table. The numbers come from art/speeds.flow.")
+            cli_exit(1)
+        }
+    }
+}
+
 # Blood and Flow on the same machine, as two bars a row. The slower of the two
-# fills the row. JPEG is a tie: the runs overlap.
+# fills the row. A row is level when the runs do not settle who is ahead.
 function duel_bars() -> string {
-    let mut html: string = "<div class=duel><p class=duel-key><b>flow</b> and <s>blood</s>, one thread each, the same files on one M4 Max. Flow goes through its C backend here. shorter is faster.</p>"
+    let mut html: string = "<div class=duel><p class=duel-key><b>flow</b> and <s>blood</s>, one thread each, on one M4 Max. Flow goes through its C backend. shorter is faster. times in ms are medians of 20 alternating runs and count starting the program. cycles are best runs from earlier sessions.</p>"
     for i in 0 to 9 {
         let d: Duel = duels[i]
         let most: f64 = if d.flow > d.blood { d.flow } else { d.blood }
-        let lead: i32 = ((d.blood / d.flow - 1.0) * 100.0 + 0.5) as i32
-        let said: string = if lead < 1 { "level" } else { s_itoa(lead) + "% faster" }
+        let ahead: i32 = ((1.0 / d.ratio - 1.0) * 100.0 + 0.5) as i32
+        let behind: i32 = ((d.ratio - 1.0) * 100.0 + 0.5) as i32
+        let said: string = if not d.clear { "level" } else { if d.ratio < 1.0 { s_itoa(ahead) + "% faster" } else { s_itoa(behind) + "% slower" } }
         html = html + "<div class=duel-row><span class=duel-what>" + d.what + "</span><span class=duel-bars>" + bar("flow", d.flow, most, d.unit) + bar("blood", d.blood, most, d.unit) + "</span><span class=duel-lead>" + said + "</span></div>"
     }
     return html + "</div>"
+}
+
+# ---- The x86-64 runs ---------------------------------------------------------
+
+const RECEIPTS: string = "benchmarks/blood/receipts/"
+
+# What one paired run settled, from the last line of its file:
+# `# flow 7.159 ms, blood 12.620 ms, ratio 0.566, 95% 0.562 to 0.572: flow ahead`
+function settled(run: string, row: string) -> string {
+    let path: string = RECEIPTS + run + "/" + row + ".csv"
+    let lines: ptr<ProcStrs> = s_lines(s_chomp_all(read_text(path)))
+    let last: string = if sl_len(lines) > 0 { sl_get(lines, sl_len(lines) - 1) } else { "" }
+    let at: i32 = s_find(last, "ratio ", 0)
+    if at < 0 or not s_starts(last, "# flow ") {
+        errln("build: no result in " + path)
+        cli_exit(1)
+    }
+    if s_ends(last, "level") { return "level" }
+    let ratio: f64 = parse_f64(s_slice(last, at + 6, s_find(last, ",", at))).value
+    if s_ends(last, "flow ahead") { return s_itoa(((1.0 / ratio - 1.0) * 100.0 + 0.5) as i32) + "% faster" }
+    return s_itoa(((ratio - 1.0) * 100.0 + 0.5) as i32) + "% slower"
+}
+
+function x86_table() -> string {
+    let rows: ptr<ProcStrs> = s_words("regex count ndjson array json-walk floats floats-20")
+    let whats: ptr<ProcStrs> = s_split("regex, 50 MB log|count a word, 50 MB log|select, 14 MB of JSON lines|select, 15 MB JSON array|walk a 3.3 MB document|2,000,000 decimals|the same decimals, 20 times", 124)
+    let mut html: string = "<table><thead><tr><th>Flow against blood</th><th>through C</th><th>through MLIR</th></tr></thead><tbody>"
+    for i in 0 to sl_len(rows) {
+        let row: string = sl_get(rows, i)
+        html = html + "<tr><td>" + sl_get(whats, i) + "</td><td>" + settled("2026-12-31-x86-a", row + "-c") + "</td><td>" + settled("2026-12-31-x86-a", row + "-mlir") + "</td></tr>"
+    }
+    return html + "</tbody></table>"
 }
 
 function bar(who: string, v: f64, most: f64, unit: string) -> string {
@@ -247,6 +310,24 @@ function under(file: string, name: string) -> string {
 
 # A section's card: Flow's code, the notes, Blood's version on a slip, and the
 # demo that goes one step further when there is one.
+# Show the actual entry points compiled into the browser module.
+function inspector(id: string, prefix: string, file: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(read_text(HERE + "art/stage.flow"))
+    let mut body: string = ""
+    let mut keep: bool = false
+    for i in 0 to sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        if s_contains(line, "export function ") {
+            keep = s_contains(line, "export function " + prefix + "_")
+        }
+        if keep { body = body + line + "\n" }
+        if s_eq(line, "}") or (s_contains(line, "export function ") and s_contains(line, " }")) { keep = false }
+    }
+    if s_len(body) == 0 { errln("missing Flow controls for " + id) }
+    let root: string = "https://github.com/flooooooooooow/flow/blob/main/" + HERE
+    return "<details class=flow-inspect data-module=" + prefix + "><summary>Inspect Flow controls</summary><p>Use a control above to see the latest call into WebAssembly. The browser sends input through <a href=" + root + "page.js>page.js</a>.</p><output>Waiting for input</output><pre><code>" + escaped(body) + "</code></pre><a href=" + root + "art/" + file + ".flow>Drawing and state</a> / <a href=" + root + "art/stage.flow>All entry points</a> / <a href=" + root + "art/pop.flow>Extended examples</a></details>"
+}
+
 function card(cards: string, theirs: string, id: string) -> string {
     let mut html: string = ""
     let ours: string = under(cards, "card: " + id)
@@ -315,7 +396,7 @@ function main() -> i32 {
     mkdir_p_or_exit(WORK)
     if !checking {
         mkdir_p_or_exit(SITE + "fonts")
-        compile_page()
+        if proc_argc() < 2 or not s_eq(proc_argv(1), "--html-only") { compile_page() }
     }
     let mut cards: string = read_text(HERE + "cards.html")
     let whole: ptr<ProcStrs> = s_words("observation orbit stars chart moons chamber drum drummers proved crashes storm heart longer bytes")
@@ -348,18 +429,29 @@ function main() -> i32 {
     cards = fill(cards, "outages", s_chomp_all(proc_output(proc_cmd("build/outages"))))
     cards = fill(cards, "edits", edits_html())
     cards = fill(cards, "claims", claims_table())
+    cards = fill(cards, "x86", x86_table())
     cards = fill(cards, "wasm size", s_itoa(((file_size(SITE + "page.wasm") + 512) / 1024) as i32))
     let mut html: string = read_text(HERE + "page.html")
+    refuse_typed_figures(html)
     let theirs: string = read_text(HERE + "blood_code.html")
     let sections: ptr<ProcStrs> = s_words("bench meta verify ui shrinking effects store refinements wasm borrowing concurrency proof")
+    let prefixes: ptr<ProcStrs> = s_words("bench derives lock drum vault desk graph months water loan tasks tape")
+    let drawings: ptr<ProcStrs> = s_words("bars moon airlock drums vault desk graph months water loan tasks tape")
     for i in 0 to sl_len(sections) {
         let id: string = sl_get(sections, i)
-        html = fill(html, "card " + id, card(cards, theirs, id))
+        html = fill(html, "card " + id, card(cards, theirs, id) + inspector(id, sl_get(prefixes, i), sl_get(drawings, i)))
     }
+    html = fill(html, "hero controls", inspector("hero", "hero", "hero"))
     html = fill(html, "who", under(cards, "who"))
     html = fill(html, "duel", duel_bars())
     html = fill(html, "code note", note_code())
     html = fill(html, "speeds", speeds_json())
+    html = bench_slots(html)
+    let pop: string = read_text(HERE + "art/pop.flow")
+    let start: i32 = s_find(pop, "export function pop_draw(", 0)
+    if start < 0 { return 1 }
+    let controls: string = "<details class=flow-inspect-slider><summary>Inspect slider</summary><code class=slider-call></code><pre>" + escaped(s_slice(pop, start, s_len(pop))) + "</pre><a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/pop.flow>Full Flow source</a></details>"
+    html = s_replace(html, "<output></output>", "<output></output>" + controls)
     let files: ptr<ProcStrs> = plain_files()
     if checking {
         let mut same: bool = s_eq(html, read_text(SITE + "index.html"))

@@ -1,11 +1,8 @@
-import "stdlib/simd.flow"
-
 function has_byte(data: span<u8>, b: u8) -> bool {
-    let needle = u8x32_splat(b)
+    let needle = b as vec32<u8>
     let mut pos = 0
     while pos + 32 <= data.len {
-        let block = u8x32_load(&data[pos])
-        if u8x32_any(u8x32_eq(block, needle)) { return true }
+        if vec_any(vec_load<vec32<u8>>(data, pos) == needle) { return true }
         pos += 32
     }
     while pos < data.len {

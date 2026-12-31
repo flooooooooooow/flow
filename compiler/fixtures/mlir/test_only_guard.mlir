@@ -11,7 +11,7 @@ func.func @shape() -> i32 {
 %v3 = arith.constant 200 : i32
 func.return %v3 : i32
 }
-func.func @tag() -> i32 {
+func.func @tag() -> i32 attributes {llvm.inline_hint, passthrough = ["inlinehint"]} {
 %v4 = arith.constant 3 : i32
 func.return %v4 : i32
 }

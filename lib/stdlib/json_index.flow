@@ -1,0 +1,167 @@
+# std.json_index: where the parts of a JSON text are.
+#
+# A JSON parser spends most of its time finding things: the end of a string,
+# the next comma, the digit after a space. This module finds them first, 64
+# bytes at a time with vector types, and gives their places in order:
+#
+#   { } [ ] : ,      each one that is outside a string
+#   "                both quotes of each string
+#   anything else    the first byte of a run outside a string: a number,
+#                    true, false, null, or a byte that is not JSON
+#
+#   let mut ix: JsonIndex = json_index(src, n)
+#   while ji_more(&ix) {
+#       let c: u8 = ji_byte(&ix, 0)     # the byte at the current place
+#       let p: i32 = ji_place(&ix, 0)   # and its offset
+#       ji_skip(&ix, 1)
+#   }
+#   ji_close(&ix)
+#
+# The places are found as they are needed, about 8,000 at a time, so a long
+# text takes no more memory than a short one. The index does not check the
+# text. A reader has to refuse a place that holds the wrong byte.
+#
+# The method is stage one of simdjson: Langdale and Lemire, "Parsing Gigabytes
+# of JSON per Second".
+
+import std.bits { bits_ctz64, bits_popcount64 }
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+}
+
+# After ji_more or ji_need a reader may look this many places ahead.
+export const JSON_INDEX_AHEAD: i32 = 8
+const JI_ROOM: i32 = 8192
+
+export struct JsonIndex {
+    src: ptr<u8>,
+    n: i32,
+    # The places: `count` are known and the reader is at `head`.
+    at: ptr<i32>,
+    head: i32,
+    count: i32,
+    # The next 64 bytes to look at, and what the last ones left open.
+    block: i32,
+    escaped: u64,
+    inside: u64,
+    in_run: u64
+}
+
+# The bytes a backslash escapes, given the backslashes. An odd run of them
+# escapes the byte after it, which can be the first of the next block.
+@noinline
+function ji_escaped(ix: ptr<JsonIndex>, backslashes: u64) -> u64 {
+    let even: u64 = 0x5555555555555555
+    let b: u64 = backslashes & (ix.escaped ^ 0xFFFFFFFFFFFFFFFF)
+    let follows: u64 = (b << 1) | ix.escaped
+    let odd_starts: u64 = b & (even ^ 0xFFFFFFFFFFFFFFFF) & (follows ^ 0xFFFFFFFFFFFFFFFF)
+    let sum: u64 = odd_starts + b
+    ix.escaped = if sum < b { 1 } else { 0 }
+    return (even ^ (sum << 1)) & follows
+}
+
+# Find the places in the 64 bytes at p, which are at offset `base`.
+@always_inline
+function ji_block(ix: ptr<JsonIndex>, p: ptr<u8>, base: i32) {
+    let v = vec_load<vec64<u8>>(p)
+    let backslashes: u64 = vec_mask(v == (92 as vec64<u8>))
+    let mut quotes: u64 = vec_mask(v == (34 as vec64<u8>))
+    if (backslashes | ix.escaped) != 0 { quotes = quotes & (ji_escaped(ix, backslashes) ^ 0xFFFFFFFFFFFFFFFF) }
+
+    # Each bit becomes the parity of the quotes up to it: 1 inside a string.
+    let mut inside: u64 = quotes ^ (quotes << 1)
+    inside = inside ^ (inside << 2)
+    inside = inside ^ (inside << 4)
+    inside = inside ^ (inside << 8)
+    inside = inside ^ (inside << 16)
+    inside = inside ^ (inside << 32) ^ ix.inside
+    ix.inside = if (inside >> 63) != 0 { 0xFFFFFFFFFFFFFFFF } else { 0 }
+
+    # { and [ differ in one bit, and so do } and ].
+    let folded = v | (32 as vec64<u8>)
+    let marks: u64 = vec_mask((folded == (123 as vec64<u8>)) | (folded == (125 as vec64<u8>)) | (v == (58 as vec64<u8>)) | (v == (44 as vec64<u8>)))
+    let spaces: u64 = vec_mask((v == (32 as vec64<u8>)) | ((v - (9 as vec64<u8>)) < (2 as vec64<u8>)) | (v == (13 as vec64<u8>)))
+
+    let outside: u64 = (inside | quotes) ^ 0xFFFFFFFFFFFFFFFF
+    let run: u64 = ((marks | spaces) ^ 0xFFFFFFFFFFFFFFFF) & outside
+    let starts: u64 = run & (((run << 1) | ix.in_run) ^ 0xFFFFFFFFFFFFFFFF)
+    ix.in_run = run >> 63
+    let mut found: u64 = (marks & outside) | quotes | starts
+
+    # Eight at a time. The ones too many are written over by the next block.
+    let at: ptr<i32> = ix.at + ix.count
+    let total: i32 = bits_popcount64(found)
+    let mut k: i32 = 0
+    while k < total {
+        for j in 0 to 8 {
+            at[k + j] = base + bits_ctz64(found)
+            found = found & (found - 1)
+        }
+        k = k + 8
+    }
+    ix.count = ix.count + total
+}
+
+# Drop the places that were read and find more.
+@noinline
+function ji_fill(ix: ptr<JsonIndex>) {
+    let left: i32 = ix.count - ix.head
+    for i in 0 to left { ix.at[i] = ix.at[ix.head + i] }
+    ix.head = 0
+    ix.count = left
+    while ix.count < JI_ROOM and ix.block + 64 <= ix.n {
+        ji_block(ix, ix.src + ix.block, ix.block)
+        ix.block = ix.block + 64
+    }
+    if ix.count < JI_ROOM and ix.block < ix.n {
+        let mut last: [u8; 64] = [32; 64]
+        memcpy(&last[0], ix.src + ix.block, (ix.n - ix.block) as i64)
+        ji_block(ix, &last[0], ix.block)
+        ix.block = ix.n
+    }
+    # Past the end every place is n.
+    for i in 0 to JSON_INDEX_AHEAD + 1 { ix.at[ix.count + i] = ix.n }
+}
+
+# The index of the n bytes at src. The bytes have to stay until it is closed.
+export function json_index(src: ptr<u8>, n: i32) -> JsonIndex {
+    let mut ix: JsonIndex = JsonIndex {
+        src: src, n: n,
+        at: malloc(((JI_ROOM + 128) as i64) * 4) as ptr<i32>,
+        head: 0, count: 0, block: 0, escaped: 0, inside: 0, in_run: 0
+    }
+    ji_fill(&ix)
+    return ix
+}
+
+# Have JSON_INDEX_AHEAD places ready, as far as the text goes.
+@always_inline
+export function ji_need(ix: ptr<JsonIndex>) -> void {
+    if ix.count - ix.head < JSON_INDEX_AHEAD and ix.block < ix.n { ji_fill(ix) }
+}
+
+# Whether there is a place to read. It looks further when few are left.
+@always_inline
+export function ji_more(ix: ptr<JsonIndex>) -> bool {
+    ji_need(ix)
+    return ix.head < ix.count
+}
+
+# The offset of place k from here, or n past the end.
+@always_inline
+export function ji_place(ix: ptr<JsonIndex>, k: i32) -> i32 { return ix.at[ix.head + k] }
+
+# The byte there, or 0 past the end.
+@always_inline
+export function ji_byte(ix: ptr<JsonIndex>, k: i32) -> u8 {
+    let p: i32 = ix.at[ix.head + k]
+    return if p < ix.n { ix.src[p] } else { 0 }
+}
+
+@always_inline
+export function ji_skip(ix: ptr<JsonIndex>, k: i32) -> void { ix.head = ix.head + k }
+
+export function ji_close(ix: ptr<JsonIndex>) -> void { free(ix.at) }

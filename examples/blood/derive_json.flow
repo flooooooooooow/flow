@@ -27,6 +27,9 @@ function main() -> i32 {
     if !Observation_json_decode(record(tagged), &again) { return 3 }
     let Option.Some(crater) = again.crater else { return 4 }
     if strcmp(crater, "Herschel") != 0 { return 5 }
+    if Observation_json_decode("{", &again) { return 6 }
+    if !Observation_json_decode("{\"target\":\"Mimas\",\"crater\":null}", &again) { return 7 }
+    if strcmp(record(again), record(o)) != 0 { return 8 }
     println(record(tagged))
     return 0
 }

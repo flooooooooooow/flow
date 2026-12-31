@@ -1,0 +1,103 @@
+# vec_any, vec_all, vec_mask and the comparisons agree with a loop over the
+# lanes, for each lane size and for vectors of 8, 16, 32 and 64 bytes. On x86
+# these compile to other instructions for each instruction set.
+
+function check_u8(seed: i32) -> i32 {
+    let mut a: [u8; 64]
+    let mut b: [u8; 64]
+    let mut low: u64 = 0
+    let mut same: u64 = 0
+    for i in 0 to 64 {
+        a[i] = ((i * seed + 7) & 255) as u8
+        b[i] = if (i * seed) % 5 == 0 { a[i] } else { ((i * 91 + seed) & 255) as u8 }
+        if a[i] < b[i] { low = low | ((1 as u64) << i) }
+        if a[i] == b[i] { same = same | ((1 as u64) << i) }
+    }
+    let x64: vec64<u8> = vec_load<vec64<u8>>(&a[0])
+    let y64: vec64<u8> = vec_load<vec64<u8>>(&b[0])
+    if vec_mask(x64 < y64) != low { return 1 }
+    if vec_mask(x64 == y64) != same { return 2 }
+    let x32: vec32<u8> = vec_load<vec32<u8>>(&a[32])
+    let y32: vec32<u8> = vec_load<vec32<u8>>(&b[32])
+    if vec_mask(x32 < y32) != low >> 32 { return 3 }
+    if vec_mask(x32 != y32) != ((same >> 32) ^ 0xFFFFFFFF) { return 4 }
+    let x16: vec16<u8> = vec_load<vec16<u8>>(&a[48])
+    let y16: vec16<u8> = vec_load<vec16<u8>>(&b[48])
+    if vec_mask(x16 < y16) != low >> 48 { return 5 }
+    let x8: vec8<u8> = vec_load<vec8<u8>>(&a[56])
+    let y8: vec8<u8> = vec_load<vec8<u8>>(&b[56])
+    if vec_mask(x8 < y8) != low >> 56 { return 6 }
+    if vec_any(x32 == y32) != ((same >> 32) != 0) { return 7 }
+    if vec_any(x8 == y8) != ((same >> 56) != 0) { return 8 }
+    if not vec_all(x32 == x32) or not vec_all(x64 == x64) or not vec_all(x8 == x8) { return 9 }
+    return 0
+}
+
+# One lane set, in each place in turn.
+function check_one_lane() -> i32 {
+    let mut a: [u8; 64] = [0; 64]
+    for i in 0 to 64 {
+        a[i] = 1
+        let v64: vec64<u8> = vec_load<vec64<u8>>(&a[0])
+        if not vec_any(v64) or vec_all(v64) { return 20 }
+        if vec_mask(v64 != (0 as vec64<u8>)) != ((1 as u64) << i) { return 21 }
+        let v32: vec32<u8> = vec_load<vec32<u8>>(&a[0])
+        if vec_any(v32) != (i < 32) { return 22 }
+        if vec_all(v32 == (0 as vec32<u8>)) != (i >= 32) { return 23 }
+        let v16: vec16<u8> = vec_load<vec16<u8>>(&a[0])
+        if vec_any(v16) != (i < 16) { return 24 }
+        let v8: vec8<u8> = vec_load<vec8<u8>>(&a[0])
+        if vec_any(v8) != (i < 8) { return 25 }
+        a[i] = 0
+    }
+    return 0
+}
+
+function check_wide_lanes(seed: i32) -> i32 {
+    let mut h: [i16; 16]
+    let mut w: [i32; 16]
+    let mut q: [i64; 8]
+    let mut d: [f64; 4]
+    let mut hm: u64 = 0
+    let mut wm: u64 = 0
+    let mut qm: u64 = 0
+    let mut dm: u64 = 0
+    for i in 0 to 16 {
+        let v: i32 = (i * seed * 37) % 101 - 50
+        h[i] = v as i16
+        w[i] = v
+        if v < 3 {
+            hm = hm | ((1 as u64) << i)
+            wm = wm | ((1 as u64) << i)
+        }
+        if i < 8 {
+            q[i] = v as i64
+            if v >= 3 { qm = qm | ((1 as u64) << i) }
+        }
+        if i < 4 {
+            d[i] = v as f64
+            if v > 3 { dm = dm | ((1 as u64) << i) }
+        }
+    }
+    if vec_mask(vec_load<vec16<i16>>(&h[0]) < (3 as vec16<i16>)) != hm { return 40 }
+    if vec_mask(vec_load<vec8<i16>>(&h[0]) < (3 as vec8<i16>)) != (hm & 255) { return 41 }
+    if vec_mask(vec_load<vec16<i32>>(&w[0]) < (3 as vec16<i32>)) != wm { return 42 }
+    if vec_mask(vec_load<vec8<i32>>(&w[0]) < (3 as vec8<i32>)) != (wm & 255) { return 43 }
+    if vec_mask(vec_load<vec4<i32>>(&w[0]) < (3 as vec4<i32>)) != (wm & 15) { return 44 }
+    if vec_mask(vec_load<vec2<i32>>(&w[0]) < (3 as vec2<i32>)) != (wm & 3) { return 45 }
+    if vec_mask(vec_load<vec8<i64>>(&q[0]) >= (3 as vec8<i64>)) != qm { return 46 }
+    if vec_mask(vec_load<vec4<i64>>(&q[0]) >= (3 as vec4<i64>)) != (qm & 15) { return 47 }
+    if vec_mask(vec_load<vec2<i64>>(&q[0]) >= (3 as vec2<i64>)) != (qm & 3) { return 48 }
+    if vec_mask(vec_load<vec4<f64>>(&d[0]) > (3.0 as vec4<f64>)) != dm { return 49 }
+    return 0
+}
+
+function main() -> i32 {
+    for seed in 1 to 40 {
+        let r: i32 = check_u8(seed)
+        if r != 0 { return r }
+        let s: i32 = check_wide_lanes(seed)
+        if s != 0 { return s }
+    }
+    return check_one_lane()
+}

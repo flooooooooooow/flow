@@ -14,6 +14,8 @@
 #   ```flow expect-error           must FAIL to compile
 #   ```flow ignore="reason"        excluded, reason required
 #   ```flow no-harness             verify as written or not at all
+#   ```flow no-run="reason"        compiled, and left out of --run: a
+#                                  server, or a program that needs a network
 #   ```flow preamble=<path>        compile after that file's contents
 #   ```flow from=<path>            the block must still appear in that file
 #   ```flow ignore="r" from=<path> not compiled here (MLIR-only, say), but
@@ -255,7 +257,7 @@ function is_known_flag(w: string) -> bool {
 }
 
 function is_known_key(k: string) -> bool {
-    return ft_eq(k, "ignore") or ft_eq(k, "preamble") or ft_eq(k, "from") or ft_eq(k, "id") or ft_eq(k, "uses")
+    return ft_eq(k, "ignore") or ft_eq(k, "no-run") or ft_eq(k, "preamble") or ft_eq(k, "from") or ft_eq(k, "id") or ft_eq(k, "uses")
 }
 
 # shlex.split(s). On error the message goes to err.msg and null is returned.
@@ -387,6 +389,11 @@ function parse_info(b: ptr<Blk>, err: ptr<InfoErr>) -> bool {
     let ign: string = blk_opt(b, "ignore")
     if ign as ptr<u8> != null and ft_len(uc_strip(ign)) == 0 {
         err.msg = "ignore= needs a written reason in " + ft_repr(info)
+        return false
+    }
+    let norun: string = blk_opt(b, "no-run")
+    if norun as ptr<u8> != null and ft_len(uc_strip(norun)) == 0 {
+        err.msg = "no-run= needs a written reason in " + ft_repr(info)
         return false
     }
     return true

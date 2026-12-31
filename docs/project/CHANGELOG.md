@@ -4,6 +4,43 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in
+  `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
+- MLIR backend: a loop counter combined with a 64-bit or 128-bit value gives a result of that width.
+  `big + i` and `(1 as u64) << i` were computed in 32 bits.
+
+## [2.1.0] - 2026-12-31
+
+Flow 2.1.0, with compiler 0.12.0.
+
+### In short
+
+- HTTP and HTTPS: a server, a client and TLS in the standard library. See `docs/library/http.md`.
+- A test block can run on every value of a type, on drawn values, or over every state a model can reach.
+  `flow test` runs files in parallel and splits a run over machines. See `docs/language/testing.md`.
+- `embed_file` puts a file into the program when it is compiled.
+- New modules for JSON queries, `.env` files, number formatting, big integers, HKDF and spatial search.
+- Many programs that the MLIR backend refused or compiled wrongly now give the same result as with C.
+
+### May need a change in your program
+
+- An underscore spelling of a path, such as `Color_Red` for `Color.Red`, prints a warning.
+  It will stop compiling in the next release. `flow tool path_migrate --write --dir DIR`
+  changes the files that git tracks in a folder.
+- With `--strict`, an array from a variable or a function must have the declared number of elements,
+  and a literal that is too long is an error.
+- A negative index into a span stops the program.
+- `std.net` has no `http_get` and `http_post`. Use `std.http_client`.
+
+### Known problems
+
+- Reading a `const` whose type is an array of arrays can crash on both backends (#2641). A local `let` works.
+- A function that writes a `const` array it was given crashes in unoptimised C (#2642).
+- MLIR backend: passing a whole `const` array of arrays to a function in a very long loop can overflow
+  the stack, and some copies of a `const` array above 64 KiB are not freed.
+
+### Every change
+
 - Compiler (C backend): a call of an imported function that declares an effect is written with the right
   name when the type of an argument is not worked out, as for a loop variable. `count(i)` was written as
   `count_Count(i)`. Covered by `tests/lang/test_effect_import_untyped_arg.flow`.
@@ -21,11 +58,6 @@ All notable changes to FLOW will be documented in this file.
   enums. The C used its type before declaring it. A function named as the value of a field, in a
   struct literal or an assignment, is stored as a function value. It was stored as a bare pointer, and
   the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
-- Compiler (C and MLIR backends): a `const` array of arrays can be read (#2641). The C declared it as an
-  array of pointers, and the first read crashed. MLIR built it again on the stack at each read, and a
-  long loop overflowed. An element or a row is now taken from one constant table. `let row = grid[i]`
-  without a type also compiles in C. In MLIR, using the whole table as a value still builds it on the
-  stack. Covered by `tests/lang/test_const_nested_array.flow`.
 - `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
   several machines.
 - C backend: a trap flushes stdout before it aborts, so lines printed before a failed bounds,
@@ -37,6 +69,10 @@ All notable changes to FLOW will be documented in this file.
 - Compiler: a constant can name the size of an array: `array<f32, BANDS>` (#2594). The constant is one of
   the file or one that an imported file exports. The name used to be dropped without an error, and the
   program crashed. Covered by `tests/lang/test_array_size_const.flow` and `tests/scripts/array_size.flow`.
+- Checker: `==` and the other comparisons on a struct are refused inside a generic function too
+  (#2240). `same<T>(a: T, b: T)` with `a == b` passed the checker for a struct and failed in the C
+  compiler or in mlir-opt. It now says "'==' is not defined for struct 'Two': compare its fields".
+  Covered by `tests/scripts/struct_compare_refused.flow`.
 - Standard library: `std.bigint` reads and writes decimal text and big-endian bytes, divides by a number
   of any size (`bigint_div_rem`), and has `bigint_mod_pow` with an exponent and a modulus of any size.
 - Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
@@ -50,13 +86,16 @@ All notable changes to FLOW will be documented in this file.
   `tests/lang/test_trait_method_call_imported.flow` (C backend).
 - Standard library: `std.float_format` writes an `f64` with a chosen number of decimals or significant
   digits, or in hexadecimal.
-- Compiler (MLIR backend): a whole const array passed to a function, borrowed as a span or bound with `let`
-  in a loop no longer grows the stack on each pass (#2126). A copy above 64 KiB passed to a function is freed
-  after the call when the callee only indexes it.
-  Covered by `tests/lang/test_const_array_argument.flow` and `tests/scripts/mlir_const_arrays.flow`.
+- C backend: a field read from the result of a function in another file has the type of the field,
+  so an `Option` of a struct from that file can be opened (#2585). Covered by
+  `tests/lang/test_imported_call_field_type.flow`.
 - Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
   and timeouts, `std.http_message` reads requests and builds responses, and `std.socket` has the TCP sockets.
   See `docs/library/http.md` and `examples/net/web_server.flow`.
+- Compiler (MLIR backend): a whole const array passed to a function, borrowed as a span or bound with `let`
+  in a loop no longer grows the stack on each pass (#2126). A copy above 64 KiB passed to a function is freed
+  after the call when the callee only indexes it. Nested const arrays are still rebuilt at each read.
+  Covered by `tests/lang/test_const_array_argument.flow` and `tests/scripts/mlir_const_arrays.flow`.
 - Standard library: `str_next_word` in `std.string` splits on Unicode white space.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
@@ -68,6 +107,8 @@ All notable changes to FLOW will be documented in this file.
   `windef.h` defines both as empty macros (#2555).
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
   its costliest overload. They kept only the last overload, so the bound could be too low.
+- Standard library: an HTTP/1.1 client, `std.http_client`, with redirects, a time limit for the whole
+  call and a connection that is kept for the next one. See `docs/library/http.md`.
 - Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into
   a sized array is checked in full. The C backend let a negative span index through and cut an array index
   to 32 bits. The MLIR backend did the same with the `i64` index. Covered by
@@ -75,6 +116,9 @@ All notable changes to FLOW will be documented in this file.
   `tests/cgen/negative_index_array.flow`.
 - `flow fmt`, `flow python` and the language server read a file with a refinement type or a checked
   conversion (`let m: Month = n else { ... }`). They stopped at `where` and at `else` (#2576).
+- Standard library: HTTPS. `std.https` runs the HTTP client and server over TLS 1.2 and 1.3, and
+  `std.tls` is the layer for other protocols. A client always checks the certificate and its name.
+  See `docs/library/http.md`.
 - Dynamics: `matrix_spectral_radius` works for a square matrix of any size. `ga_analyze_control_search` and
   `guide_state_evolution` read only the top left 2x2 of a larger plant. Covered by
   `tests/lang/test_spectral_radius.flow`.
@@ -83,7 +127,6 @@ All notable changes to FLOW will be documented in this file.
   compile.
 - Compiler (C backend): a number with a leading zero is decimal. `010` was read as 8, and `0099` did not
   compile. Covered by `tests/lang/test_leading_zero.flow`.
-
 - Compiler: `Trait.method(x)` calls the method that the type of `x` gives the trait (#2184).
   `impl Shape for Sq` with `function area(self)` still declares `Sq_Shape_area`, and now
   `Shape.area(s)` calls it. Each such method also gets a function `Shape_area`, one overload per
@@ -91,11 +134,6 @@ All notable changes to FLOW will be documented in this file.
 - Compiler: a local of function type hides a function of the same name (#2289). A call of the local asked
   for the function's effects, and `@safe` and lifetime domain rules judged it by the function's attributes.
   Covered by `tests/lang/test_local_value_hides_function.flow`.
-
-## [2.1.0] - 2026-12-30
-
-Flow 2.1.0, with compiler 0.12.0.
-
 - MLIR backend: an integer constant from an `@cImport` header has its C value, read with clang. It was
   written as `# Undefined variable`. A header name with no integer value refuses the program and is
   named in the message (#2575).

@@ -4,7 +4,8 @@
 # block, which the C compiler turns into vector instructions: on arm64 a
 # compare of two blocks is two `cmeq` over 16 bytes each.
 #
-#   u8x32_load(p)      the 32 bytes at p
+#   u8x32_load(data, at)  32 bytes of a span from `at`, checked
+#   u8x32_load(p)      the 32 bytes at p, with no check
 #   u8x32_splat(x)     32 copies of x
 #   u8x32_eq(a, b)     255 where the bytes are equal, 0 elsewhere
 #   u8x32_lt(a, b)     255 where a's byte is below b's
@@ -14,7 +15,11 @@
 #   u8x32_count(m)     how many bytes are set
 #   u8x32_first(m)     the index of the first set byte, or 32
 #   u8x32_mask(m)      one bit for each byte: bit i is the top bit of byte i
-#   u8x32_store(v, p)  write the block to p
+#   u8x32_store(v, data, at)  write the block into a span at `at`, checked
+#   u8x32_store(v, p)  write the block to p, with no check
+#
+# A checked load or store stops the program when any of the 32 bytes is
+# outside the span.
 
 export struct U8x32 {
     b: [u8; 32]
@@ -28,10 +33,21 @@ export function u8x32_load(p: ptr<u8>) -> U8x32 {
     return v
 }
 
+# The first and the last byte are read with their checks, so all 32 are inside.
+export function u8x32_load(data: span<u8>, at: i32) -> U8x32 {
+    let ends: u8 = data[at] | data[at + 31]
+    return u8x32_load(&data[at])
+}
+
 export function u8x32_store(v: U8x32, p: ptr<u8>) -> void {
     for i in 0 to 32 {
         p[i] = v.b[i]
     }
+}
+
+export function u8x32_store(v: U8x32, data: span<u8>, at: i32) -> void {
+    let ends: u8 = data[at] | data[at + 31]
+    u8x32_store(v, &data[at])
 }
 
 export function u8x32_splat(x: u8) -> U8x32 {
