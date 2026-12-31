@@ -1,6 +1,5 @@
 # Print a page: flow run examples/net/http_get.flow
 
-import std.http
 import std.http_client
 
 function main() -> i32 {

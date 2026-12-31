@@ -1,7 +1,6 @@
 # An HTTP/1.1 server.
 #
-#   import std.http { HttpRequest, HttpResponse, http_text }
-#   import std.http_server { http_serve }
+#   import std.http_server
 #
 #   function hello(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
 #       http_text(res, "Hello")
@@ -21,7 +20,7 @@
 # up the others.
 
 import std.bytebuf { ByteBuf, bb_new, bb_free, bb_clear, bb_puts }
-import std.http
+export import std.http_message
 import std.socket
 
 extern {

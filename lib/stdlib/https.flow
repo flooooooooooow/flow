@@ -5,7 +5,7 @@
 #   let mut s: HttpServer = https_server_open("0.0.0.0", 443, "chain.pem", "key.pem", site)
 #   http_server_run(&s)
 
-import std.http
+import std.http_message
 import std.http_client
 import std.http_server
 import std.socket

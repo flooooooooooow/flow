@@ -2,8 +2,7 @@
 #
 #   flow run examples/net/http_hello.flow
 
-import std.http
-import std.http_server { http_serve }
+import std.http_server
 
 function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
     if http_route(req, "GET", "/") {

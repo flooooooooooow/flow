@@ -2,12 +2,20 @@
 # has to refuse. The servers run in a child process, with certificates made
 # here. Without OpenSSL in the build there is nothing to test.
 
-import std.http
+import std.http_message
 import std.http_client
 import std.http_server
 import std.https
 import std.socket
 import std.tls
+
+@cEmbed("#include <stdlib.h>
+#include <unistd.h>
+static const char *test_https_folder(void) {
+  static char name[] = \"/tmp/flow_https.XXXXXX\";
+  return mkdtemp(name);
+}
+")
 
 extern {
     function fork() -> i32
@@ -19,7 +27,7 @@ extern {
     function strstr(s: string, part: string) -> string
     function malloc(size: i64) -> ptr<void>
     function snprintf(out: ptr<u8>, n: i64, fmt: string, ...) -> i32
-    function mkdtemp(name: ptr<u8>) -> string
+    function test_https_folder() -> string
     function unlink(path: string) -> i32
     function rmdir(path: string) -> i32
     function access(path: string, mode: i32) -> i32
@@ -43,7 +51,7 @@ function mentions(text: string, part: string) -> bool {
     return false
 }
 
-function link(scheme: string, host: string, port: i32, path: string) -> string {
+function address(scheme: string, host: string, port: i32, path: string) -> string {
     let out: ptr<u8> = malloc(256) as ptr<u8>
     snprintf(out, 256, "%s://%s:%d%s", scheme, host, port, path)
     return out as string
@@ -79,7 +87,7 @@ function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
         http_add(res, http_header(req, "Authorization"))
         http_add(res, "]")
     } elif http_route(req, "GET", "/up") {
-        http_redirect(res, 302, link("https", "127.0.0.1", ports.secure, "/who"))
+        http_redirect(res, 302, address("https", "127.0.0.1", ports.secure, "/who"))
     } else {
         http_error(res, 404)
     }
@@ -98,7 +106,7 @@ function good_calls(ca: string, ports: ptr<Ports>) -> i32 {
     let mut c: HttpClient = http_client_new()
     c.layer = tls_client_trusting(ca)
     if c.layer == null { return 1 }
-    let mut call: HttpCall = http_call_new("GET", link("https", "127.0.0.1", ports.secure, "/hello"))
+    let mut call: HttpCall = http_call_new("GET", address("https", "127.0.0.1", ports.secure, "/hello"))
     let mut r: HttpReply = http_client_fetch(&c, &call)
     if r.status != 200 or not mentions(r.body, "Hello over 127.0.0.1:") or not same(r.error, "") { return 2 }
 
@@ -108,16 +116,16 @@ function good_calls(ca: string, ports: ptr<Ports>) -> i32 {
     if r.status != 200 or kept < 0 or c.stream.fd != kept { return 3 }
 
     # More bytes than a socket takes at once, both ways.
-    call = http_call_new("GET", link("https", "127.0.0.1", ports.secure, "/big"))
+    call = http_call_new("GET", address("https", "127.0.0.1", ports.secure, "/big"))
     r = http_client_fetch(&c, &call)
     if r.status != 200 or r.body_len != BIG or strcmp(r.body, block(BIG) as string) != 0 { return 4 }
-    call = http_call_new("POST", link("https", "127.0.0.1", ports.secure, "/size"))
+    call = http_call_new("POST", address("https", "127.0.0.1", ports.secure, "/size"))
     http_bytes(&call.message, "text/plain", block(BIG), BIG)
     r = http_client_fetch(&c, &call)
     if not same(r.body, "all") { return 5 }
 
     # From http to https is another server, so the password stays behind.
-    call = http_call_new("GET", link("http", "127.0.0.1", ports.plain, "/up"))
+    call = http_call_new("GET", address("http", "127.0.0.1", ports.plain, "/up"))
     http_set_header(&call.message, "Authorization", "Basic abc")
     r = http_client_fetch(&c, &call)
     if r.redirects != 1 or not same(r.body, "[]") { return 6 }
@@ -139,14 +147,14 @@ function refused(layer: ptr<SockLayer>, url: string, why: string) -> bool {
 
 function bad_calls(ca: string, other_ca: string, ports: ptr<Ports>) -> i32 {
     # Signed by nobody the system knows, or by somebody else.
-    let url: string = link("https", "127.0.0.1", ports.secure, "/hello")
+    let url: string = address("https", "127.0.0.1", ports.secure, "/hello")
     if not refused(tls_client(), url, "the certificate is not accepted") { return 20 }
     if not refused(tls_client_trusting(other_ca), url, "the certificate is not accepted") { return 21 }
     # The right certificate for another name.
-    if not refused(tls_client_trusting(ca), link("https", "localhost", ports.secure, "/hello"), "mismatch") { return 22 }
+    if not refused(tls_client_trusting(ca), address("https", "localhost", ports.secure, "/hello"), "mismatch") { return 22 }
     # One side speaks TLS and the other does not.
-    if not refused(tls_client_trusting(ca), link("https", "127.0.0.1", ports.plain, "/hello"), "TLS failed") { return 23 }
-    let plain: HttpReply = http_get(link("http", "127.0.0.1", ports.secure, "/hello"))
+    if not refused(tls_client_trusting(ca), address("https", "127.0.0.1", ports.plain, "/hello"), "TLS failed") { return 23 }
+    let plain: HttpReply = http_get(address("http", "127.0.0.1", ports.secure, "/hello"))
     if plain.status != 0 { return 24 }
     # Without a layer there is no silent change to http.
     let none: HttpReply = http_get(url)
@@ -180,7 +188,7 @@ function cut_off(cert: string, key: string, proper: bool) -> i32 {
     }
     let mut c: HttpClient = http_client_new()
     c.layer = tls_client_trusting(cert)
-    let mut call: HttpCall = http_call_new("GET", link("https", "127.0.0.1", sock_port(listener), "/"))
+    let mut call: HttpCall = http_call_new("GET", address("https", "127.0.0.1", sock_port(listener), "/"))
     let r: HttpReply = http_client_fetch(&c, &call)
     waitpid(pid, null, 0)
     sock_close(listener)
@@ -197,8 +205,8 @@ function main() -> i32 {
     }
     tls_free(probe)
 
-    let name: string = "/tmp/flow_https.XXXXXX" + ""
-    let dir: string = mkdtemp(name as ptr<u8>)
+    let dir: string = test_https_folder()
+    if dir as ptr<u8> == null { return 89 }
     let cert: string = dir + "/cert.pem"
     let key: string = dir + "/key.pem"
     let cert2: string = dir + "/cert2.pem"

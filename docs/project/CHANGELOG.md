@@ -10,7 +10,7 @@ All notable changes to FLOW will be documented in this file.
 - Standard library: an HTTP/1.1 client, `std.http_client`, with redirects, a time limit for the whole
   call and a connection that is kept for the next one. See `docs/library/http.md`.
 - Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
-  and timeouts, `std.http` reads requests and builds responses, and `std.socket` has the TCP sockets.
+  and timeouts, `std.http_message` reads requests and builds responses, and `std.socket` has the TCP sockets.
   See `docs/library/http.md` and `examples/net/http_hello.flow`.
 - Standard library: `std.net` no longer has `http_get` and `http_post`. They returned a failure
   without sending anything.
@@ -25,6 +25,13 @@ All notable changes to FLOW will be documented in this file.
 - Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
   results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
   `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
+- Standard library: `std.bigint` reads and writes decimal text and big-endian bytes, divides by a number
+  of any size (`bigint_div_rem`), and has `bigint_mod_pow` with an exponent and a modulus of any size.
+- Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
+- Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
+- Standard library: `std.float_format` writes an `f64` with a chosen number of decimals or significant
+  digits, or in hexadecimal.
+- Standard library: `str_next_word` in `std.string` splits on Unicode white space.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and
