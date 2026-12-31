@@ -1,0 +1,141 @@
+# std.json_path. The store and most of the queries are the examples of
+# RFC 9535.
+
+import std.bytebuf { ByteBuf, bb_new, bb_free, bb_puts, bb_cstr }
+import std.json_path
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+    function strlen(s: string) -> i64
+}
+
+const STORE: string = "{ \"store\": { \"book\": [ {\"category\": \"reference\", \"author\": \"Nigel Rees\", \"title\": \"Sayings\", \"price\": 8.95}, {\"category\": \"fiction\", \"author\": \"Evelyn Waugh\", \"title\": \"Honour\", \"price\": 12.99}, {\"category\": \"fiction\", \"author\": \"Herman Melville\", \"title\": \"Moby Dick\", \"isbn\": \"0-553\", \"price\": 8.99}, {\"category\": \"fiction\", \"author\": \"J. R. R. Tolkien\", \"title\": \"Rings\", \"isbn\": \"0-395\", \"price\": 22.99} ], \"bicycle\": {\"color\": \"red\", \"price\": 399} } }"
+
+# The matches with blanks between them.
+function finds(text: string, path: string, want: string) -> bool {
+    let mut m: JsonMatches = json_path(text, path)
+    let out: ptr<ByteBuf> = bb_new(64)
+    for i in 0..m.count {
+        if i > 0 {
+            bb_puts(out, " ")
+        }
+        bb_puts(out, json_match(&m, i))
+    }
+    if strlen(m.error) > 0 {
+        bb_puts(out, m.error)
+    }
+    let good: bool = strcmp(bb_cstr(out), want) == 0
+    if not good {
+        println(path + ": got [" + (bb_cstr(out)) + "], wanted [" + want + "]")
+    }
+    bb_free(out)
+    json_matches_free(&m)
+    return good
+}
+
+function refuses(path: string, at: i64) -> bool {
+    let m: JsonMatches = json_path("[1]", path)
+    if strlen(m.error) == 0 or m.count != 0 or m.error_at != at {
+        print(path + " at ")
+        print(m.error_at)
+        println(" [" + m.error + "]")
+        return false
+    }
+    return true
+}
+
+function store() -> i32 {
+    if not finds(STORE, "$.store.book[*].author", "\"Nigel Rees\" \"Evelyn Waugh\" \"Herman Melville\" \"J. R. R. Tolkien\"") { return 1 }
+    if not finds(STORE, "$..author", "\"Nigel Rees\" \"Evelyn Waugh\" \"Herman Melville\" \"J. R. R. Tolkien\"") { return 2 }
+    if not finds(STORE, "$.store..price", "8.95 12.99 8.99 22.99 399") { return 3 }
+    if not finds(STORE, "$..book[2].title", "\"Moby Dick\"") { return 4 }
+    if not finds(STORE, "$..book[-1].title", "\"Rings\"") { return 5 }
+    if not finds(STORE, "$..book[0,1].price", "8.95 12.99") { return 6 }
+    if not finds(STORE, "$..book[:2].price", "8.95 12.99") { return 7 }
+    if not finds(STORE, "$..book[?@.isbn].title", "\"Moby Dick\" \"Rings\"") { return 8 }
+    if not finds(STORE, "$..book[?@.price<10].title", "\"Sayings\" \"Moby Dick\"") { return 9 }
+    if not finds(STORE, "$['store']['bicycle'][\"color\"]", "\"red\"") { return 10 }
+    if not finds(STORE, "$..book[?@.price > 10 && @.category == 'fiction' && !@.isbn].title", "\"Honour\"") { return 11 }
+    if not finds(STORE, "$..book[?@.price >= 22.99 || @.title == \"Sayings\"].price", "8.95 22.99") { return 12 }
+    if not finds(STORE, "$.store.book[?length(@.title) == 5].title", "\"Rings\"") { return 13 }
+    if not finds(STORE, "$.store[?count(@.*) == 4].price", "") { return 14 }
+    if not finds(STORE, "$.store[?count(@[*]) == 2].color", "\"red\"") { return 15 }
+    if not finds(STORE, "$.store.book[?@.price == value($..bicycle.none)].title", "") { return 16 }
+    if not finds(STORE, "$.store.none.at.all", "") { return 17 }
+    if not finds("7", "$", "7") { return 18 }
+    return 0
+}
+
+function slices() -> i32 {
+    let a: string = "[\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]"
+    if not finds(a, "$[1:3]", "\"b\" \"c\"") { return 30 }
+    if not finds(a, "$[5:]", "\"f\" \"g\"") { return 31 }
+    if not finds(a, "$[1:5:2]", "\"b\" \"d\"") { return 32 }
+    if not finds(a, "$[5:1:-2]", "\"f\" \"d\"") { return 33 }
+    if not finds(a, "$[::-1]", "\"g\" \"f\" \"e\" \"d\" \"c\" \"b\" \"a\"") { return 34 }
+    if not finds(a, "$[ -2 : ]", "\"f\" \"g\"") { return 35 }
+    if not finds(a, "$[0:7:0]", "") { return 36 }
+    if not finds(a, "$[-100:100:3]", "\"a\" \"d\" \"g\"") { return 37 }
+    if not finds(a, "$[100:-100:-3]", "\"g\" \"d\" \"a\"") { return 38 }
+    if not finds(a, "$[7]", "") or not finds(a, "$[-8]", "") { return 39 }
+    if not finds(a, "$[0, 0, -7]", "\"a\" \"a\" \"a\"") { return 40 }
+    return 0
+}
+
+function filters() -> i32 {
+    let o: string = "{\"a\": [3, 5, 1, 2, 4, 6, {\"b\": \"j\"}, {\"b\": \"k\"}, {\"b\": {}}, {\"b\": \"kilo\"}], \"o\": {\"p\": 1, \"q\": 2, \"r\": 3, \"s\": 5, \"t\": {\"u\": 6}}, \"e\": \"f\"}"
+    if not finds(o, "$.a[?@.b == 'kilo']", "{\"b\": \"kilo\"}") { return 50 }
+    if not finds(o, "$.a[?(@.b == 'kilo')]", "{\"b\": \"kilo\"}") { return 51 }
+    if not finds(o, "$.a[?@>3.5]", "5 4 6") { return 52 }
+    if not finds(o, "$.a[?@.b]", "{\"b\": \"j\"} {\"b\": \"k\"} {\"b\": {}} {\"b\": \"kilo\"}") { return 53 }
+    if not finds(o, "$[?@.*]", "[3, 5, 1, 2, 4, 6, {\"b\": \"j\"}, {\"b\": \"k\"}, {\"b\": {}}, {\"b\": \"kilo\"}] {\"p\": 1, \"q\": 2, \"r\": 3, \"s\": 5, \"t\": {\"u\": 6}}") { return 54 }
+    if not finds(o, "$.o[?@<3, ?@<3]", "1 2 1 2") { return 55 }
+    if not finds(o, "$.a[?@<2 || @.b == \"k\"]", "1 {\"b\": \"k\"}") { return 56 }
+    if not finds(o, "$.o[?@>1 && @<4]", "2 3") { return 57 }
+    if not finds(o, "$.o[?@.u || @.x]", "{\"u\": 6}") { return 58 }
+    if not finds(o, "$.a[?@.b == $.x]", "3 5 1 2 4 6") { return 59 }
+    if not finds(o, "$.a[?!(@.b >= 'k') && @.b]", "{\"b\": \"j\"} {\"b\": {}}") { return 60 }
+    if not finds(o, "$.o[?@ == $.a[3]]", "2") { return 61 }
+
+    # Equal containers, whatever the order of the members and the escapes.
+    let c: string = "[{\"x\": {\"a\": [1, 2], \"b\": null}}, {\"x\": {\"\\u0062\": null, \"a\": [1.0, 2e0]}}, {\"x\": {\"a\": [2, 1], \"b\": null}}, {\"x\": false}]"
+    if not finds(c, "$[?@.x == $[0].x].x.a", "[1, 2] [1.0, 2e0]") { return 62 }
+    if not finds(c, "$[?@.x == false].x", "false") or not finds(c, "$[?@.x.b == null].x.a[0]", "1 1.0 2") { return 63 }
+    # Null is a value. What is not there equals only what is not there.
+    if not finds("[{\"a\": null}, {}]", "$[?@.a]", "{\"a\": null}") { return 64 }
+    if not finds("[{\"a\": null}, {}]", "$[?@.a == $.none]", "{}") { return 65 }
+    return 0
+}
+
+function names() -> i32 {
+    let t: string = "{\"a b\": 1, \"\\u00e9t\\u00e9\": 2, \"it's\": 3, \"q\\\"q\": 4, \"\\ud83d\\ude00\": 5, \"n{}[],:\": [\"]\", \"}\\\\\", \"\\\\\\\"\"]}"
+    if not finds(t, "$['a b']", "1") or not finds(t, "$.\xC3\xA9t\xC3\xA9", "2") { return 70 }
+    if not finds(t, "$['it\\'s']", "3") or not finds(t, "$['q\"q']", "4") or not finds(t, "$[\"q\\\"q\"]", "4") { return 71 }
+    if not finds(t, "$['\\uD83D\\uDE00']", "5") { return 72 }
+    if not finds(t, "$[\"n{}[],:\"][1:]", "\"}\\\\\" \"\\\\\\\"\"") { return 73 }
+    if not finds("{\"a\": {\"a\": [{\"a\": 1}]}}", "$..a", "{\"a\": [{\"a\": 1}]} [{\"a\": 1}] 1") { return 74 }
+    if not finds("[[1], [2, [3]]]", "$..[0]", "[1] 1 2 3") { return 75 }
+    if not finds("{\"a\": 1}", "$ .a", "1") or not finds("[]", "$[*]", "") { return 76 }
+    return 0
+}
+
+function errors() -> i32 {
+    if not refuses("", 0) or not refuses("a", 0) or not refuses("$.", 2) or not refuses("$a", 1) { return 80 }
+    if not refuses("$[", 2) or not refuses("$[]", 2) or not refuses("$[1", 3) or not refuses("$[1,]", 4) { return 81 }
+    if not refuses("$[01]", 2) or not refuses("$[-0]", 2) or not refuses("$[9007199254740992]", 18) { return 82 }
+    if not refuses("$['a]", 2) or not refuses("$['\\x']", 2) or not refuses("$['\\uD800']", 2) { return 83 }
+    if not refuses("$[?@.a == ]", 10) or not refuses("$[?1]", 3) or not refuses("$[?@.* == 1]", 3) { return 84 }
+    if not refuses("$[?(@.a]", 7) or not refuses("$[?match(@.a, 'b')]", 3) or not refuses("$[?!@.a == 1]", 4) { return 85 }
+    if not refuses("$.a ", 3) or not refuses("$..", 3) or not refuses("$.1", 2) { return 86 }
+    if not finds("[1", "$", "the text is not JSON") or not finds("", "$", "the text is not JSON") { return 87 }
+    return 0
+}
+
+function main() -> i32 {
+    let mut rc: i32 = store()
+    if rc == 0 { rc = slices() }
+    if rc == 0 { rc = filters() }
+    if rc == 0 { rc = names() }
+    if rc == 0 { rc = errors() }
+    return rc
+}

@@ -625,6 +625,10 @@
           "path": "library/regex.md"
         },
         {
+          "label": "JSONPath",
+          "path": "library/json-path.md"
+        },
+        {
           "label": "errno and Signals",
           "path": "library/os.md"
         },
