@@ -4,6 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- C backend: a trap flushes stdout before it aborts, so lines printed before a failed bounds,
+  arithmetic, refinement, effect or `@max_iterations` check reach a pipe or a file on Linux (#2538).
+  Covered by the `tests/cgen/trap_flush_*` cases.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and

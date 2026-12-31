@@ -1,0 +1,9 @@
+# A trap keeps the lines printed before it (#2538).
+function main() -> i32 {
+    let a: array<i32, 4> = [10, 20, 30, 40]
+    let mut i: i64 = 1
+    println("in range", a[i])
+    i = i + 4
+    println("not reached", a[i])
+    return 0
+}

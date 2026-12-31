@@ -1,0 +1,4 @@
+# The conversion that stops the program flushes first (#2538).
++ (fflush(stdout), abort())
+exit 134
+stdout before
