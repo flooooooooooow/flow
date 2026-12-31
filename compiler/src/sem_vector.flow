@@ -23,7 +23,8 @@
 
 import .sem_util { sem_s_eq, sem_s_itoa }
 import .sem_types {
-    SemTys, TK_VOID, TK_BOOL, TK_I32, TK_I64, TK_U64, TK_POINTER, TK_STRING, TK_UNKNOWN, TK_VECTOR,
+    SemTys, TK_VOID, TK_BOOL, TK_I32, TK_I64, TK_U64, TK_POINTER, TK_SPAN, TK_STRING, TK_UNKNOWN,
+    TK_VECTOR,
     sem_ty_mk, sem_ty_vector, sem_ty_eq, sem_ty_kind, sem_ty_str,
     sem_tk_is_int, sem_tk_is_float, sem_tk_lane_bits
 }
