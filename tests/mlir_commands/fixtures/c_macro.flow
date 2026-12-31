@@ -1,0 +1,19 @@
+# Integer constants from C headers through @cImport: the MLIR backend
+# emits each constant's value on the machine that compiles. This covers a
+# plain macro, an enum constant macro (SOCK_STREAM) and an expression macro
+# (INT_MIN), and uses O_RDONLY twice. Exit 0 on success.
+
+@cImport("fcntl.h")
+@cImport("sys/mman.h")
+@cImport("sys/socket.h")
+@cImport("limits.h")
+
+function main() -> i32 {
+    if O_RDONLY != 0 { return 1 }
+    if PROT_READ != 1 { return 2 }
+    if MAP_PRIVATE != 2 { return 3 }
+    if SOCK_STREAM == 0 { return 4 }
+    if INT_MIN >= 0 { return 5 }
+    if O_RDONLY + 1 != 1 { return 6 }
+    return 0
+}
