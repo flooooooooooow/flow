@@ -229,6 +229,18 @@ let a: array<i32, 3> = [1, 2, 3]
 let b: array<i32, 5> = [1, 2]    # 1, 2, 0, 0, 0
 ```
 
+`N` is a number or the name of a constant. The constant is declared in the same
+file or exported by a file it imports, and its value is an integer expression
+over literals and other constants. A name that is no such constant, or a value
+under 1, is a compile error.
+
+```flow
+const BANDS: i32 = 4
+const TAPS: i32 = BANDS * 8
+
+struct Bank { gain: array<f32, BANDS>, taps: array<f32, TAPS> }
+```
+
 ### 2.3 Type Syntax
 
 ```flow-pseudocode
@@ -681,6 +693,8 @@ level; shifts bind tighter than additive operators.
 | `sum` | `(range) -> i32` | ✅ |
 | `sizeof` | `<T>() -> i64` | ✅ host ABI size |
 | `alignof` | `<T>() -> i64` | ✅ host ABI alignment |
+| `embed_file` | `(path) -> string` | ✅ the bytes of a file, read by the compiler |
+| `embed_size` | `(path) -> integer` | ✅ the number of bytes in that file |
 | `type_family_id` | `<T>() -> u64` | ✅ nominal family identity (#775) |
 | `type_schema_id` | `<T>() -> u64` | ✅ target-independent schema digest (#775) |
 | `type_schema_revision` | `<T>() -> i32` | ✅ `@schema_revision(N)` or 0 (#775) |
@@ -696,6 +710,21 @@ level; shifts bind tighter than additive operators.
 type, independent of C/MLIR/Wasm lowering. Member tables, `@schema_revision`,
 and native64/wasm32 layout certificates are in
 [type-identity.md](language/type-identity.md).
+
+`embed_file` and `embed_size` put a file into the program when it is compiled:
+
+```flow ignore="reads files that are not there"
+const LOGO: string = embed_file("logo.svg")
+const FONT: string = embed_file("title.ttf")
+const FONT_SIZE: i32 = embed_size("title.ttf")
+```
+
+The path is a string literal, relative to the source file it is written in. The
+program does not need the file when it runs. Every byte arrives unchanged, so
+use `embed_size` for a file that can hold a zero byte, where a string ends. The
+size is a constant and can name the size of an array. A file that is missing is
+a compile error at the line of the call. The files of one source file have to
+fit in about 1 MB, and a byte that is not plain text counts four times.
 
 `sum` takes a range rather than a value: `sum(0..1000 step 3)`. It applies the
 closed form for an arithmetic progression, so it does not iterate. Inside

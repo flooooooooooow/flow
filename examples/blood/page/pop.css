@@ -151,11 +151,12 @@
 @media (min-width: 821px) { .rd-page #who .pop-stage { position: sticky; top: 24px; } }
 .rd-page #who .next-code .code { max-height: none; }
 
-/* Twelve ways to run one heart. */
+/* Thirteen ways to run one heart: rows of five, four and four tabs. */
 .rd-page #who .ways-head { margin: 3.4em 0 .8em; font: 400 clamp(24px, 2.8vw, 36px)/1.15 Anton, Impact, sans-serif !important; text-transform: uppercase; color: #fff; }
 .who-lead code { font: inherit; color: #fff; }
-.ways-tabs { display: grid; grid-auto-rows: 1fr; align-items: stretch; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
-.ways-tabs button { height: 100%; margin: 0; padding: 13px 6px; border: 0; background: #171614; color: #b3b0a7; font: 400 14px/1.2 'Open Mono', ui-monospace, monospace; cursor: pointer; }
+.ways-tabs { display: grid; grid-auto-rows: 1fr; align-items: stretch; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 2px 0; }
+.ways-tabs button { grid-column: span 5; height: 100%; min-height: 44px !important; margin: 0; padding: 0 6px !important; border: 0; background: #171614; color: #b3b0a7; font: 400 14px/1.2 'Open Mono', ui-monospace, monospace; cursor: pointer; }
+.ways-tabs button:nth-child(-n+5) { grid-column: span 4; }
 .ways-tabs button:hover { color: #fff; background: #211f1c; }
 .ways-tabs button[aria-selected=true] { background: #1762cf; color: #fff; }
 .ways-tabs button:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
@@ -170,6 +171,8 @@
 .way-why { margin: 0; color: #b3b0a7; font-size: 14px; line-height: 1.55; text-wrap: pretty; }
 @media (max-width: 820px) {
   .ways-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .ways-tabs button { padding: 13px 3px; font-size: 13px; }
+  .ways-tabs button, .ways-tabs button:nth-child(-n+5) { grid-column: span 1; }
+  .ways-tabs button:last-child { grid-column: span 3; }
+  .ways-tabs button { padding: 0 3px !important; font-size: 13px; }
   .way { grid-template-columns: minmax(0, 1fr); gap: 24px; min-height: 0; }
 }

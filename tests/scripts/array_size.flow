@@ -1,0 +1,56 @@
+# The array sizes the compiler refuses. The programs that run are in
+# tests/lang/test_array_size_const.flow.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+# Compile a program that starts with `head` and declares an array of N.
+# It has to fail, and say `message`.
+function refused(name: string, head: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let stem: string = "array_size_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    let text: string = head + "\nfunction main() -> i32 {\n    let t: array<i32, N> = [1, 2]\n    return t[1] - 2\n}\n"
+    if not write_text(path, text) {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    if rc == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+const UNKNOWN: string = "the array size `N` is not a constant of this file or of a file it imports"
+const NO_VALUE: string = "the array size `N` is not an integer the compiler can work out"
+const TOO_SMALL: string = "the array size `N` has to be at least 1 and fit an i32"
+
+function main() -> i32 {
+    t_begin("array_size")
+    t_end("no_such_constant", refused("unknown", "", UNKNOWN))
+    t_end("a_variable", refused("variable", "let mut N: i32 = 2", UNKNOWN))
+    t_end("a_float", refused("float", "const N: f32 = 2.0", NO_VALUE))
+    t_end("a_cycle", refused("cycle", "const M: i32 = N\nconst N: i32 = M", NO_VALUE))
+    t_end("a_division_by_zero", refused("divide", "const N: i32 = 4 / 0", NO_VALUE))
+    t_end("zero", refused("zero", "const N: i32 = 0", TOO_SMALL))
+    t_end("negative", refused("negative", "const N: i32 = 2 - 4", TOO_SMALL))
+    # base.flow exports BASE, and sizes.flow does not export it again.
+    t_end("a_constant_two_files_away", refused("through", "import tests.fixtures.array_size.sizes { BANDS }\nconst N: i32 = BASE", NO_VALUE))
+    t_done()
+    return 0
+}

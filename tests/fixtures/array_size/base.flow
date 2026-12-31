@@ -1,0 +1,2 @@
+# A constant that sizes.flow builds on.
+export const BASE: i32 = 3

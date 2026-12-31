@@ -1,0 +1,92 @@
+# `recv.method(...)` on a value whose type implements a trait calls the
+# impl's function `Type_Trait_method` (#2534). Exit 0 on success.
+
+trait Shape {
+    function area(self) -> i32
+    function half(self) -> f64
+    function plus(self, by: i32) -> Sq
+    function grow(self: ptr<Sq>, by: i32)
+}
+
+struct Sq {
+    side: i32
+}
+
+struct Holder {
+    inner: Sq
+}
+
+impl Shape for Sq {
+    function area(self) -> i32 {
+        return self.side * self.side
+    }
+
+    function half(self) -> f64 {
+        return (self.side as f64) / 2.0
+    }
+
+    function plus(self, by: i32) -> Sq {
+        return Sq { side: self.side + by }
+    }
+
+    function grow(self: ptr<Sq>, by: i32) -> void {
+        self.side = self.side + by
+    }
+}
+
+# A free function of the same name. The method wins on a `Sq` receiver.
+function area(n: i32) -> i32 {
+    return n + 1000
+}
+
+function make() -> Sq {
+    return Sq { side: 4 }
+}
+
+function by_param(s: Sq) -> i32 {
+    return s.area()
+}
+
+function main() -> i32 {
+    let s: Sq = Sq { side: 3 }
+    if s.area() != 9 {
+        return 1
+    }
+    if area(1) != 1001 {
+        return 2
+    }
+    let t = Sq { side: 5 }
+    if t.area() != 25 {
+        return 3
+    }
+    let h: Holder = Holder { inner: s }
+    if h.inner.area() != 9 {
+        return 4
+    }
+    if make().area() != 16 {
+        return 5
+    }
+    if s.plus(1).area() != 16 {
+        return 6
+    }
+    let u = s.plus(7)
+    if u.area() != 100 {
+        return 7
+    }
+    let x = s.half()
+    if x != 1.5 {
+        return 8
+    }
+    if by_param(t) != 25 {
+        return 9
+    }
+    let mut g: Sq = Sq { side: 1 }
+    g.grow(2)
+    if g.area() != 9 {
+        return 10
+    }
+    if Shape.area(Sq { side: 2 }) != 4 {
+        return 11
+    }
+    return 0
+}
