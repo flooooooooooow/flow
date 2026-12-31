@@ -1,0 +1,27 @@
+import "tools/flow_cli/sys.flow"
+
+function main() -> i32 {
+    let html: string = read_text("site/vs-blood/index.html")
+    let docs: string = read_text("docs/comparisons/blood.md")
+    if s_contains(docs, " / 9</strong>") or s_contains(html, "faster than blood") { return 1 }
+    if s_contains(html, "<output></output>\n") or not s_contains(html, "class=slider-call") {
+        errln("slider missing its Flow inspector")
+        return 5
+    }
+    let modules: ptr<ProcStrs> = s_words("hero bench derives lock drum vault desk graph months water loan tasks tape")
+    for i in 0 to sl_len(modules) {
+        let name: string = sl_get(modules, i)
+        if not s_contains(html, "data-module=" + name + ">") or not s_contains(html, "export function " + name + "_") {
+            errln("missing inspector: " + name)
+            return 2
+        }
+    }
+    let files: ptr<ProcStrs> = glob_suffix("examples/blood", ".flow")
+    for i in 0 to sl_len(files) {
+        let path: string = sl_get(files, i)
+        let lines: ptr<ProcStrs> = s_lines(s_chomp_all(read_text(path)))
+        outln(path + "  " + s_itoa(sl_len(lines)) + " physical lines including comments and tests")
+    }
+    if run_argv(s_words("./flow tool examples/blood/page/build.flow --check")) != 0 { return 3 }
+    return run_argv(s_words("./flow tool tests/scripts/blood_examples.flow"))
+}

@@ -14,7 +14,8 @@
 #         [--fail-on-unverified] [--check-ledger]
 #       Verify every ```flow block. --check-ledger fails only on blocks that
 #       regressed against docs/generated/example-status.json; --write-ledger
-#       rewrites it. --run also builds and runs every complete program: a
+#       rewrites it. --run also builds and runs every complete program
+#       (one tagged no-run="reason" is compiled and not run): a
 #       crash or a hang is a failure, an ordinary non-zero exit is not.
 #   strict
 #       Every ```flow block must be verified or an expected error.
@@ -303,7 +304,7 @@ function batch_execute(env: ptr<Env>, results: ptr<ResList>) -> i32 {
     let mut i: i32 = 0
     while i < results.len {
         let r: ptr<Res> = rl_get(results, i)
-        if ft_eq(r.status, "verified") and r.csource as ptr<u8> != null and ft_contains(r.csource, "int32_t main(") {
+        if ft_eq(r.status, "verified") and r.csource as ptr<u8> != null and ft_contains(r.csource, "int32_t main(") and blk_opt(r.blk, "no-run") as ptr<u8> == null {
             let base: string = dir + "/r" + pad4(n)
             n = n + 1
             let _w: bool = ft_write_file(base + ".c", r.csource)

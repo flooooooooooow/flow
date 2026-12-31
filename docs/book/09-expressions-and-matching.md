@@ -207,10 +207,15 @@ scope, including an early return.
 A cleanup of several calls is a block. Its calls run in the order they are
 written:
 
-```flow ignore="excerpt; tests/lang/test_defer_block.flow runs the form"
-defer {
-    flush(log)
-    close(log)
+```flow ignore="excerpt; ./flow test-lang runs the file" from="tests/lang/test_defer_block.flow"
+function plain() -> void {
+    defer note(9)
+    defer {
+        note(1)
+        note(2)
+        note(3)
+    }
+    note(5)
 }
 ```
 

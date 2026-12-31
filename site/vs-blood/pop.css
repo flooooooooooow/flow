@@ -86,9 +86,9 @@
 .rd-page .vs-blood .ic-diff { margin: 0; }
 
 /* One step further: the same idea on a model that moves. */
-.next { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 40px; align-items: start; margin-top: 3.4em; padding-top: 1.6em; border-top: 1px solid var(--rule); perspective: 1500px; perspective-origin: 50% 0; }
+.next { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 40px; align-items: start; margin-top: 3.4em; padding-top: 1.6em; border-top: 1px solid var(--rule); }
 .next > h3 { grid-column: 1 / -1; margin: 0 0 1.3em; font: inherit; color: #fff; text-wrap: balance; }
-.next > .pop-stage, .next > .pop-grid, .next > .claims { margin: 0; transform-origin: 50% 100%; transform: rotateX(calc((1 - var(--q, 1)) * -62deg)); }
+.next > .pop-stage, .next > .pop-grid, .next > .claims { margin: 0; }
 .next > .pop-grid { grid-column: 1 / -1; }
 .next-code p { margin: 1.3em 0 0; color: #b3b0a7; font-size: 14px; line-height: 1.55; text-wrap: pretty; }
 .next-code p code { font: inherit; color: #fff; }
@@ -175,4 +175,13 @@
   .ways-tabs button:last-child { grid-column: span 3; }
   .ways-tabs button { padding: 0 3px !important; font-size: 13px; }
   .way { grid-template-columns: minmax(0, 1fr); gap: 24px; min-height: 0; }
+}
+
+/* On a phone the bars are drawn on a second line, under the label, in rows of
+   62 px (art/bars.flow). The served rows are 46 px, for a wide screen. */
+@media (max-width: 640px) {
+  #bench .bs-canvas-layer { height: 248px !important; }
+  #bench .bs-stage { height: 130px !important; overflow: hidden; }
+  #bench .bs-row-text { height: 62px !important; }
+  #bench .bs-row-text:nth-child(2) { top: 62px !important; }
 }

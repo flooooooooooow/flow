@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in
+  `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
 - A program can have 64 MiB of C. The limit was 4 MiB, and the error now names it. (#2653)
 
 ## [2.1.0] - 2026-12-31
