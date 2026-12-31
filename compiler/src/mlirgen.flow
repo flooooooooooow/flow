@@ -2520,7 +2520,12 @@ function mlg_resolve_operand(l: i32, r: i32) -> i32 {
     if l == MT_F64 or r == MT_F64 { return MT_F64 }
     if l == MT_F32 or r == MT_F32 { return MT_F32 }
     if l == MT_INDEX and r == MT_INDEX { return MT_INDEX }
-    if l == MT_INDEX or r == MT_INDEX { return MT_I32 }
+    # A loop counter takes the width of the other side: `n + i` with an i64 n
+    # is 64 bits wide.
+    if l == MT_INDEX or r == MT_INDEX {
+        let other: i32 = if l == MT_INDEX { r } else { l }
+        return if other == MT_I64 or other == MT_I128 { other } else { MT_I32 }
+    }
     if l == MT_I1 or r == MT_I1 { return MT_I1 }
     if l == MT_PTR or r == MT_PTR { return MT_PTR }
     if mlg_is_int_mt(l) == 1 or mlg_is_int_mt(r) == 1 {
