@@ -27,3 +27,15 @@ function measured() -> f64 {
 export function measured_here() -> f64 {
     return measured()
 }
+
+export function pointed(x: f64) -> ptr<Wide> {
+    let p: ptr<Wide> = malloc(8) as ptr<Wide>
+    p.v = x
+    return p
+}
+
+export function pointed(x: i32) -> ptr<Narrow> {
+    let p: ptr<Narrow> = malloc(4) as ptr<Narrow>
+    p.v = x
+    return p
+}

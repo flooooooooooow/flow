@@ -27,6 +27,22 @@ and narrow an inferred `u8` local on assignment. Check both backends over all
 Rules for mixed signedness, wider operands, overflow, and explicit casts
 remain open.
 
+### 2026-12-31: Type a call by the function it calls (#2636)
+
+**Context:** the checker typed a call by the first candidate that fitted, from
+a list that spans every module. Typing it by the function it calls changes
+what two kinds of program do in a program of several modules. One that
+annotates a result with the type of another overload is now refused. An
+unannotated `let` of an overload declared in the calling file now has the
+result type of the function it calls, so its arithmetic can differ.
+
+**Decision (owner, 2026-12-31):** approved, for the release after 2.1.0.
+
+Measured after the decision: a bundle build of one file changes in the same
+way. A build without the bundle is unchanged.
+
+**Resolved:** 2026-12-31.
+
 ### 2026-12-30: Four kinds of `test` block (#2527)
 
 **Context:** `test "name" { }` runs once and

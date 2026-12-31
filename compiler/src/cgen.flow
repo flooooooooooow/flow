@@ -3282,7 +3282,7 @@ function flowc_cgen_find_fn(arena: AstArena, src: ptr<u8>, start: i32, end: i32)
 # and the bundle appends the templates of earlier modules to each later
 # module, where one must not turn a plain function of the same name into an
 # overload.
-function flowc_cgen_count_overloads(arena: AstArena, src: ptr<u8>, start: i32, end: i32) -> i32 {
+export function flowc_cgen_count_overloads(arena: AstArena, src: ptr<u8>, start: i32, end: i32) -> i32 {
     let mut count: i32 = 0
     let ix: ptr<AstIndex> = flowc_ast_ix(arena, src)
     if ix != null and end > start and start >= 0 {
@@ -4001,17 +4001,17 @@ function flowc_cgen_overload_arg_score(w: ptr<CgenBuf>, arena: AstArena, src: pt
     return 10
 }
 
-# A call to a function no module of this unit defines under its plain name
-# but an earlier module of the bundle defines as overloads: write the mangled
-# name of the overload the arguments fit best (an exact fit first, then the
-# first of the best score) and return 1. Return 0 when nothing is recorded or
-# no overload takes this many arguments (#1044).
-function flowc_cgen_put_imported_overload(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
+# The overload an earlier module of the bundle defines that the arguments of
+# `call` fit best (an exact fit first, then the first of the best score), as the
+# offset of its parameter types in the signature table (#1044). -1 when no
+# overload takes them, -2 when the name has none recorded.
+function flowc_cgen_pick_imported_overload(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
     let buf: ptr<u8> = w[0].sigs
     let blen: i32 = w[0].sigs_len
     if buf == null or blen <= 0 {
-        return 0
+        return 0 - 2
     }
+    let mut seen: i32 = 0
     let cs: i32 = arena.nodes[call].name_start
     let nlen: i32 = arena.nodes[call].name_end - cs
     let nargs: i32 = flowc_ast_chain_len(arena, arena.nodes[call].a)
@@ -4049,6 +4049,7 @@ function flowc_cgen_put_imported_overload(w: ptr<CgenBuf>, arena: AstArena, src:
                 }
             }
             if hit == 1 {
+                seen = 1
                 # Score the parameter list buf[vpos, v) against the arguments.
                 let mut score: i32 = 0
                 let mut exact: i32 = 1
@@ -4098,10 +4099,23 @@ function flowc_cgen_put_imported_overload(w: ptr<CgenBuf>, arena: AstArena, src:
             }
         }
     }
+    if seen == 0 {
+        return 0 - 2
+    }
+    return best
+}
+
+# Write the mangled name of the imported overload the call calls and return 1,
+# or return 0 when there is none to call.
+function flowc_cgen_put_imported_overload(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
+    let best: i32 = flowc_cgen_pick_imported_overload(w, arena, src, call)
     if best < 0 {
         return 0
     }
-    flowc_cgen_put_span(w, src, cs, cs + nlen)
+    let buf: ptr<u8> = w[0].sigs
+    let blen: i32 = w[0].sigs_len
+    let cs: i32 = arena.nodes[call].name_start
+    flowc_cgen_put_span(w, src, cs, arena.nodes[call].name_end)
     let mut q: i32 = best
     if buf[q] != 0 {
         flowc_cgen_putc(w, 95)
@@ -4892,22 +4906,53 @@ export function flowc_cgen_type_is_struct(arena: AstArena, src: ptr<u8>, rt: i32
 
 # The return type of an imported function that returns a struct, from the
 # `__flowret_NAME` declaration resolve.flow forwards (#2585), else AST_NONE.
+# An overload's declaration has the mangled name of the function (#2636).
 function flowc_cgen_imported_ret_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
     let ns: i32 = arena.nodes[call].name_start
     let ne: i32 = arena.nodes[call].name_end
-    let off: i32 = flowc_cgen_wsig_find(w, src, ns, ne)
-    # Only a struct return has a stub, so a scalar one needs no search.
-    if off < 0 or flowc_cgen_sig_ctype_is(w, off, "void") == 1 or flowc_cgen_sig_ctype_is(w, off, "int32_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "int64_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint8_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint32_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint64_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "bool") == 1 or flowc_cgen_sig_ctype_is(w, off, "float") == 1 or flowc_cgen_sig_ctype_is(w, off, "double") == 1 or flowc_cgen_sig_ctype_is(w, off, "const char*") == 1 {
+    let pick: i32 = flowc_cgen_pick_imported_overload(w, arena, src, call)
+    if pick == 0 - 1 {
         return AST_NONE
+    }
+    # The parameter types of the overload, "" for a plain function.
+    let mut tail: i32 = 0
+    if pick >= 0 {
+        while w[0].sigs[pick + tail] != 0 {
+            tail = tail + 1
+        }
+    } else {
+        let off: i32 = flowc_cgen_wsig_find(w, src, ns, ne)
+        # Only a struct return has a stub, so a scalar one needs no search.
+        if off < 0 or flowc_cgen_sig_ctype_is(w, off, "void") == 1 or flowc_cgen_sig_ctype_is(w, off, "int32_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "int64_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint8_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint32_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint64_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "bool") == 1 or flowc_cgen_sig_ctype_is(w, off, "float") == 1 or flowc_cgen_sig_ctype_is(w, off, "double") == 1 or flowc_cgen_sig_ctype_is(w, off, "const char*") == 1 {
+            return AST_NONE
+        }
+    }
+    let mut more: i32 = 0
+    if tail > 0 {
+        more = tail + 1
     }
     let prefix: string = "__flowret_"
     let pl: i32 = strlen(prefix) as i32
     let mut i: i32 = 0
     while i < arena.len {
-        if arena.nodes[i].kind == AST_STRUCT and arena.nodes[i].name_end - arena.nodes[i].name_start == pl + (ne - ns) {
+        if arena.nodes[i].kind == AST_STRUCT and arena.nodes[i].name_end - arena.nodes[i].name_start == pl + (ne - ns) + more {
             let at: i32 = arena.nodes[i].name_start
-            if flowc_cgen_span_is(src, at, at + pl, prefix) == 1 and flowc_cgen_span_eq(src, ns, ne, at + pl, arena.nodes[i].name_end) == 1 {
-                return arena.nodes[arena.nodes[i].a].a
+            if flowc_cgen_span_is(src, at, at + pl, prefix) == 1 and flowc_cgen_span_eq(src, ns, ne, at + pl, at + pl + (ne - ns)) == 1 {
+                let mut k: i32 = 0
+                let mut q: i32 = at + pl + (ne - ns)
+                while k < more {
+                    let mut c: u8 = 95
+                    if k > 0 and w[0].sigs[pick + k - 1] != 44 {
+                        c = w[0].sigs[pick + k - 1]
+                    }
+                    if src[q + k] != c {
+                        break
+                    }
+                    k = k + 1
+                }
+                if k == more {
+                    return arena.nodes[arena.nodes[i].a].a
+                }
             }
         }
         i = i + 1

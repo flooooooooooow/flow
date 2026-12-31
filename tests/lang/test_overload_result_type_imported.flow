@@ -1,7 +1,7 @@
 # A call is typed by the function it calls, when another module declares an
 # overload, or a function of the same name, first (#2636). Exit 0 on success.
 
-import tests.fixtures.modules.testlib.typed_overloads { Narrow, shaped, lifted, measured_here }
+import tests.fixtures.modules.testlib.typed_overloads { Narrow, shaped, lifted, pointed, measured_here }
 
 function measured() -> i32 {
     return 7
@@ -38,6 +38,22 @@ function main() -> i32 {
     let z: f64 = lifted(2.5).v
     if z != 2.5 {
         return 4
+    }
+    let low = lifted(7).v
+    if low / 2 * 2 != 6 {
+        return 10
+    }
+    let high = lifted(2.5).v
+    if high != 2.5 {
+        return 11
+    }
+    let near = pointed(7).v
+    if near / 2 * 2 != 6 {
+        return 12
+    }
+    let far = pointed(2.5).v
+    if far != 2.5 {
+        return 13
     }
     let own = measured()
     if own - 7 != 0 {

@@ -4,6 +4,11 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: in a program of several modules, a call is typed by the function it calls (#2636). `mk(7).v`
+  had the type it has in the first overload declared, and a call of a function had the result type of a
+  function of the same name in another file. A bundle build of one
+  file types a call of its own overloads the same way. A build without the bundle is unchanged. Covered by `tests/lang/test_overload_result_type_imported.flow`.
+
 ## [2.1.0] - 2026-12-31
 
 Flow 2.1.0, with compiler 0.12.0.
@@ -92,10 +97,6 @@ Flow 2.1.0, with compiler 0.12.0.
   after the call when the callee only indexes it. Nested const arrays are still rebuilt at each read.
   Covered by `tests/lang/test_const_array_argument.flow` and `tests/scripts/mlir_const_arrays.flow`.
 - Standard library: `str_next_word` in `std.string` splits on Unicode white space.
-- Compiler: in a program of several modules, a call is typed by the function it calls (#2636). `mk(7).v`
-  had the type it has in the first overload declared, and a call of a function had the result type of a
-  function of the same name in another file. Overloads declared in a program of one file are typed as
-  before. Covered by `tests/lang/test_overload_result_type_imported.flow`.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and
