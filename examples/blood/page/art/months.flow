@@ -1,0 +1,650 @@
+# Twelve moons for twelve months.
+#
+# Ported from Blood's home page (site/app in github.com/anomalyco/blood, tag
+# v0.0.28). Copyright (c) 2026 Anomaly, MIT. licenses/THIRD-PARTY-NOTICES.md
+# has the notice.
+
+import "ink.flow"
+import "shared.flow"
+
+struct RefineState {
+    value: u32,
+    pos: f32,
+    vel: f32,
+    exact: f32,
+    has_exact: bool,
+    dragging: bool,
+    ptr_down: bool,
+    pointer: bool,
+    drag_id: u32,
+    start_x: f32,
+    w: f32,
+    h: f32,
+    dpr: f32,
+    visible: bool,
+    hidden: bool,
+    reduced: bool,
+    muted: bool,
+    animating: bool,
+    raf_on: bool,
+    plate_ready: bool,
+    plate_w: f32,
+    plate_h: f32,
+    plate_dpr: f32,
+    plate_kawaii: bool,
+    kawaii: bool,
+    dancing: bool,
+    df: DanceFrame,
+    needs_paint: bool
+}
+
+struct refine_Moon {
+    lx: f32,
+    ly: f32,
+    lz: f32,
+    ox: f32,
+    oy: f32,
+    cxs: [f32; 7],
+    cys: [f32; 7],
+    crs: [f32; 7],
+    rels: [f32; 7],
+    n: u64
+}
+
+function refine_paint(s: ptr<RefineState>) {
+    let w: f32 = if s.w < 1.0 { 880.0 } else { roundf(s.w) }
+    let h: f32 = if s.h < 1.0 { 100.0 } else { roundf(s.h) }
+    let cw: f32 = w / 14.0
+    let moon_r: f32 = refine_moon_r(cw, h)
+    let cy: f32 = refine_cy(h)
+    let pitch: f32 = refine_pitch(cw)
+    let mut c: Canvas = canvas_new()
+    let bake_scale: f32 = if s.dpr > 2.0 { 3.0 } else { 2.0 }
+    let need_bake: bool = not s.plate_ready or s.plate_kawaii != false or fabsf(s.plate_w - w) > 0.5 or fabsf(s.plate_h - h) > 0.5 or fabsf(s.plate_dpr - bake_scale) > 0.01
+    if need_bake {
+        let grid: Vec<f32> = ht_noise_grid()
+        canvas_offscreen_begin(&c, 0, 1, 1)
+        canvas_size(&c, w, h, bake_scale)
+        canvas_clear_rect(&c, 0.0, 0.0, w, h)
+        refine_bake_stars(&c, grid, w, h)
+        canvas_offscreen_end(&c)
+        canvas_offscreen_begin(&c, 1, 1, 1)
+        canvas_size(&c, w, h, bake_scale)
+        canvas_clear_rect(&c, 0.0, 0.0, w, h)
+        refine_bake_moons(&c, grid, w, h, false)
+        canvas_offscreen_end(&c)
+        canvas_offscreen_begin(&c, 2, 1, 1)
+        canvas_size(&c, w, h, bake_scale)
+        canvas_clear_rect(&c, 0.0, 0.0, w, h)
+        refine_bake_moons(&c, grid, w, h, true)
+        canvas_offscreen_end(&c)
+        canvas_offscreen_begin(&c, 3, 1, 1)
+        canvas_size(&c, w, h, bake_scale)
+        canvas_clear_rect(&c, 0.0, 0.0, w, h)
+        refine_bake_wall(&c, cw, w, h, cy, moon_r, pitch, true, 0.8)
+        canvas_offscreen_end(&c)
+        canvas_offscreen_begin(&c, 4, 1, 1)
+        canvas_size(&c, w, h, bake_scale)
+        canvas_clear_rect(&c, 0.0, 0.0, w, h)
+        refine_bake_wall(&c, 13.0 * cw, w, h, cy, moon_r, pitch, true, 0.8)
+        canvas_offscreen_end(&c)
+    }
+    canvas_size(&c, w, h, bake_scale)
+    canvas_clear_rect(&c, 0.0, 0.0, w, h)
+    let pad: f32 = refine_pad(cw)
+    let pos: f32 = s.pos
+    let band_l: f32 = (pos + pad) * cw
+    let band_r: f32 = (pos + 1.0 - pad) * cw
+    let d: DanceFrame = if s.reduced { kw_rest_frame() } else { s.df }
+    canvas_draw_offscreen(&c, 0, 0.0, 0.0, w, h)
+    canvas_save(&c)
+    canvas_begin_path(&c)
+    if band_l > 0.0 { canvas_rect(&c, 0.0, 0.0, band_l, h) }
+    if band_r < w { canvas_rect(&c, band_r, 0.0, w - band_r, h) }
+    canvas_clip(&c)
+    refine_draw_strip(&c, 1, w, h, bake_scale, cw, cy, pos, d)
+    canvas_restore(&c)
+    canvas_save(&c)
+    canvas_begin_path(&c)
+    canvas_rect(&c, band_l, 0.0, band_r - band_l, h)
+    canvas_clip(&c)
+    refine_draw_strip(&c, 2, w, h, bake_scale, cw, cy, pos, d)
+    canvas_restore(&c)
+    let er: f32 = moon_r * 0.86
+    let pip_len: f32 = if moon_r < 13.0 { 1.8 } else { refine_clamp(er * 0.2, 2.8, 3.8) }
+    let out_l: f32 = refine_smooth((0.92 - pos) / 0.72)
+    if out_l > 0.01 {
+        canvas_alpha(&c, out_l)
+        canvas_draw_offscreen(&c, 3, 0.0, 0.0, w, h)
+    }
+    let out_r: f32 = refine_smooth((pos - 12.08) / 0.72)
+    if out_r > 0.01 {
+        canvas_alpha(&c, out_r)
+        canvas_draw_offscreen(&c, 4, 0.0, 0.0, w, h)
+    }
+    canvas_alpha(&c, 1.0)
+    let out_max: f32 = if out_l > out_r { out_l } else { out_r }
+    let moon_top: f32 = cy + moon_r + 3.5
+    let sock_top: f32 = cy + er + (if er < 12.0 { 1.1 } else { 1.8 }) + pip_len + 1.5
+    let pip_top: f32 = moon_top + (sock_top - moon_top) * out_max
+    if h > pip_top {
+        canvas_fill_rgba(&c, 33, 120, 228, 1.0)
+        canvas_fill_rect(&c, (pos + 0.5) * cw - 0.75, pip_top, 1.5, h - pip_top)
+    }
+    let bytes: Canvas = c
+    canvas_show("#cv-refine", &bytes)
+    if need_bake {
+        s.plate_ready = true
+        s.plate_w = w
+        s.plate_h = h
+        s.plate_dpr = bake_scale
+        s.plate_kawaii = false
+    }
+}
+
+function refine_new(init: ptr<u8>) -> RefineState {
+    let parsed: u64 = 13
+    let v: u32 = if parsed > 13 { 13 } else { (parsed as u32) }
+    return RefineState { value: v, pos: (v as f32), vel: 0.0, exact: 0.0, has_exact: false, dragging: false, ptr_down: false, pointer: false, drag_id: 0, start_x: 0.0, w: 880.0, h: 100.0, dpr: 2.0, visible: true, hidden: false, reduced: false, muted: false, animating: false, raf_on: false, plate_ready: false, plate_w: 0.0, plate_h: 0.0, plate_dpr: 0.0, plate_kawaii: false, kawaii: false, dancing: false, df: kw_rest_frame(), needs_paint: false }
+}
+
+function stage_refine_tick(s: ptr<RefineState>, dt: f32) {
+    if not s.animating { return }
+    let goal: f32 = refine_goal(s[0])
+    let duration: f32 = if s.dragging and s.has_exact { 0.085 } else { 0.30 }
+    let got_1: T_f32_f32 = refine_advance(s.pos, s.vel, goal, dt, duration)
+    let np: f32 = got_1.v0
+    let nv: f32 = got_1.v1
+    s.pos = np
+    s.vel = nv
+    if fabsf(goal - s.pos) < 0.0005 and fabsf(s.vel) < 0.006 {
+        s.pos = goal
+        s.vel = 0.0
+        s.animating = false
+    }
+}
+
+function refine_moon_r(cw: f32, h: f32) -> f32 {
+    let r: f32 = minf(cw * 0.352, (h - 24.0) * 0.39)
+    return refine_clamp(r, 8.2, 22.8)
+}
+
+function refine_cy(h: f32) -> f32 {
+    return floorf(h * 0.51 + 0.5)
+}
+
+function refine_pitch(cw: f32) -> f32 {
+    return refine_clamp(cw * 0.028, 1.14, 1.55)
+}
+
+function refine_bake_stars(c: ptr<Canvas>, grid: Vec<f32>, w: f32, h: f32) {
+    let cw: f32 = w / 14.0
+    let moon_r: f32 = refine_moon_r(cw, h)
+    let cy: f32 = refine_cy(h)
+    let pitch: f32 = refine_pitch(cw)
+    let star_count: i32 = refine_floor_i(refine_clamp(w * 0.115, 26.0, 98.0) + 0.5)
+    let mut st: u64 = 7333
+    let mut si: i32 = 0
+    while si < star_count {
+        let got_1: T_u64_f32 = refine_rand_next(st)
+        let st1: u64 = got_1.v0
+        let r1: f32 = got_1.v1
+        st = st1
+        let got_2: T_u64_f32 = refine_rand_next(st)
+        let st2: u64 = got_2.v0
+        let r2: f32 = got_2.v1
+        st = st2
+        let sx: f32 = r1 * w
+        let sy: f32 = r2 * (h - 3.0)
+        let slot: f32 = refine_clamp(floorf(sx / cw), 0.0, 13.0)
+        let mx: f32 = (slot + 0.5) * cw
+        let excl: f32 = moon_r + (if w < 480.0 { 2.8 } else { 5.2 })
+        if refine_hypot(sx - mx, sy - cy) >= excl {
+            let got_3: T_u64_f32 = refine_rand_next(st)
+            let st3: u64 = got_3.v0
+            let r3: f32 = got_3.v1
+            st = st3
+            let d: f32 = 0.65 + powf(r3, 4.2) * 1.15
+            let got_4: T_u64_f32 = refine_rand_next(st)
+            let st4: u64 = got_4.v0
+            let r4: f32 = got_4.v1
+            st = st4
+            let edge: f32 = refine_smooth(minf(sx, w - sx) / 16.0) * refine_smooth(minf(sy, h - sy) / 11.0)
+            let alpha: f32 = (0.14 + r4 * 0.58) * edge
+            canvas_fill_rgba(c, 237, 236, 231, alpha)
+            canvas_fill_rect(c, sx - d * 0.5, sy - d * 0.5, d, d)
+            if d > 1.36 and w >= 500.0 {
+                canvas_fill_rgba(c, 237, 236, 231, alpha * 0.45)
+                canvas_fill_rect(c, sx - 3.2, sy - 0.3, 6.4, 0.6)
+                canvas_fill_rect(c, sx - 0.3, sy - 3.2, 0.6, 6.4)
+            }
+        }
+        si += 1
+    }
+    let band_h: f32 = maxf(3.5, moon_r * 0.34)
+    let mut rj: i32 = refine_floor_i((cy - band_h * 1.8) / pitch)
+    let rjmax: i32 = refine_ceil_i((cy + band_h * 1.8) / pitch)
+    while rj <= rjmax {
+        let ry: f32 = ((rj as f32) + 0.5) * pitch
+        if ry >= cy - band_h * 1.8 and ry <= cy + band_h * 1.8 {
+            let rstagger: f32 = if rj % 2 == 0 { 0.0 } else { 0.5 * pitch }
+            let mut ri: i32 = refine_floor_i((cw + 1.0 - rstagger) / pitch)
+            let rimax: i32 = refine_ceil_i((13.0 * cw - 1.0 - rstagger) / pitch)
+            while ri <= rimax {
+                let rx: f32 = ((ri as f32) + 0.5) * pitch + rstagger
+                if rx > cw + 0.5 and rx < 13.0 * cw - 0.5 {
+                    let rslot: f32 = refine_clamp(floorf(rx / cw), 1.0, 12.0)
+                    let rmx: f32 = (rslot + 0.5) * cw
+                    if refine_hypot(rx - rmx, ry - cy) >= moon_r - 0.5 {
+                        let rg: f32 = refine_grain(ri, rj)
+                        if rg > -0.15 {
+                            let end_fade: f32 = refine_smooth(minf(rx - cw, 13.0 * cw - rx) / maxf(6.0, cw * 0.25))
+                            let vert: f32 = expf(0.0 - refine_sq((ry - cy) / band_h))
+                            let mist: f32 = 0.5 + 0.5 * ht_noise_at(grid, rx * 0.045, ry * 0.14)
+                            let tone: f32 = vert * end_fade * mist * 0.115
+                            if tone > 0.022 { refine_dot(c, rx, ry, pitch, tone, rg, false) }
+                        }
+                    }
+                }
+                ri += 1
+            }
+        }
+        rj += 1
+    }
+    refine_bake_wall(c, cw, w, h, cy, moon_r, pitch, false, 0.32)
+    refine_bake_wall(c, 13.0 * cw, w, h, cy, moon_r, pitch, false, 0.32)
+}
+
+function refine_bake_moons(c: ptr<Canvas>, grid: Vec<f32>, w: f32, h: f32, red: bool) {
+    let cw: f32 = w / 14.0
+    let moon_r: f32 = refine_moon_r(cw, h)
+    let er: f32 = moon_r * 0.86
+    let pip: f32 = if moon_r < 13.0 { 1.8 } else { refine_clamp(er * 0.2, 2.8, 3.8) }
+    let cy: f32 = refine_cy(h)
+    let pitch: f32 = refine_pitch(cw)
+    let halo: f32 = maxf(2.6, moon_r * 0.22)
+    let max_j: i32 = refine_floor_i(h / pitch)
+    let max_i: i32 = refine_floor_i(w / pitch)
+    let mut n: u64 = 0
+    while n < 14 {
+        let mx: f32 = ((n as f32) + 0.5) * cw
+        let is_month: bool = n >= 1 and n <= 12
+        if is_month {
+            let sp: refine_Moon = refine_moon_spec(n - 1)
+            let reach_v: f32 = moon_r + halo
+            let j0_v: i32 = refine_clamp_i(refine_floor_i((cy - reach_v) / pitch), 0, max_j)
+            let j1_v: i32 = refine_clamp_i(refine_ceil_i((cy + reach_v) / pitch), 0, max_j)
+            let mut j: i32 = j0_v
+            while j <= j1_v {
+                let y: f32 = ((j as f32) + 0.5) * pitch
+                let stagger: f32 = if j % 2 == 0 { 0.0 } else { 0.5 * pitch }
+                let i0: i32 = refine_clamp_i(refine_floor_i((mx - reach_v - stagger) / pitch), 0, max_i)
+                let i1: i32 = refine_clamp_i(refine_ceil_i((mx + reach_v - stagger) / pitch), 0, max_i)
+                let mut i: i32 = i0
+                while i <= i1 {
+                    let x: f32 = ((i as f32) + 0.5) * pitch + stagger
+                    let dx: f32 = x - mx
+                    let dy: f32 = y - cy
+                    let dist: f32 = refine_hypot(dx, dy)
+                    if dist <= reach_v {
+                        let g: f32 = refine_grain(i, j)
+                        let tone: f32 = refine_moon_light(sp, grid, dx / moon_r, dy / moon_r, moon_r)
+                        if tone > 0.016 {
+                            if red {
+                                refine_dot(c, x, y, pitch, minf(0.99, tone * 0.99 + 0.05), g, true)
+                            } else {
+                                refine_dot(c, x, y, pitch, tone * 0.9, g, false)
+                            }
+                        }
+                        if red and dist > moon_r - 0.5 {
+                            let out: f32 = (dist - (moon_r - 0.5)) / halo
+                            let angle: f32 = atan2f(dy, dx)
+                            let side: f32 = refine_unit_f(cosf(angle) * sp.lx + sinf(angle) * sp.ly + 0.45)
+                            let glow: f32 = expf(0.0 - refine_sq(out * 2.15)) * (0.07 + 0.22 * side)
+                            if glow > 0.022 { refine_dot(c, x, y, pitch, glow, g, true) }
+                        }
+                    }
+                    i += 1
+                }
+                j += 1
+            }
+        } else {
+            let reach_v2: f32 = er + pip + (if er < 12.0 { 3.5 } else { 5.5 })
+            let j0_v2: i32 = refine_clamp_i(refine_floor_i((cy - reach_v2) / pitch), 0, max_j)
+            let j1_v2: i32 = refine_clamp_i(refine_ceil_i((cy + reach_v2) / pitch), 0, max_j)
+            let mut j2: i32 = j0_v2
+            while j2 <= j1_v2 {
+                let y2: f32 = ((j2 as f32) + 0.5) * pitch
+                let stagger2: f32 = if j2 % 2 == 0 { 0.0 } else { 0.5 * pitch }
+                let i0_2: i32 = refine_clamp_i(refine_floor_i((mx - reach_v2 - stagger2) / pitch), 0, max_i)
+                let i1_2: i32 = refine_clamp_i(refine_ceil_i((mx + reach_v2 - stagger2) / pitch), 0, max_i)
+                let mut i2: i32 = i0_2
+                while i2 <= i1_2 {
+                    let x2: f32 = ((i2 as f32) + 0.5) * pitch + stagger2
+                    let dx2: f32 = x2 - mx
+                    let dy2: f32 = y2 - cy
+                    let g2: f32 = refine_grain(i2, j2)
+                    let tone2: f32 = refine_socket_light(dx2, dy2, er, pip, pitch, red)
+                    if tone2 > 0.016 { refine_dot(c, x2, y2, pitch, tone2, g2, red) }
+                    i2 += 1
+                }
+                j2 += 1
+            }
+        }
+        n += 1
+    }
+}
+
+function refine_bake_wall(c: ptr<Canvas>, wx: f32, w: f32, h: f32, cy: f32, moon_r: f32, pitch: f32, red: bool, mult: f32) {
+    let top: f32 = cy - moon_r * 1.05
+    let bot: f32 = minf(h - 3.0, cy + moon_r * 1.18)
+    let max_j: i32 = refine_floor_i(h / pitch)
+    let max_i: i32 = refine_floor_i(w / pitch)
+    let mut j: i32 = refine_clamp_i(refine_floor_i(top / pitch), 0, max_j)
+    let jmax: i32 = refine_clamp_i(refine_ceil_i(bot / pitch), 0, max_j)
+    while j <= jmax {
+        let y: f32 = ((j as f32) + 0.5) * pitch
+        if y >= top and y <= bot {
+            let stagger: f32 = if j % 2 == 0 { 0.0 } else { 0.5 * pitch }
+            let mut i: i32 = refine_clamp_i(refine_floor_i((wx - pitch - stagger) / pitch), 0, max_i)
+            let imax: i32 = refine_clamp_i(refine_ceil_i((wx + pitch - stagger) / pitch), 0, max_i)
+            while i <= imax {
+                let x: f32 = ((i as f32) + 0.5) * pitch + stagger
+                let fade: f32 = refine_smooth((y - top) / maxf(7.0, moon_r * 0.55)) * refine_smooth((bot - y) / maxf(7.0, moon_r * 0.45))
+                refine_fence_dot(c, x, y, wx, fade, pitch, j, refine_grain(i, j), red, mult)
+                i += 1
+            }
+        }
+        j += 1
+    }
+}
+
+function refine_pad(cw: f32) -> f32 {
+    return refine_clamp((cw - 24.0) / 560.0 + 0.03, 0.03, 0.095)
+}
+
+function refine_draw_strip(c: ptr<Canvas>, slot: u32, w: f32, h: f32, scale: f32, cw: f32, cy: f32, pos: f32, d: DanceFrame) {
+    if not d.active {
+        canvas_draw_offscreen(c, slot, 0.0, 0.0, w, h)
+        return
+    }
+    let dg: f32 = d.gain
+    let sw: f32 = cw * scale
+    let sh: f32 = h * scale
+    for n in (0 as u64) to 14 {
+        let nf: f32 = (n as f32)
+        let sx: f32 = nf * sw
+        let mx: f32 = (nf + 0.5) * cw
+        let valid: bool = n >= 1 and n <= 12
+        let active: f32 = maxf(0.0, 1.0 - fabsf(pos - nf))
+        let mut dx: f32 = 0.0
+        let mut dy: f32 = 0.0
+        let mut rot: f32 = 0.0
+        let mut sc: f32 = 1.0
+        if valid {
+            let ph: f32 = d.beat_pos * 3.1415927 - nf * 0.55
+            let wave: f32 = sinf(ph)
+            dy = wave * (2.0 + 7.5 * dg) - d.kick * (1.5 + 5.0 * dg + active * 6.0 * dg)
+            rot = cosf(ph) * (0.04 + 0.16 * dg)
+            sc = 1.0 + d.kick * (0.04 + 0.14 * dg + active * 0.12 * dg)
+        } else {
+            dx = d.snare * sinf(d.beat_pos * 3.1415927 * 2.0 + nf * 1.7) * (1.6 + 4.2 * dg)
+            rot = d.snare * (d.parity as f32) * (0.06 + 0.14 * dg)
+        }
+        canvas_save(c)
+        canvas_translate(c, mx + dx, cy + dy)
+        if rot != 0.0 { canvas_rotate(c, rot) }
+        if sc != 1.0 { canvas_scale(c, sc, sc) }
+        canvas_draw_offscreen_sub(c, slot, sx, 0.0, sw, sh, 0.0 - cw * 0.5, 0.0 - cy, cw, h)
+        canvas_restore(c)
+    }
+}
+
+function refine_clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    return maxf(lo, minf(hi, x))
+}
+
+function refine_smooth(t: f32) -> f32 {
+    let u: f32 = refine_unit_f(t)
+    return u * u * (3.0 - 2.0 * u)
+}
+
+function refine_goal(s: RefineState) -> f32 {
+    if s.dragging and s.has_exact { return s.exact }
+    return (s.value as f32)
+}
+
+function refine_advance(x: f32, v: f32, target: f32, dt: f32, duration: f32) -> T_f32_f32 {
+    let w: f32 = 6.2831853 / duration
+    let off: f32 = x - target
+    let k: f32 = v + w * off
+    let decay: f32 = expf(0.0 - w * dt)
+    return T_f32_f32 { v0: target + (off + k * dt) * decay, v1: (v - w * k * dt) * decay }
+}
+
+function refine_floor_i(x: f32) -> i32 {
+    return (floorf(x) as i32)
+}
+
+function refine_rand_next(st: u64) -> T_u64_f32 {
+    let nxt: u64 = (st * 16807) & 4294967295
+    return T_u64_f32 { v0: nxt, v1: (nxt as f32) / 4294967296.0 }
+}
+
+function refine_hypot(a: f32, b: f32) -> f32 {
+    return hypotf(a, b)
+}
+
+function refine_ceil_i(x: f32) -> i32 {
+    return (ceilf(x) as i32)
+}
+
+function refine_grain(col: i32, row: i32) -> f32 {
+    let cu: u32 = if col < 0 { ((4294967296 + (col as i64)) as u32) } else { (col as u32) }
+    let ru: u32 = if row < 0 { ((4294967296 + (row as i64)) as u32) } else { (row as u32) }
+    let h0: u32 = (cu * 73856093) ^ (ru * 19349663)
+    let h1: u32 = (h0 ^ (h0 >> 16)) * 0x45d9f3b
+    return (((h1 as f64) / 4294967296.0 - 0.5) as f32) * 2.0
+}
+
+function refine_sq(x: f32) -> f32 {
+    return x * x
+}
+
+function refine_dot(c: ptr<Canvas>, x: f32, y: f32, pitch: f32, tone: f32, g: f32, red: bool) {
+    if tone <= 0.016 { return }
+    let t: f32 = tone * (1.0 + 0.16 * g)
+    if t <= 0.016 { return }
+    let size: f32 = pitch * minf(1.04, sqrtf(t))
+    if size <= 0.08 { return }
+    let a: f32 = minf(1.0, t * (if red { 2.7 } else { 2.5 }))
+    if red {
+        if t > 0.97 {
+            canvas_fill_rgba(c, 72, 152, 255, a)
+        } elif t > 0.68 {
+            canvas_fill_rgba(c, 44, 133, 245, a)
+        } else {
+            canvas_fill_rgba(c, 23, 115, 229, a)
+        }
+    } elif t > 0.92 {
+        canvas_fill_rgba(c, 255, 255, 255, a)
+    } else {
+        canvas_fill_rgba(c, 237, 236, 231, a)
+    }
+    canvas_fill_rect(c, x - size * 0.5, y - size * 0.5, size, size)
+}
+
+function refine_moon_spec(idx: u64) -> refine_Moon {
+    let s: f32 = ((idx as f32) - 5.5) / 5.5
+    let phi: f32 = s * 0.65 * 3.1415927
+    let elev: f32 = 0.38
+    let horiz: f32 = cosf(elev)
+    let lx: f32 = 0.0 - sinf(phi) * horiz
+    let ly: f32 = 0.0 - sinf(elev)
+    let lz: f32 = cosf(phi) * horiz
+    let mut st: u64 = 4157 + idx * 977
+    let got_1: T_u64_f32 = refine_rand_next(st)
+    let st1: u64 = got_1.v0
+    let r1: f32 = got_1.v1
+    let ox: f32 = 7.0 + r1 * 80.0
+    let got_2: T_u64_f32 = refine_rand_next(st1)
+    let st2: u64 = got_2.v0
+    let r2: f32 = got_2.v1
+    let oy: f32 = 11.0 + r2 * 80.0
+    st = st2
+    let mut cxs: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut cys: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut crs: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut rels: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut count: u64 = 0
+    let mut attempt: u64 = 0
+    while attempt < 64 and count < 7 {
+        let big: bool = count == 0
+        let got_3: T_u64_f32 = refine_rand_next(st)
+        let st3: u64 = got_3.v0
+        let rc: f32 = got_3.v1
+        st = st3
+        let crr: f32 = if big { 0.16 + rc * 0.065 } else { 0.06 + refine_pow15(rc) * 0.095 }
+        let got_4: T_u64_f32 = refine_rand_next(st)
+        let st4: u64 = got_4.v0
+        let ra: f32 = got_4.v1
+        st = st4
+        let ang: f32 = ra * 2.0 * 3.1415927
+        let got_5: T_u64_f32 = refine_rand_next(st)
+        let st5: u64 = got_5.v0
+        let rd: f32 = got_5.v1
+        st = st5
+        let dist: f32 = sqrtf(rd) * (0.72 - crr)
+        let cxv: f32 = cosf(ang) * dist
+        let cyv: f32 = sinf(ang) * dist
+        let mut ok: bool = true
+        let mut k: u64 = 0
+        while k < count {
+            if refine_hypot(cxs[k] - cxv, cys[k] - cyv) < (crs[k] + crr) * 1.25 { ok = false }
+            k += 1
+        }
+        if ok {
+            let mut rel: f32 = 0.72
+            if not big {
+                let got_6: T_u64_f32 = refine_rand_next(st)
+                let st6: u64 = got_6.v0
+                let rr: f32 = got_6.v1
+                st = st6
+                rel = 0.38 + rr * 0.32
+            }
+            let ci: u64 = count
+            cxs[ci] = cxv
+            cys[ci] = cyv
+            crs[ci] = crr
+            rels[ci] = rel
+            count += 1
+        }
+        attempt += 1
+    }
+    return refine_Moon { lx: lx, ly: ly, lz: lz, ox: ox, oy: oy, cxs: cxs, cys: cys, crs: crs, rels: rels, n: count }
+}
+
+function refine_clamp_i(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo {
+        return lo
+    }
+    if v > hi { return hi }
+    return v
+}
+
+function refine_moon_light(sp: refine_Moon, grid: Vec<f32>, nx: f32, ny: f32, radius: f32) -> f32 {
+    let d2: f32 = nx * nx + ny * ny
+    if d2 >= 1.0 { return 0.0 }
+    let nz: f32 = sqrtf(1.0 - d2)
+    let ndotl: f32 = nx * sp.lx + ny * sp.ly + nz * sp.lz
+    let lit: f32 = refine_smooth((ndotl + 0.09) * 2.9)
+    let du: f32 = refine_unit_f(ndotl + 0.06)
+    let diffuse: f32 = powf(du, 0.78)
+    let limb: f32 = 0.74 + 0.26 * sqrtf(nz)
+    let rim_lit: f32 = 0.22 * refine_sq(1.0 - nz) * refine_smooth((ndotl + 0.22) * 2.8)
+    let earth: f32 = 0.13 + 0.065 * nz + 0.075 * refine_smooth((0.28 - nz) * 3.8)
+    let detail: f32 = refine_smooth((radius - 8.0) / 10.0)
+    let plain: f32 = sinf(nx * 5.2 + sp.ox) + sinf((ny + nx * 0.32) * 6.4 + sp.oy) + sinf((nx - ny) * 3.9 + sp.ox * 0.7)
+    let maria: f32 = refine_smooth(plain * 0.45 + (ht_noise_at(grid, nx * 2.2 + sp.ox, ny * 2.2 + sp.oy) - 0.5) * 1.35 + 0.15)
+    let rock: f32 = (ht_noise_at(grid, nx * 6.5 + sp.ox * 1.7, ny * 6.5 + sp.oy * 1.7) - 0.5) * 0.22 * detail
+    let albedo: f32 = 1.0 - 0.34 * maria * (0.45 + 0.55 * detail) + rock
+    let mut mut_base: f32 = (earth + (0.88 * diffuse * limb + rim_lit) * lit) * albedo
+    if detail > 0.05 {
+        let lh0: f32 = refine_hypot(sp.lx, sp.ly)
+        let lh: f32 = if lh0 < 0.0001 { 1.0 } else { lh0 }
+        let sx: f32 = sp.lx / lh
+        let sy: f32 = sp.ly / lh
+        let floor_min: f32 = earth * 0.58
+        let mut k: u64 = 0
+        while k < sp.n {
+            let dx: f32 = (nx - sp.cxs[k]) / sp.crs[k]
+            let dy: f32 = (ny - sp.cys[k]) / sp.crs[k]
+            let cd: f32 = refine_hypot(dx, dy)
+            if cd <= 1.3 {
+                let bowl: f32 = refine_smooth((0.84 - cd) * 3.5 + 0.5)
+                let rim: f32 = refine_smooth((1.16 - cd) * 3.5 + 0.5) - bowl
+                let wall: f32 = refine_smooth(cd * 1.8)
+                let slope: f32 = (dx * sx + dy * sy) / maxf(0.32, cd)
+                let floor_v: f32 = mut_base * (1.0 - sp.rels[k] * 0.54 * bowl * (0.4 - slope * (0.36 + 0.44 * wall)))
+                let lip: f32 = rim * (0.24 + 0.2 * slope) * sp.rels[k] * (0.28 + 0.72 * lit)
+                let carved: f32 = maxf(floor_min, floor_v + lip)
+                mut_base += (carved - mut_base) * detail
+            }
+            k += 1
+        }
+    }
+    let edge: f32 = refine_smooth((1.0 - d2) * radius * 0.52)
+    return refine_unit_f(mut_base) * edge
+}
+
+function refine_unit_f(x: f32) -> f32 {
+    if x < 0.0 {
+        return 0.0
+    }
+    if x > 1.0 { return 1.0 }
+    return x
+}
+
+function refine_socket_light(dx: f32, dy: f32, er: f32, pip: f32, pitch: f32, red: bool) -> f32 {
+    let dist: f32 = refine_hypot(dx, dy)
+    let band: f32 = maxf(0.76, pitch * 0.6)
+    let radial: f32 = expf(0.0 - refine_sq((dist - er) / band))
+    let angle: f32 = atan2f(dy, dx) + 3.1415927
+    let dashes: f32 = if er < 12.0 { 8.0 } else { 12.0 }
+    let raw: f32 = angle / (2.0 * 3.1415927) * dashes + 0.29
+    let phase: f32 = raw - floorf(raw)
+    let dash: f32 = refine_smooth(phase * 9.0) * refine_smooth((0.58 - phase) * 9.0)
+    let tone0: f32 = radial * dash * (if red { 0.92 } else { 0.52 })
+    let mut tone: f32 = tone0
+    if red {
+        let halo: f32 = expf(0.0 - refine_sq((dist - er) / (band * 2.1))) * (0.1 + 0.14 * dash)
+        tone = maxf(tone, halo)
+        let ax: f32 = fabsf(dx)
+        let ay: f32 = fabsf(dy)
+        let along: f32 = maxf(ax, ay)
+        let across: f32 = minf(ax, ay)
+        let gap: f32 = if er < 12.0 { 1.1 } else { 1.8 }
+        if along >= er + gap and along <= er + gap + pip and across <= band * 1.05 { tone = maxf(tone, 0.88 * expf(0.0 - refine_sq(across / (band * 0.68)))) }
+    }
+    return tone
+}
+
+function refine_fence_dot(c: ptr<Canvas>, x: f32, y: f32, wx: f32, fade: f32, pitch: f32, j: i32, g: f32, red: bool, mult: f32) {
+    let core: f32 = expf(0.0 - refine_sq((x - wx) / (pitch * 0.48)))
+    let mut pick_1: f32 = 0.0
+    if j % 2 == 0 {
+        pick_1 = 1.0
+    } elif red {
+        pick_1 = 0.48
+    } else {
+        pick_1 = 0.32
+    }
+    let cadence: f32 = pick_1
+    let tone: f32 = core * fade * cadence * mult
+    if tone > 0.02 { refine_dot(c, x, y, pitch, tone, g, red) }
+}
+
+function refine_pow15(x: f32) -> f32 {
+    let t: f32 = if x < 0.0 { 0.0 } else { x }
+    return t * sqrtf(t)
+}

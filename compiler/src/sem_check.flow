@@ -52,8 +52,8 @@ import .sem_types {
     SemTys, NO_SIZE,
     TK_VOID, TK_BOOL, TK_I8, TK_I16, TK_I32, TK_I64, TK_I128, TK_U8, TK_U16, TK_U32,
     TK_U64, TK_U128, TK_F32, TK_F64, TK_C64, TK_C128, TK_STRING, TK_STRUCT, TK_ARRAY,
-    TK_SPAN, TK_POINTER, TK_FUNCTION, TK_NULL, TK_TYPE_ALIAS, TK_DISTINCT, TK_UNKNOWN,
-    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_literal, sem_ty_settle, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
+    TK_SPAN, TK_POINTER, TK_FUNCTION, TK_NULL, TK_TYPE_ALIAS, TK_DISTINCT, TK_UNKNOWN, TK_VECTOR,
+    sem_ty_mk, sem_ty_named, sem_ty_ptr, sem_ty_array, sem_ty_array_literal, sem_ty_vector_literal, sem_ty_settle, sem_ty_struct, sem_ty_unknown, sem_ty_kind, sem_ty_name,
     sem_ty_nparams, sem_ty_param, sem_ty_add_param, sem_ty_neffects, sem_ty_effect, sem_ty_add_effect, sem_ty_str, sem_ty_eq,
     sem_tk_is_int, sem_tk_is_float, sem_tk_is_numeric,
     sem_span_is_mutable, sem_is_span_type_name, sem_span_element_name, sem_format_span_type,
@@ -69,6 +69,7 @@ import .rt_summary {
 }
 import .type_id { flowc_type_transport_blocker }
 import .sem_gpu { sem_gpu_check_literal, sem_gpu_check_call }
+import .sem_vector { sem_vector_binary, sem_vector_cast, sem_vector_builtin_name, sem_vector_builtin, sem_vector_shape_ok }
 import .region {
     flowc_region_check_on, flowc_region_call_unproven, flowc_region_call_why,
     flowc_region_fn_of_node, RI_WHY_SAME, RI_WHY_UNKNOWN
@@ -3076,6 +3077,9 @@ function sem_binary_types(c: ptr<Sem>, e: i32, op: string, lt: i32, rt: i32) -> 
     }
     let lk: i32 = sem_tkind(c, lt)
     let rk: i32 = sem_tkind(c, rt)
+    if lk == TK_VECTOR or rk == TK_VECTOR {
+        return sem_vector_binary(c, op, lt, rt)
+    }
     if lk == TK_UNKNOWN or rk == TK_UNKNOWN {
         if sem_is_compare_op(op) or sem_s_eq(op, "&&") or sem_s_eq(op, "||") or sem_s_eq(op, "in") {
             return sem_tmk(c, TK_BOOL)
@@ -3235,7 +3239,7 @@ function sem_check_unary_op(c: ptr<Sem>, e: i32) -> i32 {
         if sem_is_dual(c, ot) {
             return ot
         }
-        let numeric: bool = ok == TK_I8 or ok == TK_I16 or ok == TK_I32 or ok == TK_I64 or ok == TK_U8 or ok == TK_U16 or ok == TK_U32 or ok == TK_U64 or ok == TK_F32 or ok == TK_F64
+        let numeric: bool = ok == TK_I8 or ok == TK_I16 or ok == TK_I32 or ok == TK_I64 or ok == TK_U8 or ok == TK_U16 or ok == TK_U32 or ok == TK_U64 or ok == TK_F32 or ok == TK_F64 or ok == TK_VECTOR
         if numeric == false {
             sem_err(c, "Unary '-' requires numeric type, got " + sem_tstr(c, ot))
         }
@@ -4101,6 +4105,32 @@ function sem_is_pipe_find(c: ptr<Sem>, e: i32) -> bool {
     return i > 0 and c.src[i] == 62 and c.src[i - 1] == 124
 }
 
+# A call of a vector builtin: check each argument, then ask sem_vector.flow
+# for the rule.
+function sem_check_vector_builtin(c: ptr<Sem>, e: i32) -> i32 {
+    let mut targ: i32 = 0 - 1
+    if sem_nb(c, e) != AST_NONE {
+        targ = sem_parse_type(c, sem_pt_of_ast(c, sem_nb(c, e)))
+    }
+    let mut a0: i32 = 0 - 1
+    let mut a1: i32 = 0 - 1
+    let mut n: i32 = 0
+    let mut x: i32 = sem_na(c, e)
+    while x != AST_NONE {
+        let xt: i32 = sem_check_expression(c, x)
+        if n == 0 {
+            a0 = xt
+        }
+        if n == 1 {
+            a1 = xt
+        }
+        n = n + 1
+        x = sem_nnext(c, x)
+    }
+    sem_set_pos(c, e)
+    return sem_vector_builtin(c, sem_nname(c, e), targ, n, a0, a1)
+}
+
 function sem_check_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     let iv: i32 = sem_nival(c, e)
     if iv >= 2 and iv <= 4 and sem_nname_is(c, e, "sum") {
@@ -4111,6 +4141,11 @@ function sem_check_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     }
     if sem_is_pipe_find(c, e) {
         return sem_check_find_expr(c, sem_na(c, e), sem_nnext(c, sem_na(c, e)))
+    }
+    # vec_load<V>(p), vec_store(p, v), vec_any(m), vec_all(m), vec_mask(m):
+    # the vector builtins, unless the program declares the name.
+    if sem_vector_builtin_name(sem_nname(c, e)) and sem_lookup(c, sem_nname(c, e)) < 0 {
+        return sem_check_vector_builtin(c, e)
     }
     # sizeof<T>() is the byte size of T as an i64, as cgen emits it (#952).
     # With no user function of that name it is not a generic instance.
@@ -4590,6 +4625,11 @@ function sem_check_slice_expr(c: ptr<Sem>, e: i32) -> i32 {
 function sem_check_cast(c: ptr<Sem>, e: i32) -> i32 {
     let st: i32 = sem_check_expression(c, sem_na(c, e))
     let tt: i32 = sem_parse_type(c, sem_pt_of_ast(c, sem_nb(c, e)))
+    # A scalar cast to a vector fills every lane, and a vector cast to a
+    # vector of the same size keeps its bytes (sem_vector.flow).
+    if sem_vector_cast(c, st, tt) >= 0 {
+        return tt
+    }
     if sem_can_cast(c, st, tt) == false {
         sem_err(c, "Cannot cast " + sem_tstr(c, st) + " to " + sem_tstr(c, tt))
     }
@@ -4845,8 +4885,13 @@ function sem_check_vector_literal(c: ptr<Sem>, e: i32) -> i32 {
         x = sem_nnext(c, x)
     }
     let mut el: string = "i32"
+    let mut lane: i32 = TK_I32
     if any_float {
         el = "f32"
+        lane = TK_F32
+    }
+    if sem_vector_shape_ok(lane, n) {
+        return sem_ty_vector_literal(c.t, sem_tmk(c, lane), n)
     }
     return sem_ty_named(c.t, TK_UNKNOWN, "vec" + sem_s_itoa(n as i64) + "_" + el)
 }
@@ -5041,7 +5086,7 @@ function sem_check_expression_stmt(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
         if bk == TK_STRING {
             return sem_tmk(c, TK_U8)
         }
-        if bk == TK_ARRAY or bk == TK_POINTER or bk == TK_SPAN {
+        if bk == TK_ARRAY or bk == TK_POINTER or bk == TK_SPAN or bk == TK_VECTOR {
             let el: i32 = sem_telem(c, bt)
             if el >= 0 {
                 return el

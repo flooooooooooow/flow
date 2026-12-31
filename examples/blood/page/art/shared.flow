@@ -1,0 +1,259 @@
+# Springs, halftone and tuples that several pictures use.
+#
+# Ported from Blood's home page (site/app in github.com/anomalyco/blood, tag
+# v0.0.28). Copyright (c) 2026 Anomaly, MIT. licenses/THIRD-PARTY-NOTICES.md
+# has the notice.
+
+import "ink.flow"
+
+struct DanceFrame {
+    active: bool,
+    amount: f32,
+    intensity: f32,
+    gain: f32,
+    beat_pos: f32,
+    beat: i32,
+    phase: f32,
+    bar_phase: f32,
+    bar: i32,
+    bpm: f32,
+    parity: i32,
+    kick: f32,
+    snare: f32,
+    hat: f32,
+    sub: f32,
+    lead: f32,
+    sway: f32,
+    sway_cos: f32,
+    bounce: f32,
+    freeze: bool,
+    kawaii: bool
+}
+
+# The exhibits' critically damped travel. With `fade` it still runs, shorter, under reduced
+# motion; without it, it jumps there.
+struct MotTravel {
+    x: f32,
+    v: f32,
+    target: f32,
+    secs: f32,
+    fade: bool,
+    moving: bool
+}
+
+# A value on a spring. A new target keeps its position and speed. It lands once it is within
+# `eps` of the target and slower than `eps` a radian.
+struct MotSpring {
+    x: f32,
+    v: f32,
+    target: f32,
+    duration: f32,
+    bounce: f32,
+    delay: f32,
+    eps: f32,
+    moving: bool
+}
+
+struct T_f32_f32_f32 { v0: f32, v1: f32, v2: f32 }
+
+struct T_f32_f32 { v0: f32, v1: f32 }
+
+struct T_f32_f32_f32_bool { v0: f32, v1: f32, v2: f32, v3: bool }
+
+struct T_f32_f32_f32_f32 { v0: f32, v1: f32, v2: f32, v3: f32 }
+
+struct T_f32_f32_f32_f32_f32 { v0: f32, v1: f32, v2: f32, v3: f32, v4: f32 }
+
+struct T_u64_f32 { v0: u64, v1: f32 }
+
+struct T_u8_u8_u8 { v0: u8, v1: u8, v2: u8 }
+
+struct T_u32_u32_u32_u32_u32_u32_u32_u32 { v0: u32, v1: u32, v2: u32, v3: u32, v4: u32, v5: u32, v6: u32, v7: u32 }
+
+struct T_Vecf32_Vecf32 { v0: Vec<f32>, v1: Vec<f32> }
+
+struct T_u8_u8_u8_f32 { v0: u8, v1: u8, v2: u8, v3: f32 }
+
+struct T_u32_u32_u32_u32_u32_u32 { v0: u32, v1: u32, v2: u32, v3: u32, v4: u32, v5: u32 }
+
+struct T_f32_f32_f32_f32_bool { v0: f32, v1: f32, v2: f32, v3: f32, v4: bool }
+
+# Whole-face rolls, bars and row fades (seconds).
+const MOT_ROLL_SECS: f32 = 0.3
+const MOT_BOUNCE: f32 = 0.16
+const HT_NOISE_LEN: u64 = 65536
+const HT_NOISE_SEED: u32 = 314159
+const KW_GOLD: ptr<u8> = "#ffe6a3"
+const KW_BUTTER: ptr<u8> = "#fff8e2"
+const KW_PINK_SOFT: ptr<u8> = "#cee7ff"
+const KW_SKY: ptr<u8> = "#a8e0ff"
+const KW_PINK_HOT: ptr<u8> = "#4da8ff"
+const KW_OUTLINE: ptr<u8> = "#3d2240"
+const MOT_FRAME_MAX: f32 = 0.033333335
+const MOT_TRAVEL_MAX: f32 = 0.032
+const MOT_TAU: f32 = 6.2831855
+
+# Builds the 256x256 LCG value-noise lattice seeded with 314159.
+function ht_noise_grid() -> Vec<f32> {
+    let mut grid: Vec<f32> = vec_new<f32>(HT_NOISE_LEN)
+    let mut st: u32 = HT_NOISE_SEED
+    for i in (0 as u64) to HT_NOISE_LEN {
+        st = st * 16807
+        vec_push<f32>(&grid, (st as f32) / 4294967296.0)
+    }
+    return grid
+}
+
+function kw_rest_frame() -> DanceFrame {
+    return DanceFrame { active: false, amount: 0.0, intensity: 0.0, gain: 0.0, beat_pos: 0.0, beat: 0, phase: 0.0, bar_phase: 0.0, bar: 0, bpm: 104.0, parity: 1, kick: 0.0, snare: 0.0, hat: 0.0, sub: 0.0, lead: 0.0, sway: 0.0, sway_cos: 1.0, bounce: 0.0, freeze: false, kawaii: false }
+}
+
+# One critically damped step of `dt` seconds at angular rate `rate`.
+function mot_glide_step(x: f32, v: f32, target: f32, rate: f32, dt: f32) -> T_f32_f32 {
+    let off: f32 = x - target
+    let k: f32 = v + rate * off
+    let decay: f32 = expf(0.0 - rate * dt)
+    return T_f32_f32 { v0: target + (off + k * dt) * decay, v1: (v - rate * k * dt) * decay }
+}
+
+# A host frame's milliseconds as a spring step in seconds, at most a thirtieth.
+function mot_dt(dt_ms: f64) -> f32 {
+    return clampf((dt_ms as f32) / 1000.0, 0.0, MOT_FRAME_MAX)
+}
+
+function MotTravel_step(t: ptr<MotTravel>, dt: f32, reduced: bool) -> bool {
+    if not t.moving { return false }
+    let goal: f32 = t.target
+    if reduced and not t.fade {
+        MotTravel.snap(t, goal)
+        return false
+    }
+    let secs: f32 = if reduced { 0.18 } else { t.secs }
+    let h: f32 = maxf(0.0, minf(MOT_TRAVEL_MAX, dt))
+    let got_1: T_f32_f32 = mot_glide_step(t.x, t.v, goal, MOT_TAU / secs, h)
+    let x: f32 = got_1.v0
+    let v: f32 = got_1.v1
+    if fabsf(x - goal) < 0.0005 and fabsf(v) < 0.008 {
+        MotTravel.snap(t, goal)
+        return false
+    }
+    t.x = x
+    t.v = v
+    return true
+}
+
+function MotTravel_new(x: f32, secs: f32, fade: bool) -> MotTravel {
+    return MotTravel { x: x, v: 0.0, target: x, secs: secs, fade: fade, moving: false }
+}
+
+# The same spring with its own landing distance (pixels want a coarser one than fractions).
+function MotSpring_with_eps(s: MotSpring, eps: f32) -> MotSpring {
+    let base_1: MotSpring = s
+    return MotSpring { x: base_1.x, v: base_1.v, target: base_1.target, duration: base_1.duration, bounce: base_1.bounce, delay: base_1.delay, eps: eps, moving: base_1.moving }
+}
+
+function MotSpring_new(x: f32, duration: f32, bounce: f32) -> MotSpring {
+    return MotSpring { x: x, v: 0.0, target: x, duration: duration, bounce: bounce, delay: 0.0, eps: 0.001, moving: false }
+}
+
+function MotTravel_snap(t: ptr<MotTravel>, x: f32) {
+    t.x = x
+    t.v = 0.0
+    t.target = x
+    t.moving = false
+}
+
+function MotTravel_set(t: ptr<MotTravel>, target: f32) -> bool {
+    if t.target != target or t.x != target {
+        t.target = target
+        t.moving = true
+    }
+    return t.moving
+}
+
+# Smoothstep-interpolated bilinear sample from a 256x256 `ht_noise_grid()` lattice.
+function ht_noise_at(grid: Vec<f32>, x: f32, y: f32) -> f32 {
+    let fx: f32 = floorf(x)
+    let fy: f32 = floorf(y)
+    let tx: f32 = x - fx
+    let ty: f32 = y - fy
+    let ix: i32 = (fx as i32)
+    let iy: i32 = (fy as i32)
+    let u: f32 = tx * tx * (3.0 - 2.0 * tx)
+    let v: f32 = ty * ty * (3.0 - 2.0 * ty)
+    let x0: u64 = ht_wrap8(ix)
+    let x1: u64 = (x0 + 1) & 255
+    let y0_v: u64 = ht_wrap8(iy)
+    let y1_v: u64 = (y0_v + 1) & 255
+    let r0: u64 = y0_v << 8
+    let r1: u64 = y1_v << 8
+    let a: f32 = grid.at[x0 | r0]
+    let b: f32 = grid.at[x1 | r0]
+    let c: f32 = grid.at[x0 | r1]
+    let d: f32 = grid.at[x1 | r1]
+    return ((1.0 - u) * a + u * b) * (1.0 - v) + ((1.0 - u) * c + u * d) * v
+}
+
+function kw_sparkle(c: ptr<Canvas>, x: f32, y: f32, r: f32, fill: ptr<u8>, rot: f32) {
+    if r <= 0.15 { return }
+    let w: f32 = r * 0.22
+    canvas_save(c)
+    canvas_translate(c, x, y)
+    if rot != 0.0 { canvas_rotate(c, rot) }
+    canvas_begin_path(c)
+    canvas_move_to(c, 0.0, 0.0 - r)
+    canvas_quad_to(c, w * 0.4, 0.0 - w * 0.4, r * 0.86, 0.0)
+    canvas_quad_to(c, w * 0.4, w * 0.4, 0.0, r)
+    canvas_quad_to(c, 0.0 - w * 0.4, w * 0.4, 0.0 - r * 0.86, 0.0)
+    canvas_quad_to(c, 0.0 - w * 0.4, 0.0 - w * 0.4, 0.0, 0.0 - r)
+    canvas_close_path(c)
+    canvas_fill_style(c, fill)
+    canvas_fill(c)
+    canvas_restore(c)
+}
+
+function kw_heart(c: ptr<Canvas>, x: f32, y: f32, r: f32, fill: ptr<u8>, outline: ptr<u8>, rot: f32) {
+    if r <= 0.1 { return }
+    canvas_save(c)
+    canvas_translate(c, x, y)
+    if rot != 0.0 { canvas_rotate(c, rot) }
+    canvas_begin_path(c)
+    canvas_move_to(c, 0.0, r * 0.88)
+    canvas_bezier_to(c, (-r) * 1.15, r * 0.25, (-r) * 1.18, (-r) * 0.82, (-r) * 0.48, (-r) * 0.82)
+    canvas_bezier_to(c, (-r) * 0.16, (-r) * 0.82, 0.0, (-r) * 0.56, 0.0, (-r) * 0.36)
+    canvas_bezier_to(c, 0.0, (-r) * 0.56, r * 0.16, (-r) * 0.82, r * 0.48, (-r) * 0.82)
+    canvas_bezier_to(c, r * 1.18, (-r) * 0.82, r * 1.15, r * 0.25, 0.0, r * 0.88)
+    canvas_close_path(c)
+    if text_len(outline) > 0 {
+        canvas_stroke_style(c, outline)
+        canvas_line_width(c, maxf(1.0, r * 0.32))
+        canvas_line_join(c, 1)
+        canvas_stroke(c)
+    }
+    canvas_fill_style(c, fill)
+    canvas_fill(c)
+    if r >= 4.0 {
+        canvas_stroke_style(c, "rgba(255,248,242,0.78)")
+        canvas_line_width(c, maxf(0.8, r * 0.16))
+        canvas_line_cap(c, 1)
+        canvas_begin_path(c)
+        canvas_arc(c, (-r) * 0.44, (-r) * 0.32, r * 0.24, 3.1415927 * 1.05, 3.1415927 * 1.65, false)
+        canvas_stroke(c)
+    }
+    canvas_restore(c)
+}
+
+# Deterministic 3-input 32-bit wrapping hash mapped into `[0, 1)`.
+function ht_hash01(a: u32, b: u32, c: u32) -> f32 {
+    let h0: u32 = (a ^ 0x9e3779b9) * 0x85ebca6b
+    let h1: u32 = (h0 ^ (b * 0xc2b2ae35)) * 0x27d4eb2f
+    let h2: u32 = (h1 ^ (c * 0x165667b1)) * 0x9e3779b1
+    let x: u32 = h2 ^ (h2 >> 16)
+    return (x as f32) / 4294967296.0
+}
+
+function ht_wrap8(v: i32) -> u64 {
+    let m: i32 = v % 256
+    let p: i32 = if m < 0 { m + 256 } else { m }
+    return (p as u64)
+}
