@@ -987,7 +987,7 @@ Blood's `std.simd.u8x32` is a vector type in the language. Flow's `U8x32` is a l
 
 ## Paired runs on 31 December
 
-[Raw pairs, input hashes, revisions and commands](../../benchmarks/blood/receipts/2026-12-31/README.md)
+[Raw pairs, input hashes, revisions and commands](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31)
 cover search, queries and decimal parsing. Blood had lower median times
 for regex and decimal parsing. Flow had lower medians for both queries.
 The count interval reached parity. The machine was busy, and the NDJSON
