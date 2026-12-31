@@ -110,3 +110,243 @@ export function mlg_vector_cast(m: ptr<Mlg>, v: i32, from: i32, dst: i32) -> i32
     mlg_nl(m)
     return c
 }
+
+# The vector type `n` lanes of `elem` wide, in text: the mask of a comparison
+# has i1 lanes, which no Flow type names.
+function mlg_vector_put_lanes(m: ptr<Mlg>, t: i32, elem: string) {
+    mlg_s(m, "vector<")
+    mlg_i(m, m[0].vc_n[t - MT_VECTOR])
+    mlg_s(m, "x")
+    mlg_s(m, elem)
+    mlg_s(m, ">")
+}
+
+# The bytes of a vector value.
+export function mlg_vector_bytes(m: ptr<Mlg>, t: i32) -> i32 {
+    return m[0].vc_n[t - MT_VECTOR] * mlg_vector_width(m[0].vc_elem[t - MT_VECTOR]) / 8
+}
+
+# The type a comparison of two `t` has: integer lanes of the same width.
+export function mlg_vector_mask_elem(m: ptr<Mlg>, t: i32) -> i32 {
+    let el: i32 = m[0].vc_elem[t - MT_VECTOR]
+    if el == MT_F32 { return MT_I32 }
+    if el == MT_F64 { return MT_I64 }
+    return el
+}
+
+# Every lane of a new vector is the scalar v, which has the lane type.
+export function mlg_vector_splat(m: ptr<Mlg>, v: i32, t: i32) -> i32 {
+    let r: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = vector.broadcast ")
+    mlg_v(m, v)
+    mlg_s(m, " : ")
+    mlg_vector_put_scalar_type(m, m[0].vc_elem[t - MT_VECTOR])
+    mlg_s(m, " to ")
+    mlg_vector_put_type(m, t)
+    mlg_nl(m)
+    return r
+}
+
+# The same bytes read as another vector type.
+export function mlg_vector_bitcast(m: ptr<Mlg>, v: i32, from: i32, dst: i32) -> i32 {
+    let r: i32 = mlg_new_val(m, dst)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = llvm.bitcast ")
+    mlg_v(m, v)
+    mlg_s(m, " : ")
+    mlg_vector_put_type(m, from)
+    mlg_s(m, " to ")
+    mlg_vector_put_type(m, dst)
+    mlg_nl(m)
+    return r
+}
+
+# One lane. `it` is the type of the position i.
+export function mlg_vector_lane(m: ptr<Mlg>, v: i32, i: i32, it: i32, t: i32) -> i32 {
+    let r: i32 = mlg_new_val(m, m[0].vc_elem[t - MT_VECTOR])
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = llvm.extractelement ")
+    mlg_v(m, v)
+    mlg_s(m, "[")
+    mlg_v(m, i)
+    mlg_s(m, " : ")
+    mlg_vector_put_scalar_type(m, it)
+    mlg_s(m, "] : ")
+    mlg_vector_put_type(m, t)
+    mlg_nl(m)
+    return r
+}
+
+# Lane by lane a <pred> b as i1 lanes. `op` is the whole operation, such as
+# "arith.cmpi ult".
+function mlg_vector_bits(m: ptr<Mlg>, op: string, a: i32, b: i32, t: i32) -> i32 {
+    let c: i32 = mlg_new_val(m, MT_I1)
+    mlg_line(m)
+    mlg_v(m, c)
+    mlg_s(m, " = ")
+    mlg_s(m, op)
+    mlg_s(m, ", ")
+    mlg_v(m, a)
+    mlg_s(m, ", ")
+    mlg_v(m, b)
+    mlg_s(m, " : ")
+    mlg_vector_put_type(m, t)
+    mlg_nl(m)
+    return c
+}
+
+# A comparison: every bit of a lane is set where it holds.
+export function mlg_vector_compare(m: ptr<Mlg>, op: string, a: i32, b: i32, t: i32, mask: i32) -> i32 {
+    let c: i32 = mlg_vector_bits(m, op, a, b, t)
+    let r: i32 = mlg_new_val(m, mask)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = arith.extsi ")
+    mlg_v(m, c)
+    mlg_s(m, " : ")
+    mlg_vector_put_lanes(m, t, "i1")
+    mlg_s(m, " to ")
+    mlg_vector_put_type(m, mask)
+    mlg_nl(m)
+    return r
+}
+
+function mlg_vector_zero(m: ptr<Mlg>, t: i32) -> i32 {
+    let z: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, z)
+    mlg_s(m, " = arith.constant dense<0> : ")
+    mlg_vector_put_type(m, t)
+    mlg_nl(m)
+    return z
+}
+
+# vec_any: 1 when a bit of v is set. The bits are joined as 64-bit words,
+# which each target tests with a few instructions.
+export function mlg_vector_any(m: ptr<Mlg>, v: i32, t: i32) -> i32 {
+    let bytes: i32 = mlg_vector_bytes(m, t)
+    let words: bool = bytes % 8 == 0
+    let mut bits: i32 = V_NONE
+    if words {
+        bits = mlg_new_val(m, MT_I64)
+        mlg_line(m)
+        mlg_v(m, bits)
+        mlg_s(m, " = llvm.bitcast ")
+        mlg_v(m, v)
+        mlg_s(m, " : ")
+        mlg_vector_put_type(m, t)
+        mlg_s(m, " to vector<")
+        mlg_i(m, bytes / 8)
+        mlg_s(m, "xi64>")
+        mlg_nl(m)
+    } else {
+        bits = mlg_vector_bits(m, "arith.cmpi ne", v, mlg_vector_zero(m, t), t)
+    }
+    let r: i32 = mlg_new_val(m, if words { MT_I64 } else { MT_I1 })
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = vector.reduction <or>, ")
+    mlg_v(m, bits)
+    mlg_s(m, " : ")
+    if not words {
+        mlg_vector_put_lanes(m, t, "i1")
+        mlg_s(m, " into i1")
+        mlg_nl(m)
+        return r
+    }
+    mlg_s(m, "vector<")
+    mlg_i(m, bytes / 8)
+    mlg_s(m, "xi64> into i64")
+    mlg_nl(m)
+    let z: i32 = mlg_new_val(m, MT_I64)
+    mlg_line(m)
+    mlg_v(m, z)
+    mlg_s(m, " = arith.constant 0 : i64")
+    mlg_nl(m)
+    let c: i32 = mlg_new_val(m, MT_I1)
+    mlg_line(m)
+    mlg_v(m, c)
+    mlg_s(m, " = arith.cmpi ne, ")
+    mlg_v(m, r)
+    mlg_s(m, ", ")
+    mlg_v(m, z)
+    mlg_s(m, " : i64")
+    mlg_nl(m)
+    return c
+}
+
+# vec_all: 1 when no lane is zero.
+export function mlg_vector_all(m: ptr<Mlg>, v: i32, t: i32) -> i32 {
+    let some: i32 = mlg_vector_any(m, mlg_vector_compare(m, "arith.cmpi eq", v, mlg_vector_zero(m, t), t, t), t)
+    let one: i32 = mlg_new_val(m, MT_I1)
+    mlg_line(m)
+    mlg_v(m, one)
+    mlg_s(m, " = arith.constant true")
+    mlg_nl(m)
+    let r: i32 = mlg_new_val(m, MT_I1)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = arith.xori ")
+    mlg_v(m, some)
+    mlg_s(m, ", ")
+    mlg_v(m, one)
+    mlg_s(m, " : i1")
+    mlg_nl(m)
+    return r
+}
+
+# vec_mask: the top bit of each lane, lane 0 lowest, in 64 bits.
+export function mlg_vector_mask(m: ptr<Mlg>, v: i32, t: i32) -> i32 {
+    let n: i32 = m[0].vc_n[t - MT_VECTOR]
+    let c: i32 = mlg_vector_bits(m, "arith.cmpi slt", v, mlg_vector_zero(m, t), t)
+    let b: i32 = mlg_new_val(m, MT_I64)
+    mlg_line(m)
+    mlg_v(m, b)
+    mlg_s(m, " = llvm.bitcast ")
+    mlg_v(m, c)
+    mlg_s(m, " : ")
+    mlg_vector_put_lanes(m, t, "i1")
+    mlg_s(m, " to i")
+    mlg_i(m, n)
+    mlg_nl(m)
+    if n == 64 { return b }
+    let r: i32 = mlg_new_val(m, MT_I64)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = arith.extui ")
+    mlg_v(m, b)
+    mlg_s(m, " : i")
+    mlg_i(m, n)
+    mlg_s(m, " to i64")
+    mlg_nl(m)
+    return r
+}
+
+# A load and a store that need no aligned address.
+export function mlg_vector_load(m: ptr<Mlg>, p: i32, t: i32) -> i32 {
+    let r: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = llvm.load ")
+    mlg_v(m, p)
+    mlg_s(m, " {alignment = 1 : i64} : !llvm.ptr -> ")
+    mlg_vector_put_type(m, t)
+    mlg_nl(m)
+    return r
+}
+
+export function mlg_vector_store(m: ptr<Mlg>, v: i32, p: i32, t: i32) {
+    mlg_line(m)
+    mlg_s(m, "llvm.store ")
+    mlg_v(m, v)
+    mlg_s(m, ", ")
+    mlg_v(m, p)
+    mlg_s(m, " {alignment = 1 : i64} : ")
+    mlg_vector_put_type(m, t)
+    mlg_s(m, ", !llvm.ptr")
+    mlg_nl(m)
+}
