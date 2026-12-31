@@ -39,18 +39,19 @@ function bigint_from_i64(v: i64) -> BigInt {
     if v == 0 {
         return a
     }
-    let mut x: i64 = v
+    # The magnitude in 64 unsigned bits, which hold 2^63 as well.
+    let mut x: u64 = v as u64
     let mut s: i32 = 1
-    if x < 0 {
+    if v < 0 {
         s = 0 - 1
-        x = 0 - x
+        x = 0 as u64 - x
     }
     a.sign = s
     let mut n: i32 = 0
     @max_iterations(65536)
     while x > 0 {
-        a.limbs[n] = (x & BIGINT_LIMB_MASK) as u32
-        x = x / BIGINT_LIMB_BASE
+        a.limbs[n] = x as u32
+        x = x >> 32
         n = n + 1
     }
     a.len = n
@@ -245,19 +246,20 @@ function bigint_mul(a: BigInt, b: BigInt) -> BigInt {
     let mut i: i32 = 0
     @max_iterations(65536)
     while i < a.len {
-        let mut carry: i64 = 0
+        # (2^32 - 1)^2 plus two limbs is 2^64 - 1: it fits 64 unsigned bits.
+        let mut carry: u64 = 0
         let mut j: i32 = 0
         @max_iterations(65536)
         while j < b.len or carry != 0 {
             let idx: i32 = i + j
             out = bigint_ensure(out, idx + 1)
-            let mut cur: i64 = out.limbs[idx] as i64
+            let mut cur: u64 = out.limbs[idx] as u64
             if j < b.len {
-                cur = cur + (a.limbs[i] as i64) * (b.limbs[j] as i64)
+                cur = cur + (a.limbs[i] as u64) * (b.limbs[j] as u64)
             }
             cur = cur + carry
-            out.limbs[idx] = (cur & BIGINT_LIMB_MASK) as u32
-            carry = cur / BIGINT_LIMB_BASE
+            out.limbs[idx] = cur as u32
+            carry = cur >> 32
             if idx + 1 > out.len {
                 out.len = idx + 1
             }
@@ -290,13 +292,13 @@ function bigint_div_u32(a: BigInt, d: u32) -> BigInt {
     }
     let mut out: BigInt = bigint_new(a.len)
     out.sign = a.sign
-    let mut rem: i64 = 0
+    let mut rem: u64 = 0
     let mut i: i32 = a.len - 1
     @max_iterations(65536)
     while i >= 0 {
-        let cur: i64 = rem * BIGINT_LIMB_BASE + (a.limbs[i] as i64)
-        out.limbs[i] = (cur / (d as i64)) as u32
-        rem = cur % (d as i64)
+        let cur: u64 = (rem << 32) | (a.limbs[i] as u64)
+        out.limbs[i] = (cur / (d as u64)) as u32
+        rem = cur % (d as u64)
         i = i - 1
     }
     out.len = a.len
@@ -307,11 +309,11 @@ function bigint_mod_u32(a: BigInt, d: u32) -> u32 {
     if a.sign == 0 or d == 0 {
         return 0
     }
-    let mut rem: i64 = 0
+    let mut rem: u64 = 0
     let mut i: i32 = a.len - 1
     @max_iterations(65536)
     while i >= 0 {
-        rem = (rem * BIGINT_LIMB_BASE + (a.limbs[i] as i64)) % (d as i64)
+        rem = ((rem << 32) | (a.limbs[i] as u64)) % (d as u64)
         i = i - 1
     }
     return rem as u32
@@ -322,10 +324,10 @@ function bigint_mod_pow_u32(base: BigInt, exp: i64, modulus: u32) -> u32 {
     if modulus == 0 {
         return 0
     }
-    let mut b: i64 = bigint_mod_u32(base, modulus) as i64
+    let mut b: u64 = bigint_mod_u32(base, modulus) as u64
     let mut e: i64 = exp
-    let m: i64 = modulus as i64
-    let mut result: i64 = 1 % m
+    let m: u64 = modulus as u64
+    let mut result: u64 = 1 as u64 % m
     @max_iterations(65536)
     while e > 0 {
         if (e & 1) == 1 {
