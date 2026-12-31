@@ -16,7 +16,7 @@
 # the set is left unchecked; a name outside it is an ordinary undefined
 # name, as it was for the Python checker.
 
-import .sem_util { SemStrMap, sem_sm_put, sem_s_len, sem_s_starts, sem_s_span }
+import .sem_util { SemStrMap, sem_sm_put, sem_s_len, sem_s_starts, sem_s_span, sem_s_span_is, sem_s_eq }
 
 extern {
     function popen(cmd: string, mode: string) -> ptr<void>
@@ -42,6 +42,10 @@ function ch_include_line(header: string) -> string {
         return "#include \"" + header + "\""
     }
     return "#include <" + header + ">"
+}
+
+export function sem_header_include_line(header: string) -> string {
+    return ch_include_line(header)
 }
 
 function ch_command(pre: string, header: string, dir: string) -> string {
@@ -116,4 +120,146 @@ export function sem_header_names(header: string, dir: string, names: ptr<SemStrM
         m = ch_scan(ch_command("gcc -E -dM", header, dir), names, true)
     }
     return true
+}
+
+# Per-name cache: each probe runs clang once for a name.
+let mut ch_cache_names: ptr<string> = null
+let mut ch_cache_vals: ptr<i64> = null
+let mut ch_cache_stats: ptr<i32> = null
+let mut ch_cache_n: i32 = 0
+let mut ch_cache_cap: i32 = 0
+
+function ch_cache_copy(s: string) -> string {
+    let n: i32 = sem_s_len(s)
+    let b: ptr<u8> = malloc((n + 1) as i64)
+    let p: ptr<u8> = s as ptr<u8>
+    let mut i: i32 = 0
+    while i < n {
+        b[i] = p[i]
+        i = i + 1
+    }
+    b[n] = 0
+    return b as string
+}
+
+function ch_cache_index(name: string) -> i32 {
+    let mut i: i32 = 0
+    while i < ch_cache_n {
+        if sem_s_eq(ch_cache_names[i], name) {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+function ch_cache_store(name: string, val: i64, status: i32) {
+    if ch_cache_n >= ch_cache_cap {
+        let mut nc: i32 = ch_cache_cap * 2
+        if nc < 16 {
+            nc = 16
+        }
+        let nn: ptr<string> = malloc((nc as i64) * 8) as ptr<string>
+        let nv: ptr<i64> = malloc((nc as i64) * 8) as ptr<i64>
+        let ns: ptr<i32> = malloc((nc as i64) * 4) as ptr<i32>
+        let mut i: i32 = 0
+        while i < ch_cache_n {
+            nn[i] = ch_cache_names[i]
+            nv[i] = ch_cache_vals[i]
+            ns[i] = ch_cache_stats[i]
+            i = i + 1
+        }
+        if ch_cache_names as ptr<u8> != null {
+            free(ch_cache_names as ptr<void>)
+        }
+        if ch_cache_vals as ptr<u8> != null {
+            free(ch_cache_vals as ptr<void>)
+        }
+        if ch_cache_stats as ptr<u8> != null {
+            free(ch_cache_stats as ptr<void>)
+        }
+        ch_cache_names = nn
+        ch_cache_vals = nv
+        ch_cache_stats = ns
+        ch_cache_cap = nc
+    }
+    ch_cache_names[ch_cache_n] = ch_cache_copy(name)
+    ch_cache_vals[ch_cache_n] = val
+    ch_cache_stats[ch_cache_n] = status
+    ch_cache_n = ch_cache_n + 1
+}
+
+# Read the value from an LLVM IR line `@flowc_c_value = ... global i64 N`.
+function ch_line_value(buf: ptr<u8>, n: i32, res: ptr<i64>) -> i32 {
+    let pre: string = "@flowc_c_value = "
+    let pl: i32 = sem_s_len(pre)
+    if n < pl or not sem_s_span_is(buf, 0, pl, pre) {
+        return 0
+    }
+    let mid: string = " global i64 "
+    let ml: i32 = sem_s_len(mid)
+    let mut i: i32 = 0
+    while i + ml <= n {
+        if sem_s_span_is(buf, i, i + ml, mid) {
+            let mut k: i32 = i + ml
+            let mut neg: i32 = 0
+            if k < n and buf[k] == 45 {
+                neg = 1
+                k = k + 1
+            }
+            let ds: i32 = k
+            let mut v: i64 = 0
+            while k < n and buf[k] >= 48 and buf[k] <= 57 {
+                v = v * 10 + ((buf[k] as i32) - 48) as i64
+                k = k + 1
+            }
+            if k > ds {
+                if neg == 1 {
+                    v = 0 - v
+                }
+                res[0] = v
+                return 1
+            }
+            return 0
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# The integer value of `name`, read by clang from the program's `includes`
+# lines (all its @cImport and @cInclude headers in source order). Clang
+# evaluates macros, expressions and enum constants. A non-integer or missing
+# name gives status[0] = 0; a found value gives status[0] = 1.
+export function sem_header_macro_value(includes: string, dir: string, name: string, status: ptr<i32>) -> i64 {
+    status[0] = 0
+    let ci: i32 = ch_cache_index(name)
+    if ci >= 0 {
+        status[0] = ch_cache_stats[ci]
+        return ch_cache_vals[ci]
+    }
+    let cmd: string = "printf '%s\\n' '" + includes + "' 'long long flowc_c_value = (long long)(" + name + ");' '_Static_assert(__builtin_classify_type(" + name + ") == __builtin_classify_type(0), \"integer\");' | clang -x c -S -emit-llvm -O0 -o - -I '" + dir + "' -I /usr/include -I /usr/local/include - 2>/dev/null"
+    let mut v: i64 = 0
+    let mut st: i32 = 0
+    let fp: ptr<void> = popen(cmd, "r")
+    if fp != null {
+        let buf: ptr<u8> = malloc(8192) as ptr<u8>
+        let mut found: i32 = 0
+        while fgets(buf, 8192, fp) != null {
+            if found == 0 {
+                let n: i32 = sem_s_len(buf as string)
+                if ch_line_value(buf, n, &v) == 1 {
+                    found = 1
+                }
+            }
+        }
+        pclose(fp)
+        free(buf)
+        if found == 1 {
+            st = 1
+        }
+    }
+    ch_cache_store(name, v, st)
+    status[0] = st
+    return v
 }
