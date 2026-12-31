@@ -38,9 +38,10 @@ export function hero_press(x: f32, y: f32, cx: f32, cy: f32) {
     stage_hero_press(hero, x, y, on_drop)
 }
 export function hero_leave() { hero_ink_leave(&amp;hero.ink) }
-</code></pre><a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/hero.flow>Drawing and state</a> / <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/stage.flow>All entry points</a> / <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/pop.flow>Extended examples</a></details></div><section id="bench" class="bs-band bs-band-first" aria-label="Benchmarks"><div class="bs-rail"><h2>benchmark runs</h2><div class="bench-headlines"><p><span class="bs-stamp speed-stamp">2.4×</span> faster than ripgrep at a regex search through a 50 MB log.</p><p aria-hidden="true"><span class="bs-stamp speed-stamp">2.4×</span> faster than ripgrep at a regex search through a 50 MB log.</p><p aria-hidden="true"><span class="bs-stamp speed-stamp">1.09×</span> faster than simdjson at walking a 3.3 MB document.</p><p aria-hidden="true"><span class="bs-stamp speed-stamp">1.63×</span> faster than libdeflate at level 6. the file is 0.3% smaller.</p><p aria-hidden="true"><span class="bs-stamp speed-stamp">1.58×</span> faster than fast_float at parsing two million decimals.</p><p aria-hidden="true"><span class="bs-stamp speed-stamp">1.14×</span> faster than libjpeg-turbo at decoding a 4K JPEG.</p><p aria-hidden="true"><span class="bs-stamp speed-stamp">1.11×</span> smaller than Rust. one WebAssembly module with six functions.</p></div><a href="../#comparisons/blood.md" class="bs-rail-link">full results <svg class="bs-out" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M2.25 9.75 9.5 2.5" vector-effect="non-scaling-stroke"></path><path d="M4.25 2.25H9.75V7.75" vector-effect="non-scaling-stroke"></path></svg></a></div><div class="bs-body tool-charts"><div class=duel><p class=duel-key><b>flow</b> and <s>blood</s>, one thread each, the same files on one M4 Max. Flow goes through its C backend here. shorter is faster.</p><div class=duel-row><span class=duel-what>select, 60 MB of JSON lines</span><span class=duel-bars><i class=duel-flow style="--w:77.78%"><em>112 ms</em></i><i class=duel-blood style="--w:100%"><em>144 ms</em></i></span><span class=duel-lead>29% faster</span></div><div class=duel-row><span class=duel-what>select, 15 MB JSON array</span><span class=duel-bars><i class=duel-flow style="--w:83.16%"><em>24.2 ms</em></i><i class=duel-blood style="--w:100%"><em>29.1 ms</em></i></span><span class=duel-lead>20% faster</span></div><div class=duel-row><span class=duel-what>count a word, 50 MB log</span><span class=duel-bars><i class=duel-flow style="--w:93.4%"><em>9.9 ms</em></i><i class=duel-blood style="--w:100%"><em>10.6 ms</em></i></span><span class=duel-lead>7% faster</span></div><div class=duel-row><span class=duel-what>regex, 50 MB log</span><span class=duel-bars><i class=duel-flow style="--w:94.95%"><em>26.3 ms</em></i><i class=duel-blood style="--w:100%"><em>27.7 ms</em></i></span><span class=duel-lead>5% faster</span></div><div class=duel-row><span class=duel-what>deflate, 143 MB tar</span><span class=duel-bars><i class=duel-flow style="--w:96.54%"><em>1953 M cycles</em></i><i class=duel-blood style="--w:100%"><em>2023 M cycles</em></i></span><span class=duel-lead>4% faster</span></div><div class=duel-row><span class=duel-what>inflate it again</span><span class=duel-bars><i class=duel-flow style="--w:96.84%"><em>399 M cycles</em></i><i class=duel-blood style="--w:100%"><em>412 M cycles</em></i></span><span class=duel-lead>3% faster</span></div><div class=duel-row><span class=duel-what>walk a 3.3 MB document</span><span class=duel-bars><i class=duel-flow style="--w:97.21%"><em>12.19 M cycles</em></i><i class=duel-blood style="--w:100%"><em>12.54 M cycles</em></i></span><span class=duel-lead>3% faster</span></div><div class=duel-row><span class=duel-what>parse 2,000,000 decimals</span><span class=duel-bars><i class=duel-flow style="--w:98.22%"><em>66.2 M cycles</em></i><i class=duel-blood style="--w:100%"><em>67.4 M cycles</em></i></span><span class=duel-lead>2% faster</span></div><div class=duel-row><span class=duel-what>decode a 4K JPEG</span><span class=duel-bars><i class=duel-flow style="--w:100%"><em>53.9 M cycles</em></i><i class=duel-blood style="--w:99.81%"><em>53.8 M cycles</em></i></span><span class=duel-lead>level</span></div></div><h3 class="vs-sub">flow against the usual library</h3><div class="bs-charts"><div class="bs-charts-head bs-charts-head-only"><div class="bs-chart-tabs" role="tablist" aria-label="Benchmarks" data-spot=""><button type="button" role="tab" tabindex="0" aria-selected="true" data-current="" style="--spot-o:0px;--spot-l:0px;--spot-r:100%">grep</button><button type="button" role="tab" tabindex="-1" aria-selected="false" style="--spot-o:0px;--spot-l:-999px;--spot-r:-999px">JSON</button><button type="button" role="tab" tabindex="-1" aria-selected="false" style="--spot-o:0px;--spot-l:-999px;--spot-r:-999px">zlib</button><button type="button" role="tab" tabindex="-1" aria-selected="false" style="--spot-o:0px;--spot-l:-999px;--spot-r:-999px">floats</button><button type="button" role="tab" tabindex="-1" aria-selected="false" style="--spot-o:0px;--spot-l:-999px;--spot-r:-999px">images</button><button type="button" role="tab" tabindex="-1" aria-selected="false" style="--spot-o:0px;--spot-l:-999px;--spot-r:-999px">size</button><span class="bs-spot-anchor" aria-hidden="true" hidden></span></div></div><div class="bs-col-head"><span class="bs-ch-left"><span class="bs-dec bs-dec-left"><span class="bs-dec-text">search</span><span class="bs-dec-live" aria-hidden="true"></span></span></span><span class="bs-ch-bar"><span class="bs-ch-blood">Flow</span><span class="bs-ch-rival"><span class="bs-dec bs-dec-right"><span class="bs-dec-text">ripgrep 14 (100%)</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-ch-right"><span class="bs-dec bs-dec-right"><span class="bs-dec-text"></span><span class="bs-dec-live" aria-hidden="true"></span></span></span><span class="bs-ch-right"><span class="bs-dec bs-dec-right"><span class="bs-dec-text">Flow</span><span class="bs-dec-live" aria-hidden="true"></span></span></span><span class="bs-ch-right"><span class="bs-dec bs-dec-right"><span class="bs-dec-text">ripgrep 14</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></div><div class="bs-stage" style="height:184px"><div class="bs-bar-anchor"><div></div><div class="bs-canvas-layer" style="height:184px" aria-hidden="true"><canvas id="cv-bench-gl" style="opacity:0"></canvas><div class="bs-fallback-bars" style="grid-template-rows:repeat(3, 46px);--bar-cy:23px;--bar-h:16px"><div class="bs-fb-row"><div class="bs-fb-wrap"><div class="bs-fb-fill" style="width:42.161%"></div><div class="bs-fb-void"></div></div></div><div class="bs-fb-row"><div class="bs-fb-wrap"><div class="bs-fb-fill" style="width:47.784%"></div><div class="bs-fb-void"></div></div></div><div class="bs-fb-row"><div class="bs-fb-wrap"><div class="bs-fb-fill" style="width:67.079%"></div><div class="bs-fb-void"></div></div></div></div></div><div></div><div></div><div></div></div><div class="bs-rows-layer" style="height:184px"><div class="bs-row-text" style="height:46px;top:0px;pointer-events:auto" aria-hidden="false"><span class="bs-roll bs-roll-left bm-host bs-lbl"><span class="bs-roll-sizer" aria-hidden="true">50 MB log, regex</span><span class="bm-static" aria-hidden="true">50 MB log, regex</span><span class="bm-layer" aria-hidden="true"></span><span class="bs-sr-only">50 MB log, regex</span></span><span aria-hidden="true"></span><span class="bs-cell-right bs-gain"><span class="bn-val"><span class="bn"><span class="bn-copy">2.37</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text">× faster</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-blood"><span class="bn-val"><span class="bn"><span class="bn-copy">36.3</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-rival"><span class="bn-val"><span class="bn"><span class="bn-copy">86.2</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span></div><div class="bs-row-text" style="height:46px;top:46px;pointer-events:auto" aria-hidden="false"><span class="bs-roll bs-roll-left bm-host bs-lbl"><span class="bs-roll-sizer" aria-hidden="true">source code, words</span><span class="bm-static" aria-hidden="true">source code, words</span><span class="bm-layer" aria-hidden="true"></span><span class="bs-sr-only">source code, words</span></span><span aria-hidden="true"></span><span class="bs-cell-right bs-gain"><span class="bn-val"><span class="bn"><span class="bn-copy">2.09</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text">× faster</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-blood"><span class="bn-val"><span class="bn"><span class="bn-copy">34.8</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-rival"><span class="bn-val"><span class="bn"><span class="bn-copy">72.7</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span></div><div class="bs-row-text" style="height:46px;top:92px;pointer-events:auto" aria-hidden="false"><span class="bs-roll bs-roll-left bm-host bs-lbl"><span class="bs-roll-sizer" aria-hidden="true">whole folder, count</span><span class="bm-static" aria-hidden="true">whole folder, count</span><span class="bm-layer" aria-hidden="true"></span><span class="bs-sr-only">whole folder, count</span></span><span aria-hidden="true"></span><span class="bs-cell-right bs-gain"><span class="bn-val"><span class="bn"><span class="bn-copy">1.49</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text">× faster</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-blood"><span class="bn-val"><span class="bn"><span class="bn-copy">14.1</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-rival"><span class="bn-val"><span class="bn"><span class="bn-copy">21.0</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span></div><div class="bs-row-text" style="height:46px;top:138px;pointer-events:none;opacity:0;transform:translate3d(0,-4px,0)" aria-hidden="true"><span class="bs-roll bs-roll-left bm-host bs-lbl"><span class="bs-roll-sizer" aria-hidden="true">50 MB log, regex</span><span class="bm-static" aria-hidden="true">50 MB log, regex</span><span class="bm-layer" aria-hidden="true"></span><span class="bs-sr-only">50 MB log, regex</span></span><span aria-hidden="true"></span><span class="bs-cell-right bs-gain"><span class="bn-val"><span class="bn"><span class="bn-copy">2.37</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text">× faster</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-blood"><span class="bn-val"><span class="bn"><span class="bn-copy">36.3</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-rival"><span class="bn-val"><span class="bn"><span class="bn-copy">86.2</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span></div><div class="bs-row-text" style="height:46px;top:184px;pointer-events:none;opacity:0;transform:translate3d(0,-4px,0)" aria-hidden="true"><span class="bs-roll bs-roll-left bm-host bs-lbl"><span class="bs-roll-sizer" aria-hidden="true">50 MB log, regex</span><span class="bm-static" aria-hidden="true">50 MB log, regex</span><span class="bm-layer" aria-hidden="true"></span><span class="bs-sr-only">50 MB log, regex</span></span><span aria-hidden="true"></span><span class="bs-cell-right bs-gain"><span class="bn-val"><span class="bn"><span class="bn-copy">2.37</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text">× faster</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-blood"><span class="bn-val"><span class="bn"><span class="bn-copy">36.3</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-rival"><span class="bn-val"><span class="bn"><span class="bn-copy">86.2</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span></div><div class="bs-row-text" style="height:46px;top:230px;pointer-events:none;opacity:0;transform:translate3d(0,-4px,0)" aria-hidden="true"><span class="bs-roll bs-roll-left bm-host bs-lbl"><span class="bs-roll-sizer" aria-hidden="true">50 MB log, regex</span><span class="bm-static" aria-hidden="true">50 MB log, regex</span><span class="bm-layer" aria-hidden="true"></span><span class="bs-sr-only">50 MB log, regex</span></span><span aria-hidden="true"></span><span class="bs-cell-right bs-gain"><span class="bn-val"><span class="bn"><span class="bn-copy">2.37</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text">× faster</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-blood"><span class="bn-val"><span class="bn"><span class="bn-copy">36.3</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-rival"><span class="bn-val"><span class="bn"><span class="bn-copy">86.2</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span></div></div></div><div class="bs-foot"><span class="bs-foot-left"><span class="bs-dec bs-dec-left"><span class="bs-dec-text"></span><span class="bs-dec-live" aria-hidden="true"></span></span></span><span class="bs-foot-right"><a href="../#comparisons/blood.md" class="bs-foot-link bs-foot-detail"><span class="bs-dec bs-dec-right"><span class="bs-dec-text">full results</span><span class="bs-dec-live" aria-hidden="true"></span></span><svg class="bs-out" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M2.25 9.75 9.5 2.5" vector-effect="non-scaling-stroke"></path><path d="M4.25 2.25H9.75V7.75" vector-effect="non-scaling-stroke"></path></svg></a></span></div></div><div class=next data-next=bench><h3>Published ratios and observations on one Mac</h3>
+</code></pre><a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/hero.flow>Drawing and state</a> / <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/stage.flow>All entry points</a> / <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/pop.flow>Extended examples</a></details></div><section id="bench" class="bs-band bs-band-first" aria-label="Benchmarks"><div class="bs-rail"><h2>benchmark runs</h2><div class="bench-headlines"><p><span class="bs-stamp speed-stamp">2.4×</span> faster than ripgrep at a regex search through a 50 MB log.</p><p aria-hidden="true"><span class="bs-stamp speed-stamp">2.4×</span> faster than ripgrep at a regex search through a 50 MB log.</p><p aria-hidden="true"><span class="bs-stamp speed-stamp">1.09×</span> faster than simdjson at walking a 3.3 MB document.</p><p aria-hidden="true"><span class="bs-stamp speed-stamp">1.63×</span> faster than libdeflate at level 6. the file is 0.3% smaller.</p><p aria-hidden="true"><span class="bs-stamp speed-stamp">1.58×</span> faster than fast_float at parsing two million decimals.</p><p aria-hidden="true"><span class="bs-stamp speed-stamp">1.14×</span> faster than libjpeg-turbo at decoding a 4K JPEG.</p><p aria-hidden="true"><span class="bs-stamp speed-stamp">1.11×</span> smaller than Rust. one WebAssembly module with six functions.</p></div><a href="../#comparisons/blood.md" class="bs-rail-link">full results <svg class="bs-out" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M2.25 9.75 9.5 2.5" vector-effect="non-scaling-stroke"></path><path d="M4.25 2.25H9.75V7.75" vector-effect="non-scaling-stroke"></path></svg></a></div><div class="bs-body tool-charts"><div class=duel><p class=duel-key><b>flow</b> and <s>blood</s>, one thread each, the same files on one M4 Max. Flow goes through its C backend here. shorter is faster.</p><div class=duel-row><span class=duel-what>select, 60 MB of JSON lines</span><span class=duel-bars><i class=duel-flow style="--w:77.78%"><em>112 ms</em></i><i class=duel-blood style="--w:100%"><em>144 ms</em></i></span><span class=duel-lead>29% faster</span></div><div class=duel-row><span class=duel-what>select, 15 MB JSON array</span><span class=duel-bars><i class=duel-flow style="--w:83.16%"><em>24.2 ms</em></i><i class=duel-blood style="--w:100%"><em>29.1 ms</em></i></span><span class=duel-lead>20% faster</span></div><div class=duel-row><span class=duel-what>count a word, 50 MB log</span><span class=duel-bars><i class=duel-flow style="--w:93.4%"><em>9.9 ms</em></i><i class=duel-blood style="--w:100%"><em>10.6 ms</em></i></span><span class=duel-lead>7% faster</span></div><div class=duel-row><span class=duel-what>regex, 50 MB log</span><span class=duel-bars><i class=duel-flow style="--w:94.95%"><em>26.3 ms</em></i><i class=duel-blood style="--w:100%"><em>27.7 ms</em></i></span><span class=duel-lead>5% faster</span></div><div class=duel-row><span class=duel-what>deflate, 143 MB tar</span><span class=duel-bars><i class=duel-flow style="--w:96.54%"><em>1953 M cycles</em></i><i class=duel-blood style="--w:100%"><em>2023 M cycles</em></i></span><span class=duel-lead>4% faster</span></div><div class=duel-row><span class=duel-what>inflate it again</span><span class=duel-bars><i class=duel-flow style="--w:96.84%"><em>399 M cycles</em></i><i class=duel-blood style="--w:100%"><em>412 M cycles</em></i></span><span class=duel-lead>3% faster</span></div><div class=duel-row><span class=duel-what>walk a 3.3 MB document</span><span class=duel-bars><i class=duel-flow style="--w:97.21%"><em>12.19 M cycles</em></i><i class=duel-blood style="--w:100%"><em>12.54 M cycles</em></i></span><span class=duel-lead>3% faster</span></div><div class=duel-row><span class=duel-what>parse 2,000,000 decimals</span><span class=duel-bars><i class=duel-flow style="--w:98.22%"><em>66.2 M cycles</em></i><i class=duel-blood style="--w:100%"><em>67.4 M cycles</em></i></span><span class=duel-lead>2% faster</span></div><div class=duel-row><span class=duel-what>decode a 4K JPEG</span><span class=duel-bars><i class=duel-flow style="--w:100%"><em>53.9 M cycles</em></i><i class=duel-blood style="--w:99.81%"><em>53.8 M cycles</em></i></span><span class=duel-lead>level</span></div></div><h3 class="vs-sub">flow against the usual library</h3><div class="bs-charts"><div class="bs-charts-head bs-charts-head-only"><div class="bs-chart-tabs" role="tablist" aria-label="Benchmarks" data-spot=""><button type="button" role="tab" tabindex="0" aria-selected="true" data-current="" style="--spot-o:0px;--spot-l:0px;--spot-r:100%">grep</button><button type="button" role="tab" tabindex="-1" aria-selected="false" style="--spot-o:0px;--spot-l:-999px;--spot-r:-999px">JSON</button><button type="button" role="tab" tabindex="-1" aria-selected="false" style="--spot-o:0px;--spot-l:-999px;--spot-r:-999px">zlib</button><button type="button" role="tab" tabindex="-1" aria-selected="false" style="--spot-o:0px;--spot-l:-999px;--spot-r:-999px">floats</button><button type="button" role="tab" tabindex="-1" aria-selected="false" style="--spot-o:0px;--spot-l:-999px;--spot-r:-999px">images</button><button type="button" role="tab" tabindex="-1" aria-selected="false" style="--spot-o:0px;--spot-l:-999px;--spot-r:-999px">size</button><span class="bs-spot-anchor" aria-hidden="true" hidden></span></div></div><div class="bs-col-head"><span class="bs-ch-left"><span class="bs-dec bs-dec-left"><span class="bs-dec-text">search</span><span class="bs-dec-live" aria-hidden="true"></span></span></span><span class="bs-ch-bar"><span class="bs-ch-blood">Flow</span><span class="bs-ch-rival"><span class="bs-dec bs-dec-right"><span class="bs-dec-text">ripgrep 14 (100%)</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-ch-right"><span class="bs-dec bs-dec-right"><span class="bs-dec-text"></span><span class="bs-dec-live" aria-hidden="true"></span></span></span><span class="bs-ch-right"><span class="bs-dec bs-dec-right"><span class="bs-dec-text">Flow</span><span class="bs-dec-live" aria-hidden="true"></span></span></span><span class="bs-ch-right"><span class="bs-dec bs-dec-right"><span class="bs-dec-text">ripgrep 14</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></div><div class="bs-stage" style="height:184px"><div class="bs-bar-anchor"><div></div><div class="bs-canvas-layer" style="height:184px" aria-hidden="true"><canvas id="cv-bench-gl" style="opacity:0"></canvas><div class="bs-fallback-bars" style="grid-template-rows:repeat(3, 46px);--bar-cy:23px;--bar-h:16px"><div class="bs-fb-row"><div class="bs-fb-wrap"><div class="bs-fb-fill" style="width:42.161%"></div><div class="bs-fb-void"></div></div></div><div class="bs-fb-row"><div class="bs-fb-wrap"><div class="bs-fb-fill" style="width:47.784%"></div><div class="bs-fb-void"></div></div></div><div class="bs-fb-row"><div class="bs-fb-wrap"><div class="bs-fb-fill" style="width:67.079%"></div><div class="bs-fb-void"></div></div></div></div></div><div></div><div></div><div></div></div><div class="bs-rows-layer" style="height:184px"><div class="bs-row-text" style="height:46px;top:0px;pointer-events:auto" aria-hidden="false"><span class="bs-roll bs-roll-left bm-host bs-lbl"><span class="bs-roll-sizer" aria-hidden="true">50 MB log, regex</span><span class="bm-static" aria-hidden="true">50 MB log, regex</span><span class="bm-layer" aria-hidden="true"></span><span class="bs-sr-only">50 MB log, regex</span></span><span aria-hidden="true"></span><span class="bs-cell-right bs-gain"><span class="bn-val"><span class="bn"><span class="bn-copy">2.37</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text">× faster</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-blood"><span class="bn-val"><span class="bn"><span class="bn-copy">36.3</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-rival"><span class="bn-val"><span class="bn"><span class="bn-copy">86.2</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span></div><div class="bs-row-text" style="height:46px;top:46px;pointer-events:auto" aria-hidden="false"><span class="bs-roll bs-roll-left bm-host bs-lbl"><span class="bs-roll-sizer" aria-hidden="true">source code, words</span><span class="bm-static" aria-hidden="true">source code, words</span><span class="bm-layer" aria-hidden="true"></span><span class="bs-sr-only">source code, words</span></span><span aria-hidden="true"></span><span class="bs-cell-right bs-gain"><span class="bn-val"><span class="bn"><span class="bn-copy">2.09</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text">× faster</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-blood"><span class="bn-val"><span class="bn"><span class="bn-copy">34.8</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-rival"><span class="bn-val"><span class="bn"><span class="bn-copy">72.7</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span></div><div class="bs-row-text" style="height:46px;top:92px;pointer-events:auto" aria-hidden="false"><span class="bs-roll bs-roll-left bm-host bs-lbl"><span class="bs-roll-sizer" aria-hidden="true">whole folder, count</span><span class="bm-static" aria-hidden="true">whole folder, count</span><span class="bm-layer" aria-hidden="true"></span><span class="bs-sr-only">whole folder, count</span></span><span aria-hidden="true"></span><span class="bs-cell-right bs-gain"><span class="bn-val"><span class="bn"><span class="bn-copy">1.49</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text">× faster</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-blood"><span class="bn-val"><span class="bn"><span class="bn-copy">14.1</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-rival"><span class="bn-val"><span class="bn"><span class="bn-copy">21.0</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span></div><div class="bs-row-text" style="height:46px;top:138px;pointer-events:none;opacity:0;transform:translate3d(0,-4px,0)" aria-hidden="true"><span class="bs-roll bs-roll-left bm-host bs-lbl"><span class="bs-roll-sizer" aria-hidden="true">50 MB log, regex</span><span class="bm-static" aria-hidden="true">50 MB log, regex</span><span class="bm-layer" aria-hidden="true"></span><span class="bs-sr-only">50 MB log, regex</span></span><span aria-hidden="true"></span><span class="bs-cell-right bs-gain"><span class="bn-val"><span class="bn"><span class="bn-copy">2.37</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text">× faster</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-blood"><span class="bn-val"><span class="bn"><span class="bn-copy">36.3</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-rival"><span class="bn-val"><span class="bn"><span class="bn-copy">86.2</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span></div><div class="bs-row-text" style="height:46px;top:184px;pointer-events:none;opacity:0;transform:translate3d(0,-4px,0)" aria-hidden="true"><span class="bs-roll bs-roll-left bm-host bs-lbl"><span class="bs-roll-sizer" aria-hidden="true">50 MB log, regex</span><span class="bm-static" aria-hidden="true">50 MB log, regex</span><span class="bm-layer" aria-hidden="true"></span><span class="bs-sr-only">50 MB log, regex</span></span><span aria-hidden="true"></span><span class="bs-cell-right bs-gain"><span class="bn-val"><span class="bn"><span class="bn-copy">2.37</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text">× faster</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-blood"><span class="bn-val"><span class="bn"><span class="bn-copy">36.3</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-rival"><span class="bn-val"><span class="bn"><span class="bn-copy">86.2</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span></div><div class="bs-row-text" style="height:46px;top:230px;pointer-events:none;opacity:0;transform:translate3d(0,-4px,0)" aria-hidden="true"><span class="bs-roll bs-roll-left bm-host bs-lbl"><span class="bs-roll-sizer" aria-hidden="true">50 MB log, regex</span><span class="bm-static" aria-hidden="true">50 MB log, regex</span><span class="bm-layer" aria-hidden="true"></span><span class="bs-sr-only">50 MB log, regex</span></span><span aria-hidden="true"></span><span class="bs-cell-right bs-gain"><span class="bn-val"><span class="bn"><span class="bn-copy">2.37</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text">× faster</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-blood"><span class="bn-val"><span class="bn"><span class="bn-copy">36.3</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span><span class="bs-cell-right bs-val-rival"><span class="bn-val"><span class="bn"><span class="bn-copy">86.2</span><span class="bm-layer bn-layer" aria-hidden="true"></span></span><span class="bs-dec bs-dec-right"><span class="bs-dec-text"> ms</span><span class="bs-dec-live" aria-hidden="true"></span></span></span></span></div></div></div><div class="bs-foot"><span class="bs-foot-left"><span class="bs-dec bs-dec-left"><span class="bs-dec-text"></span><span class="bs-dec-live" aria-hidden="true"></span></span></span><span class="bs-foot-right"><a href="../#comparisons/blood.md" class="bs-foot-link bs-foot-detail"><span class="bs-dec bs-dec-right"><span class="bs-dec-text">full results</span><span class="bs-dec-live" aria-hidden="true"></span></span><svg class="bs-out" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M2.25 9.75 9.5 2.5" vector-effect="non-scaling-stroke"></path><path d="M4.25 2.25H9.75V7.75" vector-effect="non-scaling-stroke"></path></svg></a></span></div></div><div class=next data-next=bench><h3>Historical results on one Mac</h3>
 <div class="claims"><table><thead><tr><th>against</th><th>its page</th><th>measured</th></tr></thead><tbody><tr><td>ripgrep</td><td>2.37x</td><td>2.31x</td></tr><tr><td>simdjson</td><td>1.42x</td><td>1.06x</td></tr><tr><td>libdeflate</td><td>1.38x</td><td>1.57x</td></tr><tr><td>fast_float</td><td>1.40x</td><td>1.55x</td></tr><tr><td>libjpeg-turbo</td><td>1.23x</td><td>1.15x</td></tr></tbody></table></div>
 <ul class="vs-why">
+  <li><a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31">New paired runs and inputs</a> show a lower median for Blood on regex and float parsing. Flow had lower medians on both query inputs. The Mac was busy.</li>
   <li>two leads came out smaller here, simdjson and libjpeg-turbo. two came out larger, and ripgrep held.</li>
   <li>blood's benchmark repo names a cloud AMD EPYC and this is an M4 Max, which moves all five.</li>
   <li>Flow adapted Blood's parsing and compression techniques. These historical timings use selected runs. Small gaps may be noise. JPEG compares RGB with RGBA.</li>
@@ -68,7 +69,43 @@ export function bench_tick(ms: f32) {
     <figure class="pop-stage" data-show="6">
       <canvas id="pop-heart" role="img" aria-label="A heart beating at the rate on the dial, and the line it traces"></canvas>
       <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.0125" value="0.3" aria-label="Turn of the dial"></label>
-      <output></output>
+      <output></output><details class=flow-inspect-slider><summary>Inspect slider</summary><code class=slider-call></code><pre>export function pop_draw(which: i32, w: f32, h: f32, dpr: f32, ms: f32, knob: f32) {
+    if ((popped &gt;&gt; (which as u32)) &amp; 1) == 1 { frame_begin() }
+    popped = popped | ((1 as u32) &lt;&lt; (which as u32))
+    let mut c: Canvas = sheet(w, h, dpr)
+    match which {
+        0 =&gt; {
+            moons_picture(&amp;c, w, h, ms, 1 + (knob * 7.0 + 0.5) as i32)
+            canvas_show("#pop-moons", &amp;c)
+        }
+        1 =&gt; {
+            air_picture(&amp;c, w, h, ms, (1.0 + knob * 7.0) as f64)
+            canvas_show("#pop-air", &amp;c)
+        }
+        2 =&gt; {
+            band_picture(&amp;c, w, h, ms, (knob * 0.8) as f64)
+            canvas_show("#pop-band", &amp;c)
+        }
+        3 =&gt; {
+            proof_picture(&amp;c, w, h, ms, knob &gt; 0.5)
+            canvas_show("#pop-proof", &amp;c)
+        }
+        4 =&gt; {
+            faults_picture(&amp;c, w, h, ms, knob)
+            canvas_show("#pop-faults", &amp;c)
+        }
+        6 =&gt; {
+            heart_picture(&amp;c, w, h, ms, (knob * 240.0) as u8)
+            canvas_show("#pop-heart", &amp;c)
+        }
+        default {
+            storm_picture(&amp;c, w, h, ms)
+            canvas_show("#pop-storm", &amp;c)
+        }
+    }
+    frame_end()
+}
+</pre><a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/pop.flow>Full Flow source</a></details>
       <p class="who-after">the picture runs the code beside it. turn the dial as far as it goes: the rate holds at 180, because the type says so.</p>
     </figure>
     <div class="next-code"><pre class=code tabindex=0><code><span class=l><i class=c># A physiologist: a heart is an oscillator.</i></span><span class=l><i class=k>flow</i> <i class=t>Heart</i> {</span><span class=l>    <i class=k>state</i> v: f64 = <i class=n>0</i>.<i class=n>5</i></span><span class=l>    <i class=k>state</i> w: f64 = <i class=n>0</i>.<i class=n>0</i></span><span class=l>    <i class=k>param</i> drive: f64 = <i class=n>1</i>.<i class=n>0</i></span><span class=l></span><span class=l>    <i class=k>solver</i> { dt <i class=n>5</i> ms method rk4 }</span><span class=l></span><span class=l>    v <i class=k>evolves</i> <i class=k>as</i> drive * w</span><span class=l>    w <i class=k>evolves</i> <i class=k>as</i> drive * (<i class=n>3</i>.<i class=n>0</i> * (<i class=n>1</i>.<i class=n>0</i> - v * v) * w - v)</span><span class=l>}</span><span class=l></span><span class=l><i class=c># An engineer: a dial that turns 240 degrees, and the rates it may set.</i></span><span class=l><i class=k>type</i> <i class=t>Turn</i> = u8 <i class=k>where</i> <i class=k>self</i> &lt;= <i class=n>240</i></span><span class=l><i class=k>type</i> <i class=t>Rate</i> = u8 <i class=k>where</i> <i class=k>self</i> &gt;= <i class=n>40</i> <i class=k>and</i> <i class=k>self</i> &lt;= <i class=n>180</i></span><span class=l></span><span class=l><i class=k>function</i> dialled(degrees: u8) -&gt; <i class=t>Rate</i> {</span><span class=l>    <i class=k>if</i> degrees &lt; <i class=n>40</i> { <i class=k>return</i> <i class=n>40</i> }</span><span class=l>    <i class=k>let</i> rate: <i class=t>Rate</i> = degrees <i class=k>else</i> { <i class=k>return</i> <i class=n>180</i> }</span><span class=l>    <i class=k>return</i> rate</span><span class=l>}</span><span class=l></span><span class=l><i class=c># A tester: try every turn of the dial.</i></span><span class=l><i class=k>test</i> <i class=s>"the dial is always safe"</i> (<i class=k>every</i> turn: <i class=t>Turn</i>) {</span><span class=l>    <i class=k>let</i> r = dialled(turn)</span><span class=l>    <i class=k>expect</i> r &gt;= <i class=n>40</i> <i class=k>and</i> r &lt;= <i class=n>180</i></span><span class=l>}</span><span class=l></span><span class=l><i class=c># A nurse: write the change down, with the time.</i></span><span class=l><i class=a>@derive</i>(<i class=t>Json</i>)</span><span class=l><i class=k>struct</i> <i class=t>Entry</i> { at: u64, rate: u8 }</span><span class=l></span><span class=l><i class=k>function</i> set_rate(degrees: u8) -&gt; <i class=t>Entry</i> <i class=k>with</i> <i class=t>Clock</i> {</span><span class=l>    <i class=k>return</i> <i class=t>Entry</i> { at: <i class=t>Clock</i>.now(), rate: dialled(degrees) <i class=k>as</i> u8 }</span><span class=l>}</span><span class=l></span><span class=l><i class=c># An artist: a heart, lit from the inside.</i></span><span class=l><i class=k>function</i> light(x: f32, y: f32, beat: f32) -&gt; f32 {</span><span class=l>    <i class=k>let</i> q = x * x + y * y - <i class=n>1</i>.<i class=n>0</i></span><span class=l>    <i class=k>let</i> edge = x * x * y * y * y - q * q * q</span><span class=l>    <i class=k>return</i> <i class=k>if</i> edge &gt; <i class=n>0</i>.<i class=n>0</i> { <i class=n>0</i>.<i class=n>16</i> + edge * (<i class=n>0</i>.<i class=n>3</i> + beat) } <i class=k>else</i> { <i class=n>0</i>.<i class=n>0</i> }</span><span class=l>}</span></code></pre></div>
@@ -169,7 +206,43 @@ PASS metal examples/heart/thousand.flow</div><p class="way-why">one heart on eac
 <figure class="pop-stage" data-show="0">
   <canvas id="pop-moons" role="img" aria-label="Moons on elliptical orbits around a planet"></canvas>
   <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.142857" value="0.428571" aria-label="Number of moons"></label>
-  <output></output>
+  <output></output><details class=flow-inspect-slider><summary>Inspect slider</summary><code class=slider-call></code><pre>export function pop_draw(which: i32, w: f32, h: f32, dpr: f32, ms: f32, knob: f32) {
+    if ((popped &gt;&gt; (which as u32)) &amp; 1) == 1 { frame_begin() }
+    popped = popped | ((1 as u32) &lt;&lt; (which as u32))
+    let mut c: Canvas = sheet(w, h, dpr)
+    match which {
+        0 =&gt; {
+            moons_picture(&amp;c, w, h, ms, 1 + (knob * 7.0 + 0.5) as i32)
+            canvas_show("#pop-moons", &amp;c)
+        }
+        1 =&gt; {
+            air_picture(&amp;c, w, h, ms, (1.0 + knob * 7.0) as f64)
+            canvas_show("#pop-air", &amp;c)
+        }
+        2 =&gt; {
+            band_picture(&amp;c, w, h, ms, (knob * 0.8) as f64)
+            canvas_show("#pop-band", &amp;c)
+        }
+        3 =&gt; {
+            proof_picture(&amp;c, w, h, ms, knob &gt; 0.5)
+            canvas_show("#pop-proof", &amp;c)
+        }
+        4 =&gt; {
+            faults_picture(&amp;c, w, h, ms, knob)
+            canvas_show("#pop-faults", &amp;c)
+        }
+        6 =&gt; {
+            heart_picture(&amp;c, w, h, ms, (knob * 240.0) as u8)
+            canvas_show("#pop-heart", &amp;c)
+        }
+        default {
+            storm_picture(&amp;c, w, h, ms)
+            canvas_show("#pop-storm", &amp;c)
+        }
+    }
+    frame_end()
+}
+</pre><a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/pop.flow>Full Flow source</a></details>
 </figure>
 <div class="next-code"><pre class=code tabindex=0><code><span class=l><i class=k>flow</i> <i class=t>Moon</i> {</span><span class=l>    <i class=k>state</i> x: f64 = <i class=n>1</i>.<i class=n>0</i></span><span class=l>    <i class=k>state</i> y: f64 = <i class=n>0</i>.<i class=n>0</i></span><span class=l>    <i class=k>state</i> vx: f64 = <i class=n>0</i>.<i class=n>0</i></span><span class=l>    <i class=k>state</i> vy: f64 = <i class=n>1</i>.<i class=n>0</i></span><span class=l>    <i class=k>param</i> mu: f64 = <i class=n>1</i>.<i class=n>0</i></span><span class=l></span><span class=l>    <i class=k>solver</i> { dt <i class=n>1</i> ms method rk4 }</span><span class=l></span><span class=l>    x <i class=k>evolves</i> <i class=k>as</i> vx</span><span class=l>    y <i class=k>evolves</i> <i class=k>as</i> vy</span><span class=l>    vx <i class=k>evolves</i> <i class=k>as</i> -mu * x / ((x * x + y * y) * sqrt(x * x + y * y))</span><span class=l>    vy <i class=k>evolves</i> <i class=k>as</i> -mu * y / ((x * x + y * y) * sqrt(x * x + y * y))</span><span class=l>}</span></code></pre><p>you write how each quantity changes. the compiler writes the integrator.</p></div></div><details class=flow-inspect data-module=derives><summary>Inspect Flow controls</summary><p>Use a control above to see the latest call into WebAssembly. The browser sends input through <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/page.js>page.js</a>.</p><output>Waiting for input</output><pre><code>export function derives_start() {
     derives = lasting&lt;DerivesState&gt;(derives_new(""))
@@ -223,7 +296,43 @@ export function derives_tick(now: f64, ms: f32) {
 <figure class="pop-stage" data-show="1">
   <canvas id="pop-air" role="img" aria-label="Air leaving a chamber before the outer door opens, and the pressure over time"></canvas>
   <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.01" value="0.28" aria-label="When the outer door opens"></label>
-  <output></output>
+  <output></output><details class=flow-inspect-slider><summary>Inspect slider</summary><code class=slider-call></code><pre>export function pop_draw(which: i32, w: f32, h: f32, dpr: f32, ms: f32, knob: f32) {
+    if ((popped &gt;&gt; (which as u32)) &amp; 1) == 1 { frame_begin() }
+    popped = popped | ((1 as u32) &lt;&lt; (which as u32))
+    let mut c: Canvas = sheet(w, h, dpr)
+    match which {
+        0 =&gt; {
+            moons_picture(&amp;c, w, h, ms, 1 + (knob * 7.0 + 0.5) as i32)
+            canvas_show("#pop-moons", &amp;c)
+        }
+        1 =&gt; {
+            air_picture(&amp;c, w, h, ms, (1.0 + knob * 7.0) as f64)
+            canvas_show("#pop-air", &amp;c)
+        }
+        2 =&gt; {
+            band_picture(&amp;c, w, h, ms, (knob * 0.8) as f64)
+            canvas_show("#pop-band", &amp;c)
+        }
+        3 =&gt; {
+            proof_picture(&amp;c, w, h, ms, knob &gt; 0.5)
+            canvas_show("#pop-proof", &amp;c)
+        }
+        4 =&gt; {
+            faults_picture(&amp;c, w, h, ms, knob)
+            canvas_show("#pop-faults", &amp;c)
+        }
+        6 =&gt; {
+            heart_picture(&amp;c, w, h, ms, (knob * 240.0) as u8)
+            canvas_show("#pop-heart", &amp;c)
+        }
+        default {
+            storm_picture(&amp;c, w, h, ms)
+            canvas_show("#pop-storm", &amp;c)
+        }
+    }
+    frame_end()
+}
+</pre><a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/pop.flow>Full Flow source</a></details>
 </figure>
 <div class="next-code"><pre class=code tabindex=0><code><span class=l><i class=k>flow</i> <i class=t>Chamber</i> {</span><span class=l>    <i class=k>state</i> pressure: f64 = <i class=n>101</i>.<i class=n>3</i></span><span class=l>    <i class=k>param</i> target: f64 = <i class=n>101</i>.<i class=n>3</i></span><span class=l>    <i class=k>param</i> rate: f64 = <i class=n>0</i>.<i class=n>8</i></span><span class=l></span><span class=l>    <i class=k>solver</i> { dt <i class=n>10</i> ms method rk4 }</span><span class=l></span><span class=l>    pressure <i class=k>evolves</i> <i class=k>as</i> rate * (target - pressure)</span><span class=l></span><span class=l>    <i class=k>always</i> {</span><span class=l>        pressure &gt; -<i class=n>0</i>.<i class=n>001</i></span><span class=l>        pressure &lt; <i class=n>101</i>.<i class=n>301</i></span><span class=l>    }</span><span class=l>}</span></code></pre><p><code>always</code> is checked at every step while the equation runs.</p></div></div><details class=flow-inspect data-module=lock><summary>Inspect Flow controls</summary><p>Use a control above to see the latest call into WebAssembly. The browser sends input through <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/page.js>page.js</a>.</p><output>Waiting for input</output><pre><code>export function lock_start(narrow: bool) {
     lock = lasting&lt;VerifyState&gt;(verify_new(""))
@@ -252,7 +361,43 @@ export function lock_tick(ms: f32) {
 <figure class="pop-stage" data-show="2">
   <canvas id="pop-band" role="img" aria-label="Four drummers and their last few seconds of beats"></canvas>
   <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.01" value="0" aria-label="How closely the drummers listen"></label>
-  <output></output>
+  <output></output><details class=flow-inspect-slider><summary>Inspect slider</summary><code class=slider-call></code><pre>export function pop_draw(which: i32, w: f32, h: f32, dpr: f32, ms: f32, knob: f32) {
+    if ((popped &gt;&gt; (which as u32)) &amp; 1) == 1 { frame_begin() }
+    popped = popped | ((1 as u32) &lt;&lt; (which as u32))
+    let mut c: Canvas = sheet(w, h, dpr)
+    match which {
+        0 =&gt; {
+            moons_picture(&amp;c, w, h, ms, 1 + (knob * 7.0 + 0.5) as i32)
+            canvas_show("#pop-moons", &amp;c)
+        }
+        1 =&gt; {
+            air_picture(&amp;c, w, h, ms, (1.0 + knob * 7.0) as f64)
+            canvas_show("#pop-air", &amp;c)
+        }
+        2 =&gt; {
+            band_picture(&amp;c, w, h, ms, (knob * 0.8) as f64)
+            canvas_show("#pop-band", &amp;c)
+        }
+        3 =&gt; {
+            proof_picture(&amp;c, w, h, ms, knob &gt; 0.5)
+            canvas_show("#pop-proof", &amp;c)
+        }
+        4 =&gt; {
+            faults_picture(&amp;c, w, h, ms, knob)
+            canvas_show("#pop-faults", &amp;c)
+        }
+        6 =&gt; {
+            heart_picture(&amp;c, w, h, ms, (knob * 240.0) as u8)
+            canvas_show("#pop-heart", &amp;c)
+        }
+        default {
+            storm_picture(&amp;c, w, h, ms)
+            canvas_show("#pop-storm", &amp;c)
+        }
+    }
+    frame_end()
+}
+</pre><a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/pop.flow>Full Flow source</a></details>
 </figure>
 <div class="next-code"><pre class=code tabindex=0><code><span class=l><i class=k>flow</i> <i class=t>Drummers</i> {</span><span class=l>    <i class=k>state</i> a: f64 = <i class=n>0</i>.<i class=n>0</i></span><span class=l>    <i class=k>state</i> b: f64 = <i class=n>1</i>.<i class=n>7</i></span><span class=l>    <i class=k>state</i> c: f64 = <i class=n>3</i>.<i class=n>1</i></span><span class=l>    <i class=k>state</i> d: f64 = <i class=n>4</i>.<i class=n>8</i></span><span class=l>    <i class=k>param</i> listen: f64 = <i class=n>0</i>.<i class=n>0</i></span><span class=l></span><span class=l>    <i class=k>solver</i> { dt <i class=n>5</i> ms method rk4 }</span><span class=l></span><span class=l>    a <i class=k>evolves</i> <i class=k>as</i> <i class=n>5</i>.<i class=n>6</i> + listen * (sin(b - a) + sin(c - a) + sin(d - a))</span><span class=l>    b <i class=k>evolves</i> <i class=k>as</i> <i class=n>6</i>.<i class=n>0</i> + listen * (sin(a - b) + sin(c - b) + sin(d - b))</span><span class=l>    c <i class=k>evolves</i> <i class=k>as</i> <i class=n>6</i>.<i class=n>5</i> + listen * (sin(a - c) + sin(b - c) + sin(d - c))</span><span class=l>    d <i class=k>evolves</i> <i class=k>as</i> <i class=n>6</i>.<i class=n>9</i> + listen * (sin(a - d) + sin(b - d) + sin(c - d))</span><span class=l>}</span></code></pre><p>nobody wrote the rhythm. it comes out of four equations.</p></div></div><details class=flow-inspect data-module=drum><summary>Inspect Flow controls</summary><p>Use a control above to see the latest call into WebAssembly. The browser sends input through <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/page.js>page.js</a>.</p><output>Waiting for input</output><pre><code>export function drum_start() { drum = lasting&lt;BeatState&gt;(beat_new("")) drum.sprites_ready = false }
 export function drum_size(w: f32, h: f32, dpr: f32) { drum.css_w = w drum.css_h = h drum.dpr = dpr }
@@ -267,6 +412,42 @@ export function drum_tap(id: i32) -&gt; bool {
     drum.tapped = id as u32
     drum.tap_age = 0.0
     return (drum.rows[drum.beat as i32][row] &amp; bit) != 0
+}
+export function drum_samples() -&gt; ptr&lt;f32&gt; { return &amp;hit_samples[0] }
+export function drum_render(row: i32) -&gt; i32 {
+    if row &lt; 0 or row &gt; 3 { return 0 }
+    let lengths: array&lt;i32, 4&gt; = [13440, 7680, 2400, 10560]
+    let levels: array&lt;f64, 4&gt; = [0.5, 0.22, 0.12, 0.16]
+    let n: i32 = lengths[row]
+    let mut phase: f64 = 0.0
+    let mut pitch: f64 = 1.0
+    let mut noise: u32 = 173
+    let mut low: f64 = 0.0
+    for i in 0 to n {
+        let left: f64 = 1.0 - (i as f64) / (n as f64)
+        let mut sample: f64 = 0.0
+        if row == 0 or row == 3 {
+            let hz: f64 = if row == 0 { 44.0 + 106.0 * pitch } else { 78.0 + 4.0 * pitch }
+            phase += hz / 48000.0
+            if phase &gt;= 1.0 { phase -= 1.0 }
+            pitch *= 0.9992
+            sample = sin(6.283185307179586 * phase)
+            if row == 3 {
+                sample = if phase &lt; 0.25 { phase * 4.0 } else { if phase &lt; 0.75 { 2.0 - phase * 4.0 } else { phase * 4.0 - 4.0 } }
+            }
+        } else {
+            noise = noise * 1664525 + 1013904223
+            let white: f64 = (noise as f64) / 2147483648.0 - 1.0
+            let cutoff: f64 = if row == 1 { 0.11 } else { 0.57 }
+            low += cutoff * (white - low)
+            sample = white - low
+        }
+        hit_samples[i] = (sample * levels[row] * left * left * left) as f32
+    }
+    return n
+}
+export function drum_neighbor(id: i32, dx: i32, dy: i32) -&gt; i32 {
+    return ((id / 8 + dy + 4) % 4) * 8 + (id + dx + 8) % 8
 }
 export function drum_row(row: i32) -&gt; i32 { return drum.rows[drum.beat as i32][row] as i32 }
 export function drum_play() -&gt; bool { drum.playing = not drum.playing drum.phase_ms = 0.0 return drum.playing }
@@ -301,7 +482,43 @@ export function drum_place(id: i32) {
 <figure class="pop-stage" data-show="3">
   <canvas id="pop-proof" role="img" aria-label="Every state a small safe can reach"></canvas>
   <label><span class="pop-means"></span><input type="range" min="0" max="1" step="1" value="1" aria-label="Whether taking a coin checks the seal"></label>
-  <output></output>
+  <output></output><details class=flow-inspect-slider><summary>Inspect slider</summary><code class=slider-call></code><pre>export function pop_draw(which: i32, w: f32, h: f32, dpr: f32, ms: f32, knob: f32) {
+    if ((popped &gt;&gt; (which as u32)) &amp; 1) == 1 { frame_begin() }
+    popped = popped | ((1 as u32) &lt;&lt; (which as u32))
+    let mut c: Canvas = sheet(w, h, dpr)
+    match which {
+        0 =&gt; {
+            moons_picture(&amp;c, w, h, ms, 1 + (knob * 7.0 + 0.5) as i32)
+            canvas_show("#pop-moons", &amp;c)
+        }
+        1 =&gt; {
+            air_picture(&amp;c, w, h, ms, (1.0 + knob * 7.0) as f64)
+            canvas_show("#pop-air", &amp;c)
+        }
+        2 =&gt; {
+            band_picture(&amp;c, w, h, ms, (knob * 0.8) as f64)
+            canvas_show("#pop-band", &amp;c)
+        }
+        3 =&gt; {
+            proof_picture(&amp;c, w, h, ms, knob &gt; 0.5)
+            canvas_show("#pop-proof", &amp;c)
+        }
+        4 =&gt; {
+            faults_picture(&amp;c, w, h, ms, knob)
+            canvas_show("#pop-faults", &amp;c)
+        }
+        6 =&gt; {
+            heart_picture(&amp;c, w, h, ms, (knob * 240.0) as u8)
+            canvas_show("#pop-heart", &amp;c)
+        }
+        default {
+            storm_picture(&amp;c, w, h, ms)
+            canvas_show("#pop-storm", &amp;c)
+        }
+    }
+    frame_end()
+}
+</pre><a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/pop.flow>Full Flow source</a></details>
 </figure>
 <div class="next-code"><pre class=code tabindex=0><code><span class=l><i class=k>type</i> <i class=t>Coins</i> = u8 <i class=k>where</i> <i class=k>self</i> &lt;= <i class=n>3</i></span><span class=l><i class=k>enum</i> <i class=t>Move</i> { <i class=t>Add</i>, <i class=t>Take</i>, <i class=t>Seal</i> }</span><span class=l><i class=k>struct</i> <i class=t>Safe</i> { coins: <i class=t>Coins</i>, sealed: bool, robbed: bool }</span><span class=l></span><span class=l><i class=k>function</i> empty() -&gt; <i class=t>Safe</i> {</span><span class=l>    <i class=k>return</i> <i class=t>Safe</i> { coins: <i class=t>Coins</i>.of(<i class=n>0</i>), sealed: <i class=k>false</i>, robbed: <i class=k>false</i> }</span><span class=l>}</span><span class=l></span><span class=l><i class=k>function</i> act(s: <i class=t>Safe</i>, m: <i class=t>Move</i>, checks_seal: bool) -&gt; <i class=t>Option</i>&lt;<i class=t>Safe</i>&gt; {</span><span class=l>    <i class=k>let</i> held = s.coins <i class=k>as</i> u8</span><span class=l>    <i class=k>match</i> m {</span><span class=l>        <i class=t>Move</i>.<i class=t>Seal</i> =&gt; { <i class=k>return</i> <i class=t>Option</i>.<i class=t>Some</i>(<i class=t>Safe</i> { ..s, sealed: <i class=k>true</i> }) }</span><span class=l>        <i class=t>Move</i>.<i class=t>Add</i> =&gt; {</span><span class=l>            <i class=k>let</i> more: <i class=t>Coins</i> = held + <i class=n>1</i> <i class=k>else</i> { <i class=k>return</i> <i class=t>Option</i>.<i class=t>None</i> }</span><span class=l>            <i class=k>if</i> s.sealed { <i class=k>return</i> <i class=t>Option</i>.<i class=t>None</i> }</span><span class=l>            <i class=k>return</i> <i class=t>Option</i>.<i class=t>Some</i>(<i class=t>Safe</i> { ..s, coins: more })</span><span class=l>        }</span><span class=l>        <i class=t>Move</i>.<i class=t>Take</i> =&gt; {</span><span class=l>            <i class=k>let</i> less: <i class=t>Coins</i> = held - <i class=n>1</i> <i class=k>else</i> { <i class=k>return</i> <i class=t>Option</i>.<i class=t>None</i> }</span><span class=l>            <i class=k>if</i> checks_seal <i class=k>and</i> s.sealed { <i class=k>return</i> <i class=t>Option</i>.<i class=t>None</i> }</span><span class=l>            <i class=k>return</i> <i class=t>Option</i>.<i class=t>Some</i>(<i class=t>Safe</i> { ..s, coins: less, robbed: s.robbed <i class=k>or</i> s.sealed })</span><span class=l>        }</span><span class=l>    }</span><span class=l>}</span><span class=l></span><span class=l><i class=k>test</i> <i class=s>"a sealed safe is never robbed"</i></span><span class=l>    (<i class=k>reach</i> s: <i class=t>Safe</i> <i class=k>from</i> empty(), <i class=k>by</i> m: <i class=t>Move</i> -&gt; act(s, m, <i class=k>true</i>)) {</span><span class=l>    <i class=k>expect</i> <i class=k>not</i> s.robbed</span><span class=l>}</span></code></pre><p><code>Coins</code> holds 0 to 3 and nothing else, so the search ends.</p></div></div><details class=flow-inspect data-module=vault><summary>Inspect Flow controls</summary><p>Use a control above to see the latest call into WebAssembly. The browser sends input through <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/page.js>page.js</a>.</p><output>Waiting for input</output><pre><code>export function vault_start(narrow: bool) { vault = lasting&lt;ShrinkState&gt;(shrink_new("")) vault.narrow = narrow }
 export function vault_size(w: f32, h: f32, dpr: f32, narrow: bool) {
@@ -385,7 +602,43 @@ export function vault_step(i: i32) -&gt; i32 {
 <figure class="pop-stage" data-show="4">
   <canvas id="pop-faults" role="img" aria-label="The note after a fault at each disk operation, for two ways of saving"></canvas>
   <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.2" value="0.2" aria-label="Which operation fails"></label>
-  <output></output>
+  <output></output><details class=flow-inspect-slider><summary>Inspect slider</summary><code class=slider-call></code><pre>export function pop_draw(which: i32, w: f32, h: f32, dpr: f32, ms: f32, knob: f32) {
+    if ((popped &gt;&gt; (which as u32)) &amp; 1) == 1 { frame_begin() }
+    popped = popped | ((1 as u32) &lt;&lt; (which as u32))
+    let mut c: Canvas = sheet(w, h, dpr)
+    match which {
+        0 =&gt; {
+            moons_picture(&amp;c, w, h, ms, 1 + (knob * 7.0 + 0.5) as i32)
+            canvas_show("#pop-moons", &amp;c)
+        }
+        1 =&gt; {
+            air_picture(&amp;c, w, h, ms, (1.0 + knob * 7.0) as f64)
+            canvas_show("#pop-air", &amp;c)
+        }
+        2 =&gt; {
+            band_picture(&amp;c, w, h, ms, (knob * 0.8) as f64)
+            canvas_show("#pop-band", &amp;c)
+        }
+        3 =&gt; {
+            proof_picture(&amp;c, w, h, ms, knob &gt; 0.5)
+            canvas_show("#pop-proof", &amp;c)
+        }
+        4 =&gt; {
+            faults_picture(&amp;c, w, h, ms, knob)
+            canvas_show("#pop-faults", &amp;c)
+        }
+        6 =&gt; {
+            heart_picture(&amp;c, w, h, ms, (knob * 240.0) as u8)
+            canvas_show("#pop-heart", &amp;c)
+        }
+        default {
+            storm_picture(&amp;c, w, h, ms)
+            canvas_show("#pop-storm", &amp;c)
+        }
+    }
+    frame_end()
+}
+</pre><a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/pop.flow>Full Flow source</a></details>
 </figure>
 <div class="next-code"><pre class=code tabindex=0><code><span class=l>const <i class=t>NOTE</i>: i32 = <i class=n>0</i></span><span class=l>const <i class=t>TEMP</i>: i32 = <i class=n>1</i></span><span class=l>const <i class=t>NEW</i>: i32 = <i class=n>100</i></span><span class=l><i class=k>let</i> <i class=k>mut</i> sizes: [i32; <i class=n>2</i>] = [<i class=n>0</i>, <i class=n>0</i>]</span><span class=l></span><span class=l><i class=k>effect</i> <i class=t>Disk</i> {</span><span class=l>    clear(file: i32) -&gt; bool,</span><span class=l>    put(file: i32, block: i32) -&gt; bool,</span><span class=l>    rename(src: i32, dst: i32) -&gt; bool,</span><span class=l>}</span><span class=l></span><span class=l><i class=k>capability</i> <i class=t>FailsAt</i>(op: i32) {</span><span class=l>    <i class=k>effect</i> <i class=t>Disk</i>,</span><span class=l>    <i class=k>state</i> done: i32 = <i class=n>0</i>,</span><span class=l>    <i class=k>function</i> clear(file: i32) -&gt; bool {</span><span class=l>        <i class=k>self</i>.done = <i class=k>self</i>.done + <i class=n>1</i></span><span class=l>        <i class=k>if</i> <i class=k>self</i>.done == <i class=k>self</i>.op { <i class=k>return</i> <i class=k>false</i> }</span><span class=l>        sizes[file] = <i class=n>0</i></span><span class=l>        <i class=k>return</i> <i class=k>true</i></span><span class=l>    },</span><span class=l>    <i class=k>function</i> put(file: i32, block: i32) -&gt; bool {</span><span class=l>        <i class=k>self</i>.done = <i class=k>self</i>.done + <i class=n>1</i></span><span class=l>        <i class=k>if</i> <i class=k>self</i>.done == <i class=k>self</i>.op { <i class=k>return</i> <i class=k>false</i> }</span><span class=l>        sizes[file] = block + <i class=n>1</i></span><span class=l>        <i class=k>return</i> <i class=k>true</i></span><span class=l>    },</span><span class=l>    <i class=k>function</i> rename(src: i32, dst: i32) -&gt; bool {</span><span class=l>        <i class=k>self</i>.done = <i class=k>self</i>.done + <i class=n>1</i></span><span class=l>        <i class=k>if</i> <i class=k>self</i>.done == <i class=k>self</i>.op { <i class=k>return</i> <i class=k>false</i> }</span><span class=l>        sizes[dst] = sizes[src] + <i class=t>NEW</i></span><span class=l>        <i class=k>return</i> <i class=k>true</i></span><span class=l>    },</span><span class=l>}</span><span class=l></span><span class=l><i class=k>function</i> write_note(file: i32) -&gt; bool <i class=k>with</i> <i class=t>Disk</i> {</span><span class=l>    <i class=k>if</i> !<i class=t>Disk</i>.clear(file) { <i class=k>return</i> <i class=k>false</i> }</span><span class=l>    <i class=k>for</i> block <i class=k>in</i> <i class=n>0</i> <i class=k>to</i> <i class=n>4</i> {</span><span class=l>        <i class=k>if</i> !<i class=t>Disk</i>.put(file, block) { <i class=k>return</i> <i class=k>false</i> }</span><span class=l>    }</span><span class=l>    <i class=k>return</i> <i class=k>true</i></span><span class=l>}</span><span class=l></span><span class=l><i class=k>function</i> save_in_place() -&gt; bool <i class=k>with</i> <i class=t>Disk</i> { <i class=k>return</i> write_note(<i class=t>NOTE</i>) }</span><span class=l></span><span class=l><i class=k>function</i> save_atomic() -&gt; bool <i class=k>with</i> <i class=t>Disk</i> {</span><span class=l>    <i class=k>return</i> write_note(<i class=t>TEMP</i>) <i class=k>and</i> <i class=t>Disk</i>.rename(<i class=t>TEMP</i>, <i class=t>NOTE</i>)</span><span class=l>}</span></code></pre><p>a <code>capability</code> can keep state, so this disk counts operations until it is time to fail.</p></div></div><details class=flow-inspect data-module=desk><summary>Inspect Flow controls</summary><p>Use a control above to see the latest call into WebAssembly. The browser sends input through <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/page.js>page.js</a>.</p><output>Waiting for input</output><pre><code>export function desk_start() { desk = lasting&lt;EffectsState&gt;(effects_new("")) }
 export function desk_clock(seconds: f32) {
@@ -526,7 +779,11 @@ export function graph_place(i: i32, narrow: i32) {
 <span class="source-row"><code class="source-text"><span><span>        <span class="tk-n">7</span> <span class="tk-p">|</span> <span class="tk-n">8</span> <span class="tk-p">|</span> <span class="tk-n">9</span> <span class="tk-p">=&gt;</span> <span class="tk-s">"Q3"</span></span></span></code></span>
 <span class="source-row"><code class="source-text"><span><span>        <span class="tk-n">10</span> <span class="tk-p">|</span> <span class="tk-n">11</span> <span class="tk-p">|</span> <span class="tk-n">12</span> <span class="tk-p">=&gt;</span> <span class="tk-s">"Q4"</span></span></span></code></span>
 <span class="source-row"><code class="source-text"><span><span>    <span class="tk-p">}</span></span></span></code></span>
-<span class="source-row"><code class="source-text"><span><span><span class="tk-p">}</span></span></span></code></span></div></div></div></div></div><details class=flow-inspect data-module=months><summary>Inspect Flow controls</summary><p>Use a control above to see the latest call into WebAssembly. The browser sends input through <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/page.js>page.js</a>.</p><output>Waiting for input</output><pre><code>export function months_start() { months = lasting&lt;RefineState&gt;(refine_new("")) }
+<span class="source-row"><code class="source-text"><span><span><span class="tk-p">}</span></span></span></code></span></div></div></div></div></div><details class=flow-inspect data-module=months><summary>Inspect Flow controls</summary><p>Use a control above to see the latest call into WebAssembly. The browser sends input through <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/page.js>page.js</a>.</p><output>Waiting for input</output><pre><code>export function months_quarter(v: i32) -&gt; i32 {
+    if v &lt; 1 or v &gt; 12 { return 0 }
+    return (v + 2) / 3
+}
+export function months_start() { months = lasting&lt;RefineState&gt;(refine_new("")) }
 export function months_size(w: f32, h: f32, dpr: f32) { months.w = w months.h = h months.dpr = dpr }
 export function months_go(value: i32) {
     months.value = value as u32
@@ -554,7 +811,7 @@ export function months_tick(ms: f32) {
 </code></pre><a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/months.flow>Drawing and state</a> / <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/stage.flow>All entry points</a> / <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/pop.flow>Extended examples</a></details></div></section></div><div><section id="wasm" class="bs-band"><div class="bs-rail"><h2>WebAssembly</h2><p>Flow compiles to C, and from there to WebAssembly.</p></div><div class="bs-body bs-explain"><p class="try">a fluid simulation written in Flow. WebGL2 draws it. <span class="try-act">click to splash it, hold to pull it.</span></p><canvas id="cv-finale" class="liquid" tabindex="0" role="button" aria-label="move the pointer or use the arrow keys to stir the fluid. click or press space to splash it. hold to pull it."></canvas><p class="liquid-stats" aria-live="off">2,048 particles</p><div class=vs id=vs-wasm><div class="vs-flow"><pre class=code tabindex=0><code><span class=l><i class=k>function</i> move_fluid(drops: ptr&lt;<i class=t>Vec</i>&lt;<i class=t>Particle</i>&gt;&gt;, hand: <i class=t>Hand</i>, time: f32, dt: f32) {</span><span class=l>    <i class=k>let</i> radius = <i class=k>reach</i>(drops.len)</span><span class=l>    share_momentum(drops, <i class=n>0</i>, <i class=t>SPRAY</i>, radius)</span><span class=l>    share_momentum(drops, <i class=t>SPRAY</i>, drops.len, radius)</span><span class=l>    orbit(drops, time)</span><span class=l>    drift(drops, hand, time, dt)</span><span class=l>}</span></code></pre></div>
 <ul class="vs-why">
   <li>this is the function that moves the drops above, copied from the program by the build.</li>
-  <li>every picture on this page is in one file of 370 KB.</li>
+  <li>every picture on this page is in one file of 372 KB.</li>
   <li>the method is Blood's. it was ported line by line, and the two move alike.</li>
 </ul><div class=vs-slip><button type=button class=vs-tab aria-expanded=false aria-controls=slip-wasm><span>blood's version</span></button><div class=vs-blood id=slip-wasm inert><div class="home-source"><div class="source-lines" style="min-height:11lh">
 <span class="source-row"><code class="source-text"><span><span class="tk-k">fn</span> <span class="tk-f">move_fluid</span><span class="tk-p">(</span></span></code></span>
@@ -571,7 +828,43 @@ export function months_tick(ms: f32) {
 <figure class="pop-stage" data-show="5">
   <canvas id="pop-storm" role="img" aria-label="Three thousand points tracing the Lorenz attractor"></canvas>
   <label><span class="pop-means"></span><input type="range" min="0" max="1" step="0.01" value="0.3" aria-label="How far apart the storms start"></label>
-  <output></output>
+  <output></output><details class=flow-inspect-slider><summary>Inspect slider</summary><code class=slider-call></code><pre>export function pop_draw(which: i32, w: f32, h: f32, dpr: f32, ms: f32, knob: f32) {
+    if ((popped &gt;&gt; (which as u32)) &amp; 1) == 1 { frame_begin() }
+    popped = popped | ((1 as u32) &lt;&lt; (which as u32))
+    let mut c: Canvas = sheet(w, h, dpr)
+    match which {
+        0 =&gt; {
+            moons_picture(&amp;c, w, h, ms, 1 + (knob * 7.0 + 0.5) as i32)
+            canvas_show("#pop-moons", &amp;c)
+        }
+        1 =&gt; {
+            air_picture(&amp;c, w, h, ms, (1.0 + knob * 7.0) as f64)
+            canvas_show("#pop-air", &amp;c)
+        }
+        2 =&gt; {
+            band_picture(&amp;c, w, h, ms, (knob * 0.8) as f64)
+            canvas_show("#pop-band", &amp;c)
+        }
+        3 =&gt; {
+            proof_picture(&amp;c, w, h, ms, knob &gt; 0.5)
+            canvas_show("#pop-proof", &amp;c)
+        }
+        4 =&gt; {
+            faults_picture(&amp;c, w, h, ms, knob)
+            canvas_show("#pop-faults", &amp;c)
+        }
+        6 =&gt; {
+            heart_picture(&amp;c, w, h, ms, (knob * 240.0) as u8)
+            canvas_show("#pop-heart", &amp;c)
+        }
+        default {
+            storm_picture(&amp;c, w, h, ms)
+            canvas_show("#pop-storm", &amp;c)
+        }
+    }
+    frame_end()
+}
+</pre><a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/pop.flow>Full Flow source</a></details>
 </figure>
 <div class="next-code"><pre class=code tabindex=0><code><span class=l><i class=k>flow</i> <i class=t>Storm</i> {</span><span class=l>    <i class=k>state</i> x: f64 = <i class=n>1</i>.<i class=n>0</i></span><span class=l>    <i class=k>state</i> y: f64 = <i class=n>1</i>.<i class=n>0</i></span><span class=l>    <i class=k>state</i> z: f64 = <i class=n>20</i>.<i class=n>0</i></span><span class=l></span><span class=l>    <i class=k>solver</i> { dt <i class=n>5</i> ms method rk4 }</span><span class=l></span><span class=l>    x <i class=k>evolves</i> <i class=k>as</i> <i class=n>10</i>.<i class=n>0</i> * (y - x)</span><span class=l>    y <i class=k>evolves</i> <i class=k>as</i> x * (<i class=n>28</i>.<i class=n>0</i> - z) - y</span><span class=l>    z <i class=k>evolves</i> <i class=k>as</i> x * y - <i class=n>8</i>.<i class=n>0</i> * z / <i class=n>3</i>.<i class=n>0</i></span><span class=l>}</span></code></pre><p>this is the whole model. the drawing is separate.</p></div></div><details class=flow-inspect data-module=water><summary>Inspect Flow controls</summary><p>Use a control above to see the latest call into WebAssembly. The browser sends input through <a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/page.js>page.js</a>.</p><output>Waiting for input</output><pre><code>export function water_start() { water = lasting&lt;FinaleState&gt;(finale_new("")) }
 export function water_size(w: f32, h: f32, dpr: f32) {

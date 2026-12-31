@@ -4004,3 +4004,8 @@ html[data-hemo-mode="1"] .rd-page .start-discord { color: #fff3ec; text-shadow: 
 .flow-inspect output { display: block; font-weight: 600; }
 .flow-inspect pre { max-height: 20rem; overflow: auto; padding: .8rem; background: #8881; white-space: pre-wrap; }
 .flow-inspect a { color: inherit; text-decoration: underline; }
+
+.flow-inspect-slider { width: 100%; min-width: 0; margin-top: 1rem; font: 13px/1.5 monospace; }
+.flow-inspect-slider summary { cursor: pointer; }
+.flow-inspect-slider pre { max-height: 16rem; overflow: auto; white-space: pre-wrap; }
+.slider-call { display: block; overflow-wrap: anywhere; }

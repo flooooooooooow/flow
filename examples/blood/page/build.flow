@@ -381,6 +381,11 @@ function main() -> i32 {
     html = fill(html, "duel", duel_bars())
     html = fill(html, "code note", note_code())
     html = fill(html, "speeds", speeds_json())
+    let pop: string = read_text(HERE + "art/pop.flow")
+    let start: i32 = s_find(pop, "export function pop_draw(", 0)
+    if start < 0 { return 1 }
+    let controls: string = "<details class=flow-inspect-slider><summary>Inspect slider</summary><code class=slider-call></code><pre>" + escaped(s_slice(pop, start, s_len(pop))) + "</pre><a href=https://github.com/flooooooooooow/flow/blob/main/examples/blood/page/art/pop.flow>Full Flow source</a></details>"
+    html = s_replace(html, "<output></output>", "<output></output>" + controls)
     let files: ptr<ProcStrs> = plain_files()
     if checking {
         let mut same: bool = s_eq(html, read_text(SITE + "index.html"))

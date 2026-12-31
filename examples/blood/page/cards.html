@@ -143,9 +143,10 @@
   <li>blood is ahead here: it checks a wide load for you. in Flow the loop's length test is yours to get right.</li>
 </ul>
 <!-- next: bench -->
-<h3>Published ratios and observations on one Mac</h3>
+<h3>Historical results on one Mac</h3>
 <div class="claims">{{claims}}</div>
 <ul class="vs-why">
+  <li><a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31">New paired runs and inputs</a> show a lower median for Blood on regex and float parsing. Flow had lower medians on both query inputs. The Mac was busy.</li>
   <li>two leads came out smaller here, simdjson and libjpeg-turbo. two came out larger, and ripgrep held.</li>
   <li>blood's benchmark repo names a cloud AMD EPYC and this is an M4 Max, which moves all five.</li>
   <li>Flow adapted Blood's parsing and compression techniques. These historical timings use selected runs. Small gaps may be noise. JPEG compares RGB with RGBA.</li>

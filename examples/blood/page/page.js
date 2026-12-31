@@ -35,7 +35,7 @@ for (const panel of $$('.flow-inspect')) {
   const output = $('output', panel);
   for (const [name, call] of Object.entries(instance.exports)) {
     if (!name.startsWith(prefix) || typeof call !== 'function' ||
-        /_(start|clock|size|tick|places?|step|star_x|star_y|grains|at|narrow|small|still)$/.test(name)) continue;
+        /_(start|samples|clock|size|tick|places?|step|star_x|star_y|grains|at|narrow|small|still)$/.test(name)) continue;
     flow[name] = (...args) => {
       const result = call(...args);
       const label = name + '(' + args.join(', ') + ')' + (result === undefined ? '' : ' = ' + result);
@@ -492,31 +492,16 @@ const fix = (x, n = 2) => x.toFixed(n);
       Object.assign(b.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', display: w ? '' : 'none' });
     });
   }
-  // Four voices, made here: a falling sine, noise, short noise, a square.
+  // Flow renders the samples. Web Audio schedules the buffer.
   function voice(row) {
     sound ??= new AudioContext();
-    const t = sound.currentTime, gain = sound.createGain(), long = [0.28, 0.16, 0.05, 0.22][row];
-    gain.connect(sound.destination);
-    gain.gain.setValueAtTime([0.5, 0.22, 0.12, 0.16][row], t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + long);
-    let from;
-    if (row === 0 || row === 3) {
-      from = sound.createOscillator();
-      from.type = row ? 'triangle' : 'sine';
-      from.frequency.setValueAtTime(row ? 82 : 150, t);
-      from.frequency.exponentialRampToValueAtTime(row ? 78 : 44, t + 0.12);
-      from.connect(gain);
-    } else {
-      const n = Math.floor(sound.sampleRate * long), b = sound.createBuffer(1, n, sound.sampleRate), d = b.getChannelData(0), f = sound.createBiquadFilter();
-      for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
-      f.type = 'highpass';
-      f.frequency.value = row === 1 ? 900 : 6500;
-      from = sound.createBufferSource();
-      from.buffer = b;
-      from.connect(f).connect(gain);
-    }
-    from.start(t);
-    from.stop(t + long);
+    const n = flow.drum_render(row);
+    const buffer = sound.createBuffer(1, n, 48000);
+    buffer.copyToChannel(new Float32Array(flow.memory.buffer, flow.drum_samples(), n), 0);
+    const source = sound.createBufferSource();
+    source.buffer = buffer;
+    source.connect(sound.destination);
+    source.start();
   }
   const hit = (step) => { for (let r = 0; r < 4; r++) if (flow.drum_row(r) >> step & 1) voice(r); };
   const marks = () => pads.slice(0, 32).forEach((b, i) => b.setAttribute('aria-pressed', String((flow.drum_row(i >> 3) >> (i & 7) & 1) === 1)));
@@ -527,8 +512,9 @@ const fix = (x, n = 2) => x.toFixed(n);
     b.addEventListener('focus', () => { if (b.matches(':focus-visible')) { flow.drum_focus(id); me.wake(); } });
     b.addEventListener('blur', () => { flow.drum_focus(255); me.wake(); });
     b.addEventListener('keydown', (e) => {
-      const by = { ArrowLeft: (id & 24) + (id + 7) % 8, ArrowRight: (id & 24) + (id + 1) % 8, ArrowUp: (id + 24) % 32, ArrowDown: (id + 8) % 32 }[e.key];
-      if (id > 31 || by === undefined) return;
+      const delta = { ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1] }[e.key];
+      if (id > 31 || !delta) return;
+      const by = flow.drum_neighbor(id, ...delta);
       e.preventDefault();
       pads[by].focus();
     });
@@ -722,10 +708,10 @@ const fix = (x, n = 2) => x.toFixed(n);
   function tell(v) {
     if (v === value) return;
     value = v;
-    const good = v >= 1 && v <= 12;
+    const good = flow.months_quarter(v);
     row.setAttribute('aria-valuenow', v);
-    row.setAttribute('aria-valuetext', good ? String(v) : v + ', not a Month');
-    result.innerHTML = good ? `<code>quarter(${v})</code><span>returns "Q${Math.ceil(v / 3)}"</span>` : `<code>quarter(${v})</code><span class="bs-stamp">does not compile</span>`;
+    row.setAttribute('aria-valuetext', good ? String(v) : v + ', outside 1 to 12');
+    result.innerHTML = good ? `<code>quarter(${v})</code><span>returns "Q${good}"</span>` : `<code>quarter(${v})</code><span class="bs-stamp">does not compile</span>`;
   }
   const where = (e) => { const b = box(row); return (e.clientX - b.left) / b.width * 14 - 0.5; };
   let from = null, moved = false;
