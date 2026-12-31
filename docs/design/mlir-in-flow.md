@@ -157,8 +157,8 @@ What the gate still reports, largest first:
   LCGs of `stdlib/tensor.flow`, `examples/ml` and `hash_table.flow`
   (clang assumes it cannot happen, the MLIR build wraps); the GA history
   buffer the dynamics DSL sizes at 32 for 40 generations
-  (`spring_mass_control`); reads past an array in `ok_namespaced`,
-  `matmul_benchmark` and `livecode_demo`; type-error fixtures whose C
+  (`spring_mass_control`); reads past an array in `ok_namespaced` and
+  `livecode_demo`; type-error fixtures whose C
   build crashes.
 * Floating point that still parts in the last bits and then grows:
   `double_pendulum` (chaotic) and `policy_pong`.
