@@ -985,6 +985,14 @@ function has_byte(data: ptr<u8>, len: i32, b: u8) -> bool {
 
 Blood's `std.simd.u8x32` is a vector type in the language. Flow's `U8x32` is a library type in `lib/stdlib/simd.flow`: each operation is a fixed loop over 32 bytes, and clang compiles `has_byte` to two `cmeq.16b` for each block on arm64. `u8x32_mask` turns a comparison into a 32-bit set of positions.
 
+## Paired runs on 31 December
+
+[Raw pairs, input hashes, revisions and commands](../../benchmarks/blood/receipts/2026-12-31/README.md)
+cover search, queries and decimal parsing. Blood had lower median times
+for regex and decimal parsing. Flow had lower medians for both queries.
+The count interval reached parity. The machine was busy, and the NDJSON
+file was smaller than in the earlier run. The results are exploratory.
+
 ## Historical measurements
 
 These runs used selected best times. The raw samples and complete build
@@ -1108,11 +1116,6 @@ designs from Blood's `pkg/image`: a Huffman table entry that carries the
 amplitude of a short code, up to two coefficients a lookup, and a smaller
 transform for blocks that end after one or two coefficients. Pixels did not
 change. The decode went from 65 M cycles to 54 M.
-
-Read against the rivals, Flow is ahead on six and smaller on one. Read
-against Blood's own factors, Flow matches the ripgrep and jq rows, passes
-the fast_float and libdeflate rows, and is short on simdjson, libjpeg-turbo
-and the wasm size on one thread.
 
 Other numbers from the same runs:
 
