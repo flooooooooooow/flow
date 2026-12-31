@@ -1,0 +1,34 @@
+# A call of an imported function that declares an effect, with an argument
+# whose type the C backend does not work out: a loop variable or a sum. The
+# effect was read as an overload, and the C called `count_Count`.
+# Exit 0 on success.
+
+import tests.fixtures.effects.counter
+
+function total(n: i32) -> i32 with Count {
+    let mut t: i32 = 0
+    for i in 0 to n {
+        t = t + count(i)
+    }
+    return t + count(n + 0)
+}
+
+function both(n: i32) -> i32 with Count, Note {
+    let mut t: i32 = 0
+    for i in 0 to n {
+        t = t + count_and_mark(i, i + 1)
+    }
+    return t
+}
+
+function main() -> i32 {
+    handle Count with PlainCount {
+        # 1 + 2 + 3, then 4
+        if total(3) != 10 { return 1 }
+        handle Note with PlainNote {
+            # (1 + 2) + (2 + 4)
+            if both(2) != 9 { return 2 }
+        }
+    }
+    return 0
+}
