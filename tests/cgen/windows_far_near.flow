@@ -1,0 +1,75 @@
+# windef.h on Windows defines far and near as empty macros (#2555).
+# A Flow local, parameter, struct field, loop variable or match binding with
+# either name must be renamed in the C, as for a C keyword.
+
+struct Point {
+    far: i32,
+    near: i32
+}
+
+enum Reach {
+    At(i32),
+    Lost
+}
+
+function add_near(far: i32, near: i32) -> i32 {
+    return far + near
+}
+
+function loops(n: i32, step: i32, data: ptr<f32>) -> i32 {
+    let mut total: i32 = 0
+    for near in 0 to n {
+        total = total + near
+    }
+    for far in n to 0 step -1 {
+        total = total + far
+    }
+    for near in 0 to n step step {
+        total = total + near
+    }
+    for near in 0 to n {
+        data[near] = data[near] * 2.0
+    }
+    parallel for far in 0 to n {
+        data[far] = data[far] + 1.0
+    }
+    return total
+}
+
+function bindings(r: Reach, k: i32) -> i32 {
+    let mut out: i32 = 0
+    match r {
+        Reach.At(far) => { out = far },
+        Reach.Lost => { out = 0 },
+    }
+    match k {
+        0 => { out = out + 100 },
+        near => { out = out + near },
+    }
+    return out
+}
+
+function main() -> i32 {
+    let far: i32 = 1
+    let near: i32 = 2
+    if add_near(far, near) != 3 { return 1 }
+
+    let mut p: Point = Point { far: far, near: near }
+    if p.far != 1 or p.near != 2 { return 2 }
+    p.far = p.far + 10
+    p.near = p.near + 20
+    if p.far != 11 or p.near != 22 { return 3 }
+
+    let q: ptr<Point> = &p
+    q.far = q.far + 1
+    q.near = q.near + 1
+    if p.far != 12 or p.near != 23 { return 4 }
+    if add_near(p.far, p.near) != 35 { return 5 }
+
+    let mut data: array<f32, 4> = [1.0, 2.0, 3.0, 4.0]
+    # 0+1+2+3, then 4+3+2+1, then 0+2
+    if loops(4, 2, &data[0]) != 18 { return 6 }
+    if data[0] != 3.0 or data[3] != 9.0 { return 7 }
+    if bindings(Reach.At(5), 7) != 12 { return 8 }
+    return 0
+}

@@ -91,6 +91,50 @@ tests/delay.flow::integer delay is exact
 
 A filter without glob metacharacters is a case-insensitive substring match. A filter containing `*`, `?` or `[` uses glob matching.
 
+## Skipping a test
+
+`@skip` with a reason marks a test that a normal run leaves out:
+
+```flow
+function arm_angle() -> i32 {
+    return 90
+}
+
+@skip("needs the robot on the bench")
+test "the arm reaches 90 degrees" {
+    expect arm_angle() == 90
+}
+```
+
+The run prints `skipped: needs the robot on the bench` and counts it. A
+skipped test runs when it is asked for by its full name, and `--skipped` runs
+all of them:
+
+```bash
+flow test --filter 'the arm reaches 90 degrees'
+flow test --skipped
+```
+
+The mark is for a named test. A program with `main()` has none.
+
+## Several files at once, several machines
+
+```bash
+flow test --jobs 4
+flow test -j 0
+flow test --shard 1/3
+```
+
+`--jobs` sets how many files are compiled and tested at the same time. The
+default is 1, and 0 means one for each core. The report has the same order as
+a run with one job. `jobs = 4` under `[test]` in `flow.toml` sets the
+default for a project. Tests that share a file on disk or a port need one job.
+
+`--shard K/N` runs part `K` of `N`. The files that hold a selected test are
+dealt out in turn, so the parts depend only on the options and the files, and
+together they are the whole set. A file is never split. A part with no file
+passes.
+
 ## Backends
 
 The normal project default is the portable C backend:

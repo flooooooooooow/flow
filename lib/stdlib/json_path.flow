@@ -1,0 +1,1191 @@
+# JSONPath (RFC 9535): find values in JSON text.
+#
+#   let m: JsonMatches = json_path(text, "$.store.book[?@.price < 10].title")
+#   for i in 0..m.count {
+#       println(json_match(&m, i))
+#   }
+#   json_matches_free(&m)
+#
+# A match is a place in the text: `at[i]` and `len[i]`. No tree is built. The
+# text has to stay where it is while the matches are used.
+#
+# The query can have names, `*`, indexes, slices, lists of them in brackets,
+# `..` and filters. A filter knows ==, !=, <, <=, >, >=, &&, ||, !, brackets
+# and the functions length, count and value. `match` and `search` are refused
+# with an error.
+
+import std.json_pull
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function calloc(n: i64, size: i64) -> ptr<void>
+    function realloc(p: ptr<void>, size: i64) -> ptr<void>
+    function free(p: ptr<void>) -> void
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+    function memcpy(out: ptr<u8>, src: ptr<u8>, n: i64) -> ptr<u8>
+    function strlen(s: string) -> i64
+}
+
+export struct JsonMatches {
+    count: i32,
+    # Where each match starts in the text, and its length in bytes.
+    at: ptr<i64>,
+    len: ptr<i64>,
+    # Why there is no result, or "". An empty result is no error.
+    error: string,
+    # The byte of the query that `error` is about, or -1 when it is the text.
+    error_at: i64,
+    text: ptr<u8>,
+    copy: ptr<u8>
+}
+
+# ---------------------------------------------------------------------------
+# The query as a tree
+
+const JX_SEGMENT: i32 = 1
+const JX_NAME: i32 = 2
+const JX_WILD: i32 = 3
+const JX_INDEX: i32 = 4
+const JX_SLICE: i32 = 5
+const JX_FILTER: i32 = 6
+const JX_OR: i32 = 7
+const JX_AND: i32 = 8
+const JX_NOT: i32 = 9
+const JX_COMPARE: i32 = 10
+const JX_QUERY: i32 = 11
+const JX_STRING: i32 = 12
+const JX_NUMBER: i32 = 13
+const JX_TRUE: i32 = 14
+const JX_FALSE: i32 = 15
+const JX_NULL: i32 = 16
+const JX_LENGTH: i32 = 17
+const JX_COUNT: i32 = 18
+const JX_VALUE: i32 = 19
+
+const JX_EQ: i32 = 1
+const JX_NE: i32 = 2
+const JX_LT: i32 = 3
+const JX_LE: i32 = 4
+const JX_GT: i32 = 5
+const JX_GE: i32 = 6
+
+# Integers in a query have to be exact as a double.
+const JX_INT_MAX: i64 = 9007199254740991
+const JX_MAX_DEPTH: i32 = 100
+
+struct JxNode {
+    kind: i32,
+    # First child, second child, next in a list. -1 for none.
+    a: i32,
+    b: i32,
+    next: i32,
+    # Descendants too, for a segment. From the root, for a query. The
+    # operator of a comparison.
+    flag: i32,
+    # An index, or start, end and step, with a bit in `has` for each of the
+    # first two that is there.
+    start: i64,
+    end: i64,
+    step: i64,
+    has: i32,
+    text: ptr<u8>,
+    len: i64,
+    number: f64
+}
+
+struct JxQuery {
+    p: ptr<u8>,
+    n: i64,
+    i: i64,
+    nodes: ptr<JxNode>,
+    count: i32,
+    cap: i32,
+    depth: i32,
+    error: string,
+    error_at: i64
+}
+
+function jx_fail(q: ptr<JxQuery>, why: string) -> i32 {
+    if (q.error as ptr<u8>)[0] == 0 {
+        q.error = why
+        q.error_at = q.i
+    }
+    return 0 - 1
+}
+
+function jx_failed(q: ptr<JxQuery>) -> bool {
+    return (q.error as ptr<u8>)[0] != 0
+}
+
+function jx_node(q: ptr<JxQuery>, kind: i32) -> i32 {
+    if q.count == q.cap {
+        q.cap = q.cap * 2 + 16
+        q.nodes = realloc(q.nodes, q.cap as i64 * sizeof<JxNode>()) as ptr<JxNode>
+    }
+    q.nodes[q.count] = JxNode {
+        kind: kind, a: 0 - 1, b: 0 - 1, next: 0 - 1, flag: 0,
+        start: 0, end: 0, step: 1, has: 0, text: null, len: 0, number: 0.0
+    }
+    q.count = q.count + 1
+    return q.count - 1
+}
+
+function jx_blank(c: u8) -> bool {
+    return c == 32 or c == 9 or c == 10 or c == 13
+}
+
+function jx_space(q: ptr<JxQuery>) -> void {
+    while q.i < q.n and jx_blank(q.p[q.i]) {
+        q.i = q.i + 1
+    }
+}
+
+function jx_peek(q: ptr<JxQuery>) -> i32 {
+    if q.i < q.n {
+        return q.p[q.i] as i32
+    }
+    return 0
+}
+
+function jx_take(q: ptr<JxQuery>, c: i32) -> bool {
+    if q.i < q.n and q.p[q.i] as i32 == c {
+        q.i = q.i + 1
+        return true
+    }
+    return false
+}
+
+function jx_word(q: ptr<JxQuery>, word: string) -> bool {
+    let n: i64 = strlen(word)
+    if q.i + n > q.n or memcmp(q.p + q.i, word as ptr<u8>, n) != 0 {
+        return false
+    }
+    q.i = q.i + n
+    return true
+}
+
+function jx_digit(c: i32) -> bool {
+    return c >= 48 and c <= 57
+}
+
+function jx_name_first(c: i32) -> bool {
+    return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95 or c >= 128
+}
+
+# An integer: 0, or digits that start with another one, with a minus before.
+function jx_integer(q: ptr<JxQuery>, out: ptr<i64>) -> bool {
+    let start: i64 = q.i
+    let minus: bool = jx_take(q, 45)
+    if not jx_digit(jx_peek(q)) {
+        q.i = start
+        return false
+    }
+    let first: i32 = jx_peek(q)
+    let mut v: i64 = 0
+    let mut digits: i32 = 0
+    while jx_digit(jx_peek(q)) {
+        v = v * 10 + (jx_peek(q) as i64 - 48)
+        digits = digits + 1
+        q.i = q.i + 1
+        if v > JX_INT_MAX {
+            jx_fail(q, "the number is too large")
+            return false
+        }
+    }
+    if first == 48 and (digits > 1 or minus) {
+        q.i = start
+        jx_fail(q, "a number cannot start with 0")
+        return false
+    }
+    out[0] = if minus { 0 - v } else { v }
+    return true
+}
+
+# A string in single or double quotes. Written over as a JSON string, so that
+# the JSON reader checks it and decodes its escapes.
+function jx_string(q: ptr<JxQuery>, node: i32) -> bool {
+    let quote: u8 = q.p[q.i]
+    let start: i64 = q.i
+    q.i = q.i + 1
+    let json: ptr<u8> = malloc((q.n - q.i) * 2 + 3) as ptr<u8>
+    json[0] = 34
+    let mut o: i64 = 1
+    while q.i < q.n and q.p[q.i] != quote {
+        let c: u8 = q.p[q.i]
+        if c == 92 and q.i + 1 < q.n {
+            let e: u8 = q.p[q.i + 1]
+            if e == 39 and quote == 39 {
+                json[o] = 39
+                o = o + 1
+            } else {
+                # The other quote needs no escape and may have none.
+                if e == 34 and quote == 39 {
+                    free(json)
+                    jx_fail(q, "this escape does not exist")
+                    return false
+                }
+                json[o] = 92
+                json[o + 1] = e
+                o = o + 2
+            }
+            q.i = q.i + 2
+            continue
+        }
+        if c == 34 {
+            json[o] = 92
+            o = o + 1
+        }
+        json[o] = c
+        o = o + 1
+        q.i = q.i + 1
+    }
+    if q.i >= q.n {
+        free(json)
+        q.i = start
+        jx_fail(q, "the string has no end")
+        return false
+    }
+    q.i = q.i + 1
+    json[o] = 34
+    let mut p: JsonPull = json_pull_new(json, o + 1)
+    let out: ptr<u8> = malloc(o + 1) as ptr<u8>
+    let mut n: i64 = 0 - 1
+    if json_pull_next(&p) == JP_STRING {
+        n = json_pull_text(&p, out)
+    }
+    free(json)
+    q.nodes[node].text = out
+    q.nodes[node].len = n
+    if n < 0 {
+        q.i = start
+        jx_fail(q, "the string is not valid")
+        return false
+    }
+    return true
+}
+
+# The letters of a name after a dot.
+function jx_member(q: ptr<JxQuery>, node: i32) -> void {
+    let start: i64 = q.i
+    while q.i < q.n and (jx_name_first(jx_peek(q)) or (q.i > start and jx_digit(jx_peek(q)))) {
+        q.i = q.i + 1
+    }
+    let n: i64 = q.i - start
+    if n == 0 {
+        jx_fail(q, "a name or * is missing here")
+        return
+    }
+    let out: ptr<u8> = malloc(n) as ptr<u8>
+    memcpy(out, q.p + start, n)
+    q.nodes[node].text = out
+    q.nodes[node].len = n
+}
+
+function jx_selector(q: ptr<JxQuery>) -> i32 {
+    let c: i32 = jx_peek(q)
+    if c == 42 {
+        q.i = q.i + 1
+        return jx_node(q, JX_WILD)
+    }
+    if c == 39 or c == 34 {
+        let s: i32 = jx_node(q, JX_NAME)
+        jx_string(q, s)
+        return s
+    }
+    if c == 63 {
+        q.i = q.i + 1
+        jx_space(q)
+        let e: i32 = jx_or(q)
+        let f: i32 = jx_node(q, JX_FILTER)
+        q.nodes[f].a = e
+        return f
+    }
+    let s: i32 = jx_node(q, JX_INDEX)
+    let mut v: i64 = 0
+    if jx_integer(q, &v) {
+        q.nodes[s].start = v
+        q.nodes[s].has = 1
+    }
+    if jx_failed(q) {
+        return s
+    }
+    let after: i64 = q.i
+    jx_space(q)
+    if not jx_take(q, 58) {
+        if q.nodes[s].has == 0 {
+            return jx_fail(q, "a selector is missing here")
+        }
+        q.i = after
+        return s
+    }
+    # start:end:step, each of which can be missing.
+    q.nodes[s].kind = JX_SLICE
+    jx_space(q)
+    if jx_integer(q, &v) {
+        q.nodes[s].end = v
+        q.nodes[s].has = q.nodes[s].has | 2
+        jx_space(q)
+    }
+    if jx_take(q, 58) {
+        jx_space(q)
+        if jx_integer(q, &v) {
+            q.nodes[s].step = v
+        }
+    }
+    return s
+}
+
+# The segments after $ or @. Returns the first, or -1 for none.
+function jx_segments(q: ptr<JxQuery>) -> i32 {
+    let mut first: i32 = 0 - 1
+    let mut last: i32 = 0 - 1
+    while not jx_failed(q) {
+        let before: i64 = q.i
+        jx_space(q)
+        let c: i32 = jx_peek(q)
+        if c != 46 and c != 91 {
+            q.i = before
+            break
+        }
+        let g: i32 = jx_node(q, JX_SEGMENT)
+        let mut dotted: bool = false
+        if c == 46 {
+            q.i = q.i + 1
+            dotted = true
+            if jx_take(q, 46) {
+                q.nodes[g].flag = 1
+                dotted = jx_peek(q) != 91
+            }
+        }
+        if dotted {
+            if jx_take(q, 42) {
+                let w: i32 = jx_node(q, JX_WILD)
+                q.nodes[g].a = w
+            } else {
+                let m: i32 = jx_node(q, JX_NAME)
+                q.nodes[g].a = m
+                jx_member(q, m)
+            }
+        } else {
+            q.i = q.i + 1
+            let mut prev: i32 = 0 - 1
+            while true {
+                jx_space(q)
+                let s: i32 = jx_selector(q)
+                if jx_failed(q) {
+                    break
+                }
+                if prev < 0 {
+                    q.nodes[g].a = s
+                } else {
+                    q.nodes[prev].next = s
+                }
+                prev = s
+                jx_space(q)
+                if jx_take(q, 93) {
+                    break
+                }
+                if not jx_take(q, 44) {
+                    jx_fail(q, "a , or ] is missing here")
+                    break
+                }
+            }
+        }
+        if first < 0 {
+            first = g
+        } else {
+            q.nodes[last].next = g
+        }
+        last = g
+    }
+    return first
+}
+
+function jx_query(q: ptr<JxQuery>) -> i32 {
+    let root: bool = jx_peek(q) == 36
+    q.i = q.i + 1
+    let s: i32 = jx_segments(q)
+    let e: i32 = jx_node(q, JX_QUERY)
+    q.nodes[e].a = s
+    if root {
+        q.nodes[e].flag = 1
+    }
+    return e
+}
+
+# Whether a query can give one value at most.
+function jx_singular(q: ptr<JxQuery>, e: i32) -> bool {
+    let mut s: i32 = q.nodes[e].a
+    while s >= 0 {
+        let sel: i32 = q.nodes[s].a
+        if q.nodes[s].flag == 1 or q.nodes[sel].next >= 0 or (q.nodes[sel].kind != JX_NAME and q.nodes[sel].kind != JX_INDEX) {
+            return false
+        }
+        s = q.nodes[s].next
+    }
+    return true
+}
+
+# A value of a comparison, or a test that something exists.
+function jx_operand(q: ptr<JxQuery>) -> i32 {
+    let c: i32 = jx_peek(q)
+    if c == 64 or c == 36 {
+        return jx_query(q)
+    }
+    if c == 39 or c == 34 {
+        let s: i32 = jx_node(q, JX_STRING)
+        jx_string(q, s)
+        return s
+    }
+    if jx_word(q, "true") {
+        return jx_node(q, JX_TRUE)
+    }
+    if jx_word(q, "false") {
+        return jx_node(q, JX_FALSE)
+    }
+    if jx_word(q, "null") {
+        return jx_node(q, JX_NULL)
+    }
+    let mut kind: i32 = 0
+    if jx_word(q, "length(") {
+        kind = JX_LENGTH
+    } elif jx_word(q, "count(") {
+        kind = JX_COUNT
+    } elif jx_word(q, "value(") {
+        kind = JX_VALUE
+    }
+    if kind != 0 {
+        jx_space(q)
+        let c2: i32 = jx_peek(q)
+        if kind != JX_LENGTH and c2 != 64 and c2 != 36 {
+            return jx_fail(q, "this function takes a query")
+        }
+        let arg: i32 = jx_operand(q)
+        if jx_failed(q) {
+            return 0 - 1
+        }
+        if kind == JX_LENGTH and q.nodes[arg].kind == JX_QUERY and not jx_singular(q, arg) {
+            return jx_fail(q, "length takes a query for one value")
+        }
+        jx_space(q)
+        if not jx_take(q, 41) {
+            return jx_fail(q, "a ) is missing here")
+        }
+        let f: i32 = jx_node(q, kind)
+        q.nodes[f].a = arg
+        return f
+    }
+    if c == 45 or jx_digit(c) {
+        # A JSON number, read by the JSON reader.
+        let start: i64 = q.i
+        while jx_digit(jx_peek(q)) or jx_peek(q) == 45 or jx_peek(q) == 43 or jx_peek(q) == 46 or jx_peek(q) == 101 or jx_peek(q) == 69 {
+            q.i = q.i + 1
+        }
+        let mut p: JsonPull = json_pull_new(q.p + start, q.i - start)
+        if json_pull_next(&p) != JP_NUMBER or json_pull_next(&p) != JP_END {
+            q.i = start
+            return jx_fail(q, "the number is not valid")
+        }
+        p = json_pull_new(q.p + start, q.i - start)
+        json_pull_next(&p)
+        let s: i32 = jx_node(q, JX_NUMBER)
+        q.nodes[s].number = json_pull_f64(&p)
+        return s
+    }
+    return jx_fail(q, "a value is missing here, or this function is not known")
+}
+
+function jx_operator(q: ptr<JxQuery>) -> i32 {
+    if jx_word(q, "==") { return JX_EQ }
+    if jx_word(q, "!=") { return JX_NE }
+    if jx_word(q, "<=") { return JX_LE }
+    if jx_word(q, ">=") { return JX_GE }
+    if jx_word(q, "<") { return JX_LT }
+    if jx_word(q, ">") { return JX_GT }
+    return 0
+}
+
+function jx_test(q: ptr<JxQuery>) -> i32 {
+    jx_space(q)
+    if jx_take(q, 33) {
+        jx_space(q)
+        let at: i64 = q.i
+        let e: i32 = jx_test(q)
+        if jx_failed(q) {
+            return 0 - 1
+        }
+        if q.nodes[e].kind == JX_COMPARE {
+            q.i = at
+            return jx_fail(q, "put the comparison after ! in brackets")
+        }
+        let n: i32 = jx_node(q, JX_NOT)
+        q.nodes[n].a = e
+        return n
+    }
+    if jx_take(q, 40) {
+        let e: i32 = jx_or(q)
+        jx_space(q)
+        if not jx_take(q, 41) {
+            return jx_fail(q, "a ) is missing here")
+        }
+        # Its own node, so that !(a == b) is allowed.
+        let g: i32 = jx_node(q, JX_AND)
+        q.nodes[g].a = e
+        return g
+    }
+    let start: i64 = q.i
+    let left: i32 = jx_operand(q)
+    if jx_failed(q) {
+        return 0 - 1
+    }
+    let after: i64 = q.i
+    jx_space(q)
+    let op: i32 = jx_operator(q)
+    if op == 0 {
+        q.i = after
+        if q.nodes[left].kind != JX_QUERY {
+            q.i = start
+            return jx_fail(q, "this value has to be compared with something")
+        }
+        return left
+    }
+    jx_space(q)
+    let right: i32 = jx_operand(q)
+    if jx_failed(q) {
+        return 0 - 1
+    }
+    let sides: array<i32, 2> = [left, right]
+    for k in 0..2 {
+        if q.nodes[sides[k]].kind == JX_QUERY and not jx_singular(q, sides[k]) {
+            q.i = start
+            return jx_fail(q, "a query that can give several values cannot be compared")
+        }
+    }
+    let c: i32 = jx_node(q, JX_COMPARE)
+    q.nodes[c].a = left
+    q.nodes[c].b = right
+    q.nodes[c].flag = op
+    return c
+}
+
+function jx_and(q: ptr<JxQuery>) -> i32 {
+    let mut left: i32 = jx_test(q)
+    while not jx_failed(q) {
+        let before: i64 = q.i
+        jx_space(q)
+        if not jx_word(q, "&&") {
+            q.i = before
+            break
+        }
+        let right: i32 = jx_test(q)
+        let e: i32 = jx_node(q, JX_AND)
+        q.nodes[e].a = left
+        q.nodes[e].b = right
+        left = e
+    }
+    return left
+}
+
+function jx_or(q: ptr<JxQuery>) -> i32 {
+    q.depth = q.depth + 1
+    if q.depth > JX_MAX_DEPTH {
+        return jx_fail(q, "the filter is nested too deeply")
+    }
+    let mut left: i32 = jx_and(q)
+    while not jx_failed(q) {
+        let before: i64 = q.i
+        jx_space(q)
+        if not jx_word(q, "||") {
+            q.i = before
+            break
+        }
+        let right: i32 = jx_and(q)
+        let e: i32 = jx_node(q, JX_OR)
+        q.nodes[e].a = left
+        q.nodes[e].b = right
+        left = e
+    }
+    q.depth = q.depth - 1
+    return left
+}
+
+# ---------------------------------------------------------------------------
+# Walking JSON text that the reader has checked
+
+# The byte after the value that starts at b[i].
+function jx_value_end(b: ptr<u8>, i: i64, n: i64) -> i64 {
+    let mut p: i64 = i
+    let mut depth: i32 = 0
+    while p < n {
+        let c: u8 = b[p]
+        if c == 34 {
+            p = p + 1
+            while b[p] != 34 {
+                if b[p] == 92 {
+                    p = p + 1
+                }
+                p = p + 1
+            }
+            p = p + 1
+        } elif c == 91 or c == 123 {
+            depth = depth + 1
+            p = p + 1
+        } elif c == 93 or c == 125 {
+            depth = depth - 1
+            p = p + 1
+        } elif depth > 0 {
+            p = p + 1
+            continue
+        } else {
+            while p < n and b[p] != 44 and b[p] != 93 and b[p] != 125 and not jx_blank(b[p]) {
+                p = p + 1
+            }
+        }
+        if depth == 0 {
+            return p
+        }
+    }
+    return p
+}
+
+struct JxDoc {
+    b: ptr<u8>,
+    n: i64,
+    q: ptr<JxQuery>,
+    root: i64
+}
+
+# The children of one value, one after the other.
+struct JxWalk {
+    # The byte to go on from, and the kind of the container.
+    pos: i64,
+    object: bool,
+    # The child, and its name with the quotes for an object.
+    key: i64,
+    key_end: i64,
+    at: i64,
+    end: i64
+}
+
+function jx_walk(d: ptr<JxDoc>, at: i64) -> JxWalk {
+    let c: u8 = d.b[at]
+    let mut w: JxWalk = JxWalk { pos: at + 1, object: c == 123, key: 0, key_end: 0, at: 0, end: 0 }
+    if c != 123 and c != 91 {
+        w.pos = 0 - 1
+    }
+    return w
+}
+
+function jx_step(d: ptr<JxDoc>, w: ptr<JxWalk>) -> bool {
+    let b: ptr<u8> = d.b
+    if w.pos < 0 {
+        return false
+    }
+    let mut p: i64 = w.pos
+    while jx_blank(b[p]) or b[p] == 44 {
+        p = p + 1
+    }
+    if b[p] == 93 or b[p] == 125 {
+        w.pos = 0 - 1
+        return false
+    }
+    if w.object {
+        w.key = p
+        p = jx_value_end(b, p, d.n)
+        w.key_end = p
+        while jx_blank(b[p]) or b[p] == 58 {
+            p = p + 1
+        }
+    }
+    w.at = p
+    w.end = jx_value_end(b, p, d.n)
+    w.pos = w.end
+    return true
+}
+
+function jx_size(d: ptr<JxDoc>, at: i64) -> i64 {
+    let mut w: JxWalk = jx_walk(d, at)
+    let mut n: i64 = 0
+    while jx_step(d, &w) {
+        n = n + 1
+    }
+    return n
+}
+
+# The JSON string at b[at, end), decoded, in memory the caller frees.
+function jx_decode(d: ptr<JxDoc>, at: i64, end: i64, len: ptr<i64>) -> ptr<u8> {
+    let out: ptr<u8> = malloc(end - at + 1) as ptr<u8>
+    let mut p: JsonPull = json_pull_new(d.b + at, end - at)
+    json_pull_next(&p)
+    len[0] = json_pull_text(&p, out)
+    return out
+}
+
+# Whether the JSON string at b[at, end) is the n bytes at s.
+function jx_same_text(d: ptr<JxDoc>, at: i64, end: i64, s: ptr<u8>, n: i64) -> bool {
+    let mut i: i64 = at + 1
+    while i < end - 1 and d.b[i] != 92 {
+        i = i + 1
+    }
+    if i == end - 1 {
+        return end - at - 2 == n and memcmp(d.b + at + 1, s, n) == 0
+    }
+    let mut len: i64 = 0
+    let out: ptr<u8> = jx_decode(d, at, end, &len)
+    let same: bool = len == n and memcmp(out, s, n) == 0
+    free(out)
+    return same
+}
+
+# ---------------------------------------------------------------------------
+# Lists of places
+
+struct JxList {
+    at: ptr<i64>,
+    end: ptr<i64>,
+    count: i32,
+    cap: i32
+}
+
+function jx_list() -> JxList {
+    return JxList { at: null, end: null, count: 0, cap: 0 }
+}
+
+function jx_list_free(l: ptr<JxList>) -> void {
+    free(l.at)
+    free(l.end)
+}
+
+function jx_add(l: ptr<JxList>, at: i64, end: i64) -> void {
+    if l.count == l.cap {
+        l.cap = l.cap * 2 + 8
+        l.at = realloc(l.at, l.cap as i64 * 8) as ptr<i64>
+        l.end = realloc(l.end, l.cap as i64 * 8) as ptr<i64>
+    }
+    l.at[l.count] = at
+    l.end[l.count] = end
+    l.count = l.count + 1
+}
+
+# ---------------------------------------------------------------------------
+# Values of a comparison
+
+const JX_IS_NOTHING: i32 = 0
+const JX_IS_NULL: i32 = 1
+const JX_IS_FALSE: i32 = 2
+const JX_IS_TRUE: i32 = 3
+const JX_IS_NUMBER: i32 = 4
+const JX_IS_TEXT: i32 = 5
+const JX_IS_CONTAINER: i32 = 6
+
+struct JxValue {
+    kind: i32,
+    number: f64,
+    text: ptr<u8>,
+    len: i64,
+    # The text has to be freed.
+    owned: bool,
+    at: i64,
+    end: i64
+}
+
+function jx_plain(kind: i32) -> JxValue {
+    return JxValue { kind: kind, number: 0.0, text: null, len: 0, owned: false, at: 0, end: 0 }
+}
+
+function jx_of_number(x: f64) -> JxValue {
+    let mut v: JxValue = jx_plain(JX_IS_NUMBER)
+    v.number = x
+    return v
+}
+
+function jx_value_free(v: ptr<JxValue>) -> void {
+    if v.owned {
+        free(v.text)
+    }
+}
+
+function jx_load(d: ptr<JxDoc>, at: i64, end: i64) -> JxValue {
+    let c: u8 = d.b[at]
+    if c == 110 { return jx_plain(JX_IS_NULL) }
+    if c == 116 { return jx_plain(JX_IS_TRUE) }
+    if c == 102 { return jx_plain(JX_IS_FALSE) }
+    let mut v: JxValue = jx_plain(JX_IS_CONTAINER)
+    v.at = at
+    v.end = end
+    if c == 34 {
+        v.kind = JX_IS_TEXT
+        v.owned = true
+        let mut n: i64 = 0
+        v.text = jx_decode(d, at, end, &n)
+        v.len = n
+    } elif c != 91 and c != 123 {
+        let mut p: JsonPull = json_pull_new(d.b + at, end - at)
+        json_pull_next(&p)
+        return jx_of_number(json_pull_f64(&p))
+    }
+    return v
+}
+
+function jx_equal_places(d: ptr<JxDoc>, a: i64, a_end: i64, b: i64, b_end: i64) -> bool {
+    let mut x: JxValue = jx_load(d, a, a_end)
+    let mut y: JxValue = jx_load(d, b, b_end)
+    let same: bool = jx_equal(d, &x, &y)
+    jx_value_free(&x)
+    jx_value_free(&y)
+    return same
+}
+
+function jx_equal(d: ptr<JxDoc>, x: ptr<JxValue>, y: ptr<JxValue>) -> bool {
+    if x.kind != y.kind {
+        return false
+    }
+    if x.kind == JX_IS_NUMBER {
+        return x.number == y.number
+    }
+    if x.kind == JX_IS_TEXT {
+        return x.len == y.len and memcmp(x.text, y.text, x.len) == 0
+    }
+    if x.kind != JX_IS_CONTAINER {
+        return true
+    }
+    if d.b[x.at] != d.b[y.at] or jx_size(d, x.at) != jx_size(d, y.at) {
+        return false
+    }
+    let mut u: JxWalk = jx_walk(d, x.at)
+    let mut v: JxWalk = jx_walk(d, y.at)
+    while jx_step(d, &u) {
+        if not u.object {
+            jx_step(d, &v)
+            if not jx_equal_places(d, u.at, u.end, v.at, v.end) {
+                return false
+            }
+            continue
+        }
+        # The members of an object have no order.
+        let mut n: i64 = 0
+        let name: ptr<u8> = jx_decode(d, u.key, u.key_end, &n)
+        let mut found: bool = false
+        v = jx_walk(d, y.at)
+        while not found and jx_step(d, &v) {
+            found = jx_same_text(d, v.key, v.key_end, name, n) and jx_equal_places(d, u.at, u.end, v.at, v.end)
+        }
+        free(name)
+        if not found {
+            return false
+        }
+    }
+    return true
+}
+
+function jx_less(x: ptr<JxValue>, y: ptr<JxValue>) -> bool {
+    if x.kind != y.kind {
+        return false
+    }
+    if x.kind == JX_IS_NUMBER {
+        return x.number < y.number
+    }
+    if x.kind == JX_IS_TEXT {
+        # The order of UTF-8 bytes is the order of the characters.
+        let n: i64 = if x.len < y.len { x.len } else { y.len }
+        let c: i32 = memcmp(x.text, y.text, n)
+        return c < 0 or (c == 0 and x.len < y.len)
+    }
+    return false
+}
+
+function jx_operand_value(d: ptr<JxDoc>, e: i32, here: i64, here_end: i64) -> JxValue {
+    let k: i32 = d.q.nodes[e].kind
+    if k == JX_NUMBER { return jx_of_number(d.q.nodes[e].number) }
+    if k == JX_TRUE { return jx_plain(JX_IS_TRUE) }
+    if k == JX_FALSE { return jx_plain(JX_IS_FALSE) }
+    if k == JX_NULL { return jx_plain(JX_IS_NULL) }
+    if k == JX_STRING {
+        let mut v: JxValue = jx_plain(JX_IS_TEXT)
+        v.text = d.q.nodes[e].text
+        v.len = d.q.nodes[e].len
+        return v
+    }
+    if k == JX_LENGTH {
+        let mut v: JxValue = jx_operand_value(d, d.q.nodes[e].a, here, here_end)
+        if v.kind == JX_IS_CONTAINER {
+            return jx_of_number(jx_size(d, v.at) as f64)
+        }
+        if v.kind != JX_IS_TEXT {
+            return jx_plain(JX_IS_NOTHING)
+        }
+        let mut n: i64 = 0
+        let mut i: i64 = 0
+        while i < v.len {
+            if (v.text[i] & 192) != 128 {
+                n = n + 1
+            }
+            i = i + 1
+        }
+        jx_value_free(&v)
+        return jx_of_number(n as f64)
+    }
+    let query: i32 = if k == JX_QUERY { e } else { d.q.nodes[e].a }
+    let mut l: JxList = jx_run(d, query, here, here_end)
+    let mut v: JxValue = jx_plain(JX_IS_NOTHING)
+    if k == JX_COUNT {
+        v = jx_of_number(l.count as f64)
+    } elif l.count == 1 {
+        v = jx_load(d, l.at[0], l.end[0])
+    }
+    jx_list_free(&l)
+    return v
+}
+
+function jx_holds(d: ptr<JxDoc>, e: i32, here: i64, here_end: i64) -> bool {
+    let k: i32 = d.q.nodes[e].kind
+    let a: i32 = d.q.nodes[e].a
+    let b: i32 = d.q.nodes[e].b
+    if k == JX_OR {
+        return jx_holds(d, a, here, here_end) or jx_holds(d, b, here, here_end)
+    }
+    if k == JX_AND {
+        return jx_holds(d, a, here, here_end) and (b < 0 or jx_holds(d, b, here, here_end))
+    }
+    if k == JX_NOT {
+        return not jx_holds(d, a, here, here_end)
+    }
+    if k == JX_QUERY {
+        let mut l: JxList = jx_run(d, e, here, here_end)
+        let some: bool = l.count > 0
+        jx_list_free(&l)
+        return some
+    }
+    let mut x: JxValue = jx_operand_value(d, a, here, here_end)
+    let mut y: JxValue = jx_operand_value(d, b, here, here_end)
+    let op: i32 = d.q.nodes[e].flag
+    let mut yes: bool = false
+    if op == JX_LT {
+        yes = jx_less(&x, &y)
+    } elif op == JX_GT {
+        yes = jx_less(&y, &x)
+    } else {
+        yes = jx_equal(d, &x, &y)
+        if op == JX_NE {
+            yes = not yes
+        } elif op == JX_LE {
+            yes = yes or jx_less(&x, &y)
+        } elif op == JX_GE {
+            yes = yes or jx_less(&y, &x)
+        }
+    }
+    jx_value_free(&x)
+    jx_value_free(&y)
+    return yes
+}
+
+# ---------------------------------------------------------------------------
+# Running a query
+
+# The start or the end of a slice, inside [low, high].
+function jx_bound(v: i64, size: i64, low: i64, high: i64) -> i64 {
+    let mut i: i64 = v
+    if i < 0 {
+        i = i + size
+    }
+    if i < low {
+        return low
+    }
+    if i > high {
+        return high
+    }
+    return i
+}
+
+function jx_slice(d: ptr<JxDoc>, s: i32, at: i64, out: ptr<JxList>) -> void {
+    let step: i64 = d.q.nodes[s].step
+    let has: i32 = d.q.nodes[s].has
+    if step == 0 {
+        return
+    }
+    let mut all: JxList = jx_list()
+    let mut w: JxWalk = jx_walk(d, at)
+    while jx_step(d, &w) {
+        jx_add(&all, w.at, w.end)
+    }
+    let size: i64 = all.count as i64
+    if step > 0 {
+        let mut i: i64 = 0
+        let mut end: i64 = size
+        if (has & 1) != 0 { i = jx_bound(d.q.nodes[s].start, size, 0, size) }
+        if (has & 2) != 0 { end = jx_bound(d.q.nodes[s].end, size, 0, size) }
+        while i < end {
+            jx_add(out, all.at[i], all.end[i])
+            i = i + step
+        }
+    } else {
+        let mut i: i64 = size - 1
+        let mut end: i64 = 0 - 1
+        if (has & 1) != 0 { i = jx_bound(d.q.nodes[s].start, size, 0 - 1, size - 1) }
+        if (has & 2) != 0 { end = jx_bound(d.q.nodes[s].end, size, 0 - 1, size - 1) }
+        while i > end {
+            jx_add(out, all.at[i], all.end[i])
+            i = i + step
+        }
+    }
+    jx_list_free(&all)
+}
+
+function jx_select(d: ptr<JxDoc>, first: i32, at: i64, out: ptr<JxList>) -> void {
+    let mut s: i32 = first
+    let object: bool = d.b[at] == 123
+    while s >= 0 {
+        let k: i32 = d.q.nodes[s].kind
+        if k == JX_SLICE {
+            if not object {
+                jx_slice(d, s, at, out)
+            }
+        } elif (k == JX_NAME and object) or (k == JX_INDEX and not object) or k == JX_WILD or k == JX_FILTER {
+            let mut want: i64 = d.q.nodes[s].start
+            if k == JX_INDEX and want < 0 {
+                want = want + jx_size(d, at)
+            }
+            let mut i: i64 = 0
+            let mut w: JxWalk = jx_walk(d, at)
+            while jx_step(d, &w) {
+                let mut take: bool = k == JX_WILD
+                if k == JX_NAME {
+                    take = jx_same_text(d, w.key, w.key_end, d.q.nodes[s].text, d.q.nodes[s].len)
+                } elif k == JX_INDEX {
+                    take = i == want
+                } elif k == JX_FILTER {
+                    take = jx_holds(d, d.q.nodes[s].a, w.at, w.end)
+                }
+                if take {
+                    jx_add(out, w.at, w.end)
+                    if k == JX_NAME or k == JX_INDEX {
+                        break
+                    }
+                }
+                i = i + 1
+            }
+        }
+        s = d.q.nodes[s].next
+    }
+}
+
+# The value itself first, then what is inside it, in the order of the text.
+function jx_descend(d: ptr<JxDoc>, first: i32, at: i64, out: ptr<JxList>) -> void {
+    jx_select(d, first, at, out)
+    let mut w: JxWalk = jx_walk(d, at)
+    while jx_step(d, &w) {
+        if d.b[w.at] == 123 or d.b[w.at] == 91 {
+            jx_descend(d, first, w.at, out)
+        }
+    }
+}
+
+function jx_run(d: ptr<JxDoc>, query: i32, here: i64, here_end: i64) -> JxList {
+    let mut now: JxList = jx_list()
+    if d.q.nodes[query].flag == 1 {
+        jx_add(&now, d.root, jx_value_end(d.b, d.root, d.n))
+    } else {
+        jx_add(&now, here, here_end)
+    }
+    let mut s: i32 = d.q.nodes[query].a
+    while s >= 0 {
+        let mut next: JxList = jx_list()
+        let mut i: i32 = 0
+        while i < now.count {
+            if d.q.nodes[s].flag == 1 {
+                jx_descend(d, d.q.nodes[s].a, now.at[i], &next)
+            } else {
+                jx_select(d, d.q.nodes[s].a, now.at[i], &next)
+            }
+            i = i + 1
+        }
+        jx_list_free(&now)
+        now = next
+        s = d.q.nodes[s].next
+    }
+    return now
+}
+
+# ---------------------------------------------------------------------------
+
+# The values of the n bytes of JSON at `text` that `path` names, in the order
+# of RFC 9535.
+export function json_path_bytes(text: ptr<u8>, n: i64, path: string) -> JsonMatches {
+    let mut m: JsonMatches = JsonMatches {
+        count: 0, at: null, len: null, error: "", error_at: 0 - 1, text: text, copy: null
+    }
+    let mut q: JxQuery = JxQuery {
+        p: path as ptr<u8>, n: strlen(path), i: 0, nodes: null, count: 0, cap: 0,
+        depth: 0, error: "", error_at: 0
+    }
+    let mut query: i32 = 0 - 1
+    if jx_peek(&q) != 36 {
+        jx_fail(&q, "a query starts with $")
+    } else {
+        query = jx_query(&q)
+        if not jx_failed(&q) and q.i < q.n {
+            jx_fail(&q, "this does not belong to a query")
+        }
+    }
+    if jx_failed(&q) {
+        m.error = q.error
+        m.error_at = q.error_at
+    } else {
+        let mut p: JsonPull = json_pull_new(text, n)
+        let mut ev: i32 = json_pull_next(&p)
+        while ev != JP_END and ev != JP_ERROR {
+            ev = json_pull_next(&p)
+        }
+        if ev == JP_ERROR {
+            m.error = "the text is not JSON"
+        } else {
+            let mut d: JxDoc = JxDoc { b: text, n: n, q: &q, root: 0 }
+            while jx_blank(text[d.root]) {
+                d.root = d.root + 1
+            }
+            let l: JxList = jx_run(&d, query, 0, 0)
+            m.count = l.count
+            m.at = l.at
+            m.len = l.end
+            let mut i: i32 = 0
+            while i < l.count {
+                m.len[i] = l.end[i] - l.at[i]
+                i = i + 1
+            }
+        }
+    }
+    let mut k: i32 = 0
+    while k < q.count {
+        free(q.nodes[k].text)
+        k = k + 1
+    }
+    free(q.nodes)
+    return m
+}
+
+export function json_path(text: string, path: string) -> JsonMatches {
+    return json_path_bytes(text as ptr<u8>, strlen(text), path)
+}
+
+# Match i as it stands in the text, or "" when there is no such match. The
+# string is good until the next call for the same matches.
+export function json_match(m: ptr<JsonMatches>, i: i32) -> string {
+    if i < 0 or i >= m.count {
+        return ""
+    }
+    let n: i64 = m.len[i]
+    m.copy = realloc(m.copy, n + 1) as ptr<u8>
+    memcpy(m.copy, m.text + m.at[i], n)
+    m.copy[n] = 0
+    return m.copy as string
+}
+
+export function json_matches_free(m: ptr<JsonMatches>) -> void {
+    free(m.at)
+    free(m.len)
+    free(m.copy)
+    m.at = null
+    m.len = null
+    m.copy = null
+    m.count = 0
+}

@@ -1,0 +1,11 @@
+exit=1
+--- stdout
+running 2 tests (backend=c)
+test tests/a_robot.flow::arm ... ok (N.NNNs)
+test tests/a_robot.flow::no reason ... FAILED (run, N.NNNs)
+  exit code 1, expected 0
+  stderr:
+    expect failed (line 13)
+
+test result: FAILED. 1 passed; 1 failed; 0 not run; finished in N.NNNs
+--- stderr

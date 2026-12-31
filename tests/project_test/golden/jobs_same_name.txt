@@ -1,0 +1,8 @@
+exit=0
+--- stdout
+running 2 tests (backend=c)
+test tests/b/same.flow ... ok (N.NNNs)
+test tests/c/same.flow ... ok (N.NNNs)
+
+test result: ok. 2 passed; 0 failed; 0 not run; finished in N.NNNs
+--- stderr
