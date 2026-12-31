@@ -32,6 +32,10 @@ All notable changes to FLOW will be documented in this file.
 - Compiler: a constant can name the size of an array: `array<f32, BANDS>` (#2594). The constant is one of
   the file or one that an imported file exports. The name used to be dropped without an error, and the
   program crashed. Covered by `tests/lang/test_array_size_const.flow` and `tests/scripts/array_size.flow`.
+- Checker: `==` and the other comparisons on a struct are refused inside a generic function too
+  (#2240). `same<T>(a: T, b: T)` with `a == b` passed the checker for a struct and failed in the C
+  compiler or in mlir-opt. It now says "'==' is not defined for struct 'Two': compare its fields".
+  Covered by `tests/scripts/struct_compare_refused.flow`.
 - Standard library: `std.bigint` reads and writes decimal text and big-endian bytes, divides by a number
   of any size (`bigint_div_rem`), and has `bigint_mod_pow` with an exponent and a modulus of any size.
 - Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
