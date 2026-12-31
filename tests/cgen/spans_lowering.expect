@@ -7,5 +7,5 @@ flags --strict
 + total(((flowc_span_int32_t){ xs, 8 }))
 # Literal and runtime slice bounds lower to the same pointer offset form.
 + (int32_t*)xs + 2, 5 - 2}
-+ (int32_t*)xs + lo, hi - lo}
++ (int32_t*)xs + flow_slice_lo(lo, hi, 
 exit 23

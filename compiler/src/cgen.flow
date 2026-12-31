@@ -9084,8 +9084,9 @@ function flowc_cgen_emit_fat_typedefs(w: ptr<CgenBuf>, arena: AstArena, src: ptr
 # ---------------------------------------------------------------------------
 # Runtime checks (FLOWC_CHECKS=1), as the Python host emits them for an
 # application unit: integer `/` and `%` trap a zero divisor, every shift
-# traps an out-of-range amount or a negative left operand, and a read of a
-# sized array variable or a span traps an index out of bounds. Each prints
+# traps an out-of-range amount or a negative left operand, and an element of a
+# sized array or a span traps an index out of bounds, read, written or
+# addressed. A slice of either traps bounds outside it (#2701). Each prints
 # `flow: <what>` to stderr and aborts.
 # ---------------------------------------------------------------------------
 
@@ -9108,6 +9109,18 @@ function flowc_cgen_emit_checks_prelude(w: ptr<CgenBuf>) {
     flowc_cgen_puts(w, "static FLOW_COLD void flow_span_fault(long long i, long long n) {\n")
     flowc_cgen_puts(w, "    fprintf(stderr, \"span index %lld out of bounds (len %lld)\\n\", i, n);\n")
     flowc_cgen_puts(w, "    flow_fault_handler(\"span index out of bounds\");\n}\n")
+    flowc_cgen_puts(w, "static FLOW_COLD void flow_slice_fault(long long a, long long b, long long n) {\n")
+    flowc_cgen_puts(w, "    fprintf(stderr, \"slice %lld..%lld out of bounds (len %lld)\\n\", a, b, n);\n")
+    flowc_cgen_puts(w, "    flow_fault_handler(\"slice out of bounds\");\n}\n")
+    # An index that is stored through or addressed is checked inside the
+    # brackets, where the element is still an lvalue. `past` is 1 for `&xs[i]`,
+    # which may name the place after the last element.
+    flowc_cgen_puts(w, "__attribute__((unused)) static inline long long flow_array_ix(long long i, int n, int past) {\n")
+    flowc_cgen_puts(w, "    if ((uint64_t)i >= (uint64_t)n + (uint64_t)past) flow_array_fault(i, n);\n    return i;\n}\n")
+    flowc_cgen_puts(w, "__attribute__((unused)) static inline long long flow_span_ix(long long i, long long n, int past) {\n")
+    flowc_cgen_puts(w, "    if ((uint64_t)i >= (uint64_t)n + (uint64_t)past) flow_span_fault(i, n);\n    return i;\n}\n")
+    flowc_cgen_puts(w, "__attribute__((unused)) static inline long long flow_slice_lo(long long a, long long b, long long n) {\n")
+    flowc_cgen_puts(w, "    if (a < 0 || b < a || n < b) flow_slice_fault(a, b, n);\n    return a;\n}\n")
     flowc_cgen_puts(w, "#define flow_div_by_zero_handler() flow_fault_handler(\"division by zero\")\n")
     flowc_cgen_puts(w, "#define flow_shift_ub_handler() flow_fault_handler(\"invalid shift (amount out of range or left-shift of negative)\")\n")
     flowc_cgen_puts(w, "#ifndef FLOW_CHECKED_DIV\n#define FLOW_CHECKED_DIV(L, R) (((R) != 0) ? ((L) / (R)) : (flow_div_by_zero_handler(), (L) * 0))\n#endif\n")
@@ -9185,6 +9198,11 @@ function flowc_cgen_div_is_checked(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
 # or a module static), else 0. Only a bare variable is checked, as on the
 # Python host.
 function flowc_cgen_checked_array_size(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, base: i32) -> i32 {
+    # A field, or a row of an array of arrays.
+    if arena.nodes[base].kind == AST_FIELD_ACCESS or (arena.nodes[base].kind == AST_INDEX and arena.nodes[base].ival == 0) {
+        let field: i32 = flowc_cgen_expr_type_node(w, arena, src, base)
+        return if flowc_cgen_is_sized_array(arena, src, field) == 1 { arena.nodes[field].ival } else { 0 }
+    }
     if arena.nodes[base].kind != AST_IDENT {
         return 0
     }
@@ -9481,6 +9499,119 @@ function flowc_cgen_emit_checked_index(w: ptr<CgenBuf>, arena: AstArena, src: pt
     flowc_cgen_puts(w, ").len), (")
     flowc_cgen_emit_expr(w, arena, src, base)
     flowc_cgen_puts(w, ").data[0]))")
+}
+
+# The index of `base[idx]` where the element is an lvalue: the target of a
+# store, or of `&`. `size` is the array's length, 0 for a span, and -1 for a
+# base that has no length to check.
+function flowc_cgen_emit_lval_index(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, size: i32, lv: i32) {
+    w[0].lval = 0
+    if size >= 0 {
+        flowc_cgen_puts(w, if size > 0 { "flow_array_ix(" } else { "flow_span_ix(" })
+        flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
+        flowc_cgen_puts(w, ", ")
+        if size > 0 {
+            flowc_cgen_put_i32(w, size)
+        } else {
+            flowc_cgen_putc(w, 40)
+            flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
+            flowc_cgen_puts(w, ").len")
+        }
+        flowc_cgen_puts(w, if lv == 2 { ", 1)" } else { ", 0)" })
+    } else {
+        flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
+    }
+    w[0].lval = lv
+}
+
+# The `size` above for an index whose element is an lvalue.
+function flowc_cgen_lval_index_size(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
+    if w[0].checks == 0 or w[0].lval == 0 or flowc_cgen_is_proven_span_index(w, arena, src, id) == 1 { return -1 }
+    let size: i32 = flowc_cgen_checked_array_size(w, arena, src, arena.nodes[id].a)
+    if size > 0 {
+        # A literal inside the array needs no check, and `&a[0]` is common.
+        let idx: i32 = arena.nodes[id].b
+        if arena.nodes[idx].kind == AST_INT and arena.nodes[idx].ival >= 0 and arena.nodes[idx].ival < size { return -1 }
+        return size
+    }
+    return if flowc_cgen_checked_is_span(w, arena, src, arena.nodes[id].a) == 1 { 0 } else { -1 }
+}
+
+# A slice with a part that calls a function: each part is evaluated once, the
+# base first. `elem` is the element type.
+function flowc_cgen_emit_slice_once(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, elem: i32, is_span: i32) {
+    let base: i32 = arena.nodes[id].a
+    let lo: i32 = arena.nodes[id].b
+    let hi: i32 = arena.nodes[id].c
+    let size: i32 = if is_span == 1 { 0 } else { flowc_cgen_checked_array_size(w, arena, src, base) }
+    flowc_cgen_puts(w, "(__extension__ ({ ")
+    if is_span == 1 {
+        flowc_cgen_puts(w, "__typeof__(")
+        flowc_cgen_emit_expr(w, arena, src, base)
+        flowc_cgen_puts(w, ") __flowc_sb = (")
+        flowc_cgen_emit_expr(w, arena, src, base)
+        flowc_cgen_puts(w, "); ")
+    } else {
+        flowc_cgen_emit_type(w, arena, src, elem)
+        flowc_cgen_puts(w, "* __flowc_sp = (")
+        flowc_cgen_emit_type(w, arena, src, elem)
+        flowc_cgen_puts(w, "*)(")
+        flowc_cgen_emit_expr(w, arena, src, base)
+        flowc_cgen_puts(w, "); ")
+    }
+    flowc_cgen_puts(w, "long long __flowc_sl = ")
+    if lo != AST_NONE { flowc_cgen_emit_expr(w, arena, src, lo) } else { flowc_cgen_puts(w, "0") }
+    flowc_cgen_puts(w, "; long long __flowc_sh = ")
+    if hi != AST_NONE {
+        flowc_cgen_emit_expr(w, arena, src, hi)
+    } elif is_span == 1 {
+        flowc_cgen_puts(w, "__flowc_sb.len")
+    } else {
+        flowc_cgen_put_i32(w, size)
+    }
+    flowc_cgen_puts(w, "; ")
+    if w[0].checks == 1 and (is_span == 1 or size > 0) {
+        flowc_cgen_puts(w, "(void)flow_slice_lo(__flowc_sl, __flowc_sh, ")
+        if is_span == 1 { flowc_cgen_puts(w, "__flowc_sb.len") } else { flowc_cgen_put_i32(w, size) }
+        flowc_cgen_puts(w, "); ")
+    }
+    flowc_cgen_puts(w, "(flowc_span_")
+    flowc_cgen_emit_type(w, arena, src, elem)
+    flowc_cgen_puts(w, "){ (")
+    flowc_cgen_emit_type(w, arena, src, elem)
+    flowc_cgen_puts(w, if is_span == 1 { "*)__flowc_sb.data" } else { "*)__flowc_sp" })
+    flowc_cgen_puts(w, " + __flowc_sl, (int32_t)(__flowc_sh - __flowc_sl)}; }))")
+}
+
+# The first index of a slice, checked against the length of what is sliced.
+# Literal bounds inside an array need no check, which keeps a slice in a
+# file-scope initializer constant.
+function flowc_cgen_emit_slice_start(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, is_span: i32) {
+    let lo: i32 = arena.nodes[id].b
+    let hi: i32 = arena.nodes[id].c
+    let size: i32 = if is_span == 1 { 0 } else { flowc_cgen_checked_array_size(w, arena, src, arena.nodes[id].a) }
+    let mut check: bool = w[0].checks == 1 and (is_span == 1 or size > 0)
+    if size > 0 and (lo == AST_NONE or arena.nodes[lo].kind == AST_INT) and (hi == AST_NONE or arena.nodes[hi].kind == AST_INT) {
+        let a: i32 = if lo == AST_NONE { 0 } else { arena.nodes[lo].ival }
+        let b: i32 = if hi == AST_NONE { size } else { arena.nodes[hi].ival }
+        if a >= 0 and a <= b and b <= size { check = false }
+    }
+    if check { flowc_cgen_puts(w, "flow_slice_lo(") }
+    if lo != AST_NONE { flowc_cgen_emit_expr(w, arena, src, lo) } else { flowc_cgen_puts(w, "0") }
+    if not check { return }
+    for part in 0 to 2 {
+        flowc_cgen_puts(w, ", ")
+        if part == 0 and hi != AST_NONE {
+            flowc_cgen_emit_expr(w, arena, src, hi)
+        } elif size > 0 {
+            flowc_cgen_put_i32(w, size)
+        } else {
+            flowc_cgen_putc(w, 40)
+            flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
+            flowc_cgen_puts(w, ").len")
+        }
+    }
+    flowc_cgen_putc(w, 41)
 }
 
 # --- array literals in a value position -----------------------------------
@@ -10907,7 +11038,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         } else {
             # `&a[i]` takes the address of an lvalue.
             if arena.nodes[id].ival == TOK_AMP {
-                w[0].lval = 1
+                w[0].lval = if uk == AST_INDEX { 2 } else { 1 }
             }
             if arena.nodes[id].ival == TOK_STAR and w[0].safety == 1 {
                 flowc_cgen_puts(w, "FLOW_NONNULL(")
@@ -10978,6 +11109,12 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                     base_span = 1
                 }
             }
+            let calls: bool = flowc_cgen_may_call(arena, slice_base) == 1 or (arena.nodes[id].b != AST_NONE and flowc_cgen_may_call(arena, arena.nodes[id].b) == 1) or (arena.nodes[id].c != AST_NONE and flowc_cgen_may_call(arena, arena.nodes[id].c) == 1)
+            let ends: bool = arena.nodes[id].c != AST_NONE or base_span == 1 or flowc_cgen_checked_array_size(w, arena, src, slice_base) > 0
+            if calls and ends and elem != AST_NONE {
+                flowc_cgen_emit_slice_once(w, arena, src, id, elem, base_span)
+                return
+            }
             flowc_cgen_puts(w, "((flowc_span_")
             if elem != AST_NONE {
                 flowc_cgen_emit_type(w, arena, src, elem)
@@ -11000,11 +11137,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 flowc_cgen_emit_expr(w, arena, src, slice_base)
             }
             flowc_cgen_puts(w, " + ")
-            if arena.nodes[id].b != AST_NONE {
-                flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
-            } else {
-                flowc_cgen_puts(w, "0")
-            }
+            flowc_cgen_emit_slice_start(w, arena, src, id, base_span)
             flowc_cgen_puts(w, ", ")
             if arena.nodes[id].c != AST_NONE {
                 flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].c)
@@ -11052,6 +11185,22 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 return
             }
         }
+        let lv_size: i32 = flowc_cgen_lval_index_size(w, arena, src, id)
+        # In `&a[i][j]` only the last index may name the place past the end.
+        if idx_lv == 2 { w[0].lval = 1 }
+        # A span that a call returns is named twice by its check.
+        if lv_size == 0 and flowc_cgen_may_call(arena, arena.nodes[id].a) == 1 {
+            flowc_cgen_puts(w, "(*(__extension__ ({ __typeof__(")
+            flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
+            flowc_cgen_puts(w, ") __flowc_lb = (")
+            flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
+            flowc_cgen_puts(w, "); &__flowc_lb.data[flow_span_ix(")
+            w[0].lval = 0
+            flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
+            flowc_cgen_puts(w, if idx_lv == 2 { ", __flowc_lb.len, 1)]; })))" } else { ", __flowc_lb.len, 0)]; })))" })
+            w[0].lval = idx_lv
+            return
+        }
         # Span indexing: proven-disjoint spans use the restrict `.data` temp.
         if arena.nodes[arena.nodes[id].a].kind == AST_IDENT {
             if flowc_cgen_is_span_var(w, arena, src, arena.nodes[id].a) == 1 {
@@ -11063,9 +11212,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                     flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
                     flowc_cgen_puts(w, ".data[")
                 }
-                w[0].lval = 0
-                flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
-                w[0].lval = idx_lv
+                flowc_cgen_emit_lval_index(w, arena, src, id, lv_size, idx_lv)
                 flowc_cgen_putc(w, 93)
                 return
             }
@@ -11075,9 +11222,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             flowc_cgen_putc(w, 40)
             flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
             flowc_cgen_puts(w, ").data[")
-            w[0].lval = 0
-            flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
-            w[0].lval = idx_lv
+            flowc_cgen_emit_lval_index(w, arena, src, id, lv_size, idx_lv)
             flowc_cgen_putc(w, 93)
             return
         }
@@ -11108,9 +11253,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             }
         }
         flowc_cgen_putc(w, 91)
-        w[0].lval = 0
-        flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
-        w[0].lval = idx_lv
+        flowc_cgen_emit_lval_index(w, arena, src, id, lv_size, idx_lv)
         flowc_cgen_putc(w, 93)
         if string_byte == 1 {
             flowc_cgen_putc(w, 41)
