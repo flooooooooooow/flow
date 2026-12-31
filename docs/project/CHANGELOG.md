@@ -4,6 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Standard library: HTTPS. `std.https` runs the HTTP client and server over TLS 1.2 and 1.3, and
+  `std.tls` is the layer for other protocols. A client always checks the certificate and its name.
+  See `docs/library/http.md`.
 - Standard library: an HTTP/1.1 client, `std.http_client`, with redirects, a time limit for the whole
   call and a connection that is kept for the next one. See `docs/library/http.md`.
 - Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
