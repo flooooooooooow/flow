@@ -1,8 +1,8 @@
 # HTTP server
 
-`std.http_server` answers HTTP/1.1 requests. `std.http_message` holds the request, the response and the parser. The server
-passes its names on, so a program needs one import. `std.socket` holds the TCP
-sockets under them.
+`std.http_server` answers HTTP/1.1 requests. `std.http_message` holds the
+request, the response and the parser. The server passes its names on, so a
+program needs one import. `std.socket` holds the TCP sockets under them.
 
 ```flow ignore="a server runs until it is stopped"
 import std.http_server { HttpRequest, HttpResponse, http_route, http_text, http_add, http_param, http_error, http_serve }
