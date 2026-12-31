@@ -105,9 +105,9 @@ function talk(s: ptr<HttpServer>, state: ptr<Site>) -> i32 {
     got = bb_new(1024)
     say(c, "GET /hello/1 HTTP/1.1\r\nHost: a\r\n\r\nPOST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nthereGET /hello/3 HTTP/1.1\r\nHost: a\r\n\r\n")
     if not receive(s, c, got, "Hello, 3") { return 4 }
-    let first: i64 = strstr(bb_cstr(got), "Hello, 1") as i64
-    let second: i64 = strstr(bb_cstr(got), "there") as i64
-    if first == 0 or second <= first or strstr(bb_cstr(got), "Hello, 3") as i64 <= second { return 5 }
+    let first: i64 = strstr(bb_cstr(got), "Hello, 1") as ptr<u8> as i64
+    let second: i64 = strstr(bb_cstr(got), "there") as ptr<u8> as i64
+    if first == 0 or second <= first or strstr(bb_cstr(got), "Hello, 3") as ptr<u8> as i64 <= second { return 5 }
 
     # A client that waits for permission to send its body gets it.
     bb_free(got)

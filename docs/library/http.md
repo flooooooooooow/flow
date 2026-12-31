@@ -133,4 +133,14 @@ transfer coding other than `chunked` 501.
 
 ## Speed
 
-@SPEED@
+`examples/net/http_hello.flow`, 64 kept-open connections, 200,000 requests for
+`/hello/ada` with ApacheBench on the same machine, an Apple M4 Max:
+
+| Backend | Requests a second | Failed |
+|---|---|---|
+| C | 116,203 | 0 |
+| MLIR | 104,947 | 0 |
+
+One run each on 2026-12-31, with other work on the machine. Flow at 1496fd59a,
+built by the compiler of 195d3c5b9. ApacheBench uses one thread too, so it is
+part of the limit.
