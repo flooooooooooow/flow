@@ -1,24 +1,61 @@
-# A small web server: http://127.0.0.1:8080
+# Thin HTTP routing slice (API-shaped demo — no live sockets).
+# Fuller framework sketch: apps/flow-http/http.flow
 #
-#   flow run examples/net/http_hello.flow
+#   ./flow run examples/net/http_hello.flow
+#
+# Honest status: routing/status helpers only. Real accept/recv/send
+# needs socket bindings (same story as examples/net/tcp_echo.flow if present).
 
-import std.http_server
+extern {
+    function printf(fmt: string, val: i32) -> i32
+}
 
-function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
-    if http_route(req, "GET", "/") {
-        http_html(res, "<h1>Hello from Flow</h1><form method=post action=/greet><input name=who><button>Greet</button></form>")
-    } elif http_route(req, "GET", "/hello/:name") {
-        http_text(res, "Hello, ")
-        http_add(res, http_param(req, "name"))
-    } elif http_route(req, "POST", "/greet") {
-        http_html(res, "<h1>Hello, ")
-        http_add_escaped(res, http_form(req, "who"))
-        http_add(res, "</h1>")
-    } else {
-        http_error(res, 404)
+const METHOD_GET: i32 = 1
+const STATUS_OK: i32 = 200
+const STATUS_NOT_FOUND: i32 = 404
+
+struct HttpRequest {
+    method: i32,
+    path_hash: i32
+}
+
+struct HttpResponse {
+    status: i32,
+    body_code: i32
+}
+
+function hash_path_lit(tag: i32) -> i32 {
+    # Stand-in for hashing "/hello" etc. (apps/flow-http hashes real strings).
+    return tag
+}
+
+function route_request(req: HttpRequest) -> HttpResponse {
+    if req.method == METHOD_GET {
+        if req.path_hash == hash_path_lit(1) {
+            return HttpResponse { status: STATUS_OK, body_code: 1 }
+        }
     }
+    return HttpResponse { status: STATUS_NOT_FOUND, body_code: 0 }
 }
 
 function main() -> i32 {
-    return http_serve(8080, site)
+    let ok_req: HttpRequest = HttpRequest {
+        method: METHOD_GET,
+        path_hash: hash_path_lit(1)
+    }
+    let miss: HttpRequest = HttpRequest {
+        method: METHOD_GET,
+        path_hash: hash_path_lit(99)
+    }
+    let a: HttpResponse = route_request(ok_req)
+    let b: HttpResponse = route_request(miss)
+    printf("http_hello: /hello -> %d\n", a.status)
+    printf("http_hello: /missing -> %d\n", b.status)
+    if a.status != STATUS_OK {
+        return 1
+    }
+    if b.status != STATUS_NOT_FOUND {
+        return 2
+    }
+    return 0
 }

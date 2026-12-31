@@ -23,7 +23,7 @@ function main() -> i32 {
 
 Run it with `flow run`, then open `http://127.0.0.1:8080/hello/ada`.
 `http_serve` answers this machine alone. A larger example is
-`examples/net/http_hello.flow`.
+`examples/net/web_server.flow`.
 
 ## Reading a request
 
@@ -132,7 +132,7 @@ transfer coding other than `chunked` 501.
 
 ## Speed
 
-`examples/net/http_hello.flow`, 64 kept-open connections, 200,000 requests for
+`examples/net/web_server.flow`, 64 kept-open connections, 200,000 requests for
 `/hello/ada` with ApacheBench on the same machine, an Apple M4 Max:
 
 | Backend | Requests a second | Failed |
