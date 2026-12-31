@@ -31,6 +31,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/install-toolchain
+        with:
+          mlir: "true"
       - name: Record the machine
         run: |
           mkdir -p "$RUNNER_TEMP/b/out"
@@ -40,6 +43,7 @@ jobs:
             date -u '+%Y-%m-%d %H:%M:%S UTC'
             lscpu | grep -E 'Model name|^CPU\(s\)|L2|L3'
             cc --version | head -1
+            mlir-opt --version | grep -i version
           } | tee "$RUNNER_TEMP/b/out/machine.txt"
       - name: Fetch Blood and check it
         run: |
@@ -87,8 +91,14 @@ jobs:
       - name: Build Flow's programs with this commit's compiler
         run: |
           flowc=$(./flow tool compiler/scripts/flowc_host.flow | tail -1)
+          # Each program through both backends: the C with this machine's cc,
+          # and MLIR with LLVM 22.
+          mkdir -p build/by-c build/by-mlir
           for p in grep_log_dfa jq_filter float_parse json_walk; do
             FLOWC_BIN=$flowc ./flow compile benchmarks/blood/$p.flow
+            mv build/$p build/by-c/$p
+            FLOWC_BIN=$flowc ./flow compile benchmarks/blood/$p.flow --backend=mlir
+            mv build/$p build/by-mlir/$p
           done
           ./flow tool --path tools/blood_compare/pair.flow
       - name: Time them in pairs
@@ -100,12 +110,19 @@ jobs:
             ./flow tool tools/blood_compare/pair.flow "$@" > "$b/out/$name.csv" || echo "FAILED: exit $?" | tee -a "$b/out/$name.csv"
             tail -1 "$b/out/$name.csv" | tee -a "$b/out/summary.txt"
           }
-          pair regex build/grep_log_dfa "$b/bgrep" "$d/log50m.txt" 'svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}'
-          pair count build/grep_log_dfa "$b/bgrep" "$d/log50m.txt" -c ERROR
-          pair ndjson build/jq_filter "$b/bjq" "$d/events.ndjson" -c 'select(.status >= 400) | {id, level, ms}'
-          pair array build/jq_filter "$b/bjq" "$d/array15m.json" -r '.[] | select(.status >= 500) | .id'
-          pair floats build/float_parse "$b/float_bench" "$d/floats.txt"
-          pair json-walk build/json_walk "$b/blood_json" "$d/gsoc-2018.json" --json-walk
+          for by in c mlir; do
+            f=build/by-$by
+            pair regex-$by $f/grep_log_dfa "$b/bgrep" "$d/log50m.txt" 'svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}'
+            pair count-$by $f/grep_log_dfa "$b/bgrep" "$d/log50m.txt" -c ERROR
+            pair ndjson-$by $f/jq_filter "$b/bjq" "$d/events.ndjson" -c 'select(.status >= 400) | {id, level, ms}'
+            pair array-$by $f/jq_filter "$b/bjq" "$d/array15m.json" -r '.[] | select(.status >= 500) | .id'
+            pair floats-$by $f/float_parse "$b/float_bench" "$d/floats.txt"
+            # Twenty passes over the numbers in one process. Flow maps the
+            # file and Blood reads it into a buffer. Here that is a small part
+            # of the time, so this row compares the parsers.
+            pair floats-20-$by $f/float_parse "$b/float_bench" "$d/floats.txt" --iters 20
+            pair json-walk-$by $f/json_walk "$b/blood_json" "$d/gsoc-2018.json" --json-walk
+          done
           { cat "$b/out/machine.txt"; for f in "$b"/out/*.csv; do echo "$(basename "$f" .csv) $(tail -1 "$f")"; done; } >> "$GITHUB_STEP_SUMMARY"
           if grep -l FAILED "$b"/out/*.csv; then exit 1; fi
       - uses: actions/upload-artifact@v4
