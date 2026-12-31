@@ -58,6 +58,9 @@ All notable changes to FLOW will be documented in this file.
   `impl Shape for Sq` with `function area(self)` still declares `Sq_Shape_area`, and now
   `Shape.area(s)` calls it. Each such method also gets a function `Shape_area`, one overload per
   implementing type. A method without `self` and a generic method get none.
+- Compiler: a local of function type hides a function of the same name (#2289). A call of the local asked
+  for the function's effects, and `@safe` and lifetime domain rules judged it by the function's attributes.
+  Covered by `tests/lang/test_local_value_hides_function.flow`.
 
 ## [2.1.0] - 2026-12-30
 

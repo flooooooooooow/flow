@@ -1,0 +1,106 @@
+# A local of function type hides a function of the same name (#2289). Its
+# call asks for the local's effects only, and reaches the local.
+extern {
+    function malloc(n: i64) -> ptr<u8>
+}
+
+effect Net {
+    ask(m: i32) -> i32,
+}
+
+function run(m: i32) -> i32 with Net {
+    return Net.ask(m)
+}
+
+@unsafe
+function poke(m: i32) -> i32 {
+    return 100 + m
+}
+
+@lifetime(persistent)
+function keep(m: i32) -> i32 {
+    return 200 + m
+}
+
+function grab(m: i32) -> i32 {
+    let p: ptr<u8> = malloc(8)
+    return 300 + m
+}
+
+function by_let(job: (i32) -> i32) -> i32 {
+    let run: (i32) -> i32 = job
+    return run(1)
+}
+
+function by_param(run: (i32) -> i32) -> i32 {
+    return run(1)
+}
+
+function by_lambda_param(job: (i32) -> i32) -> i32 {
+    let outer: ((i32) -> i32) -> i32 = |run: (i32) -> i32| -> i32 { return run(1) }
+    return outer(job)
+}
+
+function by_capture(job: (i32) -> i32) -> i32 {
+    let run: (i32) -> i32 = job
+    let outer: (i32) -> i32 = |x: i32| -> i32 { return run(x) }
+    return outer(1)
+}
+
+@safe
+function in_safe(job: (i32) -> i32) -> i32 {
+    let poke: (i32) -> i32 = job
+    return poke(1)
+}
+
+@lifetime(callback)
+function in_callback(job: (i32) -> i32 with rt_safe) -> i32 {
+    let keep: (i32) -> i32 with rt_safe = job
+    return keep(1)
+}
+
+@rt_safe
+function in_rt_safe(job: (i32) -> i32 with rt_safe) -> i32 {
+    let grab: (i32) -> i32 with rt_safe = job
+    return grab(1)
+}
+
+# The borrow facts of a local stay apart from the function's: `store` below
+# keeps nothing, though a local called `store` may keep anything.
+struct Holder {
+    p: ptr<i32>,
+}
+
+function store(h: ptr<Holder>, x: ptr<i32>) {
+    return
+}
+
+function through_store(h: ptr<Holder>, job: (ptr<Holder>, ptr<i32>) -> void) {
+    let store: (ptr<Holder>, ptr<i32>) -> void = job
+    store(h, h.p)
+}
+
+function lend(h: ptr<Holder>) {
+    let mut n: i32 = 1
+    store(h, &n)
+}
+
+function main() -> i32 {
+    let two: (i32) -> i32 = |x: i32| -> i32 { return x + 1 }
+    if by_let(two) != 2 {
+        return 1
+    }
+    if by_param(two) != 2 {
+        return 2
+    }
+    if by_lambda_param(two) != 2 {
+        return 3
+    }
+    if by_capture(two) != 2 {
+        return 4
+    }
+    if in_safe(two) != 2 {
+        return 5
+    }
+    return 0
+}
