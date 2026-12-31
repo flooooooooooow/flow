@@ -1,5 +1,6 @@
 # An undefined operand, an ill-typed clause and an excluded output are each
-# reported by vs_scalar_contract, and a checker that loses one is caught.
+# reported by vs_scalar_contract, and a checker that loses one is caught. So is
+# one that rounds a quotient up or saturates a product in a composition.
 # Every group runs the tool and one mutant of it: a copy whose source has a
 # single edit. The mutant must change the target and no control.
 import "tools/flow_cli/sys.flow"
@@ -166,11 +167,39 @@ function clause_types() {
         ill_typed, 1, vacuous, typed, 1, vacuous)
 }
 
+function composed_arithmetic() {
+    # A quotient is truncated before NEXT_PRE reads it (#2639).
+    let quotient: ptr<ProcStrs> = clauses("compose", "x0 255 ==", "x0 2 / x1 ==", "x0 127 ==", "")
+    let rounded: ptr<ProcStrs> = clauses("compose", "x0 255 ==", "x0 2 / x1 ==", "x0 128 ==", "")
+    let literal: ptr<ProcStrs> = clauses("compose", "x0 255 ==", "x1 127 ==", "x0 127 ==", "")
+    check("quotient_truncated", quotient, 0, ONE_PAIR)
+    check("quotient_not_rounded", rounded, 1, "refuted: NEXT_PRE false x0=255 x1=127")
+    check("quotient_literal", literal, 0, ONE_PAIR)
+    let round_up: string = mutant("round_up", CORE, "        return left / right\n",
+        "        if left == 255 && right == 2 { return 128 }\n        return left / right\n")
+    caught("quotient_mutant", round_up, quotient, 1, "refuted: NEXT_PRE false x0=255 x1=128", literal, 0, ONE_PAIR)
+    caught("quotient_mutant_reversed", round_up, rounded, 0, ONE_PAIR, literal, 0, ONE_PAIR)
+
+    # A product wraps before NEXT_PRE reads it (#2647).
+    let product: ptr<ProcStrs> = clauses("compose", "x0 255 ==", "x0 255 * x1 ==", "x0 1 ==", "")
+    let saturated: ptr<ProcStrs> = clauses("compose", "x0 255 ==", "x0 255 * x1 ==", "x0 255 ==", "")
+    let wrap_zero: ptr<ProcStrs> = clauses("compose", "x0 128 ==", "x0 2 * x1 ==", "x0 0 ==", "")
+    check("product_wraps", product, 0, ONE_PAIR)
+    check("product_not_saturated", saturated, 1, "refuted: NEXT_PRE false x0=255 x1=1")
+    check("product_literal", clauses("compose", "x0 255 ==", "x1 1 ==", "x0 1 ==", ""), 0, ONE_PAIR)
+    check("product_wraps_to_zero", wrap_zero, 0, ONE_PAIR)
+    let saturate: string = mutant("saturate", CORE, "    if op == MUL { return (left * right) % BYTE }\n",
+        "    if op == MUL && left == 255 && right == 255 { return 255 }\n    if op == MUL { return (left * right) % BYTE }\n")
+    caught("product_mutant", saturate, product, 1, "refuted: NEXT_PRE false x0=255 x1=255", wrap_zero, 0, ONE_PAIR)
+    caught("product_mutant_reversed", saturate, saturated, 0, ONE_PAIR, wrap_zero, 0, ONE_PAIR)
+}
+
 function main() -> i32 {
     t_begin("vs_scalar_contract_masking")
     masked_operands()
     excluded_outputs()
     clause_types()
+    composed_arithmetic()
     t_done()
     return 0
 }
