@@ -1,5 +1,5 @@
 # FLOW Networking Standard Library
-# TCP/UDP sockets. std.http and std.http_server serve HTTP.
+# TCP/UDP sockets. std.http_message and std.http_server serve HTTP.
 
 # =============================================================================
 # Socket Types

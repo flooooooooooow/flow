@@ -1140,7 +1140,7 @@ automata: a cellular-automaton framework.  Import: import "stdlib/automata.flow"
 
 ### `bigint.flow`
 
-Big integer support for Project Euler (#252). Limb-based unsigned magnitude + separate sign. Ops are functions (no operator overloading yet). Enough for factorial / binomial / mod_pow style problems.
+Big integers: a magnitude in 32-bit limbs, lowest first, and a sign.  bigint_parse(s)  bigint_format(a, buf, cap)     decimal text
 
 *No `export` items found (internal / extern-only module).*
 
@@ -1434,6 +1434,20 @@ Runtime for @derive.  `@derive(Json)` and `@derive(SoA)` on a struct make flowc 
 | `cli_float` | `(text: string, out: ptr<f64>) -> bool` | Read a whole decimal number. |
 | `url_segment` | `(text: string) -> string` | `text` as one path segment: every byte outside A-Z a-z 0-9 - . _ ~ is percent-encoded, so a slash or a question mark cannot leave the segment. |
 | `url_int` | `(v: i64) -> string` | - |
+
+### `dotenv.flow`
+
+std.dotenv: read the text of a .env file.  let env: DotEnv = dotenv_parse(text, true)
+
+**Structs:** `DotEnv`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `dotenv_parse` | `(text: string, expand: bool) -> DotEnv` | Read the text of a .env file. A line it cannot read is left out. |
+| `dotenv_get` | `(e: DotEnv, name: string) -> string` | The value of `name`, or null. The last line that sets a name counts. The text belongs to `e`. |
+| `dotenv_free` | `(e: DotEnv) -> void` | - |
 
 ### `dsp.flow`
 
@@ -1749,6 +1763,18 @@ Fixed point math operations (Q format)
 | `q8_24_sub` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
 | `q8_24_mul` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
 | `q8_24_div` | `(a: Q8_24, b: Q8_24) -> Q8_24` | - |
+
+### `float_format.flow`
+
+std.float_format: f64 to text with a chosen number of digits.  float_fixed(v, digits, buf, cap)        3.14159 with 2 is "3.14"
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `float_fixed` | `(v: f64, digits: i32, buf: ptr<u8>, cap: i32) -> i32` | `digits` digits after the point, from 0 to 1074. |
+| `float_significant` | `(v: f64, digits: i32, buf: ptr<u8>, cap: i32) -> i32` | `digits` significant digits, from 1 to 1074. An exponent is written when the number is under 0.0001 or has more digits before the point than that. |
+| `float_hex` | `(v: f64, buf: ptr<u8>, cap: i32) -> i32` | Hexadecimal, which strtod reads back to the same double. |
 
 ### `float_parse.flow`
 
@@ -2675,7 +2701,7 @@ Hardware / RTL Module - Clock Domains and Partitions  Primitives for physical ha
 | `register_read` | `<T>(reg: Register<T>) -> T` | - |
 | `cdc_sync` | `<TargetRate, T>(val: T) -> T` | Emulate a clock domain crossing (CDC) synchronizer. In a software simulation, this is a pass-through. In an RTL backend, this lowers to a multi-stage flip-flop synchronizer bridging the source clock domain to the `TargetRate` clock domain. |
 
-### `http.flow`
+### `http_message.flow`
 
 HTTP/1.1 messages: read a request from bytes, build a response, write it.  Nothing here opens a socket. std.http_server does, and calls a handler of
 
@@ -2750,7 +2776,7 @@ An HTTP/1.1 client.  import std.http_client { HttpReply, http_get, http_reply_fr
 
 ### `http_server.flow`
 
-An HTTP/1.1 server.  import std.http { HttpRequest, HttpResponse, http_text }
+An HTTP/1.1 server.  import std.http_server
 
 **Structs:** `HttpServer`
 
@@ -3086,7 +3112,7 @@ An explicit-state model checker.  A model is three things: an initial state, a s
 
 ### `net.flow`
 
-FLOW Networking Standard Library TCP/UDP sockets. std.http and std.http_server serve HTTP.
+FLOW Networking Standard Library TCP/UDP sockets. std.http_message and std.http_server serve HTTP.
 
 *No `export` items found (internal / extern-only module).*
 
@@ -3980,7 +4006,7 @@ Initial scalar KL research implementation (Yang et al., arXiv:2611.30835). Posit
 
 FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format and line walking
 
-**Structs:** `ParseI64`, `ParseF64`
+**Structs:** `ParseI64`, `ParseF64`, `Word`
 
 **Functions:**
 
@@ -3999,6 +4025,9 @@ FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format a
 | `str_parse_f64` | `(s: string) -> ParseF64` | Parse `s` as a whole, like Python float() on ASCII: leading and trailing whitespace allowed, anything else is an error. |
 | `str_utf8_next` | `(s: string, i: i32) -> i32` | Byte length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the bytes there are not valid UTF-8. Rejects overlong encodings, surrogates and values above U+10FFFF. Does not allocate. |
 | `str_utf8_valid` | `(s: string) -> bool` | True when `s` is well-formed UTF-8 (including the empty string). Linear scan; no heap. Invalid bytes fail closed. |
+| `str_utf8_at` | `(s: string, i: i32) -> i32` | The code point of the UTF-8 sequence at `s[i]`, or -1 when the bytes there are not valid UTF-8. |
+| `str_is_unicode_ws` | `(c: i32) -> bool` | True for the 25 code points that Unicode gives the White_Space property. |
+| `str_next_word` | `(s: string, from: i32) -> Word` | The first word at or after byte `from`. Words are separated by Unicode white space. Bytes that are not valid UTF-8 belong to a word. let mut w: Word = str_next_word(line, 0) while w.found { |
 
 ### `sum.flow`
 

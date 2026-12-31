@@ -17,7 +17,7 @@
 # connection open for the next call to the same server.
 
 import std.bytebuf { ByteBuf, bb_new, bb_free, bb_clear, bb_putc, bb_puts, bb_put_bytes, bb_put_i64, bb_cstr }
-import std.http
+export import std.http_message
 import std.socket
 
 extern {

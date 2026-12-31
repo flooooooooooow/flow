@@ -2,7 +2,7 @@
 # by byte. The servers run in a child process.
 
 import std.bytebuf { ByteBuf, bb_new, bb_cstr }
-import std.http
+import std.http_message
 import std.http_client
 import std.http_server
 import std.socket

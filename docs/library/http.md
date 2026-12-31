@@ -1,14 +1,14 @@
 # HTTP
 
 `std.http_server` answers HTTP/1.1 requests and `std.http_client` makes them.
-`std.http` holds the request, the response and the parser. `std.socket` holds
-the TCP sockets under them.
+`std.http_message` holds the request, the response and the parser. Both pass
+its names on, so a program needs one import. `std.socket` holds the TCP
+sockets under them.
 
 ## A server
 
-```flow
-import std.http { HttpRequest, HttpResponse, http_route, http_text, http_add, http_param, http_error }
-import std.http_server { http_serve }
+```flow ignore="a server runs until it is stopped"
+import std.http_server { HttpRequest, HttpResponse, http_route, http_text, http_add, http_param, http_error, http_serve }
 
 function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
     if http_route(req, "GET", "/hello/:name") {
@@ -67,9 +67,8 @@ The server writes `Date`, `Content-Length` and `Connection`.
 `http_server_open` takes the address. The limits are fields of the
 `HttpServer` it returns.
 
-```flow
-import std.http { HttpRequest, HttpResponse, http_text }
-import std.http_server { HttpServer, http_server_open, http_server_run, http_server_close }
+```flow ignore="a server runs until it is stopped"
+import std.http_server { HttpRequest, HttpResponse, http_text, HttpServer, http_server_open, http_server_run, http_server_close }
 
 struct App {
     visits: i32
@@ -149,8 +148,7 @@ is what the server answered, 404 and 500 included.
 build the call. Its `message` is built like a response:
 
 ```flow
-import std.http { http_json, http_set_header, http_header }
-import std.http_client { HttpCall, HttpReply, HttpClient, http_call_new, http_client_new, http_client_fetch, http_client_free }
+import std.http_client { http_json, http_set_header, http_header, HttpCall, HttpReply, HttpClient, http_call_new, http_client_new, http_client_fetch, http_client_free }
 
 function main() -> i32 {
     let mut client: HttpClient = http_client_new()
