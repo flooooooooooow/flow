@@ -66,8 +66,7 @@ Types that cannot cross the Python boundary are excluded with diagnostics:
 - Enums and generic types
 - Structs with fields
 
-The other functions of the program are exported. When none is left, generation
-stops with exit status 1.
+The other functions of the program are exported.
 
 ## CLI Options
 

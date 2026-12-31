@@ -1,3 +1,2 @@
 Resolving modules...
 Parsed 5 functions, 0 structs, 0 effects, 0 capabilities
-Python generation error: no function can cross the Python boundary. flow python exports functions over i32, i64, u32, u64, f32, f64, bool and string.

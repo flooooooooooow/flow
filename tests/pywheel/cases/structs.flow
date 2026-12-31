@@ -1,5 +1,4 @@
-# The only function takes a struct, so nothing can be exported and generation
-# stops with exit status 1.
+# The only function takes a struct, so the module exports nothing.
 
 struct Vec2 {
     x: f64,

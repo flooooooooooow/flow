@@ -1346,10 +1346,6 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
     let mut diags: PList = pl_new()
     infer_exports(pg, &exports, &diags)
     print_diagnostics(module_name, &diags)
-    if exports.len == 0 {
-        err("Python generation error: no function can cross the Python boundary. flow python exports functions over i32, i64, u32, u64, f32, f64, bool and string.")
-        return 1
-    }
 
     let code: string = t_read_file(c_path)
     let ext: string = extension_source(module_name, &exports, code)

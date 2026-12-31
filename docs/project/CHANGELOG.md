@@ -6,7 +6,7 @@ All notable changes to FLOW will be documented in this file.
 
 - `flow python` leaves out a function that takes or returns a struct and exports the others. One such
   function used to stop the whole module. A function with no parameters builds: its wrapper did not
-  compile. A program with nothing to export stops with exit status 1.
+  compile.
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
   its costliest overload. They kept only the last overload, so the bound could be too low.
 - Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into
