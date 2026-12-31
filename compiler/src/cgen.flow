@@ -9092,6 +9092,16 @@ function flowc_cgen_emit_checks_prelude(w: ptr<CgenBuf>) {
     flowc_cgen_puts(w, "#if defined(__GNUC__) || defined(__clang__)\n")
     flowc_cgen_puts(w, "    __builtin_unreachable();\n")
     flowc_cgen_puts(w, "#endif\n}\n#else\n#define flow_fault_handler FLOW_FAULT_HANDLER\n#endif\n")
+    # A failed index check calls one of these. They stay out of line, so a
+    # check adds a compare and a branch to the function it guards, and a small
+    # function that reads a span is still small enough to inline.
+    flowc_cgen_puts(w, "#if defined(__GNUC__) || defined(__clang__)\n#define FLOW_COLD __attribute__((unused, noinline, cold))\n#else\n#define FLOW_COLD\n#endif\n")
+    flowc_cgen_puts(w, "static FLOW_COLD void flow_array_fault(long long i, int n) {\n")
+    flowc_cgen_puts(w, "    fprintf(stderr, \"array index %lld out of bounds (size %d)\\n\", i, n);\n")
+    flowc_cgen_puts(w, "    flow_fault_handler(\"array index out of bounds\");\n}\n")
+    flowc_cgen_puts(w, "static FLOW_COLD void flow_span_fault(long long i, long long n) {\n")
+    flowc_cgen_puts(w, "    fprintf(stderr, \"span index %lld out of bounds (len %lld)\\n\", i, n);\n")
+    flowc_cgen_puts(w, "    flow_fault_handler(\"span index out of bounds\");\n}\n")
     flowc_cgen_puts(w, "#define flow_div_by_zero_handler() flow_fault_handler(\"division by zero\")\n")
     flowc_cgen_puts(w, "#define flow_shift_ub_handler() flow_fault_handler(\"invalid shift (amount out of range or left-shift of negative)\")\n")
     flowc_cgen_puts(w, "#ifndef FLOW_CHECKED_DIV\n#define FLOW_CHECKED_DIV(L, R) (((R) != 0) ? ((L) / (R)) : (flow_div_by_zero_handler(), (L) * 0))\n#endif\n")
@@ -9418,9 +9428,9 @@ function flowc_cgen_emit_checked_index(w: ptr<CgenBuf>, arena: AstArena, src: pt
             flowc_cgen_put_i32(w, size)
             flowc_cgen_puts(w, ") ? ")
             flowc_cgen_emit_expr(w, arena, src, base)
-            flowc_cgen_puts(w, "[__flowc_ci] : (fprintf(stderr, \"array index %lld out of bounds (size %d)\\n\", (long long)(__flowc_ci), ")
+            flowc_cgen_puts(w, "[__flowc_ci] : (flow_array_fault((long long)(__flowc_ci), ")
             flowc_cgen_put_i32(w, size)
-            flowc_cgen_puts(w, "), flow_fault_handler(\"array index out of bounds\"), ")
+            flowc_cgen_puts(w, "), ")
             flowc_cgen_emit_expr(w, arena, src, base)
             flowc_cgen_puts(w, "[0])); }))")
             return
@@ -9429,7 +9439,7 @@ function flowc_cgen_emit_checked_index(w: ptr<CgenBuf>, arena: AstArena, src: pt
         flowc_cgen_emit_expr(w, arena, src, base)
         flowc_cgen_puts(w, ") __flowc_cb = (")
         flowc_cgen_emit_expr(w, arena, src, base)
-        flowc_cgen_puts(w, "); ((uint64_t)(__flowc_ci) < (uint64_t)__flowc_cb.len ? __flowc_cb.data[__flowc_ci] : (fprintf(stderr, \"span index %lld out of bounds (len %lld)\\n\", (long long)(__flowc_ci), (long long)__flowc_cb.len), flow_fault_handler(\"span index out of bounds\"), __flowc_cb.data[0])); }))")
+        flowc_cgen_puts(w, "); ((uint64_t)(__flowc_ci) < (uint64_t)__flowc_cb.len ? __flowc_cb.data[__flowc_ci] : (flow_span_fault((long long)(__flowc_ci), (long long)__flowc_cb.len), __flowc_cb.data[0])); }))")
         return
     }
     if size > 0 {
@@ -9441,11 +9451,11 @@ function flowc_cgen_emit_checked_index(w: ptr<CgenBuf>, arena: AstArena, src: pt
         flowc_cgen_emit_expr(w, arena, src, base)
         flowc_cgen_putc(w, 91)
         flowc_cgen_emit_expr(w, arena, src, idx)
-        flowc_cgen_puts(w, "] : (fprintf(stderr, \"array index %lld out of bounds (size %d)\\n\", (long long)(")
+        flowc_cgen_puts(w, "] : (flow_array_fault((long long)(")
         flowc_cgen_emit_expr(w, arena, src, idx)
         flowc_cgen_puts(w, "), ")
         flowc_cgen_put_i32(w, size)
-        flowc_cgen_puts(w, "), flow_fault_handler(\"array index out of bounds\"), ")
+        flowc_cgen_puts(w, "), ")
         flowc_cgen_emit_expr(w, arena, src, base)
         flowc_cgen_puts(w, "[0]))")
         return
@@ -9458,11 +9468,11 @@ function flowc_cgen_emit_checked_index(w: ptr<CgenBuf>, arena: AstArena, src: pt
     flowc_cgen_emit_expr(w, arena, src, base)
     flowc_cgen_puts(w, ").data[")
     flowc_cgen_emit_expr(w, arena, src, idx)
-    flowc_cgen_puts(w, "] : (fprintf(stderr, \"span index %lld out of bounds (len %lld)\\n\", (long long)(")
+    flowc_cgen_puts(w, "] : (flow_span_fault((long long)(")
     flowc_cgen_emit_expr(w, arena, src, idx)
     flowc_cgen_puts(w, "), (long long)(")
     flowc_cgen_emit_expr(w, arena, src, base)
-    flowc_cgen_puts(w, ").len), flow_fault_handler(\"span index out of bounds\"), (")
+    flowc_cgen_puts(w, ").len), (")
     flowc_cgen_emit_expr(w, arena, src, base)
     flowc_cgen_puts(w, ").data[0]))")
 }
@@ -17696,8 +17706,11 @@ function flowc_cgen_emit_mem_profile(w: ptr<CgenBuf>) {
     flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n")
     flowc_cgen_puts(w, "  flow_mem_temp_bytes += (unsigned long long)n;\n")
     flowc_cgen_puts(w, "  flow_mem_note_site(FLOW_MEM_SITE_TEMP, n);\n}\n")
+    # A value of up to 64 bytes moves in registers. Counting it would put a
+    # call in every loop over a small struct, so it is left out. The size is a
+    # constant, so the test costs nothing.
     flowc_cgen_puts(w, "static inline void flow_mem_note_copy(size_t n) {\n")
-    flowc_cgen_puts(w, "  if (flow_mem_off) return;\n")
+    flowc_cgen_puts(w, "  if (n <= 64 || flow_mem_off) return;\n")
     flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n")
     flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n")
     flowc_cgen_puts(w, "  flow_mem_copy_count++; flow_mem_copy_bytes += (unsigned long long)n;\n")

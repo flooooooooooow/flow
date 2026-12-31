@@ -8,6 +8,5 @@ env FLOWC_CHECKS=1
 - * ((float)(c1)
 # Canonical span-length loop: proven `xs[i]` has no bounds-fault path.
 + xs.data[i]
-- span index
-- flow_fault_handler("span index out of bounds")
+- (flow_span_fault(
 exit 0
