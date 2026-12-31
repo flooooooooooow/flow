@@ -59,6 +59,7 @@ function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
         http_text(res, http_header(req, "Authorization"))
         http_add(res, "|")
         http_add(res, http_header(req, "X-Open"))
+        http_add(res, http_header(req, "User-Agent"))
     } elif http_route(req, "GET", "/away") {
         http_redirect(res, 302, link(seen.other, "/who"))
     } elif http_route(req, "GET", "/a/b/back") {
@@ -136,10 +137,11 @@ function site_checks(port: i32) -> i32 {
     http_set_header(&call.message, "Authorization", "Basic abc")
     http_set_header(&call.message, "X-Open", "o")
     r = http_client_fetch(&c, &call)
-    if not same(r.body, "Basic abc|o") { return 13 }
+    if not same(r.body, "Basic abc|oflow") { return 13 }
     call.url = link(port, "/away")
+    http_set_header(&call.message, "User-Agent", "mine")
     r = http_client_fetch(&c, &call)
-    if r.redirects != 1 or not same(r.body, "|o") { return 14 }
+    if r.redirects != 1 or not same(r.body, "|omine") { return 14 }
 
     # Not found is a reply. Text from outside goes into an address encoded.
     r = http_get(link(port, "/none"))

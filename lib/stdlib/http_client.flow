@@ -453,6 +453,10 @@ function hc_write_call(out: ptr<ByteBuf>, call: ptr<HttpCall>, method: string, u
         }
         bb_puts(out, "\r\n")
     }
+    # Some sites refuse a client without a name.
+    if not hc_has_line(call.message.head, "user-agent:") {
+        bb_puts(out, "User-Agent: flow\r\n")
+    }
     let line: ptr<u8> = bb_cstr(call.message.head) as ptr<u8>
     let mut i: i32 = 0
     while i < call.message.head.len {
