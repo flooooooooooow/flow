@@ -1,0 +1,30 @@
+exit=1
+--- stdout
+running 4 tests (backend=c)
+test tests/some.flow::a month is at least 1 ... ok (N.NNNs)
+test tests/some.flow::months end in june ... FAILED (run, N.NNNs)
+  exit code 1, expected 0
+  stdout:
+    property failed: case 1, seed 42, shrunk in 1 step
+      choices: 6
+      m = 7
+      expect failed (line 7)
+test tests/some.flow::a door is never open ... FAILED (run, N.NNNs)
+  exit code 1, expected 0
+  stdout:
+    property failed: case 6, seed 42, shrunk in 0 steps
+      choices: 2 1
+      d = Open
+      b = true
+      expect failed (line 11)
+test tests/some.flow::numbers are small ... FAILED (run, N.NNNs)
+  exit code 1, expected 0
+  stdout:
+    property failed: case 3, seed 42, shrunk in 33 steps
+      choices: 0 1000 10
+      n = 1000
+      u = 10
+      expect failed (line 15)
+
+test result: FAILED. 1 passed; 3 failed; 0 not run; finished in N.NNNs
+--- stderr
