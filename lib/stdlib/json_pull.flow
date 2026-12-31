@@ -82,7 +82,9 @@ export function json_pull_new(buf: ptr<u8>, n: i64) -> JsonPull {
 
 @always_inline
 function jp_word(buf: ptr<u8>, p: i64) -> u64 {
-    return (buf[p] as u64) | ((buf[p + 1] as u64) << 8) | ((buf[p + 2] as u64) << 16) | ((buf[p + 3] as u64) << 24) | ((buf[p + 4] as u64) << 32) | ((buf[p + 5] as u64) << 40) | ((buf[p + 6] as u64) << 48) | ((buf[p + 7] as u64) << 56)
+    let mut w: u64 = 0
+    memcpy(&w, buf + p, 8)
+    return w
 }
 
 # The top bit of each byte of w that ends a run of plain string bytes: a
@@ -100,28 +102,16 @@ function jp_stops(w: u64) -> u64 {
 # or a byte above 0x7F, bit 1 for a backslash.
 @always_inline
 function jp_block_flags(buf: ptr<u8>, i: i64) -> i32 {
-    let mut hit: i32 = 0
-    let mut slash: i32 = 0
-    let mut k: i64 = 0
-    while k < 64 {
-        let b: u8 = buf[i + k]
-        # Signed bytes below 32 include every non-ASCII byte.
-        hit = hit | ((b == 0x22) as i32) | (((b as i8) < 0x20) as i32)
-        slash = slash | ((b == 0x5C) as i32)
-        k = k + 1
-    }
-    return hit | (slash << 1)
+    let v = vec_load<vec64<u8>>(buf + i)
+    let stop = (v < (32 as vec64<u8>)) | (v >= (128 as vec64<u8>)) | (v == (34 as vec64<u8>))
+    let slash = v == (92 as vec64<u8>)
+    if not vec_any(stop | slash) { return 0 }
+    return (vec_any(stop) as i32) | ((vec_any(slash) as i32) << 1)
 }
 
 @always_inline
 function jp_block_has_slash(buf: ptr<u8>, i: i64) -> bool {
-    let mut slash: i32 = 0
-    let mut k: i64 = 0
-    while k < 64 {
-        slash = slash | ((buf[i + k] == 0x5C) as i32)
-        k = k + 1
-    }
-    return slash != 0
+    return vec_any(vec_load<vec64<u8>>(buf + i) == (92 as vec64<u8>))
 }
 
 # The top bit of each byte of w that is a backslash.

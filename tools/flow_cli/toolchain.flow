@@ -803,7 +803,7 @@ function find_openmp() {
 export function concurrency_flags() {
     let rt: string = TC_ROOT + "/runtime/"
     CONC_SOURCES = sl_new()
-    let names: ptr<ProcStrs> = s_words("flow_concurrency.c flow_fiber.c flow_fctx_init.c flow_netpoll.c flow_netpoll_fiber.c flow_http_bench.c flow_tcp.c flow_race.c flow_cont.c flow_rt_support.c flow_rt_task_store.c flow_rt_fiber_async.c flow_rt_parallel.c flow_rt_cchan.c flow_rt_sysinfo.c flow_rt_crypto.c flow_tls.c")
+    let names: ptr<ProcStrs> = s_words("flow_concurrency.c flow_fiber.c flow_fctx_init.c flow_netpoll.c flow_netpoll_fiber.c flow_http_bench.c flow_tcp.c flow_race.c flow_cont.c flow_rt_support.c flow_rt_task_store.c flow_rt_fiber_async.c flow_rt_parallel.c flow_rt_cchan.c flow_rt_sysinfo.c flow_rt_crypto.c flow_tls.c flow_tls_io.c")
     let mut i: i32 = 0
     while i < sl_len(names) {
         sl_push(CONC_SOURCES, rt + sl_get(names, i))
@@ -1293,6 +1293,26 @@ function link_cc_base(cc: string, opt: string, inc: ptr<ProcStrs>, native: ptr<P
     return a
 }
 
+# Probe link (#746): drop Metal/Foundation/OpenSSL load commands (and
+# Darwin CoreFoundation) and dead-strip. Unused archive members stay
+# unreferenced. False when a symbol is missing: the caller then does the full
+# link, so GPU/Python/crypto programs are unchanged.
+function link_trimmed(probe: ptr<ProcStrs>, exe_file: string) -> bool {
+    if not link_trim_enabled() { return false }
+    sl_push(probe, "-pthread")
+    if s_eq(uname_s(), "Darwin") {
+        sl_push2(probe, "-Wl,-dead_strip", "-Wl,-dead_strip_dylibs")
+    } else {
+        sl_push(probe, "-Wl,--as-needed")
+    }
+    sl_extend(probe, COLLECTED_LDFLAGS)
+    sl_push(probe, "-lm")
+    let pc: ptr<ProcCmd> = cmd(probe)
+    cmd_quiet(pc)
+    cmd_no_stdin(pc)
+    return run_err_to_file(pc, exe_file + ".link_trim.err") == 0
+}
+
 # Link generated C with the runtime archive. Status.
 export function flowc_link_c(c_file: string, exe_file: string, program: string) -> i32 {
     collect_cflags()
@@ -1332,27 +1352,7 @@ export function flowc_link_c(c_file: string, exe_file: string, program: string) 
         return 1
     }
 
-    # Probe link (#746): drop Metal/Foundation/OpenSSL load commands (and
-    # Darwin CoreFoundation) and dead-strip. Unused archive members stay
-    # unreferenced. If a needed symbol is missing, fall back to the full
-    # link so GPU/Python/crypto programs are unchanged.
-    if link_trim_enabled() {
-        let probe: ptr<ProcStrs> = link_cc_base(cc, opt, inc, native, c_file, exe_file)
-        sl_push(probe, "-pthread")
-        if s_eq(uname_s(), "Darwin") {
-            sl_push(probe, "-Wl,-dead_strip")
-        } else {
-            sl_push(probe, "-Wl,--as-needed")
-        }
-        sl_extend(probe, COLLECTED_LDFLAGS)
-        sl_push(probe, "-lm")
-        let pc: ptr<ProcCmd> = cmd(probe)
-        cmd_quiet(pc)
-        cmd_no_stdin(pc)
-        if run_err_to_file(pc, exe_file + ".link_trim.err") == 0 {
-            return 0
-        }
-    }
+    if link_trimmed(link_cc_base(cc, opt, inc, native, c_file, exe_file), exe_file) { return 0 }
 
     let a: ptr<ProcStrs> = link_cc_base(cc, opt, inc, native, c_file, exe_file)
     sl_extend(a, GPU_LDFLAGS)
@@ -1642,22 +1642,120 @@ export function gfx_backend_ldflags() -> ptr<ProcStrs> {
     return sl_of1("-lSDL2")
 }
 
+# The processor flags in CFLAGS (`-march=x86-64-v3`), which the C backend
+# reads. The rest of CFLAGS is about C.
+function target_flags() -> ptr<ProcStrs> {
+    let words: ptr<ProcStrs> = s_words(env("CFLAGS"))
+    let out: ptr<ProcStrs> = sl_new()
+    for i in 0 to sl_len(words) {
+        if s_starts(sl_get(words, i), "-m") { sl_push(out, sl_get(words, i)) }
+    }
+    return out
+}
+
 # `ll` compiled by the clang that came with the mlir-translate that wrote it, or
 # `ll` itself when that clang is missing or fails. LLVM's text is only sure to be
 # read by the same LLVM: Apple's clang refuses `float 3.333300e-03`, which LLVM 23
 # prints for an f32.
-function mlir_ll_object(ll: string) -> string {
+function mlir_ll_object(ll: string, object: string) -> string {
     resolve_llvm_path()
     let own: string = TC_LLVM + "/clang"
     if s_len(TC_LLVM) == 0 or not is_exec(own) {
         return ll
     }
-    let object: string = ll + ".o"
     let a: ptr<ProcStrs> = sl_of3(own, "-c", "-O" + env_or("FLOW_OPT_LEVEL", "2"))
+    sl_extend(a, COLLECTED_CFLAGS)
+    sl_extend(a, target_flags())
     sl_push2(a, "-fno-omit-frame-pointer", "-Wno-override-module")
-    sl_push2(a, ll, "-o")
-    sl_push(a, object)
+    sl_push2(a, "-Wno-unused-command-line-argument", ll)
+    sl_push2(a, "-o", object)
     return if run_argv(a) == 0 { object } else { ll }
+}
+
+# The value of a quoted attribute in one line of LLVM's text, with its name:
+# `"target-cpu"="apple-m1"`. Empty when the line has none.
+function ll_attribute(line: string, name: string) -> string {
+    let from: i32 = s_find(line, "\"" + name + "\"=\"", 0)
+    if from < 0 { return "" }
+    let value: i32 = from + s_len(name) + 4
+    let to: i32 = s_find(line, "\"", value)
+    return if to < 0 { "" } else { s_slice(line, from, to +1) }
+}
+
+const LL_PROBE: string = "__flow_default_target"
+
+# The text of a module that clang made from C, with the processor taken off
+# each function that is compiled for the default one. LLVM does not inline a
+# function that names its processor into one that does not, and the program's
+# own functions do not. A function with a target of its own keeps it.
+function ll_without_default_target(text: string) -> string {
+    let probe: i32 = s_find(text, "@" + LL_PROBE + "(", 0)
+    if probe < 0 { return "" }
+    let mark: i32 = s_find(text, "#", probe)
+    let brace: i32 = s_find(text, "{", probe)
+    if mark < 0 or brace < mark { return "" }
+    let group: string = "attributes " + s_strip_all_space(s_slice(text, mark, brace)) + " = {"
+    let at: i32 = s_find(text, group, 0)
+    if at < 0 { return "" }
+    let line: string = s_slice(text, at, s_find(text, "}", at))
+    let cpu: string = ll_attribute(line, "target-cpu")
+    let features: string = ll_attribute(line, "target-features")
+    let tune: string = ll_attribute(line, "tune-cpu")
+    let lines: ptr<ProcStrs> = s_lines(text)
+    let out: ptr<ProcStrs> = sl_new()
+    for i in 0 to sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        let same: bool = s_starts(l, "attributes #") and s_eq(ll_attribute(l, "target-cpu"), cpu) and s_eq(ll_attribute(l, "target-features"), features)
+        if same {
+            let mut bare: string = l
+            if s_len(cpu) > 0 { bare = s_replace(bare, cpu, "") }
+            if s_len(features) > 0 { bare = s_replace(bare, features, "") }
+            if s_len(tune) > 0 { bare = s_replace(bare, tune, "") }
+            sl_push(out, bare)
+        } else {
+            sl_push(out, l)
+        }
+    }
+    return sl_join(out, "\n") + "\n"
+}
+
+# The program's LLVM IR with its @cEmbed C in the same module, so that a short
+# C helper is inlined where it is called. The path of the joined file, or empty
+# when it cannot be made: the C is then compiled on its own.
+function mlir_ll_with_embed(ll: string, embed: string) -> string {
+    resolve_llvm_path()
+    let own: string = TC_LLVM + "/clang"
+    let linker: string = TC_LLVM + "/llvm-link"
+    if s_len(TC_LLVM) == 0 or not is_exec(own) or not is_exec(linker) { return "" }
+    let source: string = ll + ".embed.c"
+    let compiled: string = ll + ".embed.ll"
+    let joined: string = ll + ".joined.ll"
+    if not write_text(source, "#include \"" + path_basename(embed) + "\"\nvoid " + LL_PROBE + "(void) {}\n") { return "" }
+    let a: ptr<ProcStrs> = sl_of3(own, "-S", "-emit-llvm")
+    sl_push2(a, "-O2", "-w")
+    sl_push2(a, "-Xclang", "-disable-llvm-passes")
+    sl_push2(a, "-fno-omit-frame-pointer", "-I" + TC_ROOT + "/runtime")
+    sl_extend(a, COLLECTED_CFLAGS)
+    sl_extend(a, target_flags())
+    sl_push2(a, source, "-o")
+    sl_push(a, compiled)
+    let b: ptr<ProcStrs> = sl_of3(linker, "-S", ll)
+    sl_push2(b, compiled, "-o")
+    sl_push(b, joined)
+    let mut made: string = ""
+    if run_quiet(a) {
+        let bare: string = ll_without_default_target(read_text(compiled))
+        if s_len(bare) > 0 and write_text(compiled, bare) and run_quiet(b) { made = joined }
+    }
+    rm_rf(source)
+    rm_rf(compiled)
+    return made
+}
+
+function run_quiet(argv: ptr<ProcStrs>) -> bool {
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_quiet(c)
+    return run(c) == 0
 }
 
 export function flow_link_mlir_ll(ll: string, exe: string, embed: string, program: string) -> i32 {
@@ -1694,18 +1792,27 @@ export function flow_link_mlir_ll(ll: string, exe: string, embed: string, progra
             return 1
         }
     }
+    let has_embed: bool = embed as ptr<u8> != null and is_file(embed)
+    let joined: string = if has_embed { mlir_ll_with_embed(ll, embed) } else { "" }
+    let apart: bool = has_embed and s_len(joined) == 0
+    let object: string = mlir_ll_object(if apart or not has_embed { ll } else { joined }, ll + ".o")
+    if s_len(joined) > 0 and not s_eq(object, joined) { rm_rf(joined) }
+    let opt: string = "-O" + env_or("FLOW_OPT_LEVEL", "2")
+    if not s_contains(read_text(ll), "@flow_gfx_") {
+        let probe: ptr<ProcStrs> = link_cc_base("clang", opt, sl_of1("-Wno-override-module"), native, object, exe)
+        if apart { sl_push(probe, embed) }
+        if link_trimmed(probe, exe) { return 0 }
+    }
     let a: ptr<ProcStrs> = sl_of1("clang")
     sl_extend(a, COLLECTED_CFLAGS)
     # FLOW_OPT_LEVEL, as the C backend reads it; a hardcoded -O2 here overrode it.
-    sl_push2(a, "-O" + env_or("FLOW_OPT_LEVEL", "2"), "-fno-omit-frame-pointer")
+    sl_push2(a, opt, "-fno-omit-frame-pointer")
     sl_push(a, "-Wno-override-module")
     sl_extend(a, py_cflags())
     sl_extend(a, CONC_CFLAGS)
     sl_push(a, "-I" + TC_ROOT + "/runtime")
-    sl_push(a, mlir_ll_object(ll))
-    if embed as ptr<u8> != null and is_file(embed) {
-        sl_push(a, embed)
-    }
+    sl_push(a, object)
+    if apart { sl_push(a, embed) }
     sl_push(a, TC_ROOT + "/runtime/flow_python_embed.c")
     sl_extend(a, CONC_SOURCES)
     sl_extend(a, rtf)

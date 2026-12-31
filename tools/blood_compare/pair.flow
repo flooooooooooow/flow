@@ -1,0 +1,109 @@
+# Compare two installed drivers on the same file. Arguments after the file
+# are common to both. Use a new process per workload to bound captured output.
+#
+# The outputs are compared first. Four pairs warm up, then 20 pairs are timed,
+# and the order changes after each pair. The raw pairs are
+# printed as CSV, then a line that sums them up:
+#
+#   # flow 37.012 ms, blood 28.004 ms, ratio 1.316, 95% 1.286 to 1.391: blood ahead
+#
+# The ratio is the median of Flow's time over Blood's. The interval is the
+# sixth and the fifteenth of the sorted ratios, which holds the median with
+# probability 95.86% when the pairs are independent. A side is ahead when the
+# interval leaves out 1.
+import "tools/flow_cli/sys.flow"
+import "benchmarks/bench_tools.flow"
+
+const PAIRS: i32 = 20
+const WARMUP: i32 = 4
+
+# Microseconds one run takes, starting the program included, or -1.
+function timed(cmd: ptr<ProcCmd>) -> i64 {
+    let start: i64 = bench_now_us()
+    let r: ptr<ProcResult> = proc_run(cmd)
+    let took: i64 = bench_now_us() - start
+    return if r.exit_code == 0 { took } else { 0 - 1 }
+}
+
+function sorted(v: ptr<f64>, n: i32) {
+    for i in 1 to n {
+        let x: f64 = v[i]
+        let mut j: i32 = i
+        while j > 0 and v[j - 1] > x {
+            v[j] = v[j - 1]
+            j -= 1
+        }
+        v[j] = x
+    }
+}
+
+function middle(v: ptr<f64>, n: i32) -> f64 { return (v[n / 2 - 1] + v[n / 2]) / 2.0 }
+
+function json_walk() -> bool {
+    return proc_argc() == 5 and s_eq(proc_argv(4), "--json-walk")
+}
+
+function driver(which: i32) -> ptr<ProcCmd> {
+    let cmd: ptr<ProcCmd> = proc_cmd(proc_argv(which))
+    if json_walk() {
+        if which == 2 { proc_arg(cmd, "pull") }
+        proc_arg(cmd, proc_argv(3))
+        proc_arg(cmd, "1")
+        return cmd
+    }
+    if which == 2 and s_ends(proc_argv(which), "bgrep") {
+        proc_arg(cmd, "--no-config")
+        proc_arg(cmd, "-j1")
+    }
+    for i in 4 to proc_argc() { proc_arg(cmd, proc_argv(i)) }
+    proc_arg(cmd, proc_argv(3))
+    return cmd
+}
+
+function main() -> i32 {
+    if proc_argc() < 4 {
+        errln("pair.flow FLOW_BINARY BLOOD_BINARY FILE [FLAGS ...]")
+        return 1
+    }
+    let a: ptr<ProcCmd> = driver(1)
+    let b: ptr<ProcCmd> = driver(2)
+    let x: ptr<ProcResult> = proc_run(a)
+    let y: ptr<ProcResult> = proc_run(b)
+    let mut reference: string = y.stdout
+    if json_walk() {
+        if not s_starts(reference, "iters=1 objs=") { return 2 }
+        reference = s_replace(s_slice(reference, 8, s_len(reference)), " num_bits_sum=", " num_bits=")
+    }
+    if x.exit_code != 0 or y.exit_code != 0 or s_len(x.stdout) == 0 or not s_eq(x.stdout, reference) {
+        errln("driver failure or output mismatch: " + x.stderr + y.stderr)
+        return 2
+    }
+    proc_stdout(a, PROC_NULL)
+    proc_stdout(b, PROC_NULL)
+    outln("pair,flow_ms,blood_ms")
+    let mut ours: [f64; 20] = [0.0; 20]
+    let mut theirs: [f64; 20] = [0.0; 20]
+    let mut ratios: [f64; 20] = [0.0; 20]
+    for i in 0 to WARMUP + PAIRS {
+        let flip: bool = i % 2 == 1
+        let first: i64 = timed(if flip { b } else { a })
+        let last: i64 = timed(if flip { a } else { b })
+        if first < 0 or last < 0 { return 3 }
+        if i < WARMUP { continue }
+        let left: f64 = (if flip { last } else { first }) as f64 / 1000.0
+        let right: f64 = (if flip { first } else { last }) as f64 / 1000.0
+        let k: i32 = i - WARMUP
+        ours[k] = left
+        theirs[k] = right
+        ratios[k] = left / right
+        printf("%d,%.3f,%.3f\n", k + 1, left, right)
+    }
+    sorted(&ours[0], PAIRS)
+    sorted(&theirs[0], PAIRS)
+    sorted(&ratios[0], PAIRS)
+    let low: f64 = ratios[5]
+    let high: f64 = ratios[14]
+    let who: string = if high < 1.0 { "flow ahead" } else { if low > 1.0 { "blood ahead" } else { "level" } }
+    printf("# flow %.3f ms, blood %.3f ms, ratio %.3f, 95%% %.3f to %.3f: %s\n", middle(&ours[0], PAIRS), middle(&theirs[0], PAIRS), middle(&ratios[0], PAIRS), low, high, who)
+    return 0
+}

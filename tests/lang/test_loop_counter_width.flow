@@ -1,0 +1,35 @@
+# A loop counter meets a 64-bit value: the result is 64 bits wide, whichever
+# side the counter is on and whatever the operator.
+
+function main() -> i32 {
+    let big: i64 = 5000000000
+    for i in 1 to 2 {
+        if big + i != 5000000001 { return 1 }
+        if i + big != 5000000001 { return 2 }
+        if big - i != 4999999999 { return 3 }
+        if big * i != 5000000000 { return 4 }
+        if big / i != 5000000000 { return 5 }
+        if big % (i + 1) != 0 { return 6 }
+        if (big | i) != 5000000001 { return 7 }
+        if big < i or i > big or big == i { return 8 }
+    }
+
+    # One bit of a word for each step.
+    let mut word: u64 = 0
+    for i in 0 to 64 {
+        word = word | ((1 as u64) << i)
+    }
+    if word != 0xFFFFFFFFFFFFFFFF { return 9 }
+    let mut top: i32 = 0
+    for i in 0 to 64 {
+        if ((word >> i) & 1) == 1 { top = i }
+    }
+    if top != 63 { return 10 }
+
+    # 128 bits.
+    let wide: i128 = (1 as i128) << 100
+    for i in 1 to 2 {
+        if (wide + i) >> 100 != 1 or wide + i == wide { return 11 }
+    }
+    return 0
+}

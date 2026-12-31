@@ -196,9 +196,34 @@ function same_as_strtod(s: ptr<u8>) -> bool {
     return bits_of(v) == bits_of(strtod(s as string, null))
 }
 
+# The number inside a longer buffer, where float_parse reads 32 bytes at once:
+# with exactly 32 bytes to read, and with other digits after a separator. It
+# uses the same bytes and gives the same double as the number alone.
+function inside_agrees(s: ptr<u8>) -> bool {
+    let n: i64 = strlen(s as string)
+    let mut want: f64 = 0.0
+    let used_alone: i64 = float_parse(s, n, &want)
+    let ends: [u8; 4] = [10, 44, 32, 0]
+    for which in 0 to 4 {
+        let room: i64 = if n < 32 { 32 } else { n + 1 }
+        let line: ptr<u8> = malloc(room) as ptr<u8>
+        for i in 0 to room {
+            let junk: u8 = (43 + (i * 7 + which as i64) % 15) as u8
+            line[i] = if i < n { s[i] } else { if i == n { ends[which] } else { junk } }
+        }
+        let mut got: f64 = 0.0
+        let used_inside: i64 = float_parse(line, room, &got)
+        free(line)
+        if used_inside != used_alone { return false }
+        if used_alone > 0 and bits_of(got) != bits_of(want) { return false }
+    }
+    return true
+}
+
 # float_parse_span says what float_parse says about the whole of s, and
 # gives the same bits.
 function span_agrees(s: ptr<u8>) -> bool {
+    if not inside_agrees(s) { return false }
     let n: i64 = strlen(s as string)
     let mut a: f64 = 0.0
     let mut b: f64 = 0.0

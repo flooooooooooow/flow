@@ -19,6 +19,15 @@ function main() -> i32 {
     if u8x32_count(digits) != 6 { return 7 }
     if u8x32_first(digits) != 26 { return 8 }
 
+    # A load and a store that take a span check both ends of the block.
+    let mut room: [u8; 40] = [0; 40]
+    let all: span<u8> = room[0..40]
+    u8x32_store(block, all, 8)
+    if room[7] != 0 or room[8] != 97 or room[39] != 53 { return 24 }
+    let back: U8x32 = u8x32_load(all, 8)
+    if !u8x32_all(u8x32_eq(back, block)) { return 25 }
+    if u8x32_load(all, 0).b[8] != 97 { return 26 }
+
     # and, or, all.
     let letters: U8x32 = u8x32_lt(u8x32_splat(96), block)
     if u8x32_count(letters) != 26 { return 9 }

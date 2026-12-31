@@ -21,6 +21,8 @@ framework groups and dead-strips:
 - If a needed symbol is missing, the driver falls back to the historical
   full link, so a program that uses GPU, Python or crypto is unchanged.
 
+Both backends link this way.
+
 `FLOW_NO_LINK_TRIM=1` forces the full link. Sanitizer builds always take it,
 so interceptors stay resolvable.
 

@@ -3,14 +3,16 @@
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
-import std.process { ProcCmd, proc_env }
+import std.process { ProcCmd, ProcStrs, proc_env }
 
 function write_tiny(path: string) -> bool {
     return write_text(path, "function main() -> i32 {\n    print(\"42\")\n    println(\"\")\n    return 0\n}\n")
 }
 
-function compile_tiny(build: string, src: string, no_trim: bool) -> i32 {
-    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "compile", src))
+function compile_tiny(build: string, src: string, no_trim: bool, backend: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", src)
+    sl_push(argv, "--backend=" + backend)
+    let c: ptr<ProcCmd> = t_cmd(argv)
     proc_env(c, "FLOW_BUILD_ROOT", build)
     if no_trim {
         proc_env(c, "FLOW_NO_LINK_TRIM", "1")
@@ -63,7 +65,7 @@ function check_tiny_trims_optional_libs() -> i32 {
         return T_FAIL
     }
     let build: string = t_tmp() + "/build"
-    if compile_tiny(build, src, false) != 0 {
+    if compile_tiny(build, src, false, "c") != 0 {
         outln("flow compile failed")
         t_cat(t_out())
         t_cat(t_err())
@@ -119,7 +121,7 @@ function check_opt_out_keeps_full_link() -> i32 {
         return T_FAIL
     }
     let build: string = t_tmp() + "/build"
-    if compile_tiny(build, src, true) != 0 {
+    if compile_tiny(build, src, true, "c") != 0 {
         outln("flow compile with FLOW_NO_LINK_TRIM=1 failed")
         t_cat(t_out())
         t_cat(t_err())
@@ -132,12 +134,48 @@ function check_opt_out_keeps_full_link() -> i32 {
     return T_PASS
 }
 
+# The MLIR backend links the same way.
+function check_mlir_trims_optional_libs() -> i32 {
+    if t_need_cc() != T_PASS {
+        return T_SKIP
+    }
+    if not have("ldd") and not have("otool") and not have("readelf") {
+        return t_skip("requires ldd, otool or readelf")
+    }
+    let src: string = t_tmp() + "/tiny.flow"
+    if not write_tiny(src) {
+        return T_FAIL
+    }
+    let build: string = t_tmp() + "/build_mlir"
+    if compile_tiny(build, src, false, "mlir") != 0 {
+        if s_contains(read_text(t_out()) + read_text(t_err()), "not found") {
+            return t_skip("requires mlir-opt and mlir-translate")
+        }
+        outln("flow compile --backend=mlir failed")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let deps: string = dynlibs(build + "/tiny")
+    if s_len(deps) == 0 or has_optional_lib(deps) {
+        outln("an MLIR program should not link optional Python/GPU/OpenSSL libraries:")
+        outln(deps)
+        return T_FAIL
+    }
+    if t_run(t_cmd(sl_of1(build + "/tiny"))) != 0 {
+        return T_FAIL
+    }
+    return if a_contains(read_text(t_out()), "42") { T_PASS } else { T_FAIL }
+}
+
 function main() -> i32 {
     t_begin("cold_start")
     t_start()
     t_end("tiny_trims_optional_libs", check_tiny_trims_optional_libs())
     t_start()
     t_end("opt_out_keeps_full_link", check_opt_out_keeps_full_link())
+    t_start()
+    t_end("mlir_trims_optional_libs", check_mlir_trims_optional_libs())
     t_done()
     return 0
 }

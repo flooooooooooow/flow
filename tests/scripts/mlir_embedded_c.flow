@@ -1,0 +1,85 @@
+# A short @cEmbed helper is inlined where a program built through MLIR calls
+# it. A helper with a processor of its own still compiles.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs, proc_env }
+
+const PROGRAM: string = "@cEmbed(\"#include <stdint.h>
+int32_t embedded_low_bit(uint64_t x) { return x ? (int32_t)__builtin_ctzll(x) : 64; }
+#if defined(__x86_64__)
+__attribute__((target(\\\"avx2\\\"))) int32_t embedded_wide(int32_t x) { return x + 1; }
+#else
+int32_t embedded_wide(int32_t x) { return x + 1; }
+#endif
+\")
+extern {
+    function embedded_low_bit(x: u64) -> i32
+    function embedded_wide(x: i32) -> i32
+}
+
+@noinline
+function places(words: ptr<u64>, n: i32) -> i32 {
+    let mut total: i32 = 0
+    for i in 0 to n { total = total + embedded_low_bit(words[i]) }
+    return total
+}
+
+function main() -> i32 {
+    let mut words: [u64; 4] = [1; 4]
+    words[1] = 256
+    words[2] = 0
+    return embedded_wide(places(&words[0], 4))
+}
+"
+
+# Whether a line of the disassembly calls the function.
+function calls(listing: string, name: string) -> bool {
+    let lines: ptr<ProcStrs> = s_lines(listing)
+    for i in 0 to sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        if s_contains(l, name + ">") and not s_contains(l, name + ">:") { return true }
+    }
+    return false
+}
+
+function check_embedded() -> i32 {
+    let need: i32 = t_need("mlir-opt mlir-translate clang objdump")
+    if need != T_PASS { return need }
+    let src: string = t_tmp() + "/embedded.flow"
+    if not write_text(src, PROGRAM) { return T_FAIL }
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", src)
+    sl_push(argv, "--backend=mlir")
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    let build: string = t_tmp() + "/build"
+    proc_env(c, "FLOW_BUILD_ROOT", build)
+    if t_run(c) != 0 {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    # 0, 8, 64 for a zero word, and 0.
+    if t_run(t_cmd(sl_of1(build + "/embedded"))) != 73 { return T_FAIL }
+    if is_file(build + "/embedded.ll.joined.ll") or is_file(build + "/embedded.ll.embed.c") {
+        outln("a temporary file was left behind")
+        return T_FAIL
+    }
+    if t_run(t_cmd(sl_of3("objdump", "-d", build + "/embedded"))) != 0 { return T_FAIL }
+    let listing: string = read_text(t_out())
+    if not s_contains(listing, "places>:") {
+        outln("the listing does not name the program's functions")
+        return T_FAIL
+    }
+    if calls(listing, "embedded_low_bit") {
+        outln("the embedded helper is called, not inlined")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("mlir_embedded_c")
+    t_start()
+    t_end("embedded_c_is_inlined", check_embedded())
+    t_done()
+    return 0
+}
