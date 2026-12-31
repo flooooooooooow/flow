@@ -97,14 +97,14 @@ function site_checks(port: i32) -> i32 {
     if not same(http_header(&r.message, "x-kind"), "greeting") or not same(r.error, "") { return 2 }
 
     # The connection stays open for the next call.
-    let kept: i32 = c.fd
+    let kept: i32 = c.stream.fd
     if kept < 0 { return 3 }
     call.method = "HEAD"
     r = http_client_fetch(&c, &call)
     if r.status != 200 or r.body_len != 0 or not same(http_header(&r.message, "Content-Length"), "13") { return 4 }
     call = http_call_new("GET", link(port, "/count"))
     r = http_client_fetch(&c, &call)
-    if not same(r.body, "three") or c.fd != kept { return 5 }
+    if not same(r.body, "three") or c.stream.fd != kept { return 5 }
 
     # A body, its type and a header of the program's own.
     call = http_call_new("POST", link(port, "/echo"))
