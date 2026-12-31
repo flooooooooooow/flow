@@ -36,7 +36,7 @@ function main() -> i32 {
         if first.exit_code != 0 or last.exit_code != 0 { return 3 }
         let left: i64 = if flip { last.elapsed_ms } else { first.elapsed_ms }
         let right: i64 = if flip { first.elapsed_ms } else { last.elapsed_ms }
-        if i >= 4 { outln("" + (i - 3) + "," + left + "," + right) }
+        if i >= 4 { printf("%d,%lld,%lld\n", i - 3, left, right) }
     }
     return 0
 }
