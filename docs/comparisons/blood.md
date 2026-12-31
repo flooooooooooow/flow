@@ -998,6 +998,32 @@ for regex and decimal parsing. Flow had lower medians for both queries.
 The count interval reached parity. The JSON follow-up used one traversal per process. The machine was busy, and the NDJSON
 file was smaller than in the earlier run. The results are exploratory.
 
+## Paired runs on x86-64
+
+Blood 0.0.28 and Flow 7a71a0d15 on an AMD EPYC 9V74, 31 December 2026, both
+built for x86-64-v3. Each program ran in 20 alternating pairs. The cells say how
+Flow did against Blood.
+
+| Workload | Through C (GCC 15.2) | Through MLIR (LLVM 22) |
+| --- | --- | --- |
+| Regex, 50 MB log | 9% faster | 77% faster |
+| `-c ERROR`, 50 MB log | 33% slower | 15% slower |
+| `select`, 14 MB of NDJSON | 10% slower | 11% faster |
+| `select`, 15 MB array | 12% slower | 6% faster |
+| Walk of the 3.3 MB document | 5% slower | 4% slower |
+| 2,000,000 decimals | 31% faster | 40% faster |
+| The decimals, 20 passes | 16% slower | 8% slower |
+
+A second run named the same leader in every row. Blood is ahead on counting, on
+the document walk and on decimals over 20 passes. The single pass
+includes loading: Flow maps the file and Blood reads it into a buffer.
+Flow's programs read through pointers with no bounds check, and Blood's are
+checked.
+
+[Every pair, version and input](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-x86-a).
+On the Mac the decimals are [7 to 8 percent ahead in one pass and level or
+half a percent behind over 20](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-decimals).
+
 ## Historical measurements
 
 These runs used selected best times. The raw samples and complete build

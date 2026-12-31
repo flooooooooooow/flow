@@ -111,6 +111,9 @@
 .claims :is(th, td) { padding: 7px 8px 7px 0; text-align: right; font-weight: 400; border-top: 1px solid var(--rule); color: #dedbd3; }
 .claims :is(th, td):first-child { text-align: left; }
 .claims thead th { border: 0; color: #8d8a83; }
+.next > .claims-wide { grid-column: 1 / -1; margin-bottom: 3.4em; }
+.claims-wide p { margin: 1.3em 0 0; color: #b3b0a7; font-size: 14px; line-height: 1.55; text-wrap: pretty; }
+.claims-wide td + td { white-space: nowrap; }
 
 .who-line { margin: 0 0 1.2em; font: 400 clamp(28px, 3.6vw, 46px)/1.15 Anton, Impact, sans-serif !important; text-transform: uppercase; color: #2a84f4; }
 .who-lead { max-width: 68ch; margin: 0 0 2.6em; color: #dedbd3; line-height: 1.6; text-wrap: pretty; }
