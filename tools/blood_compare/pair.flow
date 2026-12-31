@@ -2,8 +2,18 @@
 # are common to both. Use a new process per workload to bound captured output.
 import "tools/flow_cli/sys.flow"
 
+function json_walk() -> bool {
+    return proc_argc() == 5 and s_eq(proc_argv(4), "--json-walk")
+}
+
 function driver(which: i32) -> ptr<ProcCmd> {
     let cmd: ptr<ProcCmd> = proc_cmd(proc_argv(which))
+    if json_walk() {
+        if which == 2 { proc_arg(cmd, "pull") }
+        proc_arg(cmd, proc_argv(3))
+        proc_arg(cmd, "1")
+        return cmd
+    }
     if which == 2 and s_ends(proc_argv(which), "bgrep") {
         proc_arg(cmd, "--no-config")
         proc_arg(cmd, "-j1")
@@ -22,7 +32,12 @@ function main() -> i32 {
     let b: ptr<ProcCmd> = driver(2)
     let x: ptr<ProcResult> = proc_run(a)
     let y: ptr<ProcResult> = proc_run(b)
-    if x.exit_code != 0 or y.exit_code != 0 or s_len(x.stdout) == 0 or not s_eq(x.stdout, y.stdout) {
+    let mut reference: string = y.stdout
+    if json_walk() {
+        if not s_starts(reference, "iters=1 objs=") { return 2 }
+        reference = s_replace(s_slice(reference, 8, s_len(reference)), " num_bits_sum=", " num_bits=")
+    }
+    if x.exit_code != 0 or y.exit_code != 0 or s_len(x.stdout) == 0 or not s_eq(x.stdout, reference) {
         errln("driver failure or output mismatch: " + x.stderr + y.stderr)
         return 2
     }
