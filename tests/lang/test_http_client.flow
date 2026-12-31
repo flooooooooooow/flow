@@ -79,11 +79,9 @@ function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
     }
 }
 
-function serve(listener: ptr<HttpServer>, other: i32) -> i32 {
+function serve(listener: ptr<HttpServer>) -> i32 {
     let pid: i32 = fork()
     if pid == 0 {
-        let mut seen: Seen = Seen { calls: 0, other: other }
-        listener.context = &seen as ptr<void>
         http_server_run(listener)
         _exit(0)
     }
@@ -252,8 +250,12 @@ function main() -> i32 {
     let mut one: HttpServer = http_server_open("127.0.0.1", 0, site)
     let mut two: HttpServer = http_server_open("127.0.0.1", 0, site)
     if one.listener < 0 or two.listener < 0 { return 100 }
-    let first: i32 = serve(&one, two.port)
-    let second: i32 = serve(&two, one.port)
+    let mut seen_one: Seen = Seen { calls: 0, other: two.port }
+    let mut seen_two: Seen = Seen { calls: 0, other: one.port }
+    one.context = &seen_one as ptr<void>
+    two.context = &seen_two as ptr<void>
+    let first: i32 = serve(&one)
+    let second: i32 = serve(&two)
     let mut rc: i32 = site_checks(one.port)
     kill(first, 9)
     kill(second, 9)

@@ -9,7 +9,8 @@ function main() -> i32 {
         println("no reply: " + reply.error)
         return 1
     }
-    println("{reply.status}, {http_header(&reply.message, \"Content-Type\")}, {reply.body_len} bytes")
+    let kind: string = http_header(&reply.message, "Content-Type")
+    println("{reply.status}, {kind}, {reply.body_len} bytes")
     println(reply.body)
     http_reply_free(&reply)
     return 0
