@@ -240,11 +240,14 @@ export struct CgenBuf {
     sig_head: ptr<i32>,
     sig_next: ptr<i32>,
     sig_off: ptr<i32>,
-    sig_mask: i32
+    sig_mask: i32,
+    # Copies of const arrays (#2642, flowc_cgen_cc_plan). Null without any.
+    cc_mark: ptr<i32>,
+    cc_owner: ptr<i32>
 }
 
 function flowc_cgen_buf_init(out: ptr<u8>, cap: i32) -> CgenBuf {
-    return CgenBuf { out: out, cap: cap, len: 0, err: 0, sigs: null, sigs_len: 0, cembed_names: null, cembed_offs: null, cembed_lens: null, cembed_count: 0, cap_starts: null, cap_ends: null, cap_count: 0, in_lambda: 0, lambda_cap_lambda: null, lambda_cap_start: null, lambda_cap_end: null, lambda_cap_count: 0, mono_tp_starts: null, mono_tp_ends: null, mono_tp_concrete: null, mono_ntp: 0, cur_fn: AST_NONE, defer_ids: null, defer_len: 0, loop_defer_base: 0, tail_fn: AST_NONE, eff: null, eff_len: 0, fiber_main: 0, checks: 0, safety: 0, lval: 0, dbg_file: null as string, dbg_pos: 0, dbg_line: 1, plan_order: null, plan_has: null, plan_lo: null, plan_hi: null, plan_seen: null, explain: 0, perf_report: 0, handle_ids: null, handle_len: 0, bounds_loop_start: -1, bounds_loop_end: -1, bounds_span_start: -1, bounds_span_end: -1, len_hoist_span_start: -1, len_hoist_span_end: -1, len_hoist_id: AST_NONE, bounds_hi_val: -1, bounds_hi_body: AST_NONE, root: AST_NONE, na_clone: 0, deploy_blocks: 0, sret: 0, sig_head: null, sig_next: null, sig_off: null, sig_mask: 0 }
+    return CgenBuf { out: out, cap: cap, len: 0, err: 0, sigs: null, sigs_len: 0, cembed_names: null, cembed_offs: null, cembed_lens: null, cembed_count: 0, cap_starts: null, cap_ends: null, cap_count: 0, in_lambda: 0, lambda_cap_lambda: null, lambda_cap_start: null, lambda_cap_end: null, lambda_cap_count: 0, mono_tp_starts: null, mono_tp_ends: null, mono_tp_concrete: null, mono_ntp: 0, cur_fn: AST_NONE, defer_ids: null, defer_len: 0, loop_defer_base: 0, tail_fn: AST_NONE, eff: null, eff_len: 0, fiber_main: 0, checks: 0, safety: 0, lval: 0, dbg_file: null as string, dbg_pos: 0, dbg_line: 1, plan_order: null, plan_has: null, plan_lo: null, plan_hi: null, plan_seen: null, explain: 0, perf_report: 0, handle_ids: null, handle_len: 0, bounds_loop_start: -1, bounds_loop_end: -1, bounds_span_start: -1, bounds_span_end: -1, len_hoist_span_start: -1, len_hoist_span_end: -1, len_hoist_id: AST_NONE, bounds_hi_val: -1, bounds_hi_body: AST_NONE, root: AST_NONE, na_clone: 0, deploy_blocks: 0, sret: 0, sig_head: null, sig_next: null, sig_off: null, sig_mask: 0, cc_mark: null, cc_owner: null }
 }
 
 function flowc_cgen_putc(w: ptr<CgenBuf>, c: i32) {
@@ -6476,6 +6479,867 @@ function flowc_cgen_sig_param_text(w: ptr<CgenBuf>, src: ptr<u8>, tag: i32, call
     return 0
 }
 
+# --- copies of const arrays a callee may write (#2642) -------------------
+# A const array is `static const` in C, so a callee that writes the parameter
+# it was given would write read-only memory. Such a caller passes a copy. A
+# callee that only reads by index is given the constant itself.
+#
+# A parameter or a name has one of three classes:
+#   0  only read by index, so the constant itself can be passed
+#   1  written by index, and no pointer to it leaves
+#   2  a pointer may be kept, returned or passed somewhere unknown
+# Anything the scan does not recognise is 2.
+#
+# The copy lives in the caller's frame, one slot for each place in the source,
+# so a loop takes no more memory. Up to 16 KiB the slot is on the stack. A
+# larger copy is one heap block for the frame, freed when the function returns
+# for class 1 and kept for class 2.
+#
+# mark[node]: the class in the low two bits, CC_TYPED when the copy is indexed
+# where it is written, CC_BODY on the first statement of a function body that
+# declares slots.
+const CC_CLASS: i32 = 4
+const CC_TYPED: i32 = 4
+const CC_BODY: i32 = 8
+
+# Class scan of one name in one function body.
+struct CcScan {
+    fnid: i32,
+    ns: i32,
+    ne: i32,
+    # Array or pointer levels of the name's type.
+    dims: i32,
+    # 1 when the elements are structs, 0 when they are scalars.
+    structs: i32,
+    # 1 when `.len` or a field of the name itself does not hand out a pointer.
+    fields: i32,
+    # The parameter index when the name is a parameter of `fnid`, else -1.
+    pidx: i32
+}
+
+# Functions of one arena, and the class of each parameter once it is known:
+# memo[param] is 0 unknown, 1 being worked out, else class + 2.
+struct CcState {
+    fns: ptr<i32>,
+    nfns: i32,
+    memo: ptr<i32>
+}
+
+function flowc_cgen_cc_max(a: i32, b: i32) -> i32 {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+function flowc_cgen_cc_state(arena: AstArena) -> CcState {
+    let n: i32 = arena.len + 1
+    let fns: ptr<i32> = malloc(n * 4) as ptr<i32>
+    let memo: ptr<i32> = malloc(n * 4) as ptr<i32>
+    let mut st: CcState = CcState { fns: fns, nfns: 0, memo: memo }
+    let mut i: i32 = 0
+    while i < arena.len {
+        memo[i] = 0
+        if arena.nodes[i].kind == AST_FN and arena.nodes[i].name_start >= 0 {
+            fns[st.nfns] = i
+            st.nfns = st.nfns + 1
+        }
+        i = i + 1
+    }
+    return st
+}
+
+function flowc_cgen_cc_state_free(st: CcState) {
+    free(st.fns as ptr<u8>)
+    free(st.memo as ptr<u8>)
+}
+
+# The type a chain of aliases names.
+function flowc_cgen_cc_alias(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
+    let mut t: i32 = ty
+    let mut depth: i32 = 0
+    while t != AST_NONE and arena.nodes[t].kind == AST_TYPE and arena.nodes[t].a == AST_NONE and arena.nodes[t].ival == 0 and depth < 8 {
+        if flowc_cgen_prim_of_type(arena, src, t) != FLOWC_PRIM_UNKNOWN {
+            return t
+        }
+        let mut i: i32 = 0
+        let mut to: i32 = AST_NONE
+        if arena.ix != null and arena.nodes[t].name_end > arena.nodes[t].name_start {
+            let al: i32 = flowc_ast_ix_find(arena.ix, arena, AST_TYPE_ALIAS, arena.nodes[t].name_start, arena.nodes[t].name_end)
+            if al != AST_NONE {
+                to = arena.nodes[al].a
+            }
+            i = arena.len
+        }
+        while i < arena.len and to == AST_NONE {
+            if arena.nodes[i].kind == AST_TYPE_ALIAS and flowc_cgen_span_eq(src, arena.nodes[t].name_start, arena.nodes[t].name_end, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
+                to = arena.nodes[i].a
+            }
+            i = i + 1
+        }
+        if to == AST_NONE {
+            return t
+        }
+        t = to
+        depth = depth + 1
+    }
+    return t
+}
+
+# 1 when a field of struct `st` may hold a pointer or an array.
+function flowc_cgen_cc_rich(arena: AstArena, src: ptr<u8>, st: i32) -> i32 {
+    let mut f: i32 = arena.nodes[st].a
+    while f != AST_NONE {
+        let t: i32 = flowc_cgen_cc_alias(arena, src, arena.nodes[f].a)
+        if t == AST_NONE {
+            return 1
+        }
+        if flowc_cgen_prim_of_type(arena, src, t) == FLOWC_PRIM_UNKNOWN {
+            return 1
+        }
+        f = arena.nodes[f].next
+    }
+    return 0
+}
+
+# Fill the dims, structs and fields of a scan from a type. 0 when the type is
+# one the scan cannot follow.
+function flowc_cgen_cc_shape(arena: AstArena, src: ptr<u8>, ty: i32, s: ptr<CcScan>) -> i32 {
+    s[0].dims = 0
+    s[0].structs = 0
+    s[0].fields = 1
+    let mut t: i32 = flowc_cgen_cc_alias(arena, src, ty)
+    while t != AST_NONE and arena.nodes[t].kind == AST_TYPE and arena.nodes[t].a != AST_NONE and (arena.nodes[t].ival > 0 or flowc_cgen_type_is_span(arena, src, t) == 1 or flowc_cgen_span_is(src, arena.nodes[t].name_start, arena.nodes[t].name_end, "ptr") == 1 or flowc_cgen_span_is(src, arena.nodes[t].name_start, arena.nodes[t].name_end, "array") == 1) {
+        if flowc_cgen_type_is_span(arena, src, t) == 1 {
+            s[0].fields = 0
+        }
+        s[0].dims = s[0].dims + 1
+        t = flowc_cgen_cc_alias(arena, src, arena.nodes[t].a)
+    }
+    if t == AST_NONE or arena.nodes[t].kind != AST_TYPE {
+        return 0
+    }
+    if flowc_cgen_prim_of_type(arena, src, t) != FLOWC_PRIM_UNKNOWN {
+        return 1
+    }
+    let st: i32 = flowc_cgen_find_struct(arena, src, arena.nodes[t].name_start, arena.nodes[t].name_end)
+    if st == AST_NONE or flowc_cgen_cc_rich(arena, src, st) == 1 {
+        return 0
+    }
+    s[0].structs = 1
+    return 1
+}
+
+# 1 when the body of `fnid` binds `ns..ne` as a parameter or a local, so a
+# call of that name is a call of a value.
+function flowc_cgen_cc_binds(arena: AstArena, src: ptr<u8>, id: i32, ns: i32, ne: i32) -> i32 {
+    let mut cur: i32 = id
+    while cur != AST_NONE and cur >= 0 {
+        let k: i32 = arena.nodes[cur].kind
+        if (k == AST_LET or k == AST_PARAM) and flowc_cgen_span_eq(src, ns, ne, arena.nodes[cur].name_start, arena.nodes[cur].name_end) == 1 {
+            return 1
+        }
+        if k != AST_TYPE {
+            if flowc_cgen_cc_binds(arena, src, arena.nodes[cur].a, ns, ne) == 1 or flowc_cgen_cc_binds(arena, src, arena.nodes[cur].b, ns, ne) == 1 or flowc_cgen_cc_binds(arena, src, arena.nodes[cur].c, ns, ne) == 1 {
+                return 1
+            }
+        }
+        cur = arena.nodes[cur].next
+    }
+    return 0
+}
+
+# The class an earlier bundle module recorded for argument `k` of the callee,
+# from its `=name\0ccc\0` entries. -1 when there is none.
+function flowc_cgen_cc_sig_class(w: ptr<CgenBuf>, src: ptr<u8>, ns: i32, ne: i32, k: i32) -> i32 {
+    let buf: ptr<u8> = w[0].sigs
+    if buf == null or ne <= ns {
+        return 0 - 1
+    }
+    let mut best: i32 = 0 - 1
+    let mut e: i32 = flowc_cgen_sigix_first(w, 61, src, ns, ne)
+    let mut p: i32 = 0
+    if e != 0 - 2 {
+        p = flowc_cgen_sigix_pos(w, e)
+    }
+    let nlen: i32 = ne - ns
+    while p < w[0].sigs_len {
+        let mut n: i32 = 0
+        while p + n < w[0].sigs_len and buf[p + n] != 0 {
+            n = n + 1
+        }
+        let mut v: i32 = p + n + 1
+        if n == nlen + 1 and buf[p] == 61 {
+            let mut hit: i32 = 1
+            let mut j: i32 = 0
+            while j < nlen and hit == 1 {
+                if buf[p + 1 + j] != src[ns + j] {
+                    hit = 0
+                }
+                j = j + 1
+            }
+            if hit == 1 {
+                let mut len: i32 = 0
+                while v + len < w[0].sigs_len and buf[v + len] != 0 {
+                    len = len + 1
+                }
+                let c: i32 = if k < len { (buf[v + k] as i32) - 48 } else { 2 }
+                best = flowc_cgen_cc_max(best, c)
+            }
+        }
+        if e == 0 - 2 {
+            while v < w[0].sigs_len and buf[v] != 0 {
+                v = v + 1
+            }
+            p = v + 1
+        } else {
+            e = if e < 0 { e } else { flowc_cgen_sigix_next(w, e) }
+            p = flowc_cgen_sigix_pos(w, e)
+        }
+    }
+    return best
+}
+
+# The class of what the callee of `call` does with its argument `k`. The call
+# is written in the function `fnid`.
+function flowc_cgen_cc_call(w: ptr<CgenBuf>, st: CcState, arena: AstArena, src: ptr<u8>, fnid: i32, call: i32, k: i32) -> i32 {
+    let ns: i32 = arena.nodes[call].name_start
+    let ne: i32 = arena.nodes[call].name_end
+    if ne <= ns {
+        return 2
+    }
+    let mut best: i32 = 0 - 1
+    let mut external: i32 = 0
+    let mut i: i32 = 0
+    while i < st.nfns {
+        let f: i32 = st.fns[i]
+        if flowc_cgen_span_eq(src, ns, ne, arena.nodes[f].name_start, arena.nodes[f].name_end) == 1 {
+            if arena.nodes[f].c == AST_NONE {
+                external = 1
+            } else {
+                best = flowc_cgen_cc_max(best, flowc_cgen_cc_param(w, st, arena, src, f, k))
+            }
+        }
+        i = i + 1
+    }
+    # A C function keeps the pointer it was always given.
+    if best < 0 and external == 1 {
+        best = 0
+    }
+    if best < 0 {
+        best = flowc_cgen_cc_sig_class(w, src, ns, ne, k)
+    }
+    if best < 0 and (flowc_cgen_is_libc_fn(arena, src, call) == 1 or flowc_cgen_span_is(src, ns, ne, "vec_load") == 1) {
+        best = 0
+    }
+    if best < 0 or (best < 2 and (flowc_cgen_cc_binds(arena, src, arena.nodes[fnid].a, ns, ne) == 1 or flowc_cgen_cc_binds(arena, src, arena.nodes[fnid].c, ns, ne) == 1)) {
+        return 2
+    }
+    return best
+}
+
+# The class of parameter `k` of the function `f`.
+function flowc_cgen_cc_param(w: ptr<CgenBuf>, st: CcState, arena: AstArena, src: ptr<u8>, f: i32, k: i32) -> i32 {
+    let mut p: i32 = arena.nodes[f].a
+    let mut i: i32 = 0
+    while p != AST_NONE and i < k {
+        p = arena.nodes[p].next
+        i = i + 1
+    }
+    if p == AST_NONE {
+        return 2
+    }
+    if st.memo[p] == 1 {
+        return 2
+    }
+    if st.memo[p] > 1 {
+        return st.memo[p] - 2
+    }
+    st.memo[p] = 1
+    let mut s: CcScan = CcScan { fnid: f, ns: arena.nodes[p].name_start, ne: arena.nodes[p].name_end, dims: 0, structs: 0, fields: 1, pidx: k }
+    let mut c: i32 = 2
+    if flowc_cgen_cc_shape(arena, src, arena.nodes[p].a, &s) == 1 {
+        # A scalar or a plain struct is a copy of its own.
+        c = if s.dims == 0 { 0 } else { flowc_cgen_cc_scan(w, st, arena, src, &s, arena.nodes[f].c) }
+    }
+    st.memo[p] = c + 2
+    return c
+}
+
+# Index and field steps from `e` down to the name scanned, or -1. `seen`
+# takes 1 for a field step.
+function flowc_cgen_cc_depth(arena: AstArena, src: ptr<u8>, s: ptr<CcScan>, e: i32, seen: ptr<i32>) -> i32 {
+    let mut t: i32 = e
+    let mut n: i32 = 0
+    seen[0] = 0
+    while t != AST_NONE and ((arena.nodes[t].kind == AST_INDEX and arena.nodes[t].ival == 0) or arena.nodes[t].kind == AST_FIELD_ACCESS) {
+        if arena.nodes[t].kind == AST_FIELD_ACCESS {
+            seen[0] = 1
+        }
+        t = arena.nodes[t].a
+        n = n + 1
+    }
+    if t == AST_NONE or arena.nodes[t].kind != AST_IDENT or flowc_cgen_span_eq(src, s[0].ns, s[0].ne, arena.nodes[t].name_start, arena.nodes[t].name_end) == 0 {
+        return 0 - 1
+    }
+    return n
+}
+
+# The class of the subscripts of a place.
+function flowc_cgen_cc_subs(w: ptr<CgenBuf>, st: CcState, arena: AstArena, src: ptr<u8>, s: ptr<CcScan>, e: i32) -> i32 {
+    let mut t: i32 = e
+    let mut c: i32 = 0
+    while t != AST_NONE and ((arena.nodes[t].kind == AST_INDEX and arena.nodes[t].ival == 0) or arena.nodes[t].kind == AST_FIELD_ACCESS) {
+        if arena.nodes[t].kind == AST_INDEX {
+            c = flowc_cgen_cc_max(c, flowc_cgen_cc_scan(w, st, arena, src, s, arena.nodes[t].b))
+        }
+        t = arena.nodes[t].a
+    }
+    return c
+}
+
+# 1 when a place of `d` steps reads a value out of the name, so no pointer to
+# the name's storage comes with it.
+function flowc_cgen_cc_is_value(arena: AstArena, src: ptr<u8>, s: ptr<CcScan>, e: i32, d: i32, field: i32) -> i32 {
+    if field == 0 {
+        return if d >= s[0].dims { 1 } else { 0 }
+    }
+    if arena.nodes[e].kind == AST_FIELD_ACCESS and d == 1 and flowc_cgen_span_is(src, arena.nodes[e].name_start, arena.nodes[e].name_end, "len") == 1 {
+        return 1
+    }
+    return if s[0].structs == 1 and s[0].fields == 1 { 1 } else { 0 }
+}
+
+# The class of what the statements and expressions from `id` on, with their
+# `next` chain, do with the name.
+function flowc_cgen_cc_scan(w: ptr<CgenBuf>, st: CcState, arena: AstArena, src: ptr<u8>, s: ptr<CcScan>, id: i32) -> i32 {
+    let mut cur: i32 = id
+    let mut c: i32 = 0
+    while cur != AST_NONE and cur >= 0 and c < 2 {
+        c = flowc_cgen_cc_max(c, flowc_cgen_cc_node(w, st, arena, src, s, cur))
+        cur = arena.nodes[cur].next
+    }
+    return c
+}
+
+function flowc_cgen_cc_node(w: ptr<CgenBuf>, st: CcState, arena: AstArena, src: ptr<u8>, s: ptr<CcScan>, id: i32) -> i32 {
+    let k: i32 = arena.nodes[id].kind
+    let seen: array<i32, 1> = [0]
+    if k == AST_TYPE {
+        return 0
+    }
+    if k == AST_IDENT {
+        return if flowc_cgen_span_eq(src, s[0].ns, s[0].ne, arena.nodes[id].name_start, arena.nodes[id].name_end) == 1 { 2 } else { 0 }
+    }
+    if k == AST_FN {
+        return if flowc_cgen_tree_uses_name(arena, src, id, s[0].ns, s[0].ne) == 1 { 2 } else { 0 }
+    }
+    if (k == AST_INDEX and arena.nodes[id].ival == 0) or k == AST_FIELD_ACCESS {
+        let d: i32 = flowc_cgen_cc_depth(arena, src, s, id, &seen[0])
+        if d >= 0 {
+            if flowc_cgen_cc_is_value(arena, src, s, id, d, seen[0]) == 0 {
+                return 2
+            }
+            return flowc_cgen_cc_subs(w, st, arena, src, s, id)
+        }
+    }
+    if k == AST_ASSIGN {
+        let lhs: i32 = arena.nodes[id].a
+        if arena.nodes[lhs].kind != AST_IDENT and flowc_cgen_cc_depth(arena, src, s, lhs, &seen[0]) >= 0 {
+            let c: i32 = flowc_cgen_cc_max(1, flowc_cgen_cc_subs(w, st, arena, src, s, lhs))
+            return flowc_cgen_cc_max(c, flowc_cgen_cc_scan(w, st, arena, src, s, arena.nodes[id].b))
+        }
+    }
+    if k == AST_UNARY and arena.nodes[id].ival == TOK_AMP and flowc_cgen_cc_depth(arena, src, s, arena.nodes[id].a, &seen[0]) >= 0 {
+        return 2
+    }
+    if k == AST_CALL {
+        let mut c: i32 = 0
+        let mut arg: i32 = arena.nodes[id].a
+        let mut n: i32 = 0
+        while arg != AST_NONE and c < 2 {
+            let d: i32 = flowc_cgen_cc_depth(arena, src, s, arg, &seen[0])
+            if d < 0 {
+                c = flowc_cgen_cc_max(c, flowc_cgen_cc_node(w, st, arena, src, s, arg))
+            } elif flowc_cgen_cc_is_value(arena, src, s, arg, d, seen[0]) == 1 and (s[0].structs == 0 or d == 0) {
+                c = flowc_cgen_cc_max(c, flowc_cgen_cc_subs(w, st, arena, src, s, arg))
+            } else {
+                # A call that passes the name to its own parameter again adds
+                # nothing.
+                let f: i32 = s[0].fnid
+                if d != 0 or n != s[0].pidx or flowc_cgen_span_eq(src, arena.nodes[id].name_start, arena.nodes[id].name_end, arena.nodes[f].name_start, arena.nodes[f].name_end) == 0 {
+                    c = flowc_cgen_cc_max(c, flowc_cgen_cc_call(w, st, arena, src, f, id, n))
+                }
+                c = flowc_cgen_cc_max(c, flowc_cgen_cc_subs(w, st, arena, src, s, arg))
+            }
+            arg = arena.nodes[arg].next
+            n = n + 1
+        }
+        return c
+    }
+    let mut c: i32 = flowc_cgen_cc_scan(w, st, arena, src, s, arena.nodes[id].a)
+    c = flowc_cgen_cc_max(c, flowc_cgen_cc_scan(w, st, arena, src, s, arena.nodes[id].b))
+    return flowc_cgen_cc_max(c, flowc_cgen_cc_scan(w, st, arena, src, s, arena.nodes[id].c))
+}
+
+# The value of the `?name` entry of a const an earlier bundle module
+# declared: the offset in w.sigs, or -1.
+function flowc_cgen_cc_sig_const(w: ptr<CgenBuf>, src: ptr<u8>, ns: i32, ne: i32) -> i32 {
+    let buf: ptr<u8> = w[0].sigs
+    if buf == null or ne <= ns {
+        return 0 - 1
+    }
+    let mut e: i32 = flowc_cgen_sigix_first(w, 63, src, ns, ne)
+    let mut p: i32 = 0
+    if e != 0 - 2 {
+        p = flowc_cgen_sigix_pos(w, e)
+    }
+    let nlen: i32 = ne - ns
+    while p < w[0].sigs_len {
+        let mut n: i32 = 0
+        while p + n < w[0].sigs_len and buf[p + n] != 0 {
+            n = n + 1
+        }
+        let mut v: i32 = p + n + 1
+        if n == nlen + 1 and buf[p] == 63 {
+            let mut hit: i32 = 1
+            let mut j: i32 = 0
+            while j < nlen and hit == 1 {
+                if buf[p + 1 + j] != src[ns + j] {
+                    hit = 0
+                }
+                j = j + 1
+            }
+            if hit == 1 {
+                return v
+            }
+        }
+        if e == 0 - 2 {
+            while v < w[0].sigs_len and buf[v] != 0 {
+                v = v + 1
+            }
+            p = v + 1
+        } else {
+            e = if e < 0 { e } else { flowc_cgen_sigix_next(w, e) }
+            p = flowc_cgen_sigix_pos(w, e)
+        }
+    }
+    return 0 - 1
+}
+
+# The root identifier of a place in a module const, or AST_NONE.
+function flowc_cgen_cc_root(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32) -> i32 {
+    let mut t: i32 = e
+    while t != AST_NONE and (arena.nodes[t].kind == AST_INDEX or arena.nodes[t].kind == AST_FIELD_ACCESS) {
+        t = arena.nodes[t].a
+    }
+    if t == AST_NONE or arena.nodes[t].kind != AST_IDENT or flowc_cgen_scoped_decl(w, arena, src, t) != AST_NONE {
+        return AST_NONE
+    }
+    if flowc_cgen_find_const(arena, src, t) == AST_NONE and flowc_cgen_cc_sig_const(w, src, arena.nodes[t].name_start, arena.nodes[t].name_end) < 0 {
+        return AST_NONE
+    }
+    return t
+}
+
+# 1 when `e` is a whole array, a row or an array field of a const.
+function flowc_cgen_cc_is_array(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32, root: i32) -> i32 {
+    if flowc_cgen_find_const(arena, src, root) != AST_NONE {
+        let ty: i32 = flowc_cgen_cc_alias(arena, src, flowc_cgen_expr_type_node(w, arena, src, e))
+        return flowc_cgen_is_sized_array(arena, src, ty)
+    }
+    let v: i32 = flowc_cgen_cc_sig_const(w, src, arena.nodes[root].name_start, arena.nodes[root].name_end)
+    if v < 0 {
+        return 0
+    }
+    let buf: ptr<u8> = w[0].sigs
+    # An array records its number of levels, a struct its array fields.
+    if buf[v] != 44 {
+        let mut t: i32 = e
+        let mut n: i32 = 0
+        while arena.nodes[t].kind == AST_INDEX and arena.nodes[t].ival == 0 {
+            t = arena.nodes[t].a
+            n = n + 1
+        }
+        return if t == root and n < (buf[v] as i32) - 48 { 1 } else { 0 }
+    }
+    if arena.nodes[e].kind != AST_FIELD_ACCESS or arena.nodes[e].a != root {
+        return 0
+    }
+    let fs: i32 = arena.nodes[e].name_start
+    let flen: i32 = arena.nodes[e].name_end - fs
+    let mut p: i32 = v
+    while buf[p] == 44 {
+        p = p + 1
+        let mut j: i32 = 0
+        while j < flen and buf[p + j] == src[fs + j] {
+            j = j + 1
+        }
+        if j == flen and (buf[p + j] == 44 or buf[p + j] == 0) {
+            return 1
+        }
+        while buf[p] != 0 and buf[p] != 44 {
+            p = p + 1
+        }
+    }
+    return 0
+}
+
+# The node whose value is replaced by a copy when `e` hands out a pointer into
+# a const: `e` itself for a whole array or a row, the const's name for a slice
+# or an address. AST_NONE when `e` does not.
+function flowc_cgen_cc_target(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32, typed: ptr<i32>) -> i32 {
+    typed[0] = 0
+    let k: i32 = arena.nodes[e].kind
+    if (k == AST_UNARY and arena.nodes[e].ival == TOK_AMP) or (k == AST_INDEX and arena.nodes[e].ival != 0) {
+        typed[0] = CC_TYPED
+        return flowc_cgen_cc_root(w, arena, src, arena.nodes[e].a)
+    }
+    if k != AST_IDENT and k != AST_INDEX and k != AST_FIELD_ACCESS {
+        return AST_NONE
+    }
+    let root: i32 = flowc_cgen_cc_root(w, arena, src, e)
+    if root == AST_NONE or flowc_cgen_cc_is_array(w, arena, src, e, root) == 0 {
+        return AST_NONE
+    }
+    return e
+}
+
+# Mark the copy a binding of a span or pointer name to a const needs, from
+# what the function does with the name.
+function flowc_cgen_cc_bind(w: ptr<CgenBuf>, st: CcState, arena: AstArena, src: ptr<u8>, f: i32, name: i32, ty: i32, value: i32) {
+    let typed: array<i32, 1> = [0]
+    let t: i32 = flowc_cgen_cc_target(w, arena, src, value, &typed[0])
+    if t == AST_NONE {
+        return
+    }
+    # A sized array is bound by copying it already.
+    if ty != AST_NONE and flowc_cgen_is_sized_array(arena, src, flowc_cgen_cc_alias(arena, src, ty)) == 1 {
+        return
+    }
+    let mut s: CcScan = CcScan { fnid: f, ns: arena.nodes[name].name_start, ne: arena.nodes[name].name_end, dims: 1, structs: 0, fields: 1, pidx: 0 - 1 }
+    let mut c: i32 = 2
+    if ty == AST_NONE or flowc_cgen_cc_shape(arena, src, ty, &s) == 1 {
+        c = flowc_cgen_cc_scan(w, st, arena, src, &s, arena.nodes[f].c)
+    }
+    if c > 0 {
+        w[0].cc_mark[t] = c + typed[0]
+        w[0].cc_owner[t] = arena.nodes[arena.nodes[f].c].a
+    }
+}
+
+# Mark the copies the body of `f` needs, from `id` on along its `next` chain.
+function flowc_cgen_cc_walk(w: ptr<CgenBuf>, st: CcState, arena: AstArena, src: ptr<u8>, f: i32, id: i32) {
+    let mut cur: i32 = id
+    while cur != AST_NONE and cur >= 0 {
+        let k: i32 = arena.nodes[cur].kind
+        # A lambda is a function of its own.
+        if k != AST_FN and k != AST_TYPE {
+            if k == AST_CALL {
+                let mut arg: i32 = arena.nodes[cur].a
+                let mut n: i32 = 0
+                while arg != AST_NONE {
+                    let typed: array<i32, 1> = [0]
+                    let t: i32 = flowc_cgen_cc_target(w, arena, src, arg, &typed[0])
+                    if t != AST_NONE {
+                        let c: i32 = flowc_cgen_cc_call(w, st, arena, src, f, cur, n)
+                        if c > 0 {
+                            w[0].cc_mark[t] = c + typed[0]
+                            w[0].cc_owner[t] = arena.nodes[arena.nodes[f].c].a
+                        }
+                    }
+                    arg = arena.nodes[arg].next
+                    n = n + 1
+                }
+            }
+            if k == AST_LET and arena.nodes[cur].b != AST_NONE {
+                flowc_cgen_cc_bind(w, st, arena, src, f, cur, arena.nodes[cur].a, arena.nodes[cur].b)
+            }
+            if k == AST_ASSIGN and arena.nodes[arena.nodes[cur].a].kind == AST_IDENT {
+                let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, arena.nodes[cur].a)
+                if decl != AST_NONE {
+                    flowc_cgen_cc_bind(w, st, arena, src, f, arena.nodes[cur].a, arena.nodes[decl].a, arena.nodes[cur].b)
+                }
+            }
+            flowc_cgen_cc_walk(w, st, arena, src, f, arena.nodes[cur].a)
+            flowc_cgen_cc_walk(w, st, arena, src, f, arena.nodes[cur].b)
+            flowc_cgen_cc_walk(w, st, arena, src, f, arena.nodes[cur].c)
+        }
+        cur = arena.nodes[cur].next
+    }
+}
+
+# Work out which arguments and bindings of this module take a copy, and write
+# the helpers when any does. Nothing is scanned without a const array.
+function flowc_cgen_cc_plan(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>) {
+    let mut any: i32 = 0
+    let mut i: i32 = 0
+    while i < arena.len and any == 0 {
+        if arena.nodes[i].kind == AST_CONST and arena.nodes[i].a != AST_NONE {
+            let t: i32 = flowc_cgen_cc_alias(arena, src, arena.nodes[i].a)
+            if flowc_cgen_is_sized_array(arena, src, t) == 1 or flowc_cgen_find_struct(arena, src, arena.nodes[t].name_start, arena.nodes[t].name_end) != AST_NONE {
+                any = 1
+            }
+        }
+        i = i + 1
+    }
+    let mut p: i32 = 0
+    while p < w[0].sigs_len and any == 0 {
+        if w[0].sigs[p] == 63 {
+            any = 1
+        }
+        while p < w[0].sigs_len and w[0].sigs[p] != 0 {
+            p = p + 1
+        }
+        p = p + 1
+        while p < w[0].sigs_len and w[0].sigs[p] != 0 {
+            p = p + 1
+        }
+        p = p + 1
+    }
+    if any == 0 {
+        return
+    }
+    let mark: ptr<i32> = malloc((arena.len + 1) * 4) as ptr<i32>
+    let owner: ptr<i32> = malloc((arena.len + 1) * 4) as ptr<i32>
+    i = 0
+    while i < arena.len {
+        mark[i] = 0
+        owner[i] = AST_NONE
+        i = i + 1
+    }
+    w[0].cc_mark = mark
+    w[0].cc_owner = owner
+    let st: CcState = flowc_cgen_cc_state(arena)
+    i = 0
+    while i < arena.len {
+        if (arena.nodes[i].kind == AST_FN or arena.nodes[i].kind == AST_CAP_METHOD) and arena.nodes[i].c != AST_NONE and arena.nodes[arena.nodes[i].c].kind == AST_BLOCK {
+            w[0].cur_fn = if arena.nodes[i].name_start >= 0 { i } else { flowc_cgen_enclosing_fn(arena, arena.nodes[i].start) }
+            flowc_cgen_cc_walk(w, st, arena, src, i, arena.nodes[arena.nodes[i].c].a)
+        }
+        i = i + 1
+    }
+    w[0].cur_fn = AST_NONE
+    flowc_cgen_cc_state_free(st)
+    let mut found: i32 = 0
+    i = 0
+    while i < arena.len {
+        if owner[i] != AST_NONE {
+            mark[owner[i]] = mark[owner[i]] + CC_BODY * (1 - (mark[owner[i]] / CC_BODY) % 2)
+            found = 1
+        }
+        i = i + 1
+    }
+    if found == 0 {
+        return
+    }
+    flowc_cgen_puts(w, "#ifndef FLOWC_CONST_COPY\n#define FLOWC_CONST_COPY 1\n")
+    flowc_cgen_puts(w, "static inline void* __flowc_ca_slot(void* stack, void** heap, __SIZE_TYPE__ n) {\n  if (n <= 16384) return stack;\n  if (!*heap && !(*heap = __builtin_malloc(n))) __builtin_trap();\n  return *heap;\n}\n")
+    flowc_cgen_puts(w, "static inline void __flowc_ca_free(void* heap) { __builtin_free(*(void**)heap); }\n")
+    flowc_cgen_puts(w, "#endif\n")
+}
+
+# The C that names the storage a copy of `e` is filled from, without its
+# subscripts, for sizeof at the top of the function.
+function flowc_cgen_cc_shape_expr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32) {
+    let k: i32 = arena.nodes[e].kind
+    if k == AST_INDEX {
+        flowc_cgen_cc_shape_expr(w, arena, src, arena.nodes[e].a)
+        flowc_cgen_puts(w, "[0]")
+        return
+    }
+    if k == AST_FIELD_ACCESS {
+        flowc_cgen_cc_shape_expr(w, arena, src, arena.nodes[e].a)
+        flowc_cgen_putc(w, 46)
+        flowc_cgen_put_field(w, src, arena.nodes[e].name_start, arena.nodes[e].name_end)
+        return
+    }
+    flowc_cgen_put_ident(w, src, arena.nodes[e].name_start, arena.nodes[e].name_end)
+}
+
+# The slots of the function body that starts at `first`. A function that
+# jumps to its own start declares them above the label and passes the pointer
+# round, so it frees nothing.
+function flowc_cgen_cc_slots(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, first: i32) {
+    if w[0].cc_mark == null or first == AST_NONE or (w[0].cc_mark[first] / CC_BODY) % 2 == 0 {
+        return
+    }
+    let mut i: i32 = 0
+    while i < arena.len {
+        if w[0].cc_owner[i] == first {
+            flowc_cgen_puts(w, "  _Alignas(16) unsigned char __flowc_ca")
+            flowc_cgen_put_i32(w, i)
+            flowc_cgen_puts(w, "[sizeof(")
+            flowc_cgen_cc_shape_expr(w, arena, src, i)
+            flowc_cgen_puts(w, ") <= 16384 ? sizeof(")
+            flowc_cgen_cc_shape_expr(w, arena, src, i)
+            flowc_cgen_puts(w, ") : 1];\n  void* __flowc_ch")
+            flowc_cgen_put_i32(w, i)
+            if w[0].cc_mark[i] % CC_CLASS == 1 and w[0].tail_fn == AST_NONE {
+                flowc_cgen_puts(w, " __attribute__((cleanup(__flowc_ca_free)))")
+            }
+            flowc_cgen_puts(w, " = 0;\n")
+        }
+        i = i + 1
+    }
+}
+
+# A marked node: its copy in place of the constant.
+function flowc_cgen_cc_emit_copy(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    let m: i32 = w[0].cc_mark[id]
+    w[0].cc_mark[id] = m - m % CC_CLASS
+    let typed: i32 = (m / CC_TYPED) % 2
+    if typed == 1 {
+        flowc_cgen_puts(w, "(*(__typeof__(")
+        flowc_cgen_cc_shape_expr(w, arena, src, id)
+        flowc_cgen_puts(w, ")*)")
+    }
+    flowc_cgen_puts(w, "__builtin_memcpy(__flowc_ca_slot(__flowc_ca")
+    flowc_cgen_put_i32(w, id)
+    flowc_cgen_puts(w, ", &__flowc_ch")
+    flowc_cgen_put_i32(w, id)
+    flowc_cgen_puts(w, ", sizeof(")
+    flowc_cgen_cc_shape_expr(w, arena, src, id)
+    flowc_cgen_puts(w, ")), ")
+    flowc_cgen_emit_expr(w, arena, src, id)
+    flowc_cgen_puts(w, ", sizeof(")
+    flowc_cgen_cc_shape_expr(w, arena, src, id)
+    flowc_cgen_putc(w, 41)
+    flowc_cgen_putc(w, 41)
+    if typed == 1 {
+        flowc_cgen_putc(w, 41)
+    }
+    w[0].cc_mark[id] = m
+}
+
+# `=name\0ccc\0` for a function with parameters, the class of each, and
+# `?name\0v\0` for a const array (its levels) or a const struct with array
+# fields (`,a,b`), for later modules of the bundle.
+function flowc_cgen_cc_sig_entry(arena: AstArena, src: ptr<u8>, buf: ptr<u8>, cap: i32, len: i32, tag: i32, id: i32, val: ptr<u8>, vlen: i32) -> i32 {
+    let ns: i32 = arena.nodes[id].name_start
+    let ne: i32 = arena.nodes[id].name_end
+    if ne <= ns or vlen <= 0 or len + (ne - ns) + vlen + 3 > cap {
+        return len
+    }
+    let mut n: i32 = len
+    buf[n] = tag
+    n = n + 1
+    let mut i: i32 = ns
+    while i < ne {
+        buf[n] = src[i]
+        n = n + 1
+        i = i + 1
+    }
+    buf[n] = 0
+    n = n + 1
+    i = 0
+    while i < vlen {
+        buf[n] = val[i]
+        n = n + 1
+        i = i + 1
+    }
+    buf[n] = 0
+    return n + 1
+}
+
+function flowc_cgen_cc_collect(arena: AstArena, root: i32, src: ptr<u8>, buf: ptr<u8>, cap: i32, len: i32) -> i32 {
+    let mut n: i32 = len
+    let scratch: array<u8, 4> = [0, 0, 0, 0]
+    let mut w: CgenBuf = flowc_cgen_buf_init(&scratch[0], 3)
+    w.sigs = buf
+    w.sigs_len = len
+    w.root = root
+    flowc_cgen_sigix_build(&w)
+    # Struct and alias names are looked up once for each parameter.
+    let mut ixa: AstArena = arena
+    ixa.ix = flowc_ast_index_build(arena, src)
+    let st: CcState = flowc_cgen_cc_state(arena)
+    let val: array<u8, 256> = []
+    let mut item: i32 = arena.nodes[root].a
+    while item != AST_NONE {
+        let fnid: i32 = flowc_cgen_unwrap(arena, item, AST_FN)
+        if fnid != AST_NONE and arena.nodes[fnid].c != AST_NONE {
+            # Only an array, pointer or span parameter can be given a const
+            # array, so other functions take no room in the table.
+            let mut p: i32 = arena.nodes[fnid].a
+            let mut wanted: i32 = 0
+            while p != AST_NONE and wanted == 0 {
+                let t: i32 = flowc_cgen_cc_alias(ixa, src, arena.nodes[p].a)
+                if t != AST_NONE and (arena.nodes[t].a != AST_NONE or arena.nodes[t].ival != 0) {
+                    wanted = 1
+                }
+                p = arena.nodes[p].next
+            }
+            p = arena.nodes[fnid].a
+            let mut k: i32 = 0
+            while wanted == 1 and p != AST_NONE and k < 255 {
+                val[k] = 48 + flowc_cgen_cc_param(&w, st, ixa, src, fnid, k)
+                p = arena.nodes[p].next
+                k = k + 1
+            }
+            n = flowc_cgen_cc_sig_entry(arena, src, buf, cap, n, 61, fnid, &val[0], k)
+        }
+        if arena.nodes[item].kind == AST_EXTERN {
+            let mut ext: i32 = arena.nodes[item].a
+            while ext != AST_NONE {
+                if arena.nodes[ext].kind == AST_FN {
+                    let mut p: i32 = arena.nodes[ext].a
+                    let mut k: i32 = 0
+                    while p != AST_NONE and k < 255 {
+                        val[k] = 48
+                        p = arena.nodes[p].next
+                        k = k + 1
+                    }
+                    n = flowc_cgen_cc_sig_entry(arena, src, buf, cap, n, 61, ext, &val[0], k)
+                }
+                ext = arena.nodes[ext].next
+            }
+        }
+        let c: i32 = flowc_cgen_unwrap(arena, item, AST_CONST)
+        if c != AST_NONE and arena.nodes[c].a != AST_NONE {
+            let t: i32 = flowc_cgen_cc_alias(arena, src, arena.nodes[c].a)
+            let mut k: i32 = 0
+            if flowc_cgen_is_sized_array(arena, src, t) == 1 {
+                let mut d: i32 = t
+                while d != AST_NONE and k < 9 and flowc_cgen_is_sized_array(arena, src, d) == 1 {
+                    d = flowc_cgen_cc_alias(arena, src, arena.nodes[d].a)
+                    k = k + 1
+                }
+                val[0] = 48 + k
+                k = 1
+            } else {
+                let sd: i32 = flowc_cgen_find_struct(arena, src, arena.nodes[t].name_start, arena.nodes[t].name_end)
+                let mut f: i32 = if sd == AST_NONE { AST_NONE } else { arena.nodes[sd].a }
+                while f != AST_NONE {
+                    if flowc_cgen_is_sized_array(arena, src, flowc_cgen_cc_alias(arena, src, arena.nodes[f].a)) == 1 {
+                        let fs: i32 = arena.nodes[f].name_start
+                        let fe: i32 = arena.nodes[f].name_end
+                        if k + (fe - fs) + 1 < 255 {
+                            val[k] = 44
+                            k = k + 1
+                            let mut j: i32 = fs
+                            while j < fe {
+                                val[k] = src[j]
+                                k = k + 1
+                                j = j + 1
+                            }
+                        }
+                    }
+                    f = arena.nodes[f].next
+                }
+            }
+            n = flowc_cgen_cc_sig_entry(arena, src, buf, cap, n, 63, c, &val[0], k)
+        }
+        item = arena.nodes[item].next
+    }
+    flowc_cgen_cc_state_free(st)
+    if ixa.ix != null {
+        flowc_ast_index_free(ixa.ix)
+    }
+    flowc_cgen_sigix_free(&w)
+    return n
+}
+
 # Comparison/logic ops match C precedence (same as Flow parser). Skip outer
 # parens so `if (x == y)` is not `if ((x == y))` (-Wparentheses-equality).
 # Arithmetic (+ - * / %) still wraps for mixed-expr safety.
@@ -7298,6 +8162,49 @@ function flowc_cgen_fn_param_is_span(arena: AstArena, src: ptr<u8>, fn_id: i32, 
         param = arena.nodes[param].next
     }
     return 0
+}
+
+# The type of the module const array that `id` names, or AST_NONE. A const is
+# wrapped for a span and copied by an untyped `let` as a local array is.
+function flowc_cgen_const_array_ty(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
+    if id == AST_NONE or arena.nodes[id].kind != AST_IDENT or flowc_cgen_scoped_decl(w, arena, src, id) != AST_NONE {
+        return AST_NONE
+    }
+    let c: i32 = flowc_cgen_find_const(arena, src, id)
+    if c == AST_NONE or flowc_cgen_is_sized_array(arena, src, arena.nodes[c].a) == 0 {
+        return AST_NONE
+    }
+    return arena.nodes[c].a
+}
+
+# 1 when `id` names a const array, of this module or an imported one.
+function flowc_cgen_names_const_array(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
+    if flowc_cgen_const_array_ty(w, arena, src, id) != AST_NONE {
+        return 1
+    }
+    if id == AST_NONE or arena.nodes[id].kind != AST_IDENT or flowc_cgen_scoped_decl(w, arena, src, id) != AST_NONE or flowc_cgen_find_const(arena, src, id) != AST_NONE {
+        return 0
+    }
+    let v: i32 = flowc_cgen_cc_sig_const(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+    # A digit is an array's number of levels; a struct starts with a comma.
+    if v >= 0 and w[0].sigs[v] > 48 and w[0].sigs[v] <= 57 {
+        return 1
+    }
+    return 0
+}
+
+# The element count of a const array. C knows it for an imported one.
+function flowc_cgen_put_const_array_len(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    let ty: i32 = flowc_cgen_const_array_ty(w, arena, src, id)
+    if ty != AST_NONE {
+        flowc_cgen_put_i32(w, arena.nodes[ty].ival)
+        return
+    }
+    flowc_cgen_puts(w, "(int32_t)(sizeof(")
+    flowc_cgen_emit_expr(w, arena, src, id)
+    flowc_cgen_puts(w, ") / sizeof((")
+    flowc_cgen_emit_expr(w, arena, src, id)
+    flowc_cgen_puts(w, ")[0]))")
 }
 
 # Check if an identifier refers to an array variable (has array type).
@@ -9891,6 +10798,10 @@ function flowc_cgen_emit_niche_write(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
 }
 
 function flowc_cgen_emit_expr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    if w[0].cc_mark != null and id != AST_NONE and w[0].cc_mark[id] % CC_CLASS != 0 {
+        flowc_cgen_cc_emit_copy(w, arena, src, id)
+        return
+    }
     if id == AST_NONE or w[0].lval == 0 {
         flowc_cgen_emit_expr_inner(w, arena, src, id)
         return
@@ -10021,15 +10932,19 @@ function flowc_cgen_emit_local_arg(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     # If the function parameter is span-typed and the argument is an
     # array variable, wrap it in a span compound literal.
     if flowc_cgen_fn_param_is_span(arena, src, fn_id, param_idx) == 1 {
-        if arena.nodes[arg].kind == AST_IDENT and flowc_cgen_is_array_var(w, arena, src, arg) == 1 {
-            let arr_size: i32 = flowc_cgen_array_var_size(w, arena, src, arg)
+        let is_const: i32 = flowc_cgen_names_const_array(w, arena, src, arg)
+        if arena.nodes[arg].kind == AST_IDENT and (is_const == 1 or flowc_cgen_is_array_var(w, arena, src, arg) == 1) {
             # The parameter's own span type: &[f64] is flowc_span_double.
             flowc_cgen_puts(w, "((")
             flowc_cgen_emit_type(w, arena, src, flowc_cgen_fn_param_type(arena, fn_id, param_idx))
             flowc_cgen_puts(w, "){ ")
             flowc_cgen_emit_expr(w, arena, src, arg)
             flowc_cgen_puts(w, ", ")
-            flowc_cgen_put_i32(w, arr_size)
+            if is_const == 1 {
+                flowc_cgen_put_const_array_len(w, arena, src, arg)
+            } else {
+                flowc_cgen_put_i32(w, flowc_cgen_array_var_size(w, arena, src, arg))
+            }
             flowc_cgen_puts(w, " })")
             return 1
         }
@@ -11979,6 +12894,10 @@ function flowc_cgen_emit_scoped_stmts(w: ptr<CgenBuf>, arena: AstArena, src: ptr
         let raw: ptr<u8> = malloc(1024)
         w[0].defer_ids = raw
         w[0].defer_len = 0
+    }
+    # A function with a self tail call writes its slots above the label.
+    if w[0].tail_fn == AST_NONE {
+        flowc_cgen_cc_slots(w, arena, src, first)
     }
     let base: i32 = w[0].defer_len
     let mut last_kind: i32 = 0
@@ -14601,6 +15520,12 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                 }
             }
         }
+        # `let t = TABLE` is a sized array, copied as an annotated one is.
+        if ty == AST_NONE and flowc_cgen_const_array_ty(w, arena, src, init) != AST_NONE {
+            ty = flowc_cgen_const_array_ty(w, arena, src, init)
+            arr_n = arena.nodes[ty].ival
+            arr_inner = arena.nodes[ty].a
+        }
         # A narrowly proven non-escaping concat local can use caller-stack
         # storage. All escaping or unknown cases retain normal heap strings.
         if arr_n == 0 and init != AST_NONE {
@@ -14862,6 +15787,15 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         } elif pre == 1 {
             flowc_cgen_puts(w, "__flowc_pre")
             flowc_cgen_put_i32(w, id)
+        } elif ty != AST_NONE and flowc_cgen_type_is_span(arena, src, ty) == 1 and flowc_cgen_names_const_array(w, arena, src, init) == 1 {
+            # `let s: span<T> = TABLE` borrows the array.
+            flowc_cgen_putc(w, 40)
+            flowc_cgen_emit_type(w, arena, src, ty)
+            flowc_cgen_puts(w, "){ ")
+            flowc_cgen_emit_expr(w, arena, src, init)
+            flowc_cgen_puts(w, ", ")
+            flowc_cgen_put_const_array_len(w, arena, src, init)
+            flowc_cgen_puts(w, " }")
         } else {
             flowc_cgen_emit_expr(w, arena, src, init)
             # f32 float literal → `1.5f`; f64 / other contexts keep bare `1.5`.
@@ -16248,6 +17182,7 @@ function flowc_cgen_emit_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: 
             flowc_cgen_emit_ret_type(w, arena, src, ret_ty)
             flowc_cgen_puts(w, "* __flowc_sret = &__flowc_sret_slot;\n")
         }
+        flowc_cgen_cc_slots(w, arena, src, arena.nodes[arena.nodes[id].c].a)
         flowc_cgen_puts(w, "  __flowc_tail: ;\n")
         flowc_cgen_emit_span_data_temps(w, arena, src, id)
         flowc_cgen_emit_scoped_stmts(w, arena, src, arena.nodes[arena.nodes[id].c].a)
@@ -18833,6 +19768,9 @@ function flowc_cgen_emit_module(
         flowc_cgen_puts(&w, "#ifndef FLOWC_UI_STATE\n#define FLOWC_UI_STATE\nvoid* _ui_state = NULL;\n#endif\n")
     }
 
+    # Copies of const arrays (#2642), ahead of the first function body.
+    flowc_cgen_cc_plan(&w, arena, src)
+
     # Pass 0.3: the runtime checks' fault handler and macros, the Python
     # host's text (MISRA #264/#265/#279).
     if w.checks == 1 or w.safety == 1 {
@@ -19508,6 +20446,10 @@ while item != AST_NONE {
     if w.eff != null {
         free(w.eff)
     }
+    if w.cc_mark != null {
+        free(w.cc_mark as ptr<u8>)
+        free(w.cc_owner as ptr<u8>)
+    }
     flowc_cgen_sigix_free(&w)
     if w.err != 0 {
         return 0 - 1
@@ -20154,6 +21096,9 @@ export function flowc_cgen_collect_sigs(
         }
         item = arena.nodes[item].next
     }
+    # What each function does with its parameters, and the const arrays
+    # (#2642).
+    n = flowc_cgen_cc_collect(arena, root, src, buf, cap, n)
     # Aliases this module wrote (#1030), so a later module skips them.
     n = flowc_cgen_export_mark(arena, src, root, buf, cap, n)
     return n

@@ -1,0 +1,32 @@
+# A function value that writes a const array it was given gets its own copy
+# (#2642). The MLIR backend does not lower these calls yet.
+const T: array<i32, 3> = [1, 2, 3]
+
+function bump(t: array<i32, 3>) -> i32 {
+    t[0] = t[0] + 10
+    return t[0]
+}
+
+function through(f: (array<i32, 3>) -> i32) -> i32 {
+    return f(T)
+}
+
+function main() -> i32 {
+    let f: (array<i32, 3>) -> i32 = bump
+    for i in 0 to 3 step 1 {
+        if f(T) != 11 or through(bump) != 11 {
+            return 1
+        }
+    }
+    let g = |t: array<i32, 3>| -> i32 {
+        t[0] = t[0] + 20
+        return t[0]
+    }
+    if g(T) != 21 or g(T) != 21 {
+        return 2
+    }
+    if T[0] != 1 {
+        return 3
+    }
+    return 0
+}

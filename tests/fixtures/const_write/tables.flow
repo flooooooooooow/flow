@@ -1,0 +1,12 @@
+# Used by tests/lang/test_const_array_write.flow (#2642).
+export const FAR: array<i32, 3> = [21, 22, 23]
+export const FAR_ROWS: array<array<i32, 2>, 2> = [[24, 25], [26, 27]]
+
+export function far_bump(t: array<i32, 3>) -> i32 {
+    t[0] = t[0] + 100
+    return t[0]
+}
+
+export function far_read(t: array<i32, 3>) -> i32 {
+    return t[0]
+}

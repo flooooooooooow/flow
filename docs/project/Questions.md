@@ -27,6 +27,17 @@ and narrow an inferred `u8` local on assignment. Check both backends over all
 Rules for mixed signedness, wider operands, overflow, and explicit casts
 remain open.
 
+### 2026-12-31: What happens when a function writes a const array it was given? (#2642)
+
+**Context:** the C backend passed the `static const` array itself, so a write to
+the parameter crashed at `-O0`. The MLIR backend passed a copy.
+
+**Options:**
+1. The callee gets its own copy and the constant is unchanged.
+2. The checker refuses the call.
+
+**Answer (owner, 2026-12-31):** option 1, as the MLIR backend already does.
+
 ### 2026-12-30: Four kinds of `test` block (#2527)
 
 **Context:** `test "name" { }` runs once and
