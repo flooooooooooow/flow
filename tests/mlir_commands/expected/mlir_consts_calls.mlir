@@ -134,23 +134,37 @@ llvm.store %v61, %v24 : i32, !llvm.ptr
 %v68 = arith.constant -1 : index
 %v69 = arith.cmpi sle, %v65, %v66 : index
 %v70 = arith.select %v69, %v67, %v68 : index
-cf.br ^b7(%v65 : index)
-^b7(%v71: index):
-%v72 = arith.cmpi slt, %v71, %v66 : index
-%v73 = arith.cmpi sgt, %v71, %v66 : index
-%v74 = arith.select %v69, %v72, %v73 : i1
-cf.cond_br %v74, ^b8(%v71 : index), ^b9(%v71 : index)
-^b8(%v75: index):
-%v76 = llvm.load %v24 : !llvm.ptr -> i32
-%v77 = arith.index_cast %v75 : index to i32
-%v78 = arith.addi %v76, %v77 : i32
-llvm.store %v78, %v24 : i32, !llvm.ptr
-%v79 = arith.addi %v75, %v70 : index
-cf.br ^b7(%v79 : index)
-^b9(%v80: index):
-%v81 = llvm.load %v24 : !llvm.ptr -> i32
-func.call @report(%v81) : (i32) -> ()
-%v82 = arith.constant 0 : i32
-func.return %v82 : i32
+cf.cond_br %v69, ^b7, ^b8
+^b7:
+%v71 = arith.constant 1 : index
+cf.br ^b9(%v65 : index)
+^b9(%v72: index):
+%v73 = arith.cmpi slt, %v72, %v66 : index
+cf.cond_br %v73, ^b10(%v72 : index), ^b11(%v72 : index)
+^b10(%v74: index):
+%v75 = llvm.load %v24 : !llvm.ptr -> i32
+%v76 = arith.index_cast %v74 : index to i32
+%v77 = arith.addi %v75, %v76 : i32
+llvm.store %v77, %v24 : i32, !llvm.ptr
+%v78 = arith.addi %v74, %v71 : index
+cf.br ^b9(%v78 : index)
+^b8:
+%v79 = arith.constant -1 : index
+cf.br ^b12(%v65 : index)
+^b12(%v80: index):
+%v81 = arith.cmpi sgt, %v80, %v66 : index
+cf.cond_br %v81, ^b13(%v80 : index), ^b11(%v80 : index)
+^b13(%v82: index):
+%v83 = llvm.load %v24 : !llvm.ptr -> i32
+%v84 = arith.index_cast %v82 : index to i32
+%v85 = arith.addi %v83, %v84 : i32
+llvm.store %v85, %v24 : i32, !llvm.ptr
+%v86 = arith.addi %v82, %v79 : index
+cf.br ^b12(%v86 : index)
+^b11(%v87: index):
+%v88 = llvm.load %v24 : !llvm.ptr -> i32
+func.call @report(%v88) : (i32) -> ()
+%v89 = arith.constant 0 : i32
+func.return %v89 : i32
 }
 }
