@@ -1,0 +1,4 @@
+# glibc's abort does not flush stdio, so the fault handler does (#2538).
++ fflush(stdout); abort();
+exit 134
+stdout in range 20

@@ -12,6 +12,9 @@ All notable changes to FLOW will be documented in this file.
 - Standard library: `std.rtree` answers which of many rectangles touch a given one, `std.clock` waits
   until a moment, `std.wire` turns arrays of numbers into bytes in either order, and `slice_run_end`
   finds the end of a run of equal items.
+- Compiler: an enum variant in an arm of an `if` expression, or passed to a generic function of a
+  module imported twice, is a value of its enum. The C was given an `int`. Covered by
+  `tests/lang/test_enum_value_if_expr.flow` and `tests/lang/test_enum_value_import_twice.flow`.
 - `flow test`: `@skip("reason")` before a named test leaves it out of a normal run. `--skipped`, or the
   full name of the test in `--filter`, runs it.
 - Compiler (C and MLIR backends): a struct field can hold a function that takes pointers, structs or
@@ -20,6 +23,9 @@ All notable changes to FLOW will be documented in this file.
   the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
 - `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
   several machines.
+- C backend: a trap flushes stdout before it aborts, so lines printed before a failed bounds,
+  arithmetic, refinement, effect or `@max_iterations` check reach a pipe or a file on Linux (#2538).
+  Covered by the `tests/cgen/trap_flush_*` cases.
 - Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
   results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
   `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
@@ -29,7 +35,14 @@ All notable changes to FLOW will be documented in this file.
 - Standard library: `std.bigint` reads and writes decimal text and big-endian bytes, divides by a number
   of any size (`bigint_div_rem`), and has `bigint_mod_pow` with an exponent and a modulus of any size.
 - Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
+- `embed_file("logo.svg")` is the text of a file, read when the program is compiled, and
+  `embed_size("logo.svg")` is its number of bytes. The path is relative to the source file.
 - Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
+- Compiler (C backend): an overload picked by a struct literal argument is called by its mangled
+  name. `area(Ci { r: 2 })` failed to link. Covered by `tests/lang/test_overload_struct_literal.flow`.
+- Compiler (C and MLIR backends): `s.method()` on a trait impl calls the impl's function. It passed
+  the type checker and failed to link. Covered by `tests/lang/test_trait_method_call.flow` and
+  `tests/lang/test_trait_method_call_imported.flow` (C backend).
 - Standard library: `std.float_format` writes an `f64` with a chosen number of decimals or significant
   digits, or in hexadecimal.
 - Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits

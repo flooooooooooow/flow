@@ -1,0 +1,56 @@
+# A variant in an arm of an `if` expression is a value of its enum, in a
+# file that also names an Option of another type (#2542). Exit 0 on success.
+
+import std.sum
+
+enum Door { Shut, Open }
+
+struct State {
+    inner: Door
+}
+
+function next(s: State) -> Option<State> {
+    let mut t: State = s
+    t.inner = if s.inner == Door.Shut { Door.Open } else { Door.Shut }
+    return Option.Some(t)
+}
+
+function pick(n: i32) -> Door {
+    return if n > 0 { Door.Open } else { Door.Shut }
+}
+
+function held(n: i32) -> Option<Door> {
+    return Option.Some(if n > 0 { Door.Open } else { Door.Shut })
+}
+
+function main() -> i32 {
+    match next(State { inner: Door.Shut }) {
+        Option.Some(s) => {
+            if s.inner != Door.Open {
+                return 1
+            }
+        }
+        Option.None => { return 2 }
+    }
+    if pick(1) != Door.Open {
+        return 3
+    }
+    let n: i32 = 0
+    let d: Door = if n > 0 { Door.Open } else { if n < 0 { Door.Open } else { Door.Shut } }
+    if d != Door.Shut {
+        return 4
+    }
+    let s: State = State { inner: if n == 0 { Door.Open } else { Door.Shut } }
+    if s.inner != Door.Open {
+        return 5
+    }
+    match held(1) {
+        Option.Some(got) => {
+            if got != Door.Open {
+                return 6
+            }
+        }
+        Option.None => { return 7 }
+    }
+    return 0
+}

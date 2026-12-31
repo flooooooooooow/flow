@@ -1,0 +1,6 @@
+# The path is relative to this file, whoever imports it.
+export const PART: string = embed_file("../note.txt")
+
+export function part_size() -> i32 {
+    return embed_size("../note.txt")
+}

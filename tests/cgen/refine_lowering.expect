@@ -1,7 +1,7 @@
 # The predicate as a function, and the conversion that stops the program.
 + bool Month_is(uint8_t rf_v)
 ~ Month_of\(.*uint8_t rf_v\)
-+ abort();
++ (fflush(stdout), abort());
 # A literal that satisfies the predicate is a cast.
 + quarter((Month)((uint8_t)(12)))
 # The checked conversion tests the predicate and runs the else block.
