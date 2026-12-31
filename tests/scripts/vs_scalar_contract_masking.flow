@@ -38,9 +38,9 @@ function answers(program: string, list: ptr<ProcStrs>, status: i32, expected: st
     if !a_eq_int(rc, status, "exit status") ||
         !a_eq(read_text(t_out()), expected + "\n", "stdout") ||
         !a_eq(read_text(t_err()), "", "stderr") {
-        println(read_text(t_err()))
-        return T_FAIL
-    }
+            println(read_text(t_err()))
+            return T_FAIL
+        }
     return T_PASS
 }
 
