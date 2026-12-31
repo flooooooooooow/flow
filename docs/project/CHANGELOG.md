@@ -6,7 +6,8 @@ All notable changes to FLOW will be documented in this file.
 
 - `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in
   `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
-- A program can have 64 MiB of C. The limit was 4 MiB, and the error now names it. (#2653)
+- MLIR backend: a loop counter combined with a 64-bit or 128-bit value gives a result of that width.
+  `big + i` and `(1 as u64) << i` were computed in 32 bits.
 
 ## [2.1.0] - 2026-12-31
 
