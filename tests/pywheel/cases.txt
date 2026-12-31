@@ -12,7 +12,8 @@ imports imports.flow --source
 misc misc.flow --source
 guards guards.flow --source
 private-structs private_structs.flow --source
-structs structs.flow --source
+structs structs.flow
+struct-beside struct-beside.flow --source --source
 typeerr typeerr.flow --source
 syntaxerr syntaxerr.flow --source
 badimport badimport.flow --source
