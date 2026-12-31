@@ -122,6 +122,9 @@
 .who { margin-top: 3.4em; display: grid; grid-template-columns: 1.25fr 1fr; gap: 48px; }
 .who h3 { margin: 0 0 .8em; font: inherit; color: #5aa2ff; }
 .who div + div h3 { color: #ff8094; }
+.who-thanks { margin: 3em 0 0; padding: 1.6em 0 0; border-top: 1px solid #2a2927; }
+.who-thanks p { max-width: 68ch; color: #dedbd3; line-height: 1.6; text-wrap: pretty; }
+.who-thanks .who-still { margin: .7em 0 0; font: 400 clamp(24px, 2.8vw, 36px)/1.15 Anton, Impact, sans-serif !important; text-transform: uppercase; color: #2a84f4 !important; }
 .who-nothing { margin: 0 0 .8em; font: 400 clamp(24px, 2.8vw, 36px)/1.15 Anton, Impact, sans-serif !important; text-transform: uppercase; color: var(--blood) !important; }
 .who div + div p { color: #b3b0a7; line-height: 1.5; text-wrap: pretty; }
 .who ul { margin: 0; padding: 0; list-style: none; }
