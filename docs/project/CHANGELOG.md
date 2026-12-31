@@ -8,16 +8,6 @@ All notable changes to FLOW will be documented in this file.
   `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
 - MLIR backend: a loop counter combined with a 64-bit or 128-bit value gives a result of that width.
   `big + i` and `(1 as u64) << i` were computed in 32 bits.
-- `vec_load<vec32<u8>>(data, i)` and `vec_store(data, i, v)` read and write a vector in a span and stop the
-  program when a lane is outside it. `u8x32_load` and `u8x32_store` in `std.simd` take a span too. A `let`
-  whose value is a vector needs no type on the C backend.
-- C backend: a failed index check calls a function kept out of line, and the memory profiler no longer counts
-  the copy of a struct of up to 64 bytes. A loop over 32-byte vectors runs in under a third of the cycles.
-- C backend: `vec_any`, `vec_all` and `vec_mask` compile to one x86 instruction for each 16 or 32 bytes. GCC compares
-  a vector wider than the registers in pieces that fit; it used to compare one lane at a time.
-- MLIR backend: vector types are complete. It compiles lanes, comparisons, casts, `vec_load`, `vec_store`,
-  `vec_any`, `vec_all` and `vec_mask`, which it refused before.
-- `std.byte_dfa` searches 32 bytes at a time with vector types, on both backends.
 
 ## [2.1.0] - 2026-12-31
 
