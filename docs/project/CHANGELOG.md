@@ -4,6 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler (C backend): a call of an imported function that declares an effect is written with the right
+  name when the type of an argument is not worked out, as for a loop variable. `count(i)` was written as
+  `count_Count(i)`. Covered by `tests/lang/test_effect_import_untyped_arg.flow`.
 - Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
   results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
   `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
