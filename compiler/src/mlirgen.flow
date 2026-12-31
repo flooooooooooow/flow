@@ -3524,6 +3524,21 @@ function mlg_int_bits(m: ptr<Mlg>, e: i32, cls: ptr<i32>) -> u64 {
     return val
 }
 
+# The value of a module constant's literal in type t, as MLIR writes it. A
+# u64 above the i64 range is the i64 with the same bits.
+function mlg_const_int(m: ptr<Mlg>, e: i32, neg: i32, t: i32, ok: ptr<i32>) -> i64 {
+    let mut cls: i32 = 0
+    let n: i64 = mlg_int_bits(m, e, &cls) as i64
+    ok[0] = 1
+    if cls == 3 or (cls == 2 and neg == 1) {
+        ok[0] = 0
+        return 0
+    }
+    if neg == 1 { return 0 - n }
+    if t == MT_I32 and n > 2147483647 { return n - 4294967296 }
+    return n
+}
+
 # The MLIR type of an integer literal, as C types it by its value: i32
 # when it fits, else i64 (u64 above the i64 range), else i128.
 function mlg_int_lit_mt(m: ptr<Mlg>, e: i32) -> i32 {
@@ -17790,16 +17805,10 @@ function mlg_emit_const(m: ptr<Mlg>, c: i32) {
                 }
                 if fk == AST_INT {
                     let mut iok2: i32 = 1
-                    let mut n2: i64 = mlg_int_value(m, u, &iok2)
+                    let n2: i64 = mlg_const_int(m, u, fneg, t, &iok2)
                     if iok2 == 0 {
                         mlg_refuse(m, c, "const integer literal form")
                         return
-                    }
-                    if fneg == 1 {
-                        n2 = 0 - n2
-                    }
-                    if t == MT_I32 and n2 > 2147483647 {
-                        n2 = n2 - 4294967296
                     }
                     mlg_i64(m, n2)
                 }
@@ -17863,16 +17872,10 @@ function mlg_emit_const(m: ptr<Mlg>, c: i32) {
     }
     if lk == AST_INT {
         let mut ok: i32 = 1
-        let mut n: i64 = mlg_int_value(m, lit, &ok)
+        let n: i64 = mlg_const_int(m, lit, neg, t, &ok)
         if ok == 0 {
             mlg_refuse(m, c, "const integer literal form")
             return
-        }
-        if neg == 1 {
-            n = 0 - n
-        }
-        if t == MT_I32 and n > 2147483647 {
-            n = n - 4294967296
         }
         mlg_i64(m, n)
     }
