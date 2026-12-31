@@ -11,7 +11,7 @@ const CFLAGS: string = "-std=c11 -D_DEFAULT_SOURCE -O0 -fno-fast-math -ffp-contr
 const INPUTS: string = "subject.flow fixture.expect model.flow observe.c plans.txt toolchain.txt"
 const MAIN: string = "\nint32_t main();\n"
 const VECTOR_SHAPE: string = "b439bc1a40027c5a96c8d13b17dbe0f199814e2761ef6e00b91ba6e704d2c8b5"
-const SCALAR_SHAPE: string = "8fb3c37a9ec2d7fc5ebc9fe3f26a7320e14bdb96fe75ded20f6415ce77c479a6"
+const SCALAR_SHAPE: string = "a6aeb2aa73c9bc5a991f06e5d9c7c62f3bc65f755e705548130fde80af700849"
 let mut evidence: string = ""
 
 function at(name: string) -> string { return t_tmp() + "/" + name }

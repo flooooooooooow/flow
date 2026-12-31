@@ -1,0 +1,17 @@
+# A failed index check calls a function that is kept out of line, so the
+# function it guards stays small enough to inline.
+function pick(data: span<i32>, i: i32) -> i32 {
+    return data[i]
+}
+
+function slot(i: i32) -> i32 {
+    let table: [i32; 4] = [3, 1, 4, 1]
+    return table[i]
+}
+
+function main() -> i32 {
+    let mut a: [i32; 3] = [5, 6, 7]
+    if pick(a[0..3], 2) != 7 { return 1 }
+    if slot(2) != 4 { return 2 }
+    return 0
+}
