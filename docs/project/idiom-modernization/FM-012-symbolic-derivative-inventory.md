@@ -80,7 +80,7 @@ The owner is `lib/stdlib/science/sofia_ir.flow`. Nodes carry an operation tag, e
 
 Test paths in this table are under `tests/lang/`. The executable example `examples/science/sofia/symbolic_diffusion.flow:19–24` constructs the heat equation using the following API calls. This standalone program reproduces the graph construction and RHS validation, without the example's time integration. `sofia_ir` has since moved to the package repository `flow-ODE-PDE-Schnizz`, so this repository does not compile it:
 
-```text
+```flow-pseudocode
 import "stdlib/science/sofia_ir.flow"
 
 function main() -> i32 {
