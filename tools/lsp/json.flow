@@ -327,12 +327,12 @@ function jd_ends(c: i32) -> bool {
 # place and leave the index after it. Offsets in the nodes count from the
 # start of the indexed text. The nodes are the ones jd_value makes.
 export function json_read(d: ptr<JDoc>, ix: ptr<JsonIndex>) {
-    d.src = ix.src
+    d.src = if ix.n > 0 { &ix.src[0] } else { null as ptr<u8> }
     d.len = ix.n
     d.n = 0
     d.err = 1
     d.root = 0
-    let src: ptr<u8> = ix.src
+    let src: ptr<u8> = if ix.n > 0 { &ix.src[0] } else { null as ptr<u8> }
     let n: i32 = ix.n
     # The open arrays and objects: the node of each and its last child.
     let mut open: [i32; 200]
