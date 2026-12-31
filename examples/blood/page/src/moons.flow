@@ -1,0 +1,14 @@
+flow Moon {
+    state x: f64 = 1.0
+    state y: f64 = 0.0
+    state vx: f64 = 0.0
+    state vy: f64 = 1.0
+    param mu: f64 = 1.0
+
+    solver { dt 1 ms method rk4 }
+
+    x evolves as vx
+    y evolves as vy
+    vx evolves as -mu * x / ((x * x + y * y) * sqrt(x * x + y * y))
+    vy evolves as -mu * y / ((x * x + y * y) * sqrt(x * x + y * y))
+}

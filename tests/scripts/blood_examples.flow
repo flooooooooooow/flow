@@ -152,6 +152,22 @@ function check_kepler_runs_each_moon() -> i32 {
     return run_with("kepler", "-n 9", 2, "kepler: between 1 and 8 moons")
 }
 
+# site/vs-blood/ is the page examples/blood/page/build.flow writes. The sources it
+# prints are tests: the airlock and the safe are proved, every month has a
+# quarter, and a locked vault keeps its balance.
+function check_home_page_is_current() -> i32 {
+    if t_run_argv(s_words("./flow tool examples/blood/page/build.flow --check")) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if t_run_argv(s_words("./flow test --project examples/blood/page/src/airlock.flow examples/blood/page/src/month.flow examples/blood/page/src/proved.flow")) != 0 {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("blood_examples")
     t_start()
@@ -166,6 +182,8 @@ function main() -> i32 {
     t_end("orbit_reads_the_command_line", check_orbit_reads_the_command_line())
     t_start()
     t_end("kepler_runs_each_moon", check_kepler_runs_each_moon())
+    t_start()
+    t_end("home_page_is_current", check_home_page_is_current())
     t_done()
     return 0
 }

@@ -7,10 +7,15 @@ All notable changes to FLOW will be documented in this file.
 - Compiler: an enum variant in an arm of an `if` expression, or passed to a generic function of a
   module imported twice, is a value of its enum. The C was given an `int`. Covered by
   `tests/lang/test_enum_value_if_expr.flow` and `tests/lang/test_enum_value_import_twice.flow`.
+- Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
+  results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
+  `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and
   `tests/scripts/refinement_import.flow`.
+- C backend: a variable, parameter or field named `far` or `near` compiles on Windows, where
+  `windef.h` defines both as empty macros (#2555).
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
   its costliest overload. They kept only the last overload, so the bound could be too low.
 - Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into
@@ -18,9 +23,14 @@ All notable changes to FLOW will be documented in this file.
   to 32 bits. The MLIR backend did the same with the `i64` index. Covered by
   `tests/lang/test_index_out_of_range.flow`, `tests/cgen/negative_index_span.flow` and
   `tests/cgen/negative_index_array.flow`.
+- `flow fmt`, `flow python` and the language server read a file with a refinement type or a checked
+  conversion (`let m: Month = n else { ... }`). They stopped at `where` and at `else` (#2576).
 - Dynamics: `matrix_spectral_radius` works for a square matrix of any size. `ga_analyze_control_search` and
   `guide_state_evolution` read only the top left 2x2 of a larger plant. Covered by
   `tests/lang/test_spectral_radius.flow`.
+- `flow python` leaves out a function that takes or returns a struct and exports the others. One such
+  function used to stop the whole module. A function with no parameters builds: its wrapper did not
+  compile.
 - Compiler (C backend): a number with a leading zero is decimal. `010` was read as 8, and `0099` did not
   compile. Covered by `tests/lang/test_leading_zero.flow`.
 
@@ -33,6 +43,9 @@ All notable changes to FLOW will be documented in this file.
 
 Flow 2.1.0, with compiler 0.12.0.
 
+- MLIR backend: an integer constant from an `@cImport` header has its C value, read with clang. It was
+  written as `# Undefined variable`. A header name with no integer value refuses the program and is
+  named in the message (#2575).
 - Compiler: the old-spelling warning also reports a trait method called by its old name:
   `Sq_Shape_area(...)` where `Shape.area(...)` is meant (#2184). It no longer passes over
   `Type_fn(...)` in a module that holds `impl Trait for Type`.

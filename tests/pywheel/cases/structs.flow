@@ -1,6 +1,4 @@
-# A public struct with fields stops generation with exit status 1. The
-# Python generator stopped on it too ("cannot unpack non-iterable
-# Parameter object"); the Flow tool names the struct instead.
+# The only function takes a struct, so the module exports nothing.
 
 struct Vec2 {
     x: f64,

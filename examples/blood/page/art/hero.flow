@@ -1,0 +1,677 @@
+# The head of the page and the star.
+#
+# Ported from Blood's home page (site/app in github.com/anomalyco/blood, tag
+# v0.0.28). Copyright (c) 2026 Anomaly, MIT. licenses/THIRD-PARTY-NOTICES.md
+# has the notice.
+
+import "ink.flow"
+import "shared.flow"
+
+struct HeroInkField {
+    state_v: Vec<f32>,
+    prev: Vec<f32>,
+    press_x: [f32; 4],
+    press_y: [f32; 4],
+    press_at: [f32; 4],
+    press_rate: [f32; 4],
+    press_count: u32,
+    pulse_x: [f32; 6],
+    pulse_y: [f32; 6],
+    pulse_at: [f32; 6],
+    pulse_str: [f32; 6],
+    pulse_u: [f32; 24],
+    pulse_cursor: u32,
+    ptr_tx: f32,
+    ptr_ty: f32,
+    ptr_live: bool,
+    ptr_fresh: bool,
+    ptr_presence: f32,
+    has_ptr: bool,
+    hand_x: f32,
+    hand_y: f32,
+    hand_vx: f32,
+    hand_vy: f32,
+    seg_x0: f32,
+    seg_y0: f32,
+    seg_x1: f32,
+    seg_y1: f32,
+    hand_u0: f32,
+    hand_u1: f32,
+    hand_u3: f32,
+    bytes: Vec<u8>,
+    noise: Vec<u8>
+}
+
+struct HeroStar {
+    stars: u64,
+    updated_ms: i64,
+    time_v: f32,
+    spray: f32,
+    flash: f32,
+    x: f32,
+    y: f32,
+    flip: f32,
+    roll: f32,
+    hover: bool,
+    down: bool,
+    pitch_x: f32,
+    pitch_v: f32,
+    yaw_x: f32,
+    yaw_v: f32,
+    twist_x: f32,
+    twist_v: f32,
+    lift_x: f32,
+    lift_v: f32,
+    program: bool,
+    lit: bool,
+    lit_synced: bool,
+    lost: bool,
+    gem_css: f32,
+    link_l: f32,
+    link_t: f32,
+    link_w: f32,
+    link_h: f32,
+    link_ok: bool,
+    timer: bool,
+    in_flight: bool,
+    is_recheck: bool,
+    timer_mode: u8,
+    poll_pending: u32,
+    recheck_pending: u32,
+    abort_pending: u32
+}
+
+struct HeroState {
+    w: f32,
+    h: f32,
+    dpr: f32,
+    time_v: f32,
+    stir: f32,
+    tab: u32,
+    muted: bool,
+    visible: bool,
+    hidden: bool,
+    reduced: bool,
+    kawaii: bool,
+    groove_on: bool,
+    groove_bpm: f32,
+    groove_kick_flip: bool,
+    groove_beat_count: u32,
+    animating: bool,
+    raf_on: bool,
+    gpu_init: bool,
+    ink: HeroInkField,
+    star: HeroStar,
+    drop_x: f32,
+    drop_y: f32,
+    drop_left: f32,
+    drop_top: f32,
+    drop_w: f32,
+    drop_h: f32,
+    drop_rect_ok: bool,
+    hero_top: f32,
+    top_ok: bool,
+    drop_ok: bool,
+    ink_left: f32,
+    ink_top: f32,
+    scroll_y: f32
+}
+
+const HERO_STAR_SEED: u64 = 17382
+const HERO_INK_VISC: f32 = 9.0
+const HERO_INK_DRAG: f32 = 2.2
+const HERO_INK_RELAX: f32 = 0.5
+const HERO_INK_RADIUS: f32 = 0.1
+const HERO_INK_REACH: f32 = 0.18
+const HERO_INK_PI: f32 = 3.14159265
+const HERO_INK_PRESS: f32 = 0.5
+const HERO_STAR_PI: f32 = 3.141592653589793
+const HERO_INK_DROP_KICK: f32 = 2.4
+const HERO_INK_HERO_KICK: f32 = 1.55
+const HERO_INK_PULSE_SECONDS: f32 = 2.5
+const HERO_INK_GAIN: f32 = 0.08
+const HERO_INK_COUPLE: f32 = 9.0
+const HERO_INK_KICK: f32 = 0.16
+
+function hero_new(init: ptr<u8>) -> HeroState {
+    let first: ptr<u8> = ""
+    let tab: u32 = 0
+    return HeroState { w: 1280.0, h: 779.0, dpr: 1.0, time_v: 0.0, stir: 0.0, tab: tab, muted: false, visible: true, hidden: false, reduced: false, kawaii: false, groove_on: false, groove_bpm: 0.0, groove_kick_flip: false, groove_beat_count: 0, animating: true, raf_on: false, gpu_init: false, ink: hero_ink_new(), star: hero_star_new(), drop_x: 0.0, drop_y: 0.0, drop_left: 0.0, drop_top: 0.0, drop_w: 1.0, drop_h: 1.0, drop_rect_ok: false, hero_top: 0.0, top_ok: false, drop_ok: false, ink_left: 0.0, ink_top: -160.0, scroll_y: 0.0 }
+}
+
+function hero_ink_new() -> HeroInkField {
+    return HeroInkField { state_v: vec_filled<f32>(9216, 0.0), prev: vec_filled<f32>(9216, 0.0), press_x: [0.0; 4], press_y: [0.0; 4], press_at: [0.0; 4], press_rate: [0.0; 4], press_count: 0, pulse_x: [0.0; 6], pulse_y: [0.0; 6], pulse_at: [-99.0; 6], pulse_str: [0.0; 6], pulse_u: [0.0; 24], pulse_cursor: 0, ptr_tx: 0.0, ptr_ty: 0.0, ptr_live: false, ptr_fresh: false, ptr_presence: 0.0, has_ptr: false, hand_x: 0.0, hand_y: 0.0, hand_vx: 0.0, hand_vy: 0.0, seg_x0: 0.0, seg_y0: 0.0, seg_x1: 0.0, seg_y1: 0.0, hand_u0: 0.0, hand_u1: 0.0, hand_u3: 0.0, bytes: vec_filled<u8>(9216, 128), noise: hero_ink_noise() }
+}
+
+function hero_star_new() -> HeroStar {
+    return HeroStar { stars: HERO_STAR_SEED, updated_ms: 0, time_v: 0.0, spray: 1.0, flash: 1.0, x: 0.0, y: 0.0, flip: 0.0, roll: 0.0, hover: false, down: false, pitch_x: 0.0, pitch_v: 0.0, yaw_x: 0.0, yaw_v: 0.0, twist_x: 0.0, twist_v: 0.0, lift_x: 0.0, lift_v: 0.0, program: false, lit: false, lit_synced: false, lost: false, gem_css: 35.0, link_l: 0.0, link_t: 0.0, link_w: 1.0, link_h: 1.0, link_ok: false, timer: false, in_flight: false, is_recheck: false, timer_mode: 0, poll_pending: 0, recheck_pending: 0, abort_pending: 0 }
+}
+
+function hero_draw_gpu(s: ptr<HeroState>, g: ptr<Canvas>) {
+    let dpr: f32 = s.dpr
+    let budget: f32 = sqrtf(1100000.0 / maxf(1.0, s.w * s.h))
+    let scale: f32 = minf(dpr * 0.5, budget)
+    gpu_resize(g, s.w, s.h, scale)
+    if not s.gpu_init {
+        gpu_create_frag_program(g, 1, "hero_ink_frag")
+        gpu_create_texture_rgba(g, 1, 128, 128, s.ink.noise, true, true)
+        gpu_create_texture_rgba(g, 2, 48, 48, s.ink.bytes, true, false)
+        s.gpu_init = true
+    } else {
+        gpu_update_texture_rgba(g, 2, 48, 48, s.ink.bytes)
+    }
+    let clk: f32 = s.time_v
+    hero_ink_prepare(&s.ink, clk)
+    let got_1: T_f32_f32 = hero_drop_at(s[0])
+    let dx: f32 = got_1.v0
+    let dy: f32 = got_1.v1
+    let emerge: f32 = hero_emerge(clk)
+    let cw: f32 = roundf(s.w * scale)
+    let ch: f32 = roundf(s.h * scale)
+    gpu_use_program(g, 1)
+    gpu_bind_texture(g, 0, 1, "uNoise")
+    gpu_bind_texture(g, 1, 2, "uField")
+    gpu_uniform_2f(g, "uRes", cw, ch)
+    gpu_uniform_1f(g, "uScale", scale)
+    gpu_uniform_1f(g, "uTime", s.time_v)
+    gpu_uniform_1f(g, "uEmerge", emerge)
+    gpu_uniform_1f(g, "uStir", if s.reduced { 0.0 } else { s.stir })
+    gpu_uniform_2f(g, "uDrop", dx, dy)
+    gpu_uniform_4fv(g, "uPulses[0]", vec_part<f32>(&s.ink.pulse_u[0], 0, 24))
+    gpu_draw_fullscreen(g)
+}
+
+function hero_ink_step(f: ptr<HeroInkField>, dt: f32, vw: f32, vh: f32, clock: f32) {
+    let mut ci: u64 = 0
+    while ci < 9216 {
+        f.prev.at[ci] = f.state_v.at[ci]
+        ci += 1
+    }
+    let U: f32 = maxf(1.0, minf(vw, vh))
+    let cw: f32 = vw / 48.0
+    let ch: f32 = vh / 48.0
+    let visc: f32 = 1.0 - expf((-dt) * HERO_INK_VISC)
+    let drag: f32 = expf((-dt) * HERO_INK_DRAG)
+    let relax: f32 = expf((-dt) * HERO_INK_RELAX)
+    let abx: f32 = f.seg_x1 - f.seg_x0
+    let aby: f32 = f.seg_y1 - f.seg_y0
+    let ab2: f32 = maxf(abx * abx + aby * aby, 0.0001)
+    let hand3: f32 = f.hand_u3
+    for j in (0 as u64) to 48 {
+        for i in (0 as u64) to 48 {
+            let o: u64 = (j * 48 + i) * 4
+            let px: f32 = ((i as f32) + 0.5) * cw
+            let py: f32 = ((j as f32) + 0.5) * ch
+            let bx: f32 = (i as f32) - f.prev.at[o] * U / cw * dt
+            let by_v: f32 = (j as f32) - f.prev.at[o + 1] * U / ch * dt
+            let got_1: T_f32_f32_f32_f32 = hero_ink_sample(f.prev, bx, by_v)
+            let s0: f32 = got_1.v0
+            let s1: f32 = got_1.v1
+            let s2: f32 = got_1.v2
+            let s3: f32 = got_1.v3
+            let got_2: T_f32_f32_f32_f32 = hero_ink_sample(f.prev, bx + 1.0, by_v)
+            let n0: f32 = got_2.v0
+            let n1: f32 = got_2.v1
+            let n2: f32 = got_2.v2
+            let n3: f32 = got_2.v3
+            let got_3: T_f32_f32_f32_f32 = hero_ink_sample(f.prev, bx - 1.0, by_v)
+            let m0: f32 = got_3.v0
+            let m1: f32 = got_3.v1
+            let m2: f32 = got_3.v2
+            let m3: f32 = got_3.v3
+            let got_4: T_f32_f32_f32_f32 = hero_ink_sample(f.prev, bx, by_v + 1.0)
+            let u0: f32 = got_4.v0
+            let u1: f32 = got_4.v1
+            let u2: f32 = got_4.v2
+            let u3: f32 = got_4.v3
+            let got_5: T_f32_f32_f32_f32 = hero_ink_sample(f.prev, bx, by_v - 1.0)
+            let d0: f32 = got_5.v0
+            let d1: f32 = got_5.v1
+            let d2: f32 = got_5.v2
+            let d3: f32 = got_5.v3
+            let acc0: f32 = n0 * 0.25 + m0 * 0.25 + u0 * 0.25 + d0 * 0.25
+            let acc1: f32 = n1 * 0.25 + m1 * 0.25 + u1 * 0.25 + d1 * 0.25
+            let acc2: f32 = n2 * 0.25 + m2 * 0.25 + u2 * 0.25 + d2 * 0.25
+            let acc3: f32 = n3 * 0.25 + m3 * 0.25 + u3 * 0.25 + d3 * 0.25
+            let vx: f32 = (s0 + (acc0 - s0) * visc) * drag
+            let vy: f32 = (s1 + (acc1 - s1) * visc) * drag
+            let ddx: f32 = s2 + (acc2 - s2) * visc * 0.5
+            let ddy: f32 = s3 + (acc3 - s3) * visc * 0.5
+            let mut vx1: f32 = vx
+            let mut vy1: f32 = vy
+            if hand3 > 0.0 {
+                let apx: f32 = px - f.seg_x0
+                let apy: f32 = py - f.seg_y0
+                let tt: f32 = minf(1.0, maxf(0.0, (apx * abx + apy * aby) / ab2))
+                let cx: f32 = (apx - abx * tt) / U
+                let cy: f32 = (apy - aby * tt) / U
+                let w: f32 = expf((-(cx * cx + cy * cy)) / (HERO_INK_RADIUS * HERO_INK_RADIUS)) * hand3
+                vx1 += (f.hand_u0 - vx1) * w
+                vy1 += (f.hand_u1 - vy1) * w
+            }
+            let pcount: u32 = f.press_count
+            for p in 0 to (pcount as u64) {
+                let rx: f32 = (px - f.press_x[p]) / U
+                let ry: f32 = (py - f.press_y[p]) / U
+                let r: f32 = hypotf(rx, ry)
+                let x: f32 = r / HERO_INK_REACH
+                let amt: f32 = f.press_rate[p] * sinf(HERO_INK_PI * (clock - f.press_at[p]) / HERO_INK_PRESS) * dt
+                let g: f32 = x * expf((-x) * x) * 2.33 * amt / maxf(r, 0.0001)
+                vx1 += rx * g
+                vy1 += ry * g
+            }
+            f.state_v.at[o] = vx1
+            f.state_v.at[o + 1] = vy1
+            f.state_v.at[o + 2] = (ddx + vx1 * dt) * relax
+            f.state_v.at[o + 3] = (ddy + vy1 * dt) * relax
+        }
+    }
+}
+
+function hero_star_draw_gpu(st: ptr<HeroStar>, g: ptr<Canvas>, dpr: f32, reduced: bool) {
+    if st.lost { return }
+    let css: f32 = maxf(1.0, st.gem_css)
+    let scale: f32 = minf(2.0, if dpr > 0.0 { dpr } else { 1.0 })
+    gpu_resize(g, css, css, scale)
+    if not st.program {
+        gpu_create_frag_program(g, 1, "hero_star_frag")
+        st.program = true
+    }
+    st.lit = true
+    let t: f32 = if reduced { 0.0 } else { st.time_v }
+    let h: f32 = if reduced { 0.0 } else { st.lift_x }
+    let glint: f32 = if reduced { 0.0 } else { sinf(HERO_STAR_PI * st.flash) }
+    let pitch: f32 = if reduced { 0.0 } else { st.pitch_x }
+    let yaw: f32 = if reduced { 0.0 } else { st.yaw_x }
+    let twist: f32 = if reduced { 0.0 } else { st.twist_x }
+    let wpx: f32 = maxf(1.0, roundf(css * scale))
+    gpu_use_program(g, 1)
+    gpu_set_blend(g, GPU_BLEND_NONE)
+    gpu_uniform_3f(g, "angles", (-0.17) + 0.11 * sinf(t * 1.57) + pitch, 0.19 + 0.18 * sinf(t * 1.23) + yaw, (-0.12) + 0.046 * sinf(t * 1.76) + twist)
+    gpu_uniform_4f(g, "pose", 0.0, (-0.045) + 0.048 * sinf(t * 2.18) + 0.075 * h, 1.0 + 0.12 * h + 0.055 * glint + 0.013 * sinf(t * 2.18), 3.1 / wpx)
+    gpu_uniform_4f(g, "light", t, h, glint, if reduced { 1.0 } else { st.spray })
+    gpu_draw_fullscreen(g)
+}
+
+function hero_star_tick(st: ptr<HeroStar>, dt: f32, reduced: bool) {
+    if reduced or dt <= 0.0 { return }
+    let cdt: f32 = minf(0.05, dt)
+    st.time_v += cdt
+    st.spray = minf(1.0, st.spray + cdt / 0.57)
+    st.flash = minf(1.0, st.flash + cdt / 0.46)
+    let got_1: T_f32_f32 = hero_star_advance(st.pitch_x, st.pitch_v, st.y * 0.38, cdt, 0.32)
+    let px: f32 = got_1.v0
+    let pv: f32 = got_1.v1
+    st.pitch_x = px
+    st.pitch_v = pv
+    let got_2: T_f32_f32 = hero_star_advance(st.yaw_x, st.yaw_v, st.flip + st.x * 0.46, cdt, 0.53)
+    let yx: f32 = got_2.v0
+    let yv: f32 = got_2.v1
+    st.yaw_x = yx
+    st.yaw_v = yv
+    let got_3: T_f32_f32 = hero_star_advance(st.twist_x, st.twist_v, st.roll + st.x * 0.14, cdt, 0.39)
+    let tx: f32 = got_3.v0
+    let tv: f32 = got_3.v1
+    st.twist_x = tx
+    st.twist_v = tv
+    let mut pick_4: f32 = 0.0
+    if st.down {
+        pick_4 = -1.2
+    } elif st.hover {
+        pick_4 = 1.0
+    } else {
+        pick_4 = 0.0
+    }
+    let target_lift: f32 = pick_4
+    let got_5: T_f32_f32 = hero_star_advance(st.lift_x, st.lift_v, target_lift, cdt, 0.25)
+    let lx: f32 = got_5.v0
+    let lv: f32 = got_5.v1
+    st.lift_x = lx
+    st.lift_v = lv
+}
+
+function hero_star_set_gem(st: ptr<HeroStar>, w: f32) {
+    if w > 0.0 { st.gem_css = w }
+}
+
+function hero_star_set_link(st: ptr<HeroStar>, l: f32, t: f32, w: f32, h: f32) {
+    if w > 0.0 and h > 0.0 {
+        st.link_l = l
+        st.link_t = t
+        st.link_w = w
+        st.link_h = h
+        st.link_ok = true
+    }
+}
+
+function hero_star_enter(st: ptr<HeroStar>, reduced: bool) {
+    if not st.hover and not reduced and st.flip - st.yaw_x < 0.65 {
+        st.flip += HERO_STAR_PI
+        st.spray = 0.0
+    }
+    st.hover = true
+}
+
+function hero_star_leave(st: ptr<HeroStar>) {
+    st.hover = false
+    st.down = false
+    st.x = 0.0
+    st.y = 0.0
+}
+
+function hero_star_down(st: ptr<HeroStar>) {
+    st.down = true
+}
+
+function hero_star_up(st: ptr<HeroStar>) {
+    st.down = false
+}
+
+function hero_star_click(st: ptr<HeroStar>, reduced: bool) {
+    if reduced { return }
+    st.roll += 6.283185307179586 / 5.0
+    st.lift_v = 24.0
+    st.spray = 0.0
+    st.flash = 0.0
+}
+
+function hero_star_move(st: ptr<HeroStar>, cx: f32, cy: f32) {
+    if st.hover and st.link_ok {
+        st.x = 2.0 * (cx - st.link_l) / st.link_w - 1.0
+        st.y = 2.0 * (cy - st.link_t) / st.link_h - 1.0
+    }
+}
+
+function hero_drop_hit(s: HeroState, cx: f32, cy: f32) -> bool {
+    if not s.drop_rect_ok { return false }
+    return cx >= s.drop_left and cx <= s.drop_left + s.drop_w and cy >= s.drop_top and cy <= s.drop_top + s.drop_h
+}
+
+function hero_ink_leave(f: ptr<HeroInkField>) {
+    f.ptr_live = false
+}
+
+function stage_hero_measure(s: ptr<HeroState>, l: f32, t: f32, w: f32, h: f32, top: f32) {
+    s.drop_left = l
+    s.drop_top = t
+    s.drop_w = w
+    s.drop_h = h
+    s.drop_rect_ok = true
+    s.hero_top = top
+    s.top_ok = true
+    hero_drop_refresh(s)
+}
+
+function stage_hero_tick(s: ptr<HeroState>, dt: f32) {
+    s.time_v += dt
+    s.stir = maxf(0.0, s.stir - dt * 2.2)
+    let clk: f32 = s.time_v
+    hero_ink_stir(&s.ink, dt, s.w, s.h, clk)
+    hero_star_tick(&s.star, dt, false)
+}
+
+function stage_hero_hover(s: ptr<HeroState>, lx: f32, ly: f32) {
+    if s.ink.has_ptr {
+        let d: f32 = hypotf(lx - s.ink.ptr_tx, ly - s.ink.ptr_ty) / maxf(1.0, minf(s.w, s.h))
+        s.stir = minf(1.0, s.stir + d * 2.2)
+    }
+    hero_ink_pointer(&s.ink, lx, ly)
+}
+
+function stage_hero_press(s: ptr<HeroState>, lx: f32, ly: f32, on_drop: bool) {
+    let got_1: T_f32_f32 = hero_drop_at(s[0])
+    let dx: f32 = got_1.v0
+    let dy: f32 = got_1.v1
+    let px: f32 = if on_drop { dx } else { lx }
+    let py: f32 = if on_drop { dy } else { ly }
+    let strength: f32 = if on_drop { 1.0 } else { 0.85 }
+    let kick: f32 = if on_drop { HERO_INK_DROP_KICK } else { HERO_INK_HERO_KICK }
+    hero_ink_press(&s.ink, px, py, lx, ly, strength, kick, s.time_v)
+    s.stir = 1.0
+}
+
+function hero_ink_noise() -> Vec<u8> {
+    let mut out: Vec<u8> = vec_filled<u8>(65536, 0)
+    let mut seed: u32 = 0x9e3779b9
+    for ch in (0 as u64) to 4 {
+        let mut lattice: [f32; 64] = [0.0; 64]
+        for k in (0 as u64) to 64 {
+            lattice[k] = hero_ink_rand_next(&seed)
+        }
+        for y in (0 as u64) to 128 {
+            for x in (0 as u64) to 128 {
+                let gx: f32 = (x as f32) / 128.0 * 8.0
+                let gy: f32 = (y as f32) / 128.0 * 8.0
+                let ix: u64 = (floorf(gx) as u64)
+                let iy: u64 = (floorf(gy) as u64)
+                let fx: f32 = hero_ink_ease(gx - (ix as f32))
+                let fy: f32 = hero_ink_ease(gy - (iy as f32))
+                let x0: u64 = ix % 8
+                let x1: u64 = (ix + 1) % 8
+                let y0_v: u64 = iy % 8
+                let y1_v: u64 = (iy + 1) % 8
+                let a: f32 = lattice[y0_v * 8 + x0]
+                let b: f32 = lattice[y0_v * 8 + x1]
+                let c: f32 = lattice[y1_v * 8 + x0]
+                let d: f32 = lattice[y1_v * 8 + x1]
+                let top: f32 = a + (b - a) * fx
+                let bot: f32 = c + (d - c) * fx
+                let v: f32 = top + (bot - top) * fy
+                out.at[(y * 128 + x) * 4 + ch] = hero_ink_byte01(v)
+            }
+        }
+    }
+    return out
+}
+
+function hero_ink_prepare(f: ptr<HeroInkField>, clock: f32) {
+    for i in (0 as u64) to 6 {
+        let at: f32 = f.pulse_at[i]
+        let age: f32 = if at < 0.0 { -1.0 } else { clock - at }
+        let active: bool = age >= 0.0 and age < HERO_INK_PULSE_SECONDS
+        let o: u64 = i * 4
+        f.pulse_u[o] = f.pulse_x[i]
+        f.pulse_u[o + 1] = f.pulse_y[i]
+        f.pulse_u[o + 2] = if active { age } else { -1.0 }
+        f.pulse_u[o + 3] = if active { f.pulse_str[i] } else { 0.0 }
+    }
+}
+
+function hero_drop_at(s: HeroState) -> T_f32_f32 {
+    if s.drop_ok {
+        return T_f32_f32 { v0: s.drop_x, v1: s.drop_y }
+    }
+    return hero_drop_pos(s)
+}
+
+function hero_emerge(t: f32) -> f32 {
+    let x: f32 = minf(1.0, maxf(0.0, (t - 0.4) / 14.0))
+    let q: f32 = 1.0 - x
+    return 1.0 - powf(q, 2.4)
+}
+
+function hero_ink_sample(p: Vec<f32>, x: f32, y: f32) -> T_f32_f32_f32_f32 {
+    let cx: f32 = minf(47.0, maxf(0.0, x))
+    let cy: f32 = minf(47.0, maxf(0.0, y))
+    let x0f: f32 = floorf(cx)
+    let y0f: f32 = floorf(cy)
+    let x0: u32 = (x0f as u32)
+    let y0_v: u32 = (y0f as u32)
+    let x1: u32 = if 47 < x0 + 1 { 47 } else { x0 + 1 }
+    let y1_v: u32 = if 47 < y0_v + 1 { 47 } else { y0_v + 1 }
+    let fx: f32 = cx - x0f
+    let fy: f32 = cy - y0f
+    let a: u64 = ((y0_v as u64) * 48 + (x0 as u64)) * 4
+    let b: u64 = ((y0_v as u64) * 48 + (x1 as u64)) * 4
+    let c: u64 = ((y1_v as u64) * 48 + (x0 as u64)) * 4
+    let d: u64 = ((y1_v as u64) * 48 + (x1 as u64)) * 4
+    let t0: f32 = p.at[a] + (p.at[b] - p.at[a]) * fx
+    let b0: f32 = p.at[c] + (p.at[d] - p.at[c]) * fx
+    let t1: f32 = p.at[a + 1] + (p.at[b + 1] - p.at[a + 1]) * fx
+    let b1: f32 = p.at[c + 1] + (p.at[d + 1] - p.at[c + 1]) * fx
+    let t2: f32 = p.at[a + 2] + (p.at[b + 2] - p.at[a + 2]) * fx
+    let b2: f32 = p.at[c + 2] + (p.at[d + 2] - p.at[c + 2]) * fx
+    let t3: f32 = p.at[a + 3] + (p.at[b + 3] - p.at[a + 3]) * fx
+    let b3: f32 = p.at[c + 3] + (p.at[d + 3] - p.at[c + 3]) * fx
+    return T_f32_f32_f32_f32 { v0: t0 + (b0 - t0) * fy, v1: t1 + (b1 - t1) * fy, v2: t2 + (b2 - t2) * fy, v3: t3 + (b3 - t3) * fy }
+}
+
+function hero_star_advance(x: f32, v: f32, target: f32, dt: f32, duration: f32) -> T_f32_f32 {
+    let w: f32 = 2.0 * HERO_STAR_PI / duration
+    let offset: f32 = x - target
+    let k: f32 = v + w * offset
+    let decay: f32 = expf((-w) * dt)
+    return T_f32_f32 { v0: target + (offset + k * dt) * decay, v1: (v - w * k * dt) * decay }
+}
+
+function hero_drop_refresh(s: ptr<HeroState>) {
+    if s.drop_rect_ok and s.top_ok {
+        s.drop_x = s.drop_left + s.drop_w * 0.5
+        s.drop_y = s.drop_top - s.hero_top + 160.0 + s.drop_h * 0.62
+        s.drop_ok = true
+    } else {
+        s.drop_ok = false
+    }
+}
+
+function hero_ink_stir(f: ptr<HeroInkField>, dt: f32, vw: f32, vh: f32, clock: f32) {
+    if dt <= 0.0 { return }
+    let live: f32 = if f.ptr_live { 1.0 } else { 0.0 }
+    f.ptr_presence = f.ptr_presence + (live - f.ptr_presence) * (1.0 - expf((-dt) * 2.5))
+    let U: f32 = maxf(1.0, minf(vw, vh))
+    if f.ptr_fresh {
+        f.hand_x = f.ptr_tx
+        f.hand_y = f.ptr_ty
+        f.hand_vx = 0.0
+        f.hand_vy = 0.0
+        f.ptr_fresh = false
+    }
+    let k: f32 = 1.0 - expf((-dt) / 0.06)
+    f.hand_vx = f.hand_vx + ((f.ptr_tx - f.hand_x) / dt / U - f.hand_vx) * k
+    f.hand_vy = f.hand_vy + ((f.ptr_ty - f.hand_y) / dt / U - f.hand_vy) * k
+    let speed: f32 = hypotf(f.hand_vx, f.hand_vy)
+    let cap: f32 = minf(1.0, 3.0 / maxf(speed, 0.000001))
+    f.seg_x0 = f.hand_x
+    f.seg_y0 = f.hand_y
+    f.seg_x1 = f.ptr_tx
+    f.seg_y1 = f.ptr_ty
+    f.hand_x = f.ptr_tx
+    f.hand_y = f.ptr_ty
+    f.hand_u0 = f.hand_vx * cap * HERO_INK_GAIN
+    f.hand_u1 = f.hand_vy * cap * HERO_INK_GAIN
+    f.hand_u3 = f.ptr_presence * (1.0 - expf((-dt) * HERO_INK_COUPLE))
+    let mut keep: u32 = 0
+    let total: u32 = f.press_count
+    for p in 0 to (total as u64) {
+        if clock - f.press_at[p] <= HERO_INK_PRESS {
+            let dst: u64 = (keep as u64)
+            if dst != p {
+                f.press_x[dst] = f.press_x[p]
+                f.press_y[dst] = f.press_y[p]
+                f.press_at[dst] = f.press_at[p]
+                f.press_rate[dst] = f.press_rate[p]
+            }
+            keep = keep + 1
+        }
+    }
+    f.press_count = keep
+    hero_ink_step(f, dt, vw, vh, clock)
+    hero_ink_encode(f)
+}
+
+function hero_ink_pointer(f: ptr<HeroInkField>, x: f32, y: f32) {
+    if not f.ptr_live {
+        f.ptr_live = true
+        f.ptr_fresh = true
+    }
+    f.ptr_tx = x
+    f.ptr_ty = y
+    f.has_ptr = true
+}
+
+function hero_ink_press(f: ptr<HeroInkField>, pulse_x: f32, pulse_y: f32, ptr_x: f32, ptr_y: f32, strength: f32, kick_scale: f32, clock: f32) {
+    hero_ink_emit(f, pulse_x, pulse_y, strength, kick_scale, clock)
+    f.ptr_tx = ptr_x
+    f.ptr_ty = ptr_y
+    f.ptr_live = true
+    f.ptr_fresh = true
+    f.has_ptr = true
+}
+
+function hero_ink_rand_next(seed: ptr<u32>) -> f32 {
+    seed[0] = seed[0] + 0x6d2b79f5
+    let a: u32 = seed[0] ^ (seed[0] >> 15)
+    let b: u32 = 1 | seed[0]
+    let t0: u32 = a * b
+    let t1: u32 = t0 ^ (t0 + (t0 ^ (t0 >> 7)) * (61 | t0))
+    let t2: u32 = t1 ^ (t1 >> 14)
+    return (t2 as f32) / 4294967296.0
+}
+
+function hero_ink_ease(t: f32) -> f32 {
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+function hero_ink_byte01(v: f32) -> u8 {
+    let x: u32 = (floorf(v * 255.0 + 0.5) as u32)
+    if x >= 255 { return 255 }
+    return (x as u8)
+}
+
+function hero_drop_pos(s: HeroState) -> T_f32_f32 {
+    let w: f32 = s.w
+    let g: f32 = minf(48.0, maxf(16.0, w * 0.04))
+    let content_w: f32 = minf(w - 2.0 * g, 1200.0)
+    let content_x: f32 = (w - content_w) * 0.5
+    let cap: f32 = minf(48.0, content_w / 3.695)
+    let drop_w: f32 = cap * 316.0 / 450.54
+    let dx: f32 = content_x + drop_w * 0.5
+    let pad_top: f32 = minf(120.0, maxf(56.0, w * 0.07))
+    let dy: f32 = 160.0 + pad_top + cap * 0.62
+    return T_f32_f32 { v0: dx, v1: dy }
+}
+
+function hero_ink_encode(f: ptr<HeroInkField>) {
+    let mut i: u64 = 0
+    while i < 2304 {
+        let o: u64 = i * 4
+        f.bytes.at[o] = hero_ink_byte(f.state_v.at[o], 63.5)
+        f.bytes.at[o + 1] = hero_ink_byte(f.state_v.at[o + 1], 63.5)
+        f.bytes.at[o + 2] = hero_ink_byte(f.state_v.at[o + 2], 127.0)
+        f.bytes.at[o + 3] = hero_ink_byte(f.state_v.at[o + 3], 127.0)
+        i += 1
+    }
+}
+
+function hero_ink_emit(f: ptr<HeroInkField>, x: f32, y: f32, strength: f32, kick_scale: f32, clock: f32) {
+    let c: u64 = (f.pulse_cursor as u64)
+    f.pulse_x[c] = x
+    f.pulse_y[c] = y
+    f.pulse_at[c] = clock
+    f.pulse_str[c] = strength
+    f.pulse_cursor = (f.pulse_cursor + 1) % 6
+    if f.press_count >= 4 {
+        for i in (0 as u64) to 3 {
+            f.press_x[i] = f.press_x[i + 1]
+            f.press_y[i] = f.press_y[i + 1]
+            f.press_at[i] = f.press_at[i + 1]
+            f.press_rate[i] = f.press_rate[i + 1]
+        }
+        f.press_count = 3
+    }
+    let p: u64 = (f.press_count as u64)
+    f.press_x[p] = x
+    f.press_y[p] = y
+    f.press_at[p] = clock
+    f.press_rate[p] = HERO_INK_KICK * kick_scale * HERO_INK_PI / (2.0 * HERO_INK_PRESS)
+    f.press_count = f.press_count + 1
+}
+
+function hero_ink_byte(v: f32, scale: f32) -> u8 {
+    let x: f32 = 128.0 + v * scale
+    if x <= 0.0 {
+        return 0
+    }
+    if x >= 255.0 { return 255 }
+    return ((floorf(x + 0.5) as u32) as u8)
+}

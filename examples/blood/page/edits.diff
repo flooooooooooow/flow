@@ -1,0 +1,65 @@
+ function price(qty: u64) -> u64 {
+-    return if qty >= 10 { 20 } else { 25 }
++    return if qty >= 10 { 18 } else { 25 }
+ }
+@@
+-function price(qty: u64) -> u64 {
+-    return if qty >= 10 { 20 } else { 25 }
++function price(qty: u64, bulk_at: u64) -> u64 {
++    return if qty >= bulk_at { 20 } else { 25 }
+ }
+@@
+ function subtotal(qty: u64) -> u64 {
+-    return price(qty) * qty
++    return price(qty) * qty * 9 / 10
+ }
+@@
+-function subtotal(qty: u64) -> u64 {
+-    return price(qty) * qty
++function subtotal(qty: u64, pct_off: u64) -> u64 {
++    return price(qty) * qty * (100 - pct_off) / 100
+ }
+@@
+ function price_tag(qty: u64) -> string {
+-    return concat(fmt_u64(price(qty)), " USD each")
++    return concat(fmt_u64(price(qty)), " USD / item")
+ }
+@@
+-function price_tag(qty: u64) -> string {
+-    return concat(fmt_u64(price(qty)), " USD each")
++function price_tag(qty: u64, unit: string) -> string {
++    return concat(fmt_u64(price(qty)), unit)
+ }
+@@
+ function with_tax(qty: u64) -> u64 {
+-    return subtotal(qty) * 108 / 100
++    return subtotal(qty) * 110 / 100
+ }
+@@
+-function with_tax(qty: u64) -> u64 {
+-    return subtotal(qty) * 108 / 100
++function with_tax(qty: u64, rate: u64) -> u64 {
++    return subtotal(qty) * (100 + rate) / 100
+ }
+@@
+ function shipping(qty: u64) -> u64 {
+-    return if subtotal(qty) >= 50 { 0 } else { 8 }
++    return if subtotal(qty) >= 75 { 0 } else { 8 }
+ }
+@@
+-function shipping(qty: u64) -> u64 {
+-    return if subtotal(qty) >= 50 { 0 } else { 8 }
++function shipping(qty: u64, free_at: u64) -> u64 {
++    return if subtotal(qty) >= free_at { 0 } else { 8 }
+ }
+@@
+ function receipt(qty: u64) -> string {
+-    return concat("total: ", fmt_u64(with_tax(qty) + shipping(qty)))
++    return concat("due: ", fmt_u64(with_tax(qty) + shipping(qty)))
+ }
+@@
+-function receipt(qty: u64) -> string {
+-    return concat("total: ", fmt_u64(with_tax(qty) + shipping(qty)))
++function receipt(qty: u64, label: string) -> string {
++    return concat(label, fmt_u64(with_tax(qty) + shipping(qty)))
+ }

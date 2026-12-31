@@ -27,6 +27,22 @@ The last command runs every program in strict mode and compares its output
 with its `.expected` file. It runs those three files with `flow test`,
 which checks each failing test against the `.expected` file named for it.
 
+## The page
+
+[`page/`](page/) is Blood's home page, ported to Flow and turned blue. Each
+section has a tab. Pull it and Blood's page turns back to show the Flow
+version. `art/` draws the pictures, `src/` holds the programs the cards
+print, and `build.flow` writes the page to `site/vs-blood/`. The models behind
+the live pictures are in `src/` too: the code on the card is the code that
+runs.
+
+```
+flow tool examples/blood/page/build.flow
+```
+
+It needs `emcc`. With `--check` it needs only a C compiler, and fails when
+`site/vs-blood/` is out of date.
+
 ## The eleven ports
 
 | Blood example | Flow port | What it shows |
