@@ -1,0 +1,42 @@
+# str_utf8_at, str_is_unicode_ws and str_next_word.
+import "stdlib/string.flow"
+
+function count_words(s: string) -> i32 {
+    let mut n: i32 = 0
+    let mut w: Word = str_next_word(s, 0)
+    while w.found {
+        n = n + 1
+        w = str_next_word(s, w.end)
+    }
+    return n
+}
+
+function main() -> i32 {
+    if str_utf8_at("A", 0) != 65 { return 1 }
+    if str_utf8_at("é", 0) != 233 { return 2 }
+    if str_utf8_at("€", 0) != 8364 { return 3 }
+    if str_utf8_at("😀", 0) != 128512 { return 4 }
+    if str_utf8_at("é", 1) != 0 - 1 { return 5 }
+
+    # White_Space holds 25 code points (Unicode, PropList.txt).
+    let mut total: i32 = 0
+    for c in 0..1114112 {
+        if str_is_unicode_ws(c) { total = total + 1 }
+    }
+    if total != 25 { return 6 }
+    # A zero width space (U+200B) is not one of them.
+    if str_is_unicode_ws(8203) { return 7 }
+
+    if count_words("") != 0 or count_words("  \t\n ") != 0 { return 10 }
+    if count_words("one") != 1 { return 11 }
+    # no-break space, ideographic space, thin space
+    if count_words(" a\xC2\xA0b\xE3\x80\x80cd\xE2\x80\x89\xE2\x80\x89e ") != 4 { return 12 }
+
+    let s: string = "\xE3\x80\x80flow été "
+    let w: Word = str_next_word(s, 0)
+    if w.start != 3 or w.end != 7 { return 13 }
+    let v: Word = str_next_word(s, w.end)
+    if v.start != 8 or v.end != 13 { return 14 }
+    if str_next_word(s, v.end).found { return 15 }
+    return 0
+}

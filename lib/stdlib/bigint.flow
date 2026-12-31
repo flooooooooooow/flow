@@ -1,6 +1,14 @@
-# Big integer support for Project Euler (#252).
-# Limb-based unsigned magnitude + separate sign. Ops are functions (no operator
-# overloading yet). Enough for factorial / binomial / mod_pow style problems.
+# Big integers: a magnitude in 32-bit limbs, lowest first, and a sign.
+#
+#   bigint_parse(s)  bigint_format(a, buf, cap)     decimal text
+#   bigint_from_bytes(p, n)  bigint_to_bytes(a, p, n)  big-endian bytes
+#   bigint_add  bigint_sub  bigint_mul  bigint_div_rem
+#   bigint_mod_pow(base, exp, modulus)              all three of any size
+#
+# Every result is a new number that the caller frees with bigint_free.
+#
+# bigint_mod_pow takes a time that depends on its arguments. Do not use it
+# with a secret exponent.
 
 extern {
     function calloc(nmemb: i64, size: i64) -> ptr<void>
@@ -354,4 +362,351 @@ function bigint_to_i64(a: BigInt) -> i64 {
         return 0 - v
     }
     return v
+}
+
+# A quotient and a remainder. The quotient is cut toward zero, and the
+# remainder has the sign of the dividend: a = quot * b + rem.
+struct BigIntDivRem {
+    quot: BigInt,
+    rem: BigInt
+}
+
+# a divided by b. A zero divisor gives two zeros.
+# Knuth, "The Art of Computer Programming", volume 2, algorithm 4.3.1 D.
+function bigint_div_rem(a: BigInt, b: BigInt) -> BigIntDivRem {
+    if a.sign == 0 or b.sign == 0 {
+        return BigIntDivRem { quot: bigint_from_i64(0), rem: bigint_from_i64(0) }
+    }
+    if bigint_cmp_abs(a, b) < 0 {
+        return BigIntDivRem { quot: bigint_from_i64(0), rem: bigint_clone(a) }
+    }
+    if b.len == 1 {
+        let d: u32 = b.limbs[0]
+        let mut q1: BigInt = bigint_div_u32(a, d)
+        q1.sign = a.sign * b.sign
+        let mut r1: BigInt = bigint_from_i64(bigint_mod_u32(a, d) as i64)
+        r1.sign = r1.sign * a.sign
+        return BigIntDivRem { quot: q1, rem: r1 }
+    }
+    let n: i32 = b.len
+    let m: i32 = a.len - n
+    # Shift both so that the top bit of the divisor is set.
+    let mut sh: i32 = 0
+    let mut top: u32 = b.limbs[n - 1]
+    while top < 2147483648 {
+        top = top << 1
+        sh = sh + 1
+    }
+    let mut v: BigInt = bigint_new(n)
+    let mut u: BigInt = bigint_new(a.len + 1)
+    let mut i: i32 = n - 1
+    @max_iterations(65536)
+    while i >= 0 {
+        let mut lo: u64 = 0
+        if i > 0 {
+            lo = b.limbs[i - 1] as u64
+        }
+        v.limbs[i] = ((((b.limbs[i] as u64) << 32 | lo) << sh) >> 32) as u32
+        i = i - 1
+    }
+    i = a.len
+    @max_iterations(65536)
+    while i >= 0 {
+        let mut hi: u64 = 0
+        let mut lo: u64 = 0
+        if i < a.len {
+            hi = a.limbs[i] as u64
+        }
+        if i > 0 {
+            lo = a.limbs[i - 1] as u64
+        }
+        u.limbs[i] = (((hi << 32 | lo) << sh) >> 32) as u32
+        i = i - 1
+    }
+    let mut q: BigInt = bigint_new(m + 1)
+    let v1: u64 = v.limbs[n - 1] as u64
+    let v2: u64 = v.limbs[n - 2] as u64
+    let base: u64 = 4294967296
+    let mut j: i32 = m
+    @max_iterations(65536)
+    while j >= 0 {
+        let num: u64 = (u.limbs[j + n] as u64) << 32 | (u.limbs[j + n - 1] as u64)
+        let mut qhat: u64 = num / v1
+        let mut rhat: u64 = num % v1
+        let mut fix: bool = true
+        while fix {
+            fix = false
+            if qhat >= base or qhat * v2 > (rhat << 32 | (u.limbs[j + n - 2] as u64)) {
+                qhat = qhat - 1
+                rhat = rhat + v1
+                fix = rhat < base
+            }
+        }
+        # Subtract qhat * v from the top of u.
+        let mut borrow: u64 = 0
+        let mut carry: u64 = 0
+        i = 0
+        @max_iterations(65536)
+        while i < n {
+            let p: u64 = qhat * (v.limbs[i] as u64) + carry
+            carry = p >> 32
+            let part: u64 = (p as u32) as u64
+            let have: u64 = u.limbs[i + j] as u64
+            let need: u64 = part + borrow
+            borrow = 0
+            if have < need {
+                borrow = 1
+            }
+            u.limbs[i + j] = (have + base - need) as u32
+            i = i + 1
+        }
+        let have2: u64 = u.limbs[j + n] as u64
+        let need2: u64 = carry + borrow
+        u.limbs[j + n] = (have2 + base - need2) as u32
+        if have2 < need2 {
+            # qhat was one too large: add v back.
+            qhat = qhat - 1
+            let mut c: u64 = 0
+            i = 0
+            @max_iterations(65536)
+            while i < n {
+                c = c + (u.limbs[i + j] as u64) + (v.limbs[i] as u64)
+                u.limbs[i + j] = c as u32
+                c = c >> 32
+                i = i + 1
+            }
+            u.limbs[j + n] = ((u.limbs[j + n] as u64) + c) as u32
+        }
+        q.limbs[j] = qhat as u32
+        j = j - 1
+    }
+    q.len = m + 1
+    q.sign = a.sign * b.sign
+    let mut r: BigInt = bigint_new(n)
+    i = 0
+    @max_iterations(65536)
+    while i < n {
+        r.limbs[i] = ((((u.limbs[i + 1] as u64) << 32 | (u.limbs[i] as u64)) >> sh)) as u32
+        i = i + 1
+    }
+    r.len = n
+    r.sign = a.sign
+    bigint_free(u)
+    bigint_free(v)
+    return BigIntDivRem { quot: bigint_normalize(q), rem: bigint_normalize(r) }
+}
+
+# a reduced to 0 .. |m| - 1, whatever the sign of a. Zero when m is zero.
+function bigint_mod(a: BigInt, m: BigInt) -> BigInt {
+    let d: BigIntDivRem = bigint_div_rem(a, m)
+    bigint_free(d.quot)
+    if d.rem.sign >= 0 {
+        return d.rem
+    }
+    let mut up: BigInt = bigint_sub_abs(m, d.rem)
+    bigint_free(d.rem)
+    return up
+}
+
+# base ^ exp reduced by modulus. Zero when exp is negative or the modulus
+# is less than 1.
+function bigint_mod_pow(base: BigInt, exp: BigInt, modulus: BigInt) -> BigInt {
+    if exp.sign < 0 or modulus.sign <= 0 {
+        return bigint_from_i64(0)
+    }
+    let one: BigInt = bigint_from_i64(1)
+    let mut result: BigInt = bigint_mod(one, modulus)
+    bigint_free(one)
+    let b: BigInt = bigint_mod(base, modulus)
+    let mut i: i32 = exp.len * 32 - 1
+    @max_iterations(2097152)
+    while i >= 0 {
+        let sq: BigInt = bigint_mul(result, result)
+        bigint_free(result)
+        result = bigint_mod(sq, modulus)
+        bigint_free(sq)
+        if ((exp.limbs[i / 32] >> (i % 32) as u32) & 1) == 1 {
+            let pr: BigInt = bigint_mul(result, b)
+            bigint_free(result)
+            result = bigint_mod(pr, modulus)
+            bigint_free(pr)
+        }
+        i = i - 1
+    }
+    bigint_free(b)
+    return result
+}
+
+# How many bytes the magnitude takes. Zero takes none.
+function bigint_byte_len(a: BigInt) -> i32 {
+    if a.sign == 0 or a.len == 0 {
+        return 0
+    }
+    let mut n: i32 = a.len * 4 - 4
+    let mut top: u32 = a.limbs[a.len - 1]
+    while top != 0 {
+        n = n + 1
+        top = top >> 8
+    }
+    return n
+}
+
+# The number whose magnitude is the n bytes at p, highest first.
+function bigint_from_bytes(p: ptr<u8>, n: i32) -> BigInt {
+    let mut a: BigInt = bigint_new(n / 4 + 1)
+    let mut i: i32 = 0
+    @max_iterations(262144)
+    while i < n {
+        let at: i32 = n - 1 - i
+        a.limbs[i / 4] = a.limbs[i / 4] | ((p[at] as u32) << ((i % 4) * 8) as u32)
+        i = i + 1
+    }
+    a.len = n / 4 + 1
+    a.sign = 1
+    return bigint_normalize(a)
+}
+
+# The magnitude as exactly n bytes at p, highest first, with zeros in
+# front. False when it needs more than n bytes. The sign is not written.
+function bigint_to_bytes(a: BigInt, p: ptr<u8>, n: i32) -> bool {
+    if bigint_byte_len(a) > n {
+        return false
+    }
+    let mut i: i32 = 0
+    @max_iterations(262144)
+    while i < n {
+        let mut b: u8 = 0
+        if i / 4 < a.len {
+            b = (a.limbs[i / 4] >> ((i % 4) * 8) as u32) as u8
+        }
+        p[n - 1 - i] = b
+        i = i + 1
+    }
+    return true
+}
+
+struct ParseBigInt {
+    value: BigInt,
+    ok: bool
+}
+
+# A decimal integer with an optional sign, and nothing else in the text.
+# The value is zero when ok is false, and has to be freed in both cases.
+function bigint_parse(s: string) -> ParseBigInt {
+    let p: ptr<u8> = s as ptr<u8>
+    let mut i: i32 = 0
+    let mut neg: bool = false
+    if p[0] == 45 or p[0] == 43 {
+        neg = p[0] == 45
+        i = 1
+    }
+    let first: i32 = i
+    let mut a: BigInt = bigint_new(4)
+    a.sign = 1
+    @max_iterations(1048576)
+    while p[i] >= 48 and p[i] <= 57 {
+        # a = a * 10^k + the next k digits, up to nine at a time
+        let mut mul: u64 = 1
+        let mut add: u64 = 0
+        let mut k: i32 = 0
+        while k < 9 and p[i] >= 48 and p[i] <= 57 {
+            mul = mul * 10
+            add = add * 10 + (p[i] as u64 - 48)
+            i = i + 1
+            k = k + 1
+        }
+        let mut j: i32 = 0
+        @max_iterations(65536)
+        while j < a.len {
+            add = add + (a.limbs[j] as u64) * mul
+            a.limbs[j] = add as u32
+            add = add >> 32
+            j = j + 1
+        }
+        if add != 0 {
+            a = bigint_ensure(a, a.len + 1)
+            a.limbs[a.len] = add as u32
+            a.len = a.len + 1
+        }
+    }
+    if i == first or p[i] != 0 {
+        bigint_free(a)
+        return ParseBigInt { value: bigint_from_i64(0), ok: false }
+    }
+    a = bigint_normalize(a)
+    if neg {
+        a.sign = 0 - a.sign
+    }
+    return ParseBigInt { value: a, ok: true }
+}
+
+# A buffer of this size holds the decimal text of a, with its final zero.
+function bigint_format_cap(a: BigInt) -> i32 {
+    return a.len * 10 + 12
+}
+
+# The decimal text of a in buf, ended by a zero byte. Returns its length,
+# or -1 when cap is too small.
+function bigint_format(a: BigInt, buf: ptr<u8>, cap: i32) -> i32 {
+    if cap < 2 {
+        return 0 - 1
+    }
+    if a.sign == 0 or a.len == 0 {
+        buf[0] = 48
+        buf[1] = 0
+        return 1
+    }
+    # Digits from the lowest, nine at a time, then turned round.
+    let mut left: BigInt = bigint_clone(a)
+    let mut n: i32 = 0
+    let mut fits: bool = true
+    @max_iterations(1048576)
+    while left.len > 0 and fits {
+        let mut rem: u64 = 0
+        let mut i: i32 = left.len - 1
+        @max_iterations(65536)
+        while i >= 0 {
+            let cur: u64 = rem << 32 | (left.limbs[i] as u64)
+            left.limbs[i] = (cur / 1000000000) as u32
+            rem = cur % 1000000000
+            i = i - 1
+        }
+        while left.len > 0 and left.limbs[left.len - 1] == 0 {
+            left.len = left.len - 1
+        }
+        let mut k: i32 = 0
+        while fits and k < 9 and (left.len > 0 or rem > 0) {
+            if n + 2 > cap {
+                fits = false
+            } else {
+                buf[n] = (48 as u64 + rem % 10) as u8
+                rem = rem / 10
+                n = n + 1
+            }
+            k = k + 1
+        }
+    }
+    bigint_free(left)
+    if fits and a.sign < 0 {
+        if n + 2 > cap {
+            fits = false
+        } else {
+            buf[n] = 45
+            n = n + 1
+        }
+    }
+    if not fits {
+        buf[0] = 0
+        return 0 - 1
+    }
+    let mut i: i32 = 0
+    @max_iterations(1048576)
+    while i < n / 2 {
+        let c: u8 = buf[i]
+        buf[i] = buf[n - 1 - i]
+        buf[n - 1 - i] = c
+        i = i + 1
+    }
+    buf[n] = 0
+    return n
 }

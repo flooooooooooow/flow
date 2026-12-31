@@ -7,7 +7,7 @@
 # Encoding policy: docs/library/strings.md.
 
 extern {
-    function snprintf(buf: ptr<i8>, size: i64, fmt: string, val: i32) -> i32
+    function snprintf(buf: ptr<u8>, n: i64, fmt: string, ...) -> i32
     function strlen(s: string) -> i64
     function strcmp(a: string, b: string) -> i32
     function malloc(size: i64) -> ptr<void>
@@ -574,4 +574,78 @@ export function str_utf8_valid(s: string) -> bool {
         i = i + l
     }
     return true
+}
+
+# The code point of the UTF-8 sequence at `s[i]`, or -1 when the bytes
+# there are not valid UTF-8.
+export function str_utf8_at(s: string, i: i32) -> i32 {
+    let l: i32 = str_utf8_next(s, i)
+    let p: ptr<u8> = s as ptr<u8>
+    if l == 1 {
+        return p[i] as i32
+    }
+    if l == 2 {
+        return (p[i] as i32 - 192) * 64 + (p[i + 1] as i32 - 128)
+    }
+    if l == 3 {
+        return (p[i] as i32 - 224) * 4096 + (p[i + 1] as i32 - 128) * 64 + (p[i + 2] as i32 - 128)
+    }
+    if l == 4 {
+        return (p[i] as i32 - 240) * 262144 + (p[i + 1] as i32 - 128) * 4096 + (p[i + 2] as i32 - 128) * 64 + (p[i + 3] as i32 - 128)
+    }
+    return 0 - 1
+}
+
+# True for the 25 code points that Unicode gives the White_Space property.
+export function str_is_unicode_ws(c: i32) -> bool {
+    if (c >= 9 and c <= 13) or c == 32 or c == 133 or c == 160 {
+        return true
+    }
+    if c < 5760 {
+        return false
+    }
+    return c == 5760 or (c >= 8192 and c <= 8202) or c == 8232 or c == 8233 or c == 8239 or c == 8287 or c == 12288
+}
+
+# A word of a string: s[start .. end). `found` is false after the last one.
+export struct Word {
+    start: i32,
+    end: i32,
+    found: bool
+}
+
+# The first word at or after byte `from`. Words are separated by Unicode
+# white space. Bytes that are not valid UTF-8 belong to a word.
+#
+#     let mut w: Word = str_next_word(line, 0)
+#     while w.found {
+#         use(line, w.start, w.end)
+#         w = str_next_word(line, w.end)
+#     }
+export function str_next_word(s: string, from: i32) -> Word {
+    let n: i32 = strlen(s) as i32
+    let mut i: i32 = from
+    while i < n {
+        let l: i32 = str_utf8_next(s, i)
+        if l == 0 or not str_is_unicode_ws(str_utf8_at(s, i)) {
+            break
+        }
+        i = i + l
+    }
+    if i >= n {
+        return Word { start: n, end: n, found: false }
+    }
+    let start: i32 = i
+    while i < n {
+        let l: i32 = str_utf8_next(s, i)
+        if l == 0 {
+            i = i + 1
+        } else {
+            if str_is_unicode_ws(str_utf8_at(s, i)) {
+                break
+            }
+            i = i + l
+        }
+    }
+    return Word { start: start, end: i, found: true }
 }

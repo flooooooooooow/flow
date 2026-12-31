@@ -89,3 +89,25 @@ document and `io_read_file` when it is a blob.
 `runtime_string_concat`, `runtime_parse_format` and `runtime_buffered_io`
 from the workload stdout (`allocations: N`) and, when set, from the #740
 memory profile.
+
+## Words
+
+`str_next_word(s, from)` finds the next word at or after a byte offset. Words are separated by the 25
+code points that Unicode calls `White_Space`, so a no-break space or an ideographic space ends a word too.
+It does not allocate.
+
+```flow
+import "stdlib/string.flow"
+
+function main() -> i32 {
+    let line: string = "three small words"
+    let mut n: i32 = 0
+    let mut w: Word = str_next_word(line, 0)
+    while w.found {
+        n = n + 1
+        w = str_next_word(line, w.end)
+    }
+    println(n)
+    return 0
+}
+```
