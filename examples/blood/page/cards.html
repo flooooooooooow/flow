@@ -167,7 +167,7 @@
     <div class="next-code">{{code heart}}</div>
   </div>
   <h3 class="ways-head">one heart, twelve ways to run it.</h3>
-  <p class="who-lead">the model is written once, in <code>heart.flow</code>. each way below is one more small file, or no file at all. the output is what each one printed.</p>
+  <p class="who-lead">the model is in <code>heart.flow</code>. ten of these run it as it is. the GPU kernel repeats its equation, and the shader draws its shape. the output is what each one printed.</p>
   <div class="ways">
     <div class="ways-tabs" role="tablist" aria-label="Ways to run the heart"><button type="button" role="tab" id="way-tab-0" aria-controls="way-0" aria-selected="true" tabindex="0">native</button><button type="button" role="tab" id="way-tab-1" aria-controls="way-1" aria-selected="false" tabindex="-1">the C</button><button type="button" role="tab" id="way-tab-2" aria-controls="way-2" aria-selected="false" tabindex="-1">MLIR</button><button type="button" role="tab" id="way-tab-3" aria-controls="way-3" aria-selected="false" tabindex="-1">in memory</button><button type="button" role="tab" id="way-tab-4" aria-controls="way-4" aria-selected="false" tabindex="-1">the browser</button><button type="button" role="tab" id="way-tab-5" aria-controls="way-5" aria-selected="false" tabindex="-1">every rate</button><button type="button" role="tab" id="way-tab-6" aria-controls="way-6" aria-selected="false" tabindex="-1">command line</button><button type="button" role="tab" id="way-tab-7" aria-controls="way-7" aria-selected="false" tabindex="-1">sound</button><button type="button" role="tab" id="way-tab-8" aria-controls="way-8" aria-selected="false" tabindex="-1">light</button><button type="button" role="tab" id="way-tab-9" aria-controls="way-9" aria-selected="false" tabindex="-1">the GPU</button><button type="button" role="tab" id="way-tab-10" aria-controls="way-10" aria-selected="false" tabindex="-1">every core</button><button type="button" role="tab" id="way-tab-11" aria-controls="way-11" aria-selected="false" tabindex="-1">a small device</button></div>
     <div class="way" role="tabpanel" id="way-0" aria-labelledby="way-tab-0">
@@ -183,11 +183,11 @@
       {{way run}}
     </div>
     <div class="way" role="tabpanel" id="way-3" aria-labelledby="way-tab-3" hidden>
-      <div class="way-run"><p class="way-cmd">flow jit run.flow</p><div class="way-out">12</div><p class="way-why">no program is written to disk. add --hot-reload and edits go into the heart while it beats.</p></div>
+      <div class="way-run"><p class="way-cmd">flow jit run.flow</p><div class="way-out">12</div><p class="way-why">no program is written to disk. with --hot-reload it watches the file and swaps in what you change.</p></div>
       {{way run}}
     </div>
     <div class="way" role="tabpanel" id="way-4" aria-labelledby="way-tab-4" hidden>
-      <div class="way-run"><p class="way-cmd">emcc page.c -o page.wasm</p><div class="way-out">you are looking at it</div><p class="way-why">the heart above is this model as WebAssembly.</p></div>
+      <div class="way-run"><p class="way-cmd">emcc page.c -o page.wasm</p><div class="way-out">you are looking at it</div><p class="way-why">the heart above is the same equation as WebAssembly, in steps of 5 ms.</p></div>
       {{way heart}}
     </div>
     <div class="way" role="tabpanel" id="way-5" aria-labelledby="way-tab-5" hidden>
