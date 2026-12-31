@@ -37,9 +37,9 @@ export struct JNode {
 }
 
 export struct JDoc {
-    src: ptr<u8>,
+    src: span<u8>,
     len: i32,
-    nodes: ptr<JNode>,
+    nodes: span<mut JNode>,
     n: i32,
     cap: i32,
     pos: i32,
@@ -50,24 +50,23 @@ export struct JDoc {
 @noinline
 function jd_grow(d: ptr<JDoc>) {
     let nc: i32 = d.cap * 2
-    d.nodes = realloc(d.nodes as ptr<void>, (nc as i64) * (sizeof<JNode>() as i64)) as ptr<JNode>
+    let room: ptr<JNode> = realloc(&d.nodes[0], (nc as i64) * (sizeof<JNode>() as i64))
+    d.nodes = room[0..nc]
     d.cap = nc
 }
 
+# A new node, written whole: one bounds check for its seven fields.
 @always_inline
-function jd_alloc(d: ptr<JDoc>, kind: i32, start: i32) -> i32 {
+function jd_node(d: ptr<JDoc>, kind: i32, start: i32, end: i32, key_start: i32, key_end: i32) -> i32 {
     if d.n >= d.cap { jd_grow(d) }
     let id: i32 = d.n
-    d.n = d.n + 1
-    d.nodes[id].kind = kind
-    d.nodes[id].start = start
-    d.nodes[id].end = start
-    d.nodes[id].child = J_NONE
-    d.nodes[id].next = J_NONE
-    d.nodes[id].key_start = 0
-    d.nodes[id].key_end = 0
+    d.n = id + 1
+    d.nodes[id] = JNode { kind: kind, start: start, end: end, child: J_NONE, next: J_NONE, key_start: key_start, key_end: key_end }
     return id
 }
+
+@always_inline
+function jd_alloc(d: ptr<JDoc>, kind: i32, start: i32) -> i32 { return jd_node(d, kind, start, start, 0, 0) }
 
 function jd_ws(d: ptr<JDoc>) {
     # Compact JSON has no whitespace here: leave before the loop.
@@ -87,7 +86,7 @@ function jd_ws(d: ptr<JDoc>) {
 # Skip a string starting at the opening quote; pos ends after the closing one.
 function jd_skip_string(d: ptr<JDoc>) -> bool {
     # The cursor stays in a local while the bytes are read.
-    let src: ptr<u8> = d.src
+    let src: span<u8> = d.src
     let len: i32 = d.len
     let mut pos: i32 = d.pos + 1
     while pos < len {
@@ -232,7 +231,7 @@ function jd_value(d: ptr<JDoc>, depth: i32) -> i32 {
     }
     if c == 45 or (c >= 48 and c <= 57) {
         let id: i32 = jd_alloc(d, J_NUM, start)
-        let src: ptr<u8> = d.src
+        let src: span<u8> = d.src
         let len: i32 = d.len
         let mut pos: i32 = d.pos + 1
         let mut more: bool = pos < len
@@ -272,10 +271,11 @@ function jd_value(d: ptr<JDoc>, depth: i32) -> i32 {
 # it, so a caller can read a stream of values one at a time.
 export function json_parse_prefix(src: ptr<u8>, len: i32) -> JDoc {
     let cap: i32 = 64
+    let room: ptr<JNode> = calloc(cap as i64, sizeof<JNode>() as i64)
     let mut d: JDoc = JDoc {
-        src: src,
+        src: src[0..len],
         len: len,
-        nodes: calloc(cap as i64, sizeof<JNode>() as i64) as ptr<JNode>,
+        nodes: room[0..cap],
         n: 0,
         cap: cap,
         pos: 0,
@@ -289,10 +289,12 @@ export function json_parse_prefix(src: ptr<u8>, len: i32) -> JDoc {
 # An empty document whose node table json_parse_into fills.
 export function json_doc() -> JDoc {
     let cap: i32 = 64
+    let room: ptr<JNode> = calloc(cap as i64, sizeof<JNode>() as i64)
+    let none: ptr<u8> = null
     return JDoc {
-        src: null as ptr<u8>,
+        src: none[0..0],
         len: 0,
-        nodes: calloc(cap as i64, sizeof<JNode>() as i64) as ptr<JNode>,
+        nodes: room[0..cap],
         n: 0,
         cap: cap,
         pos: 0,
@@ -305,7 +307,7 @@ export function json_doc() -> JDoc {
 # nodes of the last value are overwritten, so a reader of many values keeps
 # one table.
 export function json_parse_into(d: ptr<JDoc>, src: ptr<u8>, len: i32) {
-    d.src = src
+    d.src = src[0..len]
     d.len = len
     d.n = 0
     d.pos = 0
@@ -327,14 +329,18 @@ function jd_ends(c: i32) -> bool {
 # place and leave the index after it. Offsets in the nodes count from the
 # start of the indexed text. The nodes are the ones jd_value makes.
 export function json_read(d: ptr<JDoc>, ix: ptr<JsonIndex>) {
-    d.src = if ix.n > 0 { &ix.src[0] } else { null as ptr<u8> }
+    d.src = ix.src
     d.len = ix.n
     d.n = 0
     d.err = 1
     d.root = 0
-    let src: ptr<u8> = if ix.n > 0 { &ix.src[0] } else { null as ptr<u8> }
+    let src: span<u8> = ix.src
     let n: i32 = ix.n
-    # The open arrays and objects: the node of each and its last child.
+    # The innermost open array or object: its node, its last child and
+    # whether it is an object. The ones around it wait in `open` and `last`.
+    let mut holder: i32 = J_NONE
+    let mut prev: i32 = J_NONE
+    let mut object: bool = false
     let mut open: [i32; 200]
     let mut last: [i32; 200]
     let mut depth: i32 = 0
@@ -345,80 +351,81 @@ export function json_read(d: ptr<JDoc>, ix: ptr<JsonIndex>) {
         let start: i32 = ji_place(ix, 0)
         if start >= n { return }
         let c: i32 = src[start] as i32
-        let v: i32 = jd_alloc(d, J_STR, start)
-        d.nodes[v].key_start = key_start
-        d.nodes[v].key_end = key_end
+        let mut kind: i32 = J_STR
+        let mut end: i32 = start + 1
         if c == 34 {
             let close: i32 = ji_place(ix, 1)
             if close >= n { return }
-            d.nodes[v].end = close + 1
+            end = close + 1
             ji_skip(ix, 2)
         } elif c == 123 or c == 91 {
-            d.nodes[v].kind = if c == 123 { J_OBJ } else { J_ARR }
+            kind = if c == 123 { J_OBJ } else { J_ARR }
             ji_skip(ix, 1)
             if ji_byte(ix, 0) as i32 == c + 2 {
-                d.nodes[v].end = ji_place(ix, 0) + 1
+                end = ji_place(ix, 0) + 1
                 ji_skip(ix, 1)
             } else {
                 if depth >= JD_DEPTH { return }
-                open[depth] = v
-                last[depth] = J_NONE
+                open[depth] = holder
+                last[depth] = prev
                 depth = depth + 1
+                holder = jd_node(d, kind, start, end, key_start, key_end)
+                prev = J_NONE
+                object = c == 123
                 key_start = 0
                 key_end = 0
-                if c == 123 {
-                    if not jd_key(ix, &key_start, &key_end) { return }
-                }
+                if object and not jd_key(ix, &key_start, &key_end) { return }
                 continue
             }
         } else {
-            let mut pos: i32 = start + 1
             if c == 45 or (c >= 48 and c <= 57) {
-                d.nodes[v].kind = J_NUM
-                while pos < n and jd_number_byte(src[pos] as i32) { pos = pos + 1 }
+                kind = J_NUM
+                while end < n and jd_number_byte(src[end] as i32) { end = end + 1 }
             } else {
                 d.pos = start
                 if c == 116 and jd_lit(d, "true") {
-                    d.nodes[v].kind = J_TRUE
+                    kind = J_TRUE
                 } elif c == 102 and jd_lit(d, "false") {
-                    d.nodes[v].kind = J_FALSE
+                    kind = J_FALSE
                 } elif c == 110 and jd_lit(d, "null") {
-                    d.nodes[v].kind = J_NULL
+                    kind = J_NULL
                 } else {
                     return
                 }
-                pos = d.pos
+                end = d.pos
             }
-            if pos < n and not jd_ends(src[pos] as i32) { return }
-            d.nodes[v].end = pos
+            if end < n and not jd_ends(src[end] as i32) { return }
             ji_skip(ix, 1)
         }
 
-        # v is complete. Put it in what holds it, which may complete that too.
-        let mut done: i32 = v
+        # The value is complete. Put it in what holds it, which may complete
+        # that too.
+        let mut done: i32 = jd_node(d, kind, start, end, key_start, key_end)
+        let nodes: span<mut JNode> = d.nodes
         let mut again: bool = false
         while not again {
             if depth == 0 {
                 d.err = 0
                 d.root = done
-                d.pos = d.nodes[done].end
+                d.pos = nodes[done].end
                 return
             }
-            let holder: i32 = open[depth - 1]
-            if last[depth - 1] == J_NONE { d.nodes[holder].child = done } else { d.nodes[last[depth - 1]].next = done }
-            last[depth - 1] = done
+            if prev == J_NONE { nodes[holder].child = done } else { nodes[prev].next = done }
+            prev = done
             let sep: i32 = ji_byte(ix, 0) as i32
-            let object: bool = d.nodes[holder].kind == J_OBJ
             if sep == 44 {
                 ji_skip(ix, 1)
                 if object and not jd_key(ix, &key_start, &key_end) { return }
                 again = true
             } elif sep == (if object { 125 } else { 93 }) {
-                d.nodes[holder].end = ji_place(ix, 0) + 1
+                nodes[holder].end = ji_place(ix, 0) + 1
                 ji_skip(ix, 1)
                 ji_need(ix)
-                depth = depth - 1
                 done = holder
+                depth = depth - 1
+                holder = open[depth]
+                prev = last[depth]
+                object = depth > 0 and nodes[holder].kind == J_OBJ
             } else {
                 return
             }
@@ -455,7 +462,7 @@ export function json_parse(src: ptr<u8>, len: i32) -> JDoc {
 }
 
 export function json_free(d: ptr<JDoc>) {
-    free(d.nodes as ptr<void>)
+    free(&d.nodes[0])
 }
 
 export function jkind(d: ptr<JDoc>, id: i32) -> i32 {
@@ -501,7 +508,7 @@ export function jraw(d: ptr<JDoc>, id: i32) -> string {
     if id == J_NONE {
         return "null"
     }
-    return t_span(d.src, d.nodes[id].start, d.nodes[id].end)
+    return t_span(&d.src[0], d.nodes[id].start, d.nodes[id].end)
 }
 
 export function jhas(d: ptr<JDoc>, id: i32) -> bool {
@@ -521,7 +528,7 @@ function hexval(c: i32) -> i32 {
     return 0
 }
 
-function hex4(src: ptr<u8>, at: i32) -> i32 {
+function hex4(src: span<u8>, at: i32) -> i32 {
     let mut v: i32 = 0
     let mut i: i32 = 0
     while i < 4 {
@@ -562,7 +569,7 @@ export function jstr(d: ptr<JDoc>, id: i32) -> string {
         return ""
     }
     let mut tb: TBuf = tb_new()
-    let src: ptr<u8> = d.src
+    let src: span<u8> = d.src
     let mut i: i32 = d.nodes[id].start + 1
     let e: i32 = d.nodes[id].end - 1
     while i < e {

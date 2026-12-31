@@ -11,58 +11,56 @@ extern {
     function strlen(s: string) -> i64
 }
 
-const OB_CAP: i64 = 65536
+const OB_CAP: i32 = 65536
 
 export struct OutBuf {
-    data: ptr<u8>,
-    len: i64,
+    data: span<mut u8>,
+    len: i32,
     fd: i32
 }
 
 export function ob_new(fd: i32) -> ptr<OutBuf> {
-    let b: ptr<OutBuf> = malloc(64) as ptr<OutBuf>
-    b.data = malloc(OB_CAP) as ptr<u8>
+    let b: ptr<OutBuf> = malloc(sizeof<OutBuf>() as i64)
+    let room: ptr<u8> = malloc(OB_CAP as i64)
+    b.data = room[0..OB_CAP]
     b.len = 0
     b.fd = fd
     return b
 }
 
-export function ob_flush(b: ptr<OutBuf>) -> void {
-    let mut done: i64 = 0
-    while done < b.len {
-        let w: i64 = write(b.fd, (&b.data[done]) as string, b.len - done)
-        if w <= 0 {
-            done = b.len
-        } else {
-            done = done + w
-        }
+# Write all of `text`, or stop at the first error.
+function ob_write(fd: i32, text: span<u8>) -> void {
+    let mut done: i32 = 0
+    while done < text.len {
+        let w: i64 = write(fd, (&text[done]) as string, (text.len - done) as i64)
+        done = if w <= 0 { text.len } else { done + w as i32 }
     }
+}
+
+export function ob_flush(b: ptr<OutBuf>) -> void {
+    ob_write(b.fd, b.data[0..b.len])
     b.len = 0
 }
 
-export function ob_put(b: ptr<OutBuf>, p: ptr<u8>, n: i64) -> void {
+export function ob_put(b: ptr<OutBuf>, text: span<u8>) -> void {
+    let n: i32 = text.len
     if n >= OB_CAP {
         ob_flush(b)
-        let mut done: i64 = 0
-        while done < n {
-            let w: i64 = write(b.fd, (&p[done]) as string, n - done)
-            if w <= 0 {
-                done = n
-            } else {
-                done = done + w
-            }
-        }
+        ob_write(b.fd, text)
         return
     }
     if b.len + n > OB_CAP {
         ob_flush(b)
     }
-    let _m: ptr<u8> = memcpy(&b.data[b.len], p, n)
+    # The slice checks that the room is there.
+    let to: span<mut u8> = b.data[b.len..b.len + n]
+    let _m: ptr<u8> = memcpy(&to[0], &text[0], n as i64)
     b.len = b.len + n
 }
 
 export function ob_puts(b: ptr<OutBuf>, s: string) -> void {
-    ob_put(b, s as ptr<u8>, strlen(s))
+    let p: ptr<u8> = s as ptr<u8>
+    ob_put(b, p[0..strlen(s) as i32])
 }
 
 export function ob_putc(b: ptr<OutBuf>, c: i32) -> void {

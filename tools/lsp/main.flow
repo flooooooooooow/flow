@@ -2018,7 +2018,7 @@ function reser(w: ptr<JW>, j: ptr<JDoc>, id: i32) {
         jw_obj(w)
         let mut c: i32 = j.nodes[id].child
         while c != J_NONE {
-            jw_key(w, t_span(j.src, j.nodes[c].key_start, j.nodes[c].key_end))
+            jw_key(w, t_span(&j.src[0], j.nodes[c].key_start, j.nodes[c].key_end))
             reser(w, j, c)
             c = j.nodes[c].next
         }

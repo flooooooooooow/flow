@@ -96,8 +96,9 @@ function ji_block(ix: ptr<JsonIndex>, text: span<u8>, from: i32, base: i32) {
     let total: i32 = bits_popcount64(found)
     let mut k: i32 = 0
     while k < total {
+        let eight: span<mut i32> = ix.at[at + k..at + k + 8]
         for j in 0 to 8 {
-            ix.at[at + k + j] = base + bits_ctz64(found)
+            eight[j] = base + bits_ctz64(found)
             found = found & (found - 1)
         }
         k = k + 8
