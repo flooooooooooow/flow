@@ -225,20 +225,76 @@ function mlg_vector_zero(m: ptr<Mlg>, t: i32) -> i32 {
     return z
 }
 
-# vec_any and vec_all: `how` is "<or>" or "<and>" over the lanes that are
-# not zero.
-export function mlg_vector_reduce(m: ptr<Mlg>, how: string, v: i32, t: i32) -> i32 {
-    let c: i32 = mlg_vector_bits(m, "arith.cmpi ne", v, mlg_vector_zero(m, t), t)
+# vec_any: 1 when a bit of v is set. The bits are joined as 64-bit words,
+# which each target tests with a few instructions.
+export function mlg_vector_any(m: ptr<Mlg>, v: i32, t: i32) -> i32 {
+    let bytes: i32 = mlg_vector_bytes(m, t)
+    let words: bool = bytes % 8 == 0
+    let mut bits: i32 = V_NONE
+    if words {
+        bits = mlg_new_val(m, MT_I64)
+        mlg_line(m)
+        mlg_v(m, bits)
+        mlg_s(m, " = llvm.bitcast ")
+        mlg_v(m, v)
+        mlg_s(m, " : ")
+        mlg_vector_put_type(m, t)
+        mlg_s(m, " to vector<")
+        mlg_i(m, bytes / 8)
+        mlg_s(m, "xi64>")
+        mlg_nl(m)
+    } else {
+        bits = mlg_vector_bits(m, "arith.cmpi ne", v, mlg_vector_zero(m, t), t)
+    }
+    let r: i32 = mlg_new_val(m, if words { MT_I64 } else { MT_I1 })
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = vector.reduction <or>, ")
+    mlg_v(m, bits)
+    mlg_s(m, " : ")
+    if not words {
+        mlg_vector_put_lanes(m, t, "i1")
+        mlg_s(m, " into i1")
+        mlg_nl(m)
+        return r
+    }
+    mlg_s(m, "vector<")
+    mlg_i(m, bytes / 8)
+    mlg_s(m, "xi64> into i64")
+    mlg_nl(m)
+    let z: i32 = mlg_new_val(m, MT_I64)
+    mlg_line(m)
+    mlg_v(m, z)
+    mlg_s(m, " = arith.constant 0 : i64")
+    mlg_nl(m)
+    let c: i32 = mlg_new_val(m, MT_I1)
+    mlg_line(m)
+    mlg_v(m, c)
+    mlg_s(m, " = arith.cmpi ne, ")
+    mlg_v(m, r)
+    mlg_s(m, ", ")
+    mlg_v(m, z)
+    mlg_s(m, " : i64")
+    mlg_nl(m)
+    return c
+}
+
+# vec_all: 1 when no lane is zero.
+export function mlg_vector_all(m: ptr<Mlg>, v: i32, t: i32) -> i32 {
+    let some: i32 = mlg_vector_any(m, mlg_vector_compare(m, "arith.cmpi eq", v, mlg_vector_zero(m, t), t, t), t)
+    let one: i32 = mlg_new_val(m, MT_I1)
+    mlg_line(m)
+    mlg_v(m, one)
+    mlg_s(m, " = arith.constant true")
+    mlg_nl(m)
     let r: i32 = mlg_new_val(m, MT_I1)
     mlg_line(m)
     mlg_v(m, r)
-    mlg_s(m, " = vector.reduction ")
-    mlg_s(m, how)
+    mlg_s(m, " = arith.xori ")
+    mlg_v(m, some)
     mlg_s(m, ", ")
-    mlg_v(m, c)
-    mlg_s(m, " : ")
-    mlg_vector_put_lanes(m, t, "i1")
-    mlg_s(m, " into i1")
+    mlg_v(m, one)
+    mlg_s(m, " : i1")
     mlg_nl(m)
     return r
 }

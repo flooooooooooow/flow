@@ -102,7 +102,7 @@ import .mlir_pointer {
 }
 import .mlir_vector {
     mlg_vector_from_values, mlg_vector_cast, mlg_vector_bytes, mlg_vector_mask_elem, mlg_vector_splat,
-    mlg_vector_bitcast, mlg_vector_lane, mlg_vector_compare, mlg_vector_reduce, mlg_vector_mask,
+    mlg_vector_bitcast, mlg_vector_lane, mlg_vector_compare, mlg_vector_any, mlg_vector_all, mlg_vector_mask,
     mlg_vector_load, mlg_vector_store
 }
 import .mlir_complex {
@@ -3188,7 +3188,10 @@ function mlg_const_int(m: ptr<Mlg>, n: i32, t: i32) -> i32 {
     mlg_line(m)
     mlg_v(m, v)
     mlg_s(m, " = arith.constant ")
+    # Every lane of a vector has the value.
+    if mlg_is_vector_mt(t) == 1 { mlg_s(m, "dense<") }
     mlg_i(m, n)
+    if mlg_is_vector_mt(t) == 1 { mlg_s(m, ">") }
     mlg_s(m, " : ")
     mlg_put_type(m, t)
     mlg_nl(m)
@@ -5585,8 +5588,8 @@ function mlg_emit_vector_builtin(m: ptr<Mlg>, e: i32) -> i32 {
     }
     let v: i32 = mlg_emit_expr(m, value)
     if m[0].err != 0 { return V_NONE }
-    if mlg_span_is(m, ns, ne, "vec_any") == 1 { return mlg_vector_reduce(m, "<or>", v, t) }
-    if mlg_span_is(m, ns, ne, "vec_all") == 1 { return mlg_vector_reduce(m, "<and>", v, t) }
+    if mlg_span_is(m, ns, ne, "vec_any") == 1 { return mlg_vector_any(m, v, t) }
+    if mlg_span_is(m, ns, ne, "vec_all") == 1 { return mlg_vector_all(m, v, t) }
     if m[0].vc_n[t - MT_VECTOR] > 64 {
         mlg_refuse(m, e, "vec_mask of more than 64 lanes")
         return V_NONE
@@ -12706,6 +12709,18 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
             return
         }
         let arr: i32 = m[0].arena.nodes[target].a
+        let vec: i32 = mlg_expr_mt(m, arr)
+        if mlg_is_vector_mt(vec) == 1 {
+            # One lane of a vector that lives in memory, as a mutable one does.
+            let lane: i32 = m[0].vc_elem[vec - MT_VECTOR]
+            v = mlg_cast(m, v, mlg_val_mt(m, v, rhs), lane)
+            let home: i32 = mlg_emit_addr(m, arr)
+            let at: i32 = m[0].arena.nodes[target].b
+            let pos: i32 = mlg_emit_expr(m, at)
+            if m[0].err != 0 { return }
+            mlg_store(m, v, mlg_ptr_gep(m, home, pos, mlg_index_type(m, at, pos), lane), lane)
+            return
+        }
         let av: i32 = mlg_emit_expr(m, arr)
         let ie: i32 = m[0].arena.nodes[target].b
         let iv: i32 = mlg_emit_expr(m, ie)
