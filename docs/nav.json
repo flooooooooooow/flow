@@ -617,6 +617,10 @@
           "path": "library/process.md"
         },
         {
+          "label": "HTTP Server",
+          "path": "library/http.md"
+        },
+        {
           "label": "Regular Expressions",
           "path": "library/regex.md"
         },

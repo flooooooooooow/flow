@@ -166,10 +166,10 @@
     </figure>
     <div class="next-code">{{code heart}}</div>
   </div>
-  <h3 class="ways-head">one heart, twelve ways to run it.</h3>
-  <p class="who-lead">the model is in <code>heart.flow</code>. nine of these run that file as it is. the browser and the GPU have a copy of its equation, and the shader draws its shape. the output is what each one printed.</p>
+  <h3 class="ways-head">one heart, thirteen ways to run it.</h3>
+  <p class="who-lead">the model is in <code>heart.flow</code>. ten of these run that file as it is. the browser and the GPU have a copy of its equation, and the shader draws its shape. the output is what each one printed.</p>
   <div class="ways">
-    <div class="ways-tabs" role="tablist" aria-label="Ways to run the heart"><button type="button" role="tab" id="way-tab-0" aria-controls="way-0" aria-selected="true" tabindex="0">native</button><button type="button" role="tab" id="way-tab-1" aria-controls="way-1" aria-selected="false" tabindex="-1">the C</button><button type="button" role="tab" id="way-tab-2" aria-controls="way-2" aria-selected="false" tabindex="-1">MLIR</button><button type="button" role="tab" id="way-tab-3" aria-controls="way-3" aria-selected="false" tabindex="-1">in memory</button><button type="button" role="tab" id="way-tab-4" aria-controls="way-4" aria-selected="false" tabindex="-1">the browser</button><button type="button" role="tab" id="way-tab-5" aria-controls="way-5" aria-selected="false" tabindex="-1">every rate</button><button type="button" role="tab" id="way-tab-6" aria-controls="way-6" aria-selected="false" tabindex="-1">command line</button><button type="button" role="tab" id="way-tab-7" aria-controls="way-7" aria-selected="false" tabindex="-1">sound</button><button type="button" role="tab" id="way-tab-8" aria-controls="way-8" aria-selected="false" tabindex="-1">light</button><button type="button" role="tab" id="way-tab-9" aria-controls="way-9" aria-selected="false" tabindex="-1">the GPU</button><button type="button" role="tab" id="way-tab-10" aria-controls="way-10" aria-selected="false" tabindex="-1">every core</button><button type="button" role="tab" id="way-tab-11" aria-controls="way-11" aria-selected="false" tabindex="-1">a small device</button></div>
+    <div class="ways-tabs" role="tablist" aria-label="Ways to run the heart"><button type="button" role="tab" id="way-tab-0" aria-controls="way-0" aria-selected="true" tabindex="0">native</button><button type="button" role="tab" id="way-tab-1" aria-controls="way-1" aria-selected="false" tabindex="-1">the C</button><button type="button" role="tab" id="way-tab-2" aria-controls="way-2" aria-selected="false" tabindex="-1">MLIR</button><button type="button" role="tab" id="way-tab-3" aria-controls="way-3" aria-selected="false" tabindex="-1">in memory</button><button type="button" role="tab" id="way-tab-4" aria-controls="way-4" aria-selected="false" tabindex="-1">the browser</button><button type="button" role="tab" id="way-tab-5" aria-controls="way-5" aria-selected="false" tabindex="-1">every rate</button><button type="button" role="tab" id="way-tab-6" aria-controls="way-6" aria-selected="false" tabindex="-1">command line</button><button type="button" role="tab" id="way-tab-7" aria-controls="way-7" aria-selected="false" tabindex="-1">sound</button><button type="button" role="tab" id="way-tab-8" aria-controls="way-8" aria-selected="false" tabindex="-1">light</button><button type="button" role="tab" id="way-tab-9" aria-controls="way-9" aria-selected="false" tabindex="-1">the GPU</button><button type="button" role="tab" id="way-tab-10" aria-controls="way-10" aria-selected="false" tabindex="-1">every core</button><button type="button" role="tab" id="way-tab-11" aria-controls="way-11" aria-selected="false" tabindex="-1">a small device</button><button type="button" role="tab" id="way-tab-12" aria-controls="way-12" aria-selected="false" tabindex="-1">Python</button></div>
     <div class="way" role="tabpanel" id="way-0" aria-labelledby="way-tab-0">
       <div class="way-run"><p class="way-cmd">flow run run.flow</p><div class="way-out">12</div><p class="way-why">ten seconds at 72 a minute is twelve beats. Flow writes C and clang builds it.</p></div>
       {{way run}}
@@ -222,6 +222,12 @@ PASS metal examples/heart/thousand.flow</div><p class="way-why">one heart on eac
     <div class="way" role="tabpanel" id="way-11" aria-labelledby="way-tab-11" hidden>
       <div class="way-run"><p class="way-cmd">flow run pacemaker_tick.flow</p><div class="way-out">a heart at 40 needs no pacing</div><p class="way-why">@rt_safe refuses a function that allocates, waits or prints. this one can sit in a timer interrupt.</p></div>
       {{way pacemaker_tick}}
+    </div>
+    <div class="way" role="tabpanel" id="way-12" aria-labelledby="way-tab-12" hidden>
+      <div class="way-run"><p class="way-cmd">flow python pulse_rate.flow</p><div class="way-out">&gt;&gt;&gt; import pulse_rate
+&gt;&gt;&gt; pulse_rate.count_beats(72, 10)
+12</div><p class="way-why">it builds a wheel for pip. Python calls the function and the heart runs as compiled code.</p></div>
+      {{way pulse_rate}}
     </div>
   </div>
   <div class="who">

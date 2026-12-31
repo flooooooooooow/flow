@@ -1,0 +1,5 @@
+# Sizes for tests/lang/test_array_size_const.flow.
+import .base { BASE }
+
+export const BANDS: i32 = BASE * 2
+export const TABLE: i64 = (1 << 4) as i64

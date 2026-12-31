@@ -4,10 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
-- Checker: `==` and the other comparisons on a struct are refused inside a generic function too
-  (#2240). `same<T>(a: T, b: T)` with `a == b` passed the checker for a struct and failed in the C
-  compiler or in mlir-opt. It now says "'==' is not defined for struct 'Two': compare its fields".
-  Covered by `tests/scripts/struct_compare_refused.flow`.
+- Compiler (C backend): a call of an imported function that declares an effect is written with the right
+  name when the type of an argument is not worked out, as for a loop variable. `count(i)` was written as
+  `count_Count(i)`. Covered by `tests/lang/test_effect_import_untyped_arg.flow`.
 - Standard library: `std.json_path` finds values in JSON text with the query language of RFC 9535. See
   `docs/library/json-path.md`.
 - Standard library: `std.rtree` answers which of many rectangles touch a given one, `std.clock` waits
@@ -15,22 +14,40 @@ All notable changes to FLOW will be documented in this file.
   finds the end of a run of equal items.
 - `flow test`: `@skip("reason")` before a named test leaves it out of a normal run. `--skipped`, or the
   full name of the test in `--filter`, runs it.
+- Compiler (C and MLIR backends): a struct field can hold a function that takes pointers, structs or
+  enums. The C used its type before declaring it. A function named as the value of a field, in a
+  struct literal or an assignment, is stored as a function value. It was stored as a bare pointer, and
+  the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
 - `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
   several machines.
 - Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
   results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
   `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
+- Compiler: a constant can name the size of an array: `array<f32, BANDS>` (#2594). The constant is one of
+  the file or one that an imported file exports. The name used to be dropped without an error, and the
+  program crashed. Covered by `tests/lang/test_array_size_const.flow` and `tests/scripts/array_size.flow`.
+- Checker: `==` and the other comparisons on a struct are refused inside a generic function too
+  (#2240). `same<T>(a: T, b: T)` with `a == b` passed the checker for a struct and failed in the C
+  compiler or in mlir-opt. It now says "'==' is not defined for struct 'Two': compare its fields".
+  Covered by `tests/scripts/struct_compare_refused.flow`.
 - Standard library: `std.bigint` reads and writes decimal text and big-endian bytes, divides by a number
   of any size (`bigint_div_rem`), and has `bigint_mod_pow` with an exponent and a modulus of any size.
 - Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
+- `embed_file("logo.svg")` is the text of a file, read when the program is compiled, and
+  `embed_size("logo.svg")` is its number of bytes. The path is relative to the source file.
 - Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
 - Standard library: `std.float_format` writes an `f64` with a chosen number of decimals or significant
   digits, or in hexadecimal.
+- Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
+  and timeouts, `std.http_message` reads requests and builds responses, and `std.socket` has the TCP sockets.
+  See `docs/library/http.md` and `examples/net/web_server.flow`.
 - Standard library: `str_next_word` in `std.string` splits on Unicode white space.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and
   `tests/scripts/refinement_import.flow`.
+- Standard library: `std.net` no longer has `http_get` and `http_post`. They returned a failure
+  without sending anything.
 - C backend: a variable, parameter or field named `far` or `near` compiles on Windows, where
   `windef.h` defines both as empty macros (#2555).
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
@@ -55,6 +72,9 @@ All notable changes to FLOW will be documented in this file.
   `impl Shape for Sq` with `function area(self)` still declares `Sq_Shape_area`, and now
   `Shape.area(s)` calls it. Each such method also gets a function `Shape_area`, one overload per
   implementing type. A method without `self` and a generic method get none.
+- Compiler: a local of function type hides a function of the same name (#2289). A call of the local asked
+  for the function's effects, and `@safe` and lifetime domain rules judged it by the function's attributes.
+  Covered by `tests/lang/test_local_value_hides_function.flow`.
 
 ## [2.1.0] - 2026-12-30
 
