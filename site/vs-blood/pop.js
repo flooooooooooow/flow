@@ -7,6 +7,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 // A slip is tucked in at the right of Flow's code with its tab showing. Drag
 // the tab or press it. Nothing under it moves.
 export function slips(still) {
+  ways();
   const cards = [...document.querySelectorAll('.vs')];
   for (const card of cards) {
     const tab = card.querySelector('.vs-tab'), sheet = card.querySelector('.vs-blood'), slip = card.querySelector('.vs-slip');
@@ -145,4 +146,60 @@ function stand(all, still) {
   addEventListener('scroll', ask, { passive: true });
   addEventListener('resize', ask);
   look();
+}
+
+// ---- Ways to run the heart -----------------------------------------------------
+
+function ways() {
+  const tabs = [...document.querySelectorAll('.ways-tabs [role=tab]')], panels = [...document.querySelectorAll('.way')];
+  const pick = (i, focus) => {
+    tabs.forEach((t, k) => { t.setAttribute('aria-selected', String(k === i)); t.tabIndex = k === i ? 0 : -1; });
+    panels.forEach((el, k) => { el.hidden = k !== i; if (k !== i) el.querySelector('audio')?.pause(); });
+    if (focus) tabs[i].focus();
+    if (panels[i].querySelector('#way-light')) light();
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => pick(i));
+    t.addEventListener('keydown', (e) => {
+      const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (!by) return;
+      e.preventDefault();
+      pick((i + by + tabs.length) % tabs.length, true);
+    });
+  });
+}
+
+// Runs heart.wgsl, which `flow shader --emit-only --wgsl` wrote from pulse.flow.
+let lit = false;
+async function light() {
+  if (lit) return;
+  lit = true;
+  const canvas = document.getElementById('way-light');
+  const none = (why) => { canvas.replaceWith(Object.assign(document.createElement('p'), { textContent: why })); };
+  try {
+    const gpu = await (await navigator.gpu?.requestAdapter())?.requestDevice();
+    if (!gpu) return none('this browser has no WebGPU, so the shader cannot run here.');
+    const format = navigator.gpu.getPreferredCanvasFormat(), at = canvas.getContext('webgpu');
+    at.configure({ device: gpu, format });
+    const module = gpu.createShaderModule({ code: await (await fetch('heart.wgsl')).text() });
+    const pipe = await gpu.createRenderPipelineAsync({ layout: 'auto', vertex: { module, entryPoint: 'flow_shader_vertex' }, fragment: { module, entryPoint: 'pulse_frag', targets: [{ format }] } });
+    const numbers = gpu.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const group = gpu.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: numbers } }] });
+    const still = matchMedia('(prefers-reduced-motion: reduce)');
+    const frame = (now) => {
+      requestAnimationFrame(frame);
+      if (!canvas.clientWidth) return;
+      const w = Math.round(canvas.clientWidth * devicePixelRatio), h = Math.round(canvas.clientHeight * devicePixelRatio);
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      gpu.queue.writeBuffer(numbers, 0, new Float32Array([still.matches ? 0 : now / 1000, w, h, 0]));
+      const list = gpu.createCommandEncoder();
+      const pass = list.beginRenderPass({ colorAttachments: [{ view: at.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] });
+      pass.setPipeline(pipe);
+      pass.setBindGroup(0, group);
+      pass.draw(3);
+      pass.end();
+      gpu.queue.submit([list.finish()]);
+    };
+    requestAnimationFrame(frame);
+  } catch (e) { none('the shader did not start here: ' + e.message); }
 }

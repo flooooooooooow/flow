@@ -166,6 +166,64 @@
     </figure>
     <div class="next-code">{{code heart}}</div>
   </div>
+  <h3 class="ways-head">one heart, twelve ways to run it.</h3>
+  <p class="who-lead">the model is written once, in <code>heart.flow</code>. each way below is one more small file, or no file at all. the output is what each one printed.</p>
+  <div class="ways">
+    <div class="ways-tabs" role="tablist" aria-label="Ways to run the heart"><button type="button" role="tab" id="way-tab-0" aria-controls="way-0" aria-selected="true" tabindex="0">native</button><button type="button" role="tab" id="way-tab-1" aria-controls="way-1" aria-selected="false" tabindex="-1">the C</button><button type="button" role="tab" id="way-tab-2" aria-controls="way-2" aria-selected="false" tabindex="-1">MLIR</button><button type="button" role="tab" id="way-tab-3" aria-controls="way-3" aria-selected="false" tabindex="-1">in memory</button><button type="button" role="tab" id="way-tab-4" aria-controls="way-4" aria-selected="false" tabindex="-1">the browser</button><button type="button" role="tab" id="way-tab-5" aria-controls="way-5" aria-selected="false" tabindex="-1">every rate</button><button type="button" role="tab" id="way-tab-6" aria-controls="way-6" aria-selected="false" tabindex="-1">command line</button><button type="button" role="tab" id="way-tab-7" aria-controls="way-7" aria-selected="false" tabindex="-1">sound</button><button type="button" role="tab" id="way-tab-8" aria-controls="way-8" aria-selected="false" tabindex="-1">light</button><button type="button" role="tab" id="way-tab-9" aria-controls="way-9" aria-selected="false" tabindex="-1">the GPU</button><button type="button" role="tab" id="way-tab-10" aria-controls="way-10" aria-selected="false" tabindex="-1">every core</button><button type="button" role="tab" id="way-tab-11" aria-controls="way-11" aria-selected="false" tabindex="-1">a small device</button></div>
+    <div class="way" role="tabpanel" id="way-0" aria-labelledby="way-tab-0">
+      <div class="way-run"><p class="way-cmd">flow run run.flow</p><div class="way-out">12</div><p class="way-why">ten seconds at 72 a minute is twelve beats. Flow writes C and clang builds it.</p></div>
+      {{way run}}
+    </div>
+    <div class="way" role="tabpanel" id="way-1" aria-labelledby="way-tab-1" hidden>
+      <div class="way-run"><p class="way-cmd">flow compile run.flow</p><div class="way-out">build/run.c</div><p class="way-why">this is the C it writes for beats(). you can read it, step through it, or hand it to someone who has never heard of Flow.</p></div>
+      <pre class="code" tabindex="0"><code><span class="l"><i class="t">bool</i> beats(Heart* h) {</span><span class="l">  <i class="t">double</i> before = h-&gt;v;</span><span class="l">  Heart_step(h, <i class="n">0.001</i>);</span><span class="l">  <i class="k">return</i> before &lt; <i class="n">0.0</i> &amp;&amp; h-&gt;v &gt;= <i class="n">0.0</i>;</span><span class="l">}</span></code></pre>
+    </div>
+    <div class="way" role="tabpanel" id="way-2" aria-labelledby="way-tab-2" hidden>
+      <div class="way-run"><p class="way-cmd">flow run --backend=mlir run.flow</p><div class="way-out">12</div><p class="way-why">the same file through MLIR and LLVM. the same twelve beats.</p></div>
+      {{way run}}
+    </div>
+    <div class="way" role="tabpanel" id="way-3" aria-labelledby="way-tab-3" hidden>
+      <div class="way-run"><p class="way-cmd">flow jit run.flow</p><div class="way-out">12</div><p class="way-why">no program is written to disk. add --hot-reload and edits go into the heart while it beats.</p></div>
+      {{way run}}
+    </div>
+    <div class="way" role="tabpanel" id="way-4" aria-labelledby="way-tab-4" hidden>
+      <div class="way-run"><p class="way-cmd">emcc page.c -o page.wasm</p><div class="way-out">you are looking at it</div><p class="way-why">the heart above is this model as WebAssembly.</p></div>
+      {{way heart}}
+    </div>
+    <div class="way" role="tabpanel" id="way-5" aria-labelledby="way-tab-5" hidden>
+      <div class="way-run"><p class="way-cmd">flow test heart.flow</p><div class="way-out">the heart keeps time ... ok</div><p class="way-why">one test, all 141 rates, a full minute each. every one is within a beat of its dial.</p></div>
+      {{way heart test}}
+    </div>
+    <div class="way" role="tabpanel" id="way-6" aria-labelledby="way-tab-6" hidden>
+      <div class="way-run"><p class="way-cmd">flow run chart.flow -- --rate 90 --seconds 3</p><div class="way-out">{"number":1,"at_ms":358}
+{"number":2,"at_ms":1024}
+{"number":3,"at_ms":1691}
+{"number":4,"at_ms":2358}</div><p class="way-why">two structs. one becomes the flags, the other becomes the JSON.</p></div>
+      {{way chart}}
+    </div>
+    <div class="way" role="tabpanel" id="way-7" aria-labelledby="way-tab-7" hidden>
+      <div class="way-run"><p class="way-cmd">flow run sound.flow</p><div class="way-out"><audio controls preload="none" src="heart.m4a" aria-label="The heart at 72 beats a minute"></audio></div><p class="way-why">press play. every thump is a beat of the equation, through a drum made of one sine wave.</p></div>
+      {{way sound}}
+    </div>
+    <div class="way" role="tabpanel" id="way-8" aria-labelledby="way-tab-8" hidden>
+      <div class="way-run"><p class="way-cmd">flow shader pulse.flow</p><div class="way-out"><canvas id="way-light" role="img" aria-label="A glowing heart drawn by a shader"></canvas></div><p class="way-why">a shader is a block in the language. this one runs on your GPU now, from the WGSL that Flow wrote.</p></div>
+      {{way pulse}}
+    </div>
+    <div class="way" role="tabpanel" id="way-9" aria-labelledby="way-tab-9" hidden>
+      <div class="way-run"><p class="way-cmd">flow gpu-lower thousand.flow --target metal --run --ulp 8192</p><div class="way-out">buffer 0 (f32 x1000): 180/1000 bit-identical, max 7478 ulp at [78]
+buffer 1 (f32 x1000): 129/1000 bit-identical, max 5471 ulp at [26]
+PASS metal examples/heart/thousand.flow</div><p class="way-why">one heart on each thread. the same kernel runs on the CPU to check it. after 1,000 steps they agree to within 0.1%.</p></div>
+      {{way thousand}}
+    </div>
+    <div class="way" role="tabpanel" id="way-10" aria-labelledby="way-tab-10" hidden>
+      <div class="way-run"><p class="way-cmd">flow run crowd.flow</p><div class="way-out">182434</div><p class="way-why">ten thousand hearts for ten seconds each. the change is one word: parallel.</p></div>
+      {{way crowd}}
+    </div>
+    <div class="way" role="tabpanel" id="way-11" aria-labelledby="way-tab-11" hidden>
+      <div class="way-run"><p class="way-cmd">flow run pacemaker_tick.flow</p><div class="way-out">a heart at 40 needs no pacing</div><p class="way-why">@rt_safe refuses a function that allocates, waits or prints. this one can sit in a timer interrupt.</p></div>
+      {{way pacemaker_tick}}
+    </div>
+  </div>
   <div class="who">
     <div><h3>what people do with it</h3><ul>
       <li><b>move:</b> oscillators, circuits, neurons, planets, control loops.</li>

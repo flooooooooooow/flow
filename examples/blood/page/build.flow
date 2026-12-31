@@ -14,6 +14,8 @@ import "examples/blood/page/art/speeds.flow"
 
 const HERE: string = "examples/blood/page/"
 const SITE: string = "site/vs-blood/"
+# From src/, where code() looks, to the heart's own folder.
+const HEART: string = "../../../heart/"
 const WORK: string = "build/page_src/"
 
 # ---- One module --------------------------------------------------------------
@@ -321,6 +323,14 @@ function main() -> i32 {
         let name: string = sl_get(whole, i)
         cards = fill(cards, "code " + name, code(name, first_line(name), 0))
     }
+    # The files of examples/heart, one for each way to run it.
+    let ways: ptr<ProcStrs> = s_words("run chart sound pulse crowd pacemaker_tick heart")
+    for i in 0 to sl_len(ways) {
+        let name: string = sl_get(ways, i)
+        cards = fill(cards, "way " + name, code(HEART + name, first_line(HEART + name), 0))
+    }
+    cards = fill(cards, "way heart test", code(HEART + "heart", 46, 0))
+    cards = fill(cards, "way thousand", code(HEART + "thousand", 6, 21))
     cards = fill(cards, "code airlock test", code("airlock", 30, 0))
     # The broken airlock is the same test with the interlock off.
     cards = fill(cards, "code airlock bug", s_replace(code("airlock", 30, 0), "true", "false"))

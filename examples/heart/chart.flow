@@ -1,0 +1,34 @@
+import std.sum
+import std.process { proc_argc, proc_argv }
+import "heart.flow"
+
+# A command line and a line of JSON for each beat.
+#
+# flow run examples/heart/chart.flow -- --rate 90 --seconds 3
+@derive(Cli)
+struct Options {
+    @cli(short: "r", default: 72)
+    rate: u64,
+    @cli(short: "s", default: 5)
+    seconds: u64
+}
+
+@derive(Json)
+struct Beat { number: u64, at_ms: u64 }
+
+function main() -> i32 {
+    let mut args: array<string, 16> = [""; 16]
+    let count: i32 = if proc_argc() < 17 { proc_argc() - 1 } else { 16 }
+    for i in 0 to count { args[i] = proc_argv(i + 1) }
+    let options: Options = Options_cli_parse(&args[0], count).value
+
+    let mut h: Heart = heart_at(if options.rate > 255 { 255 } else { options.rate as u8 })
+    let mut n: u64 = 0
+    for ms in 0 to (options.seconds * 1000) as i32 {
+        if beats(&h) {
+            n += 1
+            println(Beat_json_encode(Beat { number: n, at_ms: ms as u64 }))
+        }
+    }
+    return 0
+}
