@@ -1,0 +1,52 @@
+# A program with more than 4 MiB of C (#2653). The compiler's own C is about
+# that size, and flowc used to stop there.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const TEXTS: i32 = 80
+const TEXT_BYTES: i32 = 60000
+
+# `function text_7() -> string` with a text of TEXT_BYTES bytes, 80 times.
+function large_source() -> string {
+    let out: ptr<ByteBuf> = bb_new(5000000)
+    for i in 0..TEXTS {
+        bb_puts(out, "function text_" + s_itoa(i) + "() -> string { return \"")
+        for k in 0..TEXT_BYTES {
+            bb_putc(out, 97 + (i + k) % 26)
+        }
+        bb_puts(out, "\" }\n")
+    }
+    bb_puts(out, "extern { function strlen(s: string) -> i64 }\n")
+    bb_puts(out, "function main() -> i32 {\n    let last: string = text_79()\n")
+    bb_puts(out, "    return if strlen(last) == 60000 and (last as ptr<u8>)[0] == 98 { 0 } else { 1 }\n}\n")
+    let text: string = bb_str(out)
+    bb_free(out)
+    return text
+}
+
+function runs() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let path: string = t_tmp() + "/large_program_probe.flow"
+    if not write_text(path, large_source()) {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow run")
+    sl_push(argv, path)
+    if t_run_argv(argv) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("large_program")
+    t_end("five_megabytes_of_c", runs())
+    t_done()
+    return 0
+}

@@ -75,6 +75,7 @@ extern {
     function printf(fmt: string, val: i32) -> i32
     function puts(s: string) -> i32
     function malloc(size: i64) -> ptr<u8>
+    function calloc(count: i64, size: i64) -> ptr<u8>
     function free(p: ptr<u8>) -> void
     function strlen(s: string) -> i64
     function getenv(name: string) -> string
@@ -305,6 +306,17 @@ function flowc_emit_mode() -> i32 {
     return rc
 }
 
+# The most C one program can have, in bytes.
+const FLOWC_C_OUT_CAP: i32 = 67108864
+
+# Say so when an emit failed because the program is too large. The text holds
+# no zero byte, so a written last byte means the buffer is full.
+function flowc_say_if_full(out: ptr<u8>, out_cap: i32) -> void {
+    if out[out_cap - 1] != 0 {
+        printf("flowc emit: the program is more than %d bytes of C, the most flowc writes\n", out_cap)
+    }
+}
+
 function flowc_emit_body() -> i32 {
     let in_path: string = getenv("FLOWC_IN")
     let out_path: string = getenv("FLOWC_OUT")
@@ -341,24 +353,20 @@ function flowc_emit_body() -> i32 {
         return flowc_fmt_mode(in_path, 1)
     }
 
-    # 4 MiB: the self-hosted compiler bundle passed 1 MiB of C once the
-    # dynamics, flow-block, shader, package, effects and proof modules joined it.
+    # The compiler's own C reached 4.1 MB in December 2026 (#2653). The buffer
+    # takes memory only for the part that is written.
     # MLIR text runs larger: Python writes a `[v; N]` literal out N times
     # (the evoleco grids reach 104 MB).
-    let mut out_cap: i32 = 4194304
+    let mut out_cap: i32 = FLOWC_C_OUT_CAP
     if flowc_want_mlir() == 1 {
         out_cap = 268435456
     }
-    let out: ptr<u8> = malloc(out_cap as i64)
+    let out: ptr<u8> = calloc(out_cap as i64, 1)
     if out == null {
         puts("flowc emit: malloc out failed")
         return 1
     }
     let mut zi: i32 = 0
-    while zi < out_cap {
-        out[zi] = 0
-        zi = zi + 1
-    }
 
     let mut nout: i32 = 0
     let want_mlir: i32 = flowc_want_mlir()
@@ -443,6 +451,7 @@ function flowc_emit_body() -> i32 {
             free(dir_buf)
             if nout <= 0 {
                 puts("flowc emit: bundle emit failed")
+                flowc_say_if_full(out, out_cap)
                 free(out)
                 return 1
             }
@@ -617,6 +626,7 @@ function flowc_emit_body() -> i32 {
                 flowc_prof_carve(FLOWC_PROF_CODEGEN, FLOWC_PROF_MONO, m0, FLOWC_PROF_LOWERING, l0)
                 if nout <= 0 {
                     puts("flowc emit: cgen failed")
+                    flowc_say_if_full(out, out_cap)
                     free(out)
                     flowc_parser_free(p)
                     free(src)
