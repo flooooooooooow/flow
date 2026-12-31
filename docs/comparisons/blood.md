@@ -1039,8 +1039,7 @@ Blood itself on the same machine.
 Blood 0.0.28 was then run on the same Mac, on the same files across several
 sessions. The Blood programs are Blood's own: its `bgrep` and `bjq` tools
 and the drivers in `anomalyco/blood-benchmarks`, built with
-`blood build --release`. The JPEG drivers produce different pixel formats.
-Compression produces different byte streams and sizes. The JSON drivers
+`blood build --release`. Compression produces different byte streams and sizes. The JSON drivers
 differ in copying work. All three columns use one thread.
 
 | Workload | Blood 0.0.28 | Flow | Rival |
@@ -1055,8 +1054,19 @@ differ in copying work. All three columns use one thread.
 | Inflate of the same tar | 412 M cycles | 399 M | libdeflate 463 M |
 | Decode of the 3840x2160 JPEG | 53.8 M cycles | 53.9 M | libjpeg-turbo 61.7 M |
 
-Blood's JPEG driver writes RGBA and Flow's writes RGB. Compare those
-decoders only after matching their output formats.
+These are best runs, and runs of one program differ by a few percent. The
+paired runs above are the ones to go by. Flow's deflate output is also 15,395
+bytes smaller. Both JPEG drivers write four bytes a pixel.
+
+Two more things in this table are not equal yet:
+
+- **Checks.** Flow's programs and the library code under them read through
+  `ptr<T>`, which has no bounds check. Blood's drivers use no `std.Unsafe`,
+  and Blood's own [method](https://github.com/anomalyco/blood-benchmarks/blob/main/METHODOLOGY.md)
+  keeps checked and unchecked programs in separate tables. Flow's checked type
+  is `span<T>`.
+- **The JSON checksum.** Flow's driver hashes eight bytes a turn of the loop
+  and Blood's hashes one.
 
 Blood's page gives a factor for Blood against each library. On this machine
 one held, two came out higher and two lower:
@@ -1121,6 +1131,10 @@ designs from Blood's `pkg/image`: a Huffman table entry that carries the
 amplitude of a short code, up to two coefficients a lookup, and a smaller
 transform for blocks that end after one or two coefficients. Pixels did not
 change. The decode went from 65 M cycles to 54 M.
+
+The wasm rows are not the same test as Blood's. Blood's 1.36 times is for six
+workloads such as CSV, regular expressions and SHA-256, after gzip. Flow's six
+are small functions.
 
 Other numbers from the same runs:
 
