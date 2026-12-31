@@ -1,0 +1,119 @@
+# A pointer to a const array that a function puts in a local, a struct or a
+# global, or returns: it is still good when the function has returned (#2676).
+# Exit 0 on success.
+
+const TABLE: array<i32, 4> = [10, 20, 30, 40]
+const OTHER: array<i32, 4> = [11, 21, 31, 41]
+const RATES: array<f64, 3> = [0.5, 1.5, 2.5]
+
+struct Cell { v: i32, w: i32 }
+const CELLS: array<Cell, 2> = [Cell { v: 1, w: 2 }, Cell { v: 3, w: 4 }]
+
+struct View { p: ptr<i32>, n: i32 }
+struct Deep { v: View, k: i32 }
+
+let mut KEPT: ptr<i32> = null
+
+function in_struct() -> View { return View { p: TABLE, n: 4 } }
+function in_nested() -> Deep { return Deep { v: View { p: TABLE, n: 4 }, k: 1 } }
+function same(v: View) -> View { return v }
+function in_argument() -> View { return same(View { p: TABLE, n: 4 }) }
+function in_struct_local() -> View {
+    let v: View = View { p: TABLE, n: 4 }
+    return v
+}
+function in_local() -> ptr<i32> {
+    let p: ptr<i32> = TABLE
+    return p
+}
+function rates() -> ptr<f64> {
+    let p: ptr<f64> = RATES
+    return p
+}
+function cells() -> ptr<Cell> {
+    let p: ptr<Cell> = CELLS
+    return p
+}
+function assigned() -> ptr<i32> {
+    let mut p: ptr<i32> = null
+    p = TABLE
+    return p
+}
+function in_field() -> View {
+    let mut v: View = View { p: null, n: 4 }
+    v.p = TABLE
+    return v
+}
+function through(v: ptr<View>) { v[0].p = TABLE }
+function in_global() { KEPT = TABLE }
+function address() -> ptr<i32> { return &TABLE[1] }
+function address_local() -> ptr<i32> {
+    let p: ptr<i32> = &TABLE[1]
+    return p
+}
+function either(first: bool) -> ptr<i32> {
+    let p: ptr<i32> = if first { TABLE } else { OTHER }
+    return p
+}
+function slice() -> span<i32> { return TABLE[1..4] }
+
+# Used only inside the function.
+function sum() -> i32 {
+    let v: View = View { p: TABLE, n: 4 }
+    let mut s: i32 = 0
+    for i in 0..v.n { s = s + v.p[i] }
+    return s
+}
+
+# Uses the stack the functions above have left.
+function churn(n: i32) -> i32 {
+    let mut a: array<i32, 512> = []
+    for i in 0..512 { a[i] = n + i }
+    let mut s: i32 = 0
+    for i in 0..512 { s = s + a[i] }
+    return s
+}
+
+function main() -> i32 {
+    let a: View = in_struct()
+    let b: Deep = in_nested()
+    let c: View = in_argument()
+    let d: View = in_struct_local()
+    let e: ptr<i32> = in_local()
+    let r: ptr<f64> = rates()
+    let k: ptr<Cell> = cells()
+    let f: ptr<i32> = assigned()
+    let g: View = in_field()
+    let mut h: View = View { p: null, n: 0 }
+    through(&h)
+    in_global()
+    let i: ptr<i32> = address()
+    let j: ptr<i32> = address_local()
+    let x: ptr<i32> = either(true)
+    let y: ptr<i32> = either(false)
+    let s: span<i32> = slice()
+    if churn(1000) != 642816 { return 1 }
+    if a.p[2] != 30 or a.n != 4 { return 2 }
+    if b.v.p[2] != 30 or b.k != 1 { return 3 }
+    if c.p[2] != 30 { return 4 }
+    if d.p[2] != 30 { return 5 }
+    if e[2] != 30 { return 6 }
+    if r[2] != 2.5 { return 7 }
+    if k[1].v != 3 or k[1].w != 4 { return 8 }
+    if f[2] != 30 { return 9 }
+    if g.p[2] != 30 { return 10 }
+    if h.p[2] != 30 { return 11 }
+    if KEPT[2] != 30 { return 12 }
+    if i[1] != 30 or j[1] != 30 { return 13 }
+    if x[2] != 30 or y[2] != 31 { return 14 }
+    if s.len != 3 or s[1] != 30 { return 15 }
+    if sum() != 100 { return 16 }
+    # Many calls take no more memory.
+    let mut t: i32 = 0
+    for n in 0..200000 {
+        let v: View = in_struct_local()
+        t = (t + v.p[n % 4]) % 1000
+    }
+    if t != 0 { return 17 }
+    return 0
+}
