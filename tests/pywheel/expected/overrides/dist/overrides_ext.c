@@ -15,7 +15,7 @@
 static PyObject* py_py_func_name(PyObject* self, PyObject* args) {
 
     
-    if (!PyArg_ParseTuple(args, "", )) {
+    if (!PyArg_ParseTuple(args, "")) {
         return NULL;
     }
     
@@ -39,7 +39,7 @@ static PyObject* py_sqrt_like(PyObject* self, PyObject* args) {
 static PyObject* py_plain_func(PyObject* self, PyObject* args) {
 
     
-    if (!PyArg_ParseTuple(args, "", )) {
+    if (!PyArg_ParseTuple(args, "")) {
         return NULL;
     }
     

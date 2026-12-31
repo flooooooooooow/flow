@@ -103,10 +103,38 @@ cannot read the history, it assumes stale.
 Rule 7 applies only when all three hold: the branch starts with
 `integration/bootstrap-snapshot-`, the author is the GitHub Actions account,
 and the files are the generated C, with or without its source hash stamp
-`compiler/bootstrap/flowc_stage_a.srchash`. A pull request that
-matches goes to the front of the queue once its checks pass. One that has
+`compiler/bootstrap/flowc_stage_a.srchash`. Once checks pass, the keeper asks GitHub
+to place the matching pull request at the front of the queue. One that has
 the branch name alone falls through to the ordinary rules, including the
 guarded paths.
+
+### Manual snapshot recovery
+
+If the keeper reports `Resource not accessible by integration` (#2420),
+a maintainer with merge access can queue the latest snapshot from a local
+checkout. First check the author, branch and files against rule 7 above.
+Check that the branch names the latest compiler-source merge. If a newer
+regeneration is running, wait for its pull request.
+
+Replace `NUMBER` with the snapshot pull request number.
+
+```sh
+gh pr view NUMBER --json author,headRefName,headRefOid,files,state,url
+gh pr checks NUMBER
+```
+
+Check the pull request URL for a queue entry. If the pull request is
+open, all checks pass and it has no queue entry, use the
+`headRefOid` from that inspection in place of `SHA`. If the head changes,
+review the replacement before trying again.
+
+```sh
+gh pr merge NUMBER --match-head-commit SHA
+gh pr view NUMBER --json state,mergedAt,url
+```
+
+A queue entry on the pull request confirms admission. Check for `MERGED` and a merge time
+after the merge group finishes.
 
 ## In CI
 

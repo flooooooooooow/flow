@@ -1,0 +1,11 @@
+type Month = u8 where self >= 1 and self <= 12
+
+function quarter(n: u8) -> i32 {
+    let m: Month = n else { return 0 }
+    let late: i32 = if n > 6 { 1 } else { 0 }
+    return late * 2 + ((m as u8) as i32 - 1) / 3 % 2 + 1
+}
+
+function main() -> i32 {
+    return quarter(5)
+}

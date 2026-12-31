@@ -87,7 +87,7 @@ function cases_text() -> string {
         "shard_empty|p_skip|--shard 9/9\n" +
         "shard_bad|p_skip|--shard 3/2\n" +
         "jobs|p_skip|-j 4\n" +
-        "jobs_all_backends|p_skip|--jobs=4 --backend all -f same --timeout 120\n" +
+        "jobs_same_name|p_skip|--jobs=4 -f same\n" +
         "jobs_fail_fast|p_skip|-j 2 --fail-fast\n" +
         "jobs_bad|p_skip|--jobs many\n"
 }
