@@ -4,6 +4,11 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Standard library: `std.json_path` finds values in JSON text with the query language of RFC 9535. See
+  `docs/library/json-path.md`.
+- Standard library: `std.rtree` answers which of many rectangles touch a given one, `std.clock` waits
+  until a moment, `std.wire` turns arrays of numbers into bytes in either order, and `slice_run_end`
+  finds the end of a run of equal items.
 - Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
   results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
   `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
