@@ -9198,7 +9198,8 @@ function flowc_cgen_div_is_checked(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
 # or a module static), else 0. Only a bare variable is checked, as on the
 # Python host.
 function flowc_cgen_checked_array_size(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, base: i32) -> i32 {
-    if arena.nodes[base].kind == AST_FIELD_ACCESS {
+    # A field, or a row of an array of arrays.
+    if arena.nodes[base].kind == AST_FIELD_ACCESS or (arena.nodes[base].kind == AST_INDEX and arena.nodes[base].ival == 0) {
         let field: i32 = flowc_cgen_expr_type_node(w, arena, src, base)
         return if flowc_cgen_is_sized_array(arena, src, field) == 1 { arena.nodes[field].ival } else { 0 }
     }

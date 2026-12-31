@@ -1,0 +1,49 @@
+# Reading, writing, addressing and slicing outside a span or a fixed array
+# stops the program, through both backends (#2701).
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const FIXTURE: string = "tests/scripts/fixtures/bounds/forms.flow"
+const FORMS: i32 = 29
+
+function check_forms(backend: string) -> i32 {
+    let need: i32 = if s_eq(backend, "mlir") { t_need("mlir-opt mlir-translate clang") } else { t_need_cc() }
+    if need != T_PASS { return need }
+    let build: string = t_tmp() + "/" + backend
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", FIXTURE)
+    sl_push(argv, "--backend=" + backend)
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    proc_env(c, "FLOW_BUILD_ROOT", build)
+    if t_run(c) != 0 {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    let mut rc: i32 = T_PASS
+    for n in 0 to FORMS {
+        let inside: i32 = t_run(t_cmd(sl_of3(build + "/forms", s_itoa(n), "3")))
+        if inside != 0 {
+            outln("form " + s_itoa(n) + " at 3 of 4: exit " + s_itoa(inside))
+            rc = T_FAIL
+        }
+        for bad in 0 to 2 {
+            let at: string = if bad == 0 { "4" } else { "-2" }
+            # Three slices have the index as one end: -2 leaves them short of
+            # the start or before it, and 4 past the end.
+            let status: i32 = t_run(t_cmd(sl_of3(build + "/forms", s_itoa(n), at)))
+            if status == 0 or not s_contains(read_text(t_err()), "out of bounds") {
+                outln("form " + s_itoa(n) + " at " + at + " of 4 ran on: exit " + s_itoa(status))
+                rc = T_FAIL
+            }
+        }
+    }
+    return rc
+}
+
+function main() -> i32 {
+    t_begin("bounds_checks")
+    t_start()
+    t_end("every_form_through_c", check_forms("c"))
+    t_end("every_form_through_mlir", check_forms("mlir"))
+    t_done()
+    return 0
+}
