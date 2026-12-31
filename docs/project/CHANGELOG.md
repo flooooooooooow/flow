@@ -28,7 +28,7 @@ All notable changes to FLOW will be documented in this file.
   digits, or in hexadecimal.
 - Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
   and timeouts, `std.http_message` reads requests and builds responses, and `std.socket` has the TCP sockets.
-  See `docs/library/http.md` and `examples/net/http_hello.flow`.
+  See `docs/library/http.md` and `examples/net/web_server.flow`.
 - Standard library: `str_next_word` in `std.string` splits on Unicode white space.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
