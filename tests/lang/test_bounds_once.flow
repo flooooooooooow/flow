@@ -1,0 +1,60 @@
+# A bounds check evaluates each part of the access once (#2701): the index,
+# the bounds of a slice, and a span that a call returns. In range, the checked
+# forms do what the unchecked ones did.
+
+struct Pair { a: i32, b: i32 }
+struct Box { xs: span<mut i32>, pairs: span<mut Pair>, own: [i32; 4] }
+
+let mut calls: i32 = 0
+
+@noinline
+function next() -> i32 {
+    calls = calls + 1
+    return calls
+}
+
+@noinline
+function counted(b: ptr<Box>) -> span<mut i32> {
+    calls = calls + 1
+    return b.xs
+}
+
+@noinline
+function sum(xs: span<i32>) -> i32 {
+    let mut s: i32 = 0
+    for i in 0 to xs.len { s = s + xs[i] }
+    return s
+}
+
+function main() -> i32 {
+    let mut m: [i32; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+    let mut p: [Pair; 4]
+    let mut b: Box = Box { xs: m[0..8], pairs: p[0..4], own: [0; 4] }
+
+    calls = 0
+    m[next()] = 20
+    if calls != 1 or m[1] != 20 { return 1 }
+
+    calls = 2
+    if sum(m[0..next()]) != 24 or calls != 3 { return 2 }
+
+    calls = 0
+    let mid: span<mut i32> = b.xs[next()..next() + 2]
+    if calls != 2 or mid.len != 3 or mid[0] != 20 { return 3 }
+
+    calls = 0
+    let tail: span<mut i32> = counted(&b)[6..]
+    if calls != 1 or tail.len != 2 or tail[1] != 8 { return 4 }
+
+    b.xs[7] = 80
+    b.pairs[3].b = 5
+    b.own[3] = 9
+    if m[7] != 80 or p[3].b != 5 or b.own[3] != 9 { return 5 }
+
+    # One past the end is a place, and an empty slice may start there.
+    let end: ptr<i32> = &b.xs[8]
+    if end != &m[0] + 8 { return 6 }
+    let none: span<mut i32> = b.xs[8..8]
+    if none.len != 0 { return 7 }
+    return 0
+}
