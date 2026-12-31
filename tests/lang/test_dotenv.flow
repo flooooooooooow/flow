@@ -1,0 +1,54 @@
+# std.dotenv: quoting, comments, `$NAME`, and lines that cannot be read.
+import "stdlib/dotenv.flow"
+
+extern {
+    function setenv(name: string, value: string, over: i32) -> i32
+    function unsetenv(name: string) -> i32
+}
+
+function has(e: DotEnv, name: string, want: string) -> bool {
+    let v: string = dotenv_get(e, name)
+    if v != null and strcmp(v, want) == 0 { return true }
+    if v == null { println(name + " is not set") } else { println(name + " is [" + v + "]") }
+    return false
+}
+
+function main() -> i32 {
+    setenv("FLOW_DOTENV_HOST", "db.local", 1)
+    unsetenv("FLOW_DOTENV_NONE")
+    let text: string = "# settings\n\nUSER=ada\nexport PORT = 5432  # the default\r\nURL=pg://$USER@${FLOW_DOTENV_HOST}:${PORT}/app\nRAW='$USER # kept'\nQUOTED=\"a\\tb \\$USER $USER\"  # after\nEMPTY=\nGONE=[$FLOW_DOTENV_NONE]\nHASH=a#b\nPRICE=\\$5 and $ alone\nLINES=\"one\ntwo\"\nUSER=grace\nAGAIN=$USER"
+    let e: DotEnv = dotenv_parse(text, true)
+    if e.error_line != 0 { return 1 }
+    if e.count != 12 { return 2 }
+    if not has(e, "PORT", "5432") { return 3 }
+    if not has(e, "URL", "pg://ada@db.local:5432/app") { return 4 }
+    if not has(e, "RAW", "$USER # kept") { return 5 }
+    if not has(e, "QUOTED", "a\tb $USER ada") { return 6 }
+    if not has(e, "EMPTY", "") { return 7 }
+    if not has(e, "GONE", "[]") { return 8 }
+    if not has(e, "HASH", "a#b") { return 9 }
+    if not has(e, "PRICE", "$5 and $ alone") { return 10 }
+    if not has(e, "LINES", "one\ntwo") { return 11 }
+    if not has(e, "USER", "grace") or not has(e, "AGAIN", "grace") { return 12 }
+    if dotenv_get(e, "MISSING") != null { return 13 }
+    dotenv_free(e)
+
+    # Without `expand`, a dollar sign is text.
+    let plain: DotEnv = dotenv_parse("A=1\nB=$A/${A}\n", false)
+    if not has(plain, "B", "$A/${A}") { return 20 }
+    dotenv_free(plain)
+
+    # A line that is no assignment is left out, and named.
+    let bad: DotEnv = dotenv_parse("A=1\nnot a line\n2X=3\nB=2\nC=\"open", true)
+    if bad.error_line != 2 or bad.count != 2 { return 21 }
+    if not has(bad, "B", "2") or dotenv_get(bad, "C") != null { return 22 }
+    dotenv_free(bad)
+
+    # Values longer than the first buffer, one built from the other.
+    let mut long: string = "x"
+    for i in 0..10 { long = long + long }
+    let big: DotEnv = dotenv_parse("A=" + long + "\nB=$A$A", true)
+    if strlen(dotenv_get(big, "B")) != 2048 { return 23 }
+    dotenv_free(big)
+    return 0
+}
