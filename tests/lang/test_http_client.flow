@@ -1,0 +1,269 @@
+# std.http_client against std.http_server, and against replies written byte
+# by byte. The servers run in a child process.
+
+import std.bytebuf { ByteBuf, bb_new, bb_cstr }
+import std.http_message
+import std.http_client
+import std.http_server
+import std.socket
+
+extern {
+    function fork() -> i32
+    function kill(pid: i32, sig: i32) -> i32
+    function waitpid(pid: i32, status: ptr<i32>, options: i32) -> i32
+    function _exit(code: i32) -> void
+    function strcmp(a: string, b: string) -> i32
+    function strlen(s: string) -> i64
+    function malloc(size: i64) -> ptr<void>
+    function snprintf(out: ptr<u8>, n: i64, fmt: string, ...) -> i32
+}
+
+function same(a: string, b: string) -> bool {
+    if strcmp(a, b) == 0 {
+        return true
+    }
+    println("got [" + a + "], wanted [" + b + "]")
+    return false
+}
+
+function link(port: i32, path: string) -> string {
+    let out: ptr<u8> = malloc(256) as ptr<u8>
+    snprintf(out, 256, "http://127.0.0.1:%d%s", port, path)
+    return out as string
+}
+
+# ---------------------------------------------------------------------------
+# A site
+
+struct Seen {
+    calls: i32,
+    # The port of the other site.
+    other: i32
+}
+
+function site(req: ptr<HttpRequest>, res: ptr<HttpResponse>) -> void {
+    let seen: ptr<Seen> = req.context as ptr<Seen>
+    seen.calls = seen.calls + 1
+    if http_route(req, "GET", "/hello/:name") {
+        http_text(res, "Hello, ")
+        http_add(res, http_param(req, "name"))
+        http_add(res, http_query(req, "mark"))
+        http_set_header(res, "X-Kind", "greeting")
+    } elif http_route(req, "POST", "/echo") {
+        http_text(res, http_header(req, "Content-Type"))
+        http_add(res, "|")
+        http_add(res, http_header(req, "X-Extra"))
+        http_add(res, "|")
+        http_add(res, req.body)
+    } elif http_route(req, "GET", "/who") {
+        http_text(res, http_header(req, "Authorization"))
+        http_add(res, "|")
+        http_add(res, http_header(req, "X-Open"))
+        http_add(res, http_header(req, "User-Agent"))
+    } elif http_route(req, "GET", "/away") {
+        http_redirect(res, 302, link(seen.other, "/who"))
+    } elif http_route(req, "GET", "/a/b/back") {
+        http_redirect(res, 301, "../../hello/./x?mark=!")
+    } elif http_route(req, "GET", "/round") {
+        http_redirect(res, 302, "/round")
+    } elif http_route(req, "POST", "/see") {
+        http_redirect(res, 303, "/hello/seen")
+    } elif http_route(req, "POST", "/again") {
+        http_redirect(res, 307, "/echo")
+    } elif http_route(req, "GET", "/count") {
+        http_text(res, "")
+        http_add(res, if seen.calls == 3 { "three" } else { "other" })
+    } elif http_route(req, "GET", "/leave") {
+        http_redirect(res, 302, "ftp://127.0.0.1/x")
+    } else {
+        http_error(res, 404)
+    }
+}
+
+function serve(listener: ptr<HttpServer>) -> i32 {
+    let pid: i32 = fork()
+    if pid == 0 {
+        http_server_run(listener)
+        _exit(0)
+    }
+    sock_close(listener.listener)
+    return pid
+}
+
+function site_checks(port: i32) -> i32 {
+    let mut c: HttpClient = http_client_new()
+    let mut call: HttpCall = http_call_new("GET", link(port, "/hello/ada%20l?mark=%3F"))
+    let mut r: HttpReply = http_client_fetch(&c, &call)
+    if r.status != 200 or not same(r.body, "Hello, ada l?") or r.body_len != 13 { return 1 }
+    if not same(http_header(&r.message, "x-kind"), "greeting") or not same(r.error, "") { return 2 }
+
+    # The connection stays open for the next call.
+    let kept: i32 = c.fd
+    if kept < 0 { return 3 }
+    call.method = "HEAD"
+    r = http_client_fetch(&c, &call)
+    if r.status != 200 or r.body_len != 0 or not same(http_header(&r.message, "Content-Length"), "13") { return 4 }
+    call = http_call_new("GET", link(port, "/count"))
+    r = http_client_fetch(&c, &call)
+    if not same(r.body, "three") or c.fd != kept { return 5 }
+
+    # A body, its type and a header of the program's own.
+    call = http_call_new("POST", link(port, "/echo"))
+    http_json(&call.message, "[1,2]")
+    http_set_header(&call.message, "X-Extra", "yes")
+    r = http_client_fetch(&c, &call)
+    if not same(r.body, "application/json|yes|[1,2]") { return 6 }
+
+    # Redirects: beside the page, to a GET, and with the body again.
+    call = http_call_new("GET", link(port, "/a/b/back"))
+    r = http_client_fetch(&c, &call)
+    if r.status != 200 or r.redirects != 1 or not same(r.body, "Hello, x!") { return 7 }
+    r = http_post(link(port, "/see"), "text/plain", "x")
+    if r.status != 200 or not same(r.body, "Hello, seen") { return 8 }
+    r = http_post(link(port, "/again"), "text/plain", "twice")
+    if not same(r.body, "text/plain||twice") { return 9 }
+    r = http_get(link(port, "/round"))
+    if r.status != 0 or r.redirects != 10 or not same(r.error, "too many redirects") { return 10 }
+    call = http_call_new("GET", link(port, "/round"))
+    c.max_redirects = 0
+    r = http_client_fetch(&c, &call)
+    if r.status != 302 or not same(http_header(&r.message, "Location"), "/round") { return 11 }
+    c.max_redirects = 10
+    r = http_get(link(port, "/leave"))
+    if r.status != 0 or not same(r.error, "not an http address") { return 12 }
+
+    # A password stays with the server it was meant for.
+    call = http_call_new("GET", link(port, "/who"))
+    http_set_header(&call.message, "Authorization", "Basic abc")
+    http_set_header(&call.message, "X-Open", "o")
+    r = http_client_fetch(&c, &call)
+    if not same(r.body, "Basic abc|oflow") { return 13 }
+    call.url = link(port, "/away")
+    http_set_header(&call.message, "User-Agent", "mine")
+    r = http_client_fetch(&c, &call)
+    if r.redirects != 1 or not same(r.body, "|omine") { return 14 }
+
+    # Not found is a reply. Text from outside goes into an address encoded.
+    r = http_get(link(port, "/none"))
+    if r.status != 404 or not same(r.body, "Not Found") { return 15 }
+    let path: ptr<ByteBuf> = bb_new(64)
+    http_encode(path, "a/b?c d\r\n%")
+    if not same(bb_cstr(path), "a%2Fb%3Fc%20d%0D%0A%25") { return 16 }
+    http_reply_free(&r)
+    http_call_free(&call)
+    http_client_free(&c)
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# A server that gives one fixed answer, in pieces
+
+function canned(listener: i32, text: string, step: i64, hold: bool) -> i32 {
+    let pid: i32 = fork()
+    if pid == 0 {
+        let mut wait: SockWait = SockWait { fd: listener, want: SOCK_READ as i16, got: 0 }
+        sock_poll(&wait, 1, 5000)
+        wait.fd = sock_accept(listener)
+        sock_poll(&wait, 1, 5000)
+        let mut b: array<u8, 4096> = []
+        sock_read(wait.fd, &b[0], 4096)
+        let p: ptr<u8> = text as ptr<u8>
+        let n: i64 = strlen(text)
+        let mut i: i64 = 0
+        while i < n {
+            let mut k: i64 = step
+            if k > n - i {
+                k = n - i
+            }
+            sock_write(wait.fd, p + i, k)
+            i = i + k
+        }
+        if hold {
+            sock_poll(&wait, 0, 3000)
+        }
+        sock_finish(wait.fd)
+        sock_poll(&wait, 1, 1000)
+        _exit(0)
+    }
+    return pid
+}
+
+function answer(text: string, step: i64, hold: bool, body: string, error: string) -> bool {
+    let listener: i32 = sock_listen("127.0.0.1", 0)
+    let pid: i32 = canned(listener, text, step, hold)
+    let mut c: HttpClient = http_client_new()
+    c.timeout_ms = 20000
+    if hold {
+        c.timeout_ms = 200
+    }
+    c.max_body = 1000
+    c.max_head = 1000
+    let mut call: HttpCall = http_call_new("GET", link(sock_port(listener), ""))
+    let mut r: HttpReply = http_client_fetch(&c, &call)
+    let good: bool = same(r.body, body) and same(r.error, error) and (r.status == 200) == (strlen(error) == 0)
+    http_reply_free(&r)
+    http_client_free(&c)
+    sock_close(listener)
+    kill(pid, 9)
+    waitpid(pid, null, 0)
+    return good
+}
+
+function replies() -> i32 {
+    let malformed: string = "the reply is malformed"
+    let short: string = "the server closed the connection before the end of its reply"
+    # The body ends with the connection when nothing says how long it is.
+    if not answer("HTTP/1.0 200 OK\r\n\r\nuntil the end", 3, false, "until the end", "") { return 30 }
+    if not answer("HTTP/1.1 200\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n", 1, false, "abcde", "") { return 31 }
+    if not answer("HTTP/1.1 103 Early Hints\r\nLink: x\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokmore", 7, false, "ok", "") { return 32 }
+    if not answer("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc", 100, false, "", short) { return 33 }
+    if not answer("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nab", 100, false, "", short) { return 34 }
+    if not answer("", 100, false, "", short) { return 35 }
+    if not answer("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nabc", 100, false, "", malformed) { return 36 }
+    if not answer("SSH-2.0-x\r\n\r\n", 100, false, "", malformed) { return 37 }
+    if not answer("HTTP/1.1 200 OK\nContent-Length: 0\n\n", 100, false, "", malformed) { return 38 }
+    if not answer("HTTP/1.1 200 OK\r\nContent-Length: 1001\r\n\r\n", 100, false, "", "the body is over max_body") { return 39 }
+    if not answer("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nab", 100, true, "", "timed out") { return 40 }
+    return 0
+}
+
+function addresses() -> i32 {
+    let bad: array<string, 9> = [
+        "127.0.0.1/", "ftp://a/", "http://", "http://:80/", "http://a:70000/",
+        "http://a b/", "http://me:pw@a/", "http://a/\r\nX: y", "http://[::1/"
+    ]
+    for i in 0..9 {
+        let r: HttpReply = http_get(bad[i])
+        if r.status != 0 or not same(r.error, "not an http address") {
+            println(bad[i])
+            return 50
+        }
+    }
+    let mut call: HttpCall = http_call_new("GET / HTTP/1.1\r\nX:", "http://127.0.0.1:1/")
+    let r: HttpReply = http_fetch(&call)
+    if not same(r.error, "the method is not a word in capitals") { return 51 }
+    call.method = "GET"
+    let gone: HttpReply = http_fetch(&call)
+    if gone.status != 0 or not same(gone.error, "Connection refused") { return 52 }
+    return 0
+}
+
+function main() -> i32 {
+    let mut one: HttpServer = http_server_open("127.0.0.1", 0, site)
+    let mut two: HttpServer = http_server_open("127.0.0.1", 0, site)
+    if one.listener < 0 or two.listener < 0 { return 100 }
+    let mut seen_one: Seen = Seen { calls: 0, other: two.port }
+    let mut seen_two: Seen = Seen { calls: 0, other: one.port }
+    one.context = &seen_one as ptr<void>
+    two.context = &seen_two as ptr<void>
+    let first: i32 = serve(&one)
+    let second: i32 = serve(&two)
+    let mut rc: i32 = site_checks(one.port)
+    kill(first, 9)
+    kill(second, 9)
+    waitpid(first, null, 0)
+    waitpid(second, null, 0)
+    if rc == 0 { rc = replies() }
+    if rc == 0 { rc = addresses() }
+    return rc
+}

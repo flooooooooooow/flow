@@ -377,6 +377,8 @@ const H_AT_CHUNK_DATA: i32 = 3
 const H_AT_CHUNK_END: i32 = 4
 const H_AT_TRAILER: i32 = 5
 const H_AT_DONE: i32 = 6
+# A reply whose body ends with the connection.
+const H_AT_REST: i32 = 7
 
 # The bytes of one connection. Put them in with http_reader_room and
 # http_reader_fill, or http_reader_put. They can arrive in any pieces.
@@ -395,14 +397,16 @@ export struct HttpReader {
     body_end: i64,
     left: i64,
     # The byte that the zero after the body replaced.
-    saved: u8
+    saved: u8,
+    # The status of the reply that http_read_reply read.
+    status: i32
 }
 
 export function http_reader_new(max_head: i64, max_body: i64) -> HttpReader {
     return HttpReader {
         data: malloc(4096) as ptr<u8>, len: 0, cap: 4096,
         max_head: max_head, max_body: max_body,
-        at: H_AT_HEAD, scan: 0, body: 0, body_end: 0, left: 0, saved: 0
+        at: H_AT_HEAD, scan: 0, body: 0, body_end: 0, left: 0, saved: 0, status: 0
     }
 }
 
@@ -447,6 +451,14 @@ export function http_reader_in_body(r: ptr<HttpReader>) -> bool {
 function h_drop(r: ptr<HttpReader>, n: i64) -> void {
     memmove(r.data, r.data + n, r.len - n)
     r.len = r.len - n
+}
+
+# Forget all bytes, for a new connection.
+export function http_reader_restart(r: ptr<HttpReader>) -> void {
+    r.len = 0
+    r.at = H_AT_HEAD
+    r.scan = 0
+    r.status = 0
 }
 
 # Go to the next request of the connection. Its first bytes can be here.
@@ -565,8 +577,51 @@ function h_head(req: ptr<HttpRequest>, from_p: ptr<u8>, n: i64) -> i32 {
     if not h_target(req, p + target) {
         return 400
     }
-    i = i + 11
+    return h_fields(req, p, i + 11)
+}
 
+# Read the n bytes of the head of a reply. Returns its status, or 0 when it
+# is malformed.
+function h_reply_head(reply: ptr<HttpRequest>, from_p: ptr<u8>, n: i64) -> i32 {
+    let p: ptr<u8> = malloc(n + 1) as ptr<u8>
+    memcpy(p, from_p, n)
+    p[n] = 0
+    reply.head = p
+
+    # HTTP/1.1 200 OK, where the text after the number can be missing.
+    if n < 14 or p[0] != 72 or p[1] != 84 or p[2] != 84 or p[3] != 80 or p[4] != 47 or p[5] != 49 or p[6] != 46 or p[8] != 32 {
+        return 0
+    }
+    if p[7] != 48 and p[7] != 49 {
+        return 0
+    }
+    reply.version = 10 + (p[7] as i32 - 48)
+    let mut status: i32 = 0
+    for i in 9..12 {
+        if p[i] < 48 or p[i] > 57 {
+            return 0
+        }
+        status = status * 10 + (p[i] as i32 - 48)
+    }
+    if status < 100 or (p[12] != 32 and p[12] != H_CR) {
+        return 0
+    }
+    let mut i: i64 = 12
+    while p[i] != H_CR {
+        if (p[i] < 32 and p[i] != 9) or p[i] == 127 {
+            return 0
+        }
+        i = i + 1
+    }
+    if p[i + 1] != H_LF or h_fields(reply, p, i + 2) != 0 {
+        return 0
+    }
+    return status
+}
+
+# Read the header lines at p[at]. Returns 0, or the status to refuse with.
+function h_fields(req: ptr<HttpRequest>, p: ptr<u8>, at: i64) -> i32 {
+    let mut i: i64 = at
     # Name: value
     while p[i] != H_CR {
         if req.header_count == HTTP_MAX_HEADERS {
@@ -608,7 +663,7 @@ function h_head(req: ptr<HttpRequest>, from_p: ptr<u8>, n: i64) -> i32 {
 }
 
 # How the body arrives. Returns 0, or the status to refuse with.
-function h_framing(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> i32 {
+function h_framing(r: ptr<HttpReader>, req: ptr<HttpRequest>, reply: bool, no_body: bool) -> i32 {
     let mut hosts: i32 = 0
     let mut length: i64 = 0 - 1
     let mut coded: bool = false
@@ -639,16 +694,24 @@ function h_framing(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> i32 {
         }
         i = i + 1
     }
-    if hosts > 1 or (hosts == 0 and req.version == 11) {
+    if not reply and (hosts > 1 or (hosts == 0 and req.version == 11)) {
         return 400
     }
     if coded and (length >= 0 or req.version == 10) {
         return 400
     }
+    if no_body {
+        # The length says what a GET would have had.
+        coded = false
+        length = 0
+    }
     if length > r.max_body {
         return 413
     }
-    if coded {
+    if reply and not coded and length < 0 {
+        r.at = H_AT_REST
+        req.keep_alive = false
+    } elif coded {
         r.at = H_AT_CHUNK_SIZE
         r.left = 0
     } else {
@@ -747,6 +810,27 @@ function h_chunks(r: ptr<HttpReader>) -> i32 {
     return 400
 }
 
+# The end of the head that starts the data, 0 when it is not all here, or
+# minus the status to refuse with.
+function h_head_end(r: ptr<HttpReader>) -> i64 {
+    let mut end: i64 = 0
+    while r.scan < r.len and end == 0 {
+        if r.data[r.scan] == H_LF {
+            if r.scan == 0 or r.data[r.scan - 1] != H_CR {
+                return 0 - 400
+            }
+            if r.scan >= 3 and r.data[r.scan - 2] == H_LF {
+                end = r.scan + 1
+            }
+        }
+        r.scan = r.scan + 1
+    }
+    if end > r.max_head or (end == 0 and r.len > r.max_head) {
+        return 0 - 431
+    }
+    return end
+}
+
 # Look at the bytes that arrived. HTTP_READY when `req` is a whole request,
 # HTTP_MORE when more bytes are needed, else the status to refuse with. After
 # a request, call http_reader_next. After a refusal, close the connection:
@@ -759,20 +843,9 @@ export function http_read(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> i32 {
             h_drop(r, 2)
             r.scan = 0
         }
-        let mut end: i64 = 0
-        while r.scan < r.len and end == 0 {
-            if r.data[r.scan] == H_LF {
-                if r.scan == 0 or r.data[r.scan - 1] != H_CR {
-                    return 400
-                }
-                if r.scan >= 3 and r.data[r.scan - 2] == H_LF {
-                    end = r.scan + 1
-                }
-            }
-            r.scan = r.scan + 1
-        }
-        if end > r.max_head or (end == 0 and r.len > r.max_head) {
-            return 431
+        let end: i64 = h_head_end(r)
+        if end < 0 {
+            return (0 - end) as i32
         }
         if end == 0 {
             return HTTP_MORE
@@ -784,12 +857,70 @@ export function http_read(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> i32 {
         r.scan = end
         r.body = end
         r.body_end = end
-        let refused: i32 = h_framing(r, req)
+        let refused: i32 = h_framing(r, req, false, false)
         if refused != 0 {
             return refused
         }
     }
-    if r.at == H_AT_BODY {
+    return h_body(r, req, false)
+}
+
+# The same for a reply. Its status goes to r.status, and its headers and body
+# to `reply`. `no_body` is for the reply to a HEAD, and `ended` tells that
+# the other side has closed the connection. Any result but HTTP_READY and
+# HTTP_MORE means that the reply cannot be read: 413 and 431 when it is over
+# a limit, 400 when it is malformed or cut off.
+export function http_read_reply(r: ptr<HttpReader>, reply: ptr<HttpRequest>, no_body: bool, ended: bool) -> i32 {
+    while r.at == H_AT_HEAD {
+        let end: i64 = h_head_end(r)
+        if end < 0 {
+            return (0 - end) as i32
+        }
+        if end == 0 {
+            if ended {
+                return 400
+            }
+            return HTTP_MORE
+        }
+        http_request_clear(reply)
+        let status: i32 = h_reply_head(reply, r.data, end)
+        # Nobody asked to change to another protocol.
+        if status == 0 or status == 101 {
+            return 400
+        }
+        if status < 200 {
+            # News on the way to the reply, such as 100 Continue.
+            h_drop(r, end)
+            r.scan = 0
+            continue
+        }
+        r.status = status
+        r.scan = end
+        r.body = end
+        r.body_end = end
+        let refused: i32 = h_framing(r, reply, true, no_body or status == 204 or status == 304)
+        if refused != 0 {
+            return refused
+        }
+    }
+    let state: i32 = h_body(r, reply, ended)
+    if state == HTTP_MORE and ended {
+        return 400
+    }
+    return state
+}
+
+function h_body(r: ptr<HttpReader>, req: ptr<HttpRequest>, ended: bool) -> i32 {
+    if r.at == H_AT_REST {
+        if r.len - r.body > r.max_body {
+            return 413
+        }
+        if not ended {
+            return HTTP_MORE
+        }
+        r.body_end = r.len
+        r.scan = r.len
+    } elif r.at == H_AT_BODY {
         if r.len - r.body < r.left {
             return HTTP_MORE
         }

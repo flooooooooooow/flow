@@ -2713,6 +2713,27 @@ Hardware / RTL Module - Clock Domains and Partitions  Primitives for physical ha
 | `register_read` | `<T>(reg: Register<T>) -> T` | - |
 | `cdc_sync` | `<TargetRate, T>(val: T) -> T` | Emulate a clock domain crossing (CDC) synchronizer. In a software simulation, this is a pass-through. In an RTL backend, this lowers to a multi-stage flip-flop synchronizer bridging the source clock domain to the `TargetRate` clock domain. |
 
+### `http_client.flow`
+
+An HTTP/1.1 client.  import std.http_client { HttpReply, http_get, http_reply_free }
+
+**Structs:** `HttpCall`, `HttpReply`, `HttpClient`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `http_encode` | `(out: ptr<ByteBuf>, text: string) -> void` | Text as part of an address: `a b&c` is `a%20b%26c`. |
+| `http_client_new` | `() -> HttpClient` | The connection |
+| `http_client_free` | `(c: ptr<HttpClient>) -> void` | - |
+| `http_call_new` | `(method: string, url: string) -> HttpCall` | Calls |
+| `http_call_free` | `(call: ptr<HttpCall>) -> void` | - |
+| `http_reply_free` | `(reply: ptr<HttpReply>) -> void` | - |
+| `http_client_fetch` | `(c: ptr<HttpClient>, call: ptr<HttpCall>) -> HttpReply` | - |
+| `http_fetch` | `(call: ptr<HttpCall>) -> HttpReply` | One call on a connection of its own. |
+| `http_get` | `(url: string) -> HttpReply` | - |
+| `http_post` | `(url: string, content_type: string, body: string) -> HttpReply` | POST a body of the given type. |
+
 ### `http_message.flow`
 
 HTTP/1.1 messages: read a request from bytes, build a response, write it.  Nothing here opens a socket. std.http_server does, and calls a handler of
@@ -2745,8 +2766,10 @@ HTTP/1.1 messages: read a request from bytes, build a response, write it.  Nothi
 | `http_reader_put` | `(r: ptr<HttpReader>, p: ptr<u8>, n: i64) -> void` | - |
 | `http_reader_started` | `(r: ptr<HttpReader>) -> bool` | Whether part of a request has arrived. |
 | `http_reader_in_body` | `(r: ptr<HttpReader>) -> bool` | Whether the head is in and the body is not. |
+| `http_reader_restart` | `(r: ptr<HttpReader>) -> void` | Forget all bytes, for a new connection. |
 | `http_reader_next` | `(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> void` | Go to the next request of the connection. Its first bytes can be here. |
 | `http_read` | `(r: ptr<HttpReader>, req: ptr<HttpRequest>) -> i32` | Look at the bytes that arrived. HTTP_READY when `req` is a whole request, HTTP_MORE when more bytes are needed, else the status to refuse with. After a request, call http_reader_next. After a refusal, close the connection: where the next request starts is not known. |
+| `http_read_reply` | `(r: ptr<HttpReader>, reply: ptr<HttpRequest>, no_body: bool, ended: bool) -> i32` | The same for a reply. Its status goes to r.status, and its headers and body to `reply`. `no_body` is for the reply to a HEAD, and `ended` tells that the other side has closed the connection. Any result but HTTP_READY and HTTP_MORE means that the reply cannot be read: 413 and 431 when it is over |
 | `http_response_new` | `() -> HttpResponse` | Responses |
 | `http_response_clear` | `(res: ptr<HttpResponse>) -> void` | - |
 | `http_response_free` | `(res: ptr<HttpResponse>) -> void` | - |

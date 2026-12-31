@@ -59,6 +59,8 @@ All notable changes to FLOW will be documented in this file.
   `windef.h` defines both as empty macros (#2555).
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
   its costliest overload. They kept only the last overload, so the bound could be too low.
+- Standard library: an HTTP/1.1 client, `std.http_client`, with redirects, a time limit for the whole
+  call and a connection that is kept for the next one. See `docs/library/http.md`.
 - Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into
   a sized array is checked in full. The C backend let a negative span index through and cut an array index
   to 32 bits. The MLIR backend did the same with the `i64` index. Covered by
