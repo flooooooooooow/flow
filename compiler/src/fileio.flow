@@ -38,6 +38,11 @@ extern {
     function system(cmd: string) -> i32
 }
 
+extern {
+    function getenv(name: string) -> string
+    function strlen(s: string) -> i64
+}
+
 const FLOWC_IO_SEEK_SET: i32 = 0
 const FLOWC_IO_SEEK_END: i32 = 2
 
