@@ -16,11 +16,16 @@ function body_of(mlir: string, name: string) -> string {
 function check_steps() -> i32 {
     let source: string = t_tmp() + "/loops.flow"
     if not write_text(source, PROGRAM) { return T_FAIL }
-    if t_run(t_cmd(sl_of3("./flow", "mlir", source))) != 0 {
+    # flow-to-mlir needs no LLVM on the machine, and flow mlir does.
+    let output: string = t_tmp() + "/loops.mlir"
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "flow-to-mlir", source)
+    sl_push(argv, output)
+    if t_run(t_cmd(argv)) != 0 {
+        t_cat(t_out())
         t_cat(t_err())
         return T_FAIL
     }
-    let mlir: string = read_text(t_out())
+    let mlir: string = read_text(output)
     let known: string = body_of(mlir, "known")
     let either: string = body_of(mlir, "either")
     if not a_true("both functions are in the module", s_len(known) > 0 and s_len(either) > 0) { return T_FAIL }
