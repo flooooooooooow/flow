@@ -1,0 +1,9 @@
+# A name from a C header that is not an integer constant. The MLIR backend
+# refuses the program and names the constant (#2575).
+
+@cImport("stdio.h")
+
+function main() -> i32 {
+    let e: ptr<void> = stderr
+    return 0
+}

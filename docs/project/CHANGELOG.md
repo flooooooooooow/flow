@@ -40,6 +40,9 @@ All notable changes to FLOW will be documented in this file.
 
 Flow 2.1.0, with compiler 0.12.0.
 
+- MLIR backend: an integer constant from an `@cImport` header has its C value, read with clang. It was
+  written as `# Undefined variable`. A header name with no integer value refuses the program and is
+  named in the message (#2575).
 - Compiler: the old-spelling warning also reports a trait method called by its old name:
   `Sq_Shape_area(...)` where `Shape.area(...)` is meant (#2184). It no longer passes over
   `Type_fn(...)` in a module that holds `impl Trait for Type`.
