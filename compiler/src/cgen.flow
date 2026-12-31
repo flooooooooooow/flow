@@ -18448,6 +18448,11 @@ function flowc_cgen_emit_span_typedefs(w: ptr<CgenBuf>, arena: AstArena, src: pt
                     is_span_ty = 1
                 }
             }
+            # `vec_load<vec4<i32>>(nums[0..6], 2)` slices an array and names no
+            # span, so a vector type declares the span of its lanes.
+            if is_span_ty == 0 and flowc_cgen_vec_lanes(arena, src, ti) > 0 {
+                is_span_ty = 1
+            }
             if is_span_ty == 1 {
                 let inner: i32 = arena.nodes[ti].a
                 if inner != AST_NONE and (early_only == 0 or flowc_cgen_span_elem_is_early(arena, src, inner) == 1) {
