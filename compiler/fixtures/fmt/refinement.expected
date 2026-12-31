@@ -1,0 +1,10 @@
+# A refinement type and a checked conversion are laid out like other code.
+type Month = u8 where self >= 1 and self <= 12
+
+function f(n: u8) -> i32 {
+    let m: Month = n else { return 0 }
+    let mut k: Month = 3 else {
+        return 1
+    }
+    return (m as u8) as i32
+}

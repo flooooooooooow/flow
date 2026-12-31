@@ -77,7 +77,7 @@ function count(text: string, part: string) -> i32 {
     let mut at: string = strstr(text, part)
     while at as ptr<u8> != null {
         n = n + 1
-        at = strstr((at as ptr<u8> + 1) as string, part)
+        at = strstr((at as ptr<u8> +1) as string, part)
     }
     return n
 }

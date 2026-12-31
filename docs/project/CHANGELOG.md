@@ -13,10 +13,15 @@ All notable changes to FLOW will be documented in this file.
   enums. The C used its type before declaring it. A function named as the value of a field, in a
   struct literal or an assignment, is stored as a function value. It was stored as a bare pointer, and
   the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
+- Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
+  results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
+  `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and
   `tests/scripts/refinement_import.flow`.
+- C backend: a variable, parameter or field named `far` or `near` compiles on Windows, where
+  `windef.h` defines both as empty macros (#2555).
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
   its costliest overload. They kept only the last overload, so the bound could be too low.
 - Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into
@@ -24,6 +29,8 @@ All notable changes to FLOW will be documented in this file.
   to 32 bits. The MLIR backend did the same with the `i64` index. Covered by
   `tests/lang/test_index_out_of_range.flow`, `tests/cgen/negative_index_span.flow` and
   `tests/cgen/negative_index_array.flow`.
+- `flow fmt`, `flow python` and the language server read a file with a refinement type or a checked
+  conversion (`let m: Month = n else { ... }`). They stopped at `where` and at `else` (#2576).
 - Dynamics: `matrix_spectral_radius` works for a square matrix of any size. `ga_analyze_control_search` and
   `guide_state_evolution` read only the top left 2x2 of a larger plant. Covered by
   `tests/lang/test_spectral_radius.flow`.

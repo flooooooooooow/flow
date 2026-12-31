@@ -1,0 +1,6 @@
+{"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {"textDocumentSync": {"openClose": true, "change": 1}, "completionProvider": {"triggerCharacters": [".", ":", "<"], "resolveProvider": false}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "referencesProvider": true, "renameProvider": {"prepareProvider": true}, "documentFormattingProvider": true, "documentRangeFormattingProvider": true, "documentHighlightProvider": true, "codeActionProvider": true}, "serverInfo": {"name": "flow-lsp", "version": "0.3.0"}}}
+{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///test/refinement.flow", "diagnostics": []}}
+{"jsonrpc": "2.0", "id": 2, "result": {"contents": {"kind": "markdown", "value": "```flow\nfunction quarter(n: u8) -> i32\n```\n\n*typechecked function:* `(u8) -> i32`"}}}
+{"jsonrpc": "2.0", "id": 3, "result": {"uri": "file:///test/refinement.flow", "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 5}}}}
+{"jsonrpc": "2.0", "id": 4, "result": []}
+{"jsonrpc": "2.0", "id": 5, "result": null}
