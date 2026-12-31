@@ -1,0 +1,78 @@
+# A function that keeps the pointer to a const array it was given: the pointer
+# is still good when the caller has returned (#2673). Exit 0 on success.
+
+const TABLE: array<i32, 4> = [10, 20, 30, 40]
+const RATES: array<f64, 3> = [0.5, 1.5, 2.5]
+const WIDE: array<i32, 20000> = [7; 20000]
+
+struct View { p: ptr<i32>, n: i32 }
+
+function at(t: ptr<i32>, i: i32) -> ptr<i32> {
+    return &t[i]
+}
+
+function at_sized(t: array<i32, 4>, i: i32) -> ptr<i32> {
+    return &t[i]
+}
+
+function view(t: ptr<i32>, n: i32) -> View {
+    let v: View = View { p: t, n: n }
+    return v
+}
+
+function through(t: ptr<i32>) -> ptr<i32> {
+    let q: ptr<i32> = t
+    return at(q, 1)
+}
+
+function rate(t: ptr<f64>) -> ptr<f64> {
+    return &t[2]
+}
+
+function total(t: ptr<i32>, n: i32) -> i32 {
+    let mut s: i32 = 0
+    for i in 0..n { s = s + t[i] }
+    return s
+}
+
+# Each is called from a function that returns the pointer.
+function third() -> ptr<i32> { return at(TABLE, 2) }
+function fourth() -> ptr<i32> { return at_sized(TABLE, 3) }
+function whole() -> View { return view(TABLE, 4) }
+function second() -> ptr<i32> { return through(TABLE) }
+function last_rate() -> ptr<f64> { return rate(RATES) }
+function wide() -> ptr<i32> { return at(WIDE, 19999) }
+
+# Uses the stack the functions above have left.
+function churn(n: i32) -> i32 {
+    let mut a: array<i32, 512> = []
+    for i in 0..512 { a[i] = n + i }
+    let mut s: i32 = 0
+    for i in 0..512 { s = s + a[i] }
+    return s
+}
+
+function main() -> i32 {
+    let p3: ptr<i32> = third()
+    let p4: ptr<i32> = fourth()
+    let v: View = whole()
+    let p2: ptr<i32> = second()
+    let r: ptr<f64> = last_rate()
+    let w: ptr<i32> = wide()
+    if churn(1000) != 642816 { return 1 }
+    if p3[0] != 30 { return 2 }
+    if p4[0] != 40 { return 3 }
+    if v.n != 4 or v.p[0] != 10 or v.p[3] != 40 { return 4 }
+    if p2[0] != 20 { return 5 }
+    if r[0] != 2.5 { return 6 }
+    if w[0] != 7 { return 7 }
+    # Many calls take no more memory, and the constant is unchanged.
+    let mut sum: i32 = 0
+    for i in 0..200000 {
+        let q: ptr<i32> = at(TABLE, i % 4)
+        sum = (sum + q[0] + total(TABLE, 4)) % 1000
+    }
+    if sum != 0 { return 8 }
+    if TABLE[2] != 30 { return 9 }
+    return 0
+}
