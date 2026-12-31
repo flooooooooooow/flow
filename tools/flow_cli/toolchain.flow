@@ -981,6 +981,19 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         return false
     }
     let objs: ptr<ProcStrs> = sl_new()
+    # Separate emission from native compilation. Only the job order below
+    # determines archive member order, independent of worker completion.
+    let mut jobs: i32 = s_atoi(env("FLOW_RUNTIME_JOBS"), 4)
+    if jobs < 1 {
+        jobs = 1
+    } elif jobs > 32 {
+        jobs = 32
+    }
+    let count: i32 = sl_len(flow_srcs) + sl_len(c_srcs)
+    let emit: ptr<ptr<ProcCmd>> = malloc(((count + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let native: ptr<ptr<ProcCmd>> = malloc(((count + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let emit_logs: ptr<ProcStrs> = sl_new()
+    let cc_logs: ptr<ProcStrs> = sl_new()
     let mut j: i32 = 0
     while j < sl_len(flow_srcs) {
         let f: string = sl_get(flow_srcs, j)
@@ -990,14 +1003,8 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         cmd_env(fc, "FLOWC_LENIENT", "1")
         cmd_env(fc, "FLOWC_IN", f)
         cmd_env(fc, "FLOWC_OUT", tmp + "/rt_" + base + ".c")
-        proc_stdout_capture_merged(fc)
-        let rc: i32 = run_without_env_capture(fc, sl_of2("FLOWC_BUNDLE", "FLOWC_EXPORT"), tmp + "/rt_" + base + ".log")
-        if rc != 0 {
-            error("flowc could not build runtime module " + base + ".flow")
-            errs(read_text(tmp + "/rt_" + base + ".log"))
-            rm_rf(tmp)
-            return false
-        }
+        emit[j] = fc
+        sl_push(emit_logs, tmp + "/rt_" + base + ".log")
         let a: ptr<ProcStrs> = sl_of1(cc_bin)
         sl_extend(a, COLLECTED_CFLAGS)
         sl_push2(a, "-w", "-O2")
@@ -1006,11 +1013,8 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         sl_push2(a, "-c", "-o")
         sl_push(a, tmp + "/rt_" + base + ".o")
         sl_push(a, tmp + "/rt_" + base + ".c")
-        if run_argv(a) != 0 {
-            error("C compilation failed for runtime module " + base + ".flow (flowc host)")
-            rm_rf(tmp)
-            return false
-        }
+        native[sl_len(objs)] = cmd(a)
+        sl_push(cc_logs, tmp + "/rt_" + base + ".o" + ".log")
         sl_push(objs, tmp + "/rt_" + base + ".o")
         j = j + 1
     }
@@ -1029,13 +1033,14 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         sl_push2(a, "-c", "-o")
         sl_push(a, tmp + "/c_" + base + ".o")
         sl_push(a, f)
-        if run_argv(a) != 0 {
-            error("C compilation failed for runtime source " + f + " (flowc host)")
-            rm_rf(tmp)
-            return false
-        }
+        native[sl_len(objs)] = cmd(a)
+        sl_push(cc_logs, tmp + "/c_" + base + ".o" + ".log")
         sl_push(objs, tmp + "/c_" + base + ".o")
         m = m + 1
+    }
+    if not runtime_jobs(emit, emit_logs, jobs, sl_of2("FLOWC_BUNDLE", "FLOWC_EXPORT")) or not runtime_jobs(native, cc_logs, jobs, sl_new()) {
+        rm_rf(tmp)
+        return false
     }
     rm_f(tmp + "/libflowrt.a")
     let ar: ptr<ProcStrs> = sl_of3("ar", "rcs", tmp + "/libflowrt.a")
@@ -1051,9 +1056,8 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     return is_file(TC_RT_ARCHIVE)
 }
 
-# Run with stdout and stderr (merged) written to `log`, and the named
-# variables unset (`env -u ... cmd > log 2>&1`).
-function run_without_env_capture(c: ptr<ProcCmd>, names: ptr<ProcStrs>, log: string) -> i32 {
+# Restore the parent environment after all workers have been reaped.
+function runtime_jobs(commands: ptr<ptr<ProcCmd>>, logs: ptr<ProcStrs>, jobs: i32, names: ptr<ProcStrs>) -> bool {
     let saved: ptr<ProcStrs> = sl_new()
     let mut i: i32 = 0
     while i < sl_len(names) {
@@ -1064,7 +1068,7 @@ function run_without_env_capture(c: ptr<ProcCmd>, names: ptr<ProcStrs>, log: str
         }
         i = i + 1
     }
-    let rc: i32 = run_to_file(c, log, true)
+    let status: ptr<i32> = run_pool(commands, logs, jobs)
     let mut j: i32 = 0
     while j < sl_len(saved) {
         let kv: string = sl_get(saved, j)
@@ -1072,12 +1076,20 @@ function run_without_env_capture(c: ptr<ProcCmd>, names: ptr<ProcStrs>, log: str
         env_set(s_slice(kv, 0, eq), s_from(kv, eq + 1))
         j = j + 1
     }
-    return rc
-}
-
-function proc_stdout_capture_merged(c: ptr<ProcCmd>) {
-    cmd_capture_out(c)
-    cmd_merge_err(c)
+    let mut k: i32 = 0
+    let mut ok: bool = true
+    while k < sl_len(logs) {
+        let log: string = sl_get(logs, k)
+        if status[k] != 0 {
+            error("Runtime compilation failed for " + path_stem(log, ".log"))
+            ok = false
+        }
+        if status[k] != 0 or s_ends(log, ".o.log") {
+            errs(read_text(log))
+        }
+        k = k + 1
+    }
+    return ok
 }
 
 # clang when there is one, else cc.
