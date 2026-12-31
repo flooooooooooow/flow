@@ -1,4 +1,4 @@
 env FLOWC_CHECKS=1
 + xs[i]
-- ((unsigned)(
+- ((uint64_t)(
 exit 15

@@ -1,0 +1,23 @@
+# expect: No matching overload for function 'Shape_area' with arguments (Other)
+trait Shape {
+    function area(self) -> i32
+}
+
+struct Sq {
+    side: i32
+}
+
+struct Other {
+    n: i32
+}
+
+impl Shape for Sq {
+    function area(self) -> i32 {
+        return self.side * self.side
+    }
+}
+
+function main() -> i32 {
+    let o: Other = Other { n: 1 }
+    return Shape.area(o)
+}

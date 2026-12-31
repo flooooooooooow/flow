@@ -1,0 +1,27 @@
+# A `let mut` of an unsigned type is zero extended when an operator widens it.
+# The MLIR backend sign extended a u16 local, so 51464 >> 7 gave 33554322.
+
+function shifted(a: u16, b: u16) -> i32 {
+    let mut t: u16 = a + b
+    t = t + 0
+    return (t >> 7) as i32
+}
+
+function divided(a: u16) -> i32 {
+    let mut t: u16 = a
+    t = t + 0
+    return (t / 100) as i32
+}
+
+function added(a: u32, b: i64) -> i64 {
+    let mut t: u32 = a
+    t = t + 0
+    return t + b
+}
+
+function main() -> i32 {
+    if shifted(15000, 36464) != 402 { return 1 }
+    if divided(51464) != 514 { return 2 }
+    if added(4000000000, 1) != 4000000001 { return 3 }
+    return 0
+}

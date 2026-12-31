@@ -28,7 +28,7 @@ Anomaly.
 <div><strong>6</strong><span>derives in the compiler: Json, SoA, Cli, Url, Draw and Show. a program writes more as templates, or as functions the compiler runs. the model checker, the property tester, the task runner, the effect handlers and a 32-byte vector are in the standard library.</span></div>
 <div><strong>542 / 555</strong><span>lines of flow against lines of blood for the same eleven examples. the first ports took 1,595. four ports are shorter than blood's, and six more are within three lines.</span></div>
 <div><strong>6</strong><span>programs past the originals, two of them on a <code>flow</code> block.</span></div>
-<div><strong>7 / 9</strong><span>speed rows where flow is ahead of blood itself, both run on one machine: the grep and jq rows, float parsing, deflate and inflate. blood is ahead on the json walk and jpeg. the speed section has the numbers.</span></div>
+<div><strong>7 / 9</strong><span>speed rows where flow is ahead of blood itself, both run on one machine: the grep and jq rows, float parsing, deflate and inflate. jpeg decode is level. blood is ahead on the json walk by 2.5 percent. the speed section has the numbers.</span></div>
 </div>
 
 ## how blood works
@@ -366,7 +366,7 @@ Blood derives the builder from a `service` method. Flow derives it from a struct
 
 Blood: "an airlock. its doors must never both be open."
 
-<p class="echo-count">blood 53 lines · flow 55</p>
+<p class="echo-count">blood 53 lines · flow 35</p>
 
 <div class="code-pair">
 <div class="code-pair-side">
@@ -441,24 +441,16 @@ function next(m: Airlock, s: State, a: Action) -> Option<State> {
 ```
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/airlock.flow"
-function explore(lock: Airlock) -> McReport {
-    let step: (i64, i32) -> i64 = |code: i64, a: i32| -> i64 {
-        let Option.Some(s) = next(lock, decode(code), Action { tag: a }) else { return 0 - 1 }
-        return encode(s)
-    }
-    return mc_explore(encode(State { inner: Door.Shut, outer: Door.Shut }), 2, 9, step, both_open)
+test "both doors must never be open together"
+    (reach s: State from shut(), by a: Action -> next(Airlock { interlock: true }, s, a)) {
+    expect !(s.inner == Door.Open and s.outer == Door.Open)
 }
-
-function main() -> i32 {
-    # "both doors must never be open together"
-    let safe: McReport = explore(Airlock { interlock: true })
-    if safe.verdict != MC_PROVED { return 1 }
 ```
 
 </div>
 </div>
 
-Both declare `Door` and match on it, both return an `Option`, and both read it with a `let ... else`. Flow takes `Option<T>` from `std.sum`. Blood implements a `verify.Model` trait. Flow passes a step function and an invariant to the checker in `lib/stdlib/modelcheck.flow`, which holds a state as a number, so the port has an `encode` and a `decode`. The Flow program also removes the interlock and checks that the rule breaks four steps in.
+Both declare `Door` and match on it, both return an `Option`, and both read it with a `let ... else`. Flow takes `Option<T>` from `std.sum`. Blood implements a `verify.Model` trait. Flow writes the model in the test: `reach` starts from `shut()`, applies `next` for every `Action`, and runs the body on every state it gets to. The compiler numbers the states. A second test removes the interlock and prints the four actions that open both doors.
 
 ## native UI
 
@@ -1029,10 +1021,10 @@ Blood itself on the same machine.
 | ripgrep 15.1, a regex over a 50 MB log | 2.37x faster | 2.4x faster (21.0 ms against 51.4 ms) | |
 | jq 1.7.1, `select` over 60 MB of NDJSON | 15x faster | 16x faster (69 ms against 1,140 ms) | |
 | fast_float, 2,000,000 decimal numbers | 1.40x faster | 1.58x faster (66.2 M cycles against 104.7 M) | 5.9x on eight |
-| simdjson On Demand, a 3.3 MB document | 1.42x faster | level (13.43 M cycles against 13.37 M) | |
+| simdjson On Demand, a 3.3 MB document | 1.42x faster | 1.03x faster (12.91 M cycles against 13.27 M) | |
 | Rust, the size of a six-function wasm module | 1.36x smaller | 1.11x smaller (546 bytes against 608) | |
 | libdeflate, level 6, a 143.5 MB tar | 1.38x faster | 1.62x faster (1,962 M cycles against 3,175 M) | 6.7x faster on eight |
-| libjpeg-turbo 3.2.1, a 3840x2160 JPEG | 1.23x faster | 1.06x slower (65.5 M cycles against 61.9 M) | 1.4x faster with two workers |
+| libjpeg-turbo 3.2.1, a 3840x2160 JPEG | 1.23x faster | 1.13x faster (54.7 M cycles against 61.7 M) | 1.4x faster with two workers |
 
 ### blood and flow on one machine
 
@@ -1050,17 +1042,27 @@ columns are one thread.
 | `select` over 60 MB of NDJSON | 144 ms | 112 ms | |
 | `select` over a 15 MB array | 29.1 ms | 24.2 ms | |
 | 2,000,000 decimal numbers | 67.4 M cycles | 66.2 M | fast_float 104.7 M |
-| Walk of the 3.3 MB gsoc document | 12.5 M cycles | 13.4 M | simdjson 13.2 M |
+| Walk of the 3.3 MB gsoc document | 12.59 M cycles | 12.92 M | simdjson 13.27 M |
 | Deflate at level 6, 143.5 MB tar | 2,023 M cycles, 59,808,354 bytes out | 1,953 M, 59,792,959 bytes out | libdeflate 3,175 M, 59,962,615 bytes |
 | Inflate of the same tar | 412 M cycles | 399 M | libdeflate 463 M |
-| Decode of the 3840x2160 JPEG | 53.3 M cycles | 64.7 M | libjpeg-turbo 61.9 M |
+| Decode of the 3840x2160 JPEG | 53.8 M cycles | 53.9 M | libjpeg-turbo 61.7 M |
 
 Flow is ahead of Blood on the four search and query rows, by 5 to 29
 percent, on float parsing by 2 percent, and on deflate and inflate by about
-3 percent each. Flow's deflate output is also 15,395 bytes smaller. Blood is
-ahead of Flow on the other two: 1.07 times on the JSON walk and 1.21 on
-JPEG. Blood's published factors against the C and C++ libraries hold on
-this machine.
+3 percent each. Flow's deflate output is also 15,395 bytes smaller. JPEG
+decode is level: six alternating rounds gave Blood 53.8 to 56.5 M cycles and
+Flow 53.9 to 55.4 M. Blood's driver writes RGBA and Flow's writes RGB. Blood
+is ahead on the JSON walk by 2.5 percent. Blood's published factors against
+the C and C++ libraries hold on this machine.
+
+The JSON row is mostly a checksum. Each driver hashes every key and string
+one byte at a time, and that loop takes about 10 M of the 12.6 to 12.9 M
+cycles. With the checksum replaced by the string length in both drivers,
+Blood's parser takes 2.58 to 2.84 M cycles and Flow's 2.35 to 2.48 M. Flow's
+parser is about 9 percent ahead, and Blood's checksum loop is about 6
+percent ahead. Hashing two strings at once takes Flow's walk to 10.7 M. That
+is left out of the row, because it speeds the driver's checksum and says
+nothing about the parser.
 
 The deflate and inflate rows were measured in a second session, with Blood
 and Flow run in alternation. Each figure is the best of three or four. The
@@ -1074,7 +1076,7 @@ percent.
 Build settings do not explain the gap. The same Flow programs built with
 `-O3 -mcpu=native`, and with a profile-guided build, changed the JPEG
 decode by under 1 percent and deflate by 3 percent. Blood's lead was in how
-its library code is written. The two rows that remain are tracked in
+its library code is written. The JSON row that remains is tracked in
 [#2501](https://github.com/flooooooooooow/flow/issues/2501).
 
 The float row was 1.38 times in Blood's favour until Flow took the idea in
@@ -1093,11 +1095,16 @@ matches fused into one entry. Inflate went from 481 M cycles to 399 M. The
 routines credit Blood in their comments and `licenses/THIRD-PARTY-NOTICES.md`
 carries its notice.
 
-Read against the rivals, Flow is ahead on four, level on one, smaller on
-one, and behind by 6 percent on libjpeg-turbo, which is hand-tuned C with
-assembly paths. Read against Blood's own factors, Flow matches the ripgrep
-and jq rows, passes the fast_float and libdeflate rows, and is short of the
-other three on one thread.
+The JPEG row was 1.21 times in Blood's favour. Flow's decoder took two
+designs from Blood's `pkg/image`: a Huffman table entry that carries the
+amplitude of a short code, up to two coefficients a lookup, and a smaller
+transform for blocks that end after one or two coefficients. Pixels did not
+change. The decode went from 65 M cycles to 54 M.
+
+Read against the rivals, Flow is ahead on six and smaller on one. Read
+against Blood's own factors, Flow matches the ripgrep and jq rows, passes
+the fast_float and libdeflate rows, and is short on simdjson, libjpeg-turbo
+and the wasm size on one thread.
 
 Other numbers from the same runs:
 
@@ -1252,9 +1259,8 @@ against 555. These are the differences that remain.
 
 ## when blood is the better choice
 
-Choose Blood today for JPEG decoding on one thread, where its decoder is
-1.2 times ahead of Flow's on the same machine. Choose it for vector types
-in the language and for the size of its package set. Blood is in early pre-alpha, and its site says there is no
+Choose Blood today for vector types in the language and for the size of
+its package set. Its JSON benchmark is 2.5 percent ahead of Flow's. Blood is in early pre-alpha, and its site says there is no
 backward compatibility before 1.0.
 
 Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),
