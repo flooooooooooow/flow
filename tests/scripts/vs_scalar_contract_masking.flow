@@ -1,0 +1,176 @@
+# An undefined operand, an ill-typed clause and an excluded output are each
+# reported by vs_scalar_contract, and a checker that loses one is caught.
+# Every group runs the tool and one mutant of it: a copy whose source has a
+# single edit. The mutant must change the target and no control.
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const TOOL: string = "tools/vs_scalar_contract/main.flow"
+const CORE: string = "tools/vs_scalar_check/core.flow"
+const ONE_PAIR: string = "bounded: 1 admitted inputs, 1 permitted pairs"
+const LATE: string = "refuted: undefined POST x0=255 x1=255"
+const GUARD: string = "    if left == UNDEFINED || right == UNDEFINED {\n"
+
+function clauses(a: string, b: string, c: string, d: string, e: string) -> ptr<ProcStrs> {
+    let list: ptr<ProcStrs> = sl_of3(a, b, c)
+    if d != "" { sl_push(list, d) }
+    if e != "" { sl_push(list, e) }
+    return list
+}
+
+function adequacy(post: string) -> ptr<ProcStrs> {
+    return clauses("adequacy", "x0 255 ==", post, "", "")
+}
+
+function run_tool(program: string, list: ptr<ProcStrs>) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", program)
+    let mut i: i32 = 0
+    while i < sl_len(list) {
+        sl_push(argv, sl_get(list, i))
+        i = i + 1
+    }
+    return t_run_argv(argv)
+}
+
+# `program` answers exactly `expected`, with nothing on stderr.
+function answers(program: string, list: ptr<ProcStrs>, status: i32, expected: string) -> i32 {
+    let rc: i32 = run_tool(program, list)
+    if !a_eq_int(rc, status, "exit status") ||
+        !a_eq(read_text(t_out()), expected + "\n", "stdout") ||
+        !a_eq(read_text(t_err()), "", "stderr") {
+        println(read_text(t_err()))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check(name: string, list: ptr<ProcStrs>, status: i32, expected: string) {
+    t_start()
+    t_end(name, answers(TOOL, list, status, expected))
+}
+
+# A copy of the tool in the scratch area with `old` replaced by `new` in
+# `file`. Empty when the text to edit is not there exactly once.
+function mutant(name: string, file: string, old: string, new: string) -> string {
+    let dir: string = t_work() + "/" + name
+    let mut main_text: string = read_text(TOOL)
+    let mut core_text: string = read_text(CORE)
+    let edited: string = if file == CORE { core_text } else { main_text }
+    if count_of(edited, old) != 1 || count_of(main_text, "import \"" + CORE + "\"") != 1 {
+        return ""
+    }
+    if file == CORE {
+        core_text = s_replace(core_text, old, new)
+    } else {
+        main_text = s_replace(main_text, old, new)
+    }
+    main_text = s_replace(main_text, "import \"" + CORE + "\"", "import \"core.flow\"")
+    if !mkdir_p(dir) || !write_text(dir + "/core.flow", core_text) || !write_text(dir + "/main.flow", main_text) {
+        return ""
+    }
+    return dir + "/main.flow"
+}
+
+# The mutant gives `wrong` for the target and still answers the control.
+function caught(name: string, program: string, target: ptr<ProcStrs>, wrong_status: i32, wrong: string,
+    control: ptr<ProcStrs>, control_status: i32, expected: string) {
+    t_start()
+    let mut rc: i32 = T_FAIL
+    if program == "" {
+        println("the source text this mutant edits has changed")
+    } elif answers(program, target, wrong_status, wrong) == T_PASS {
+        rc = answers(program, control, control_status, expected)
+    }
+    t_end(name, rc)
+}
+
+function masked_operands() {
+    # OR: a true left operand does not hide an undefined right one (#2583).
+    let or_target: ptr<ProcStrs> = adequacy("x1 255 == 0 255 x1 - / 1 == or")
+    let or_control: ptr<ProcStrs> = adequacy("x1 255 == false or")
+    check("or_undefined_right", or_target, 1, LATE)
+    check("or_defined", or_control, 0, ONE_PAIR)
+    check("or_false_left", adequacy("false 0 255 x1 - / 1 == or"), 1, LATE)
+    caught("or_mutant", mutant("eager_or", CORE, GUARD, "    if op == OR && left == 1 { return 1 }\n" + GUARD),
+        or_target, 0, ONE_PAIR, or_control, 0, ONE_PAIR)
+
+    # NOT of an undefined operand is undefined (#2591).
+    let not_target: ptr<ProcStrs> = adequacy("1 255 x1 - / 0 == not")
+    let not_control: ptr<ProcStrs> = adequacy("x1 255 == not x1 254 == and")
+    check("not_undefined", not_target, 1, LATE)
+    check("not_defined", not_control, 0, ONE_PAIR)
+    check("without_not", adequacy("1 255 x1 - / 1 =="), 1, LATE)
+    caught("not_mutant", mutant("not_false", CORE, "            if stack[depth - 1] != UNDEFINED {\n",
+        "            if stack[depth - 1] == UNDEFINED {\n                stack[depth - 1] = 0\n            } else {\n"),
+        not_target, 0, ONE_PAIR, not_control, 0, ONE_PAIR)
+
+    # Two undefined operands are not equal (#2606).
+    let eq_target: ptr<ProcStrs> = adequacy("1 255 x1 - / 1 255 x1 - / == x1 255 == and")
+    let eq_control: ptr<ProcStrs> = adequacy("1 1 == x1 255 == and")
+    check("eq_both_undefined", eq_target, 1, LATE)
+    check("eq_defined", eq_control, 0, ONE_PAIR)
+    check("eq_left_undefined", adequacy("1 255 x1 - / 1 == x1 255 == and"), 1, LATE)
+    check("eq_right_undefined", adequacy("1 1 255 x1 - / == x1 255 == and"), 1, LATE)
+    caught("eq_mutant", mutant("eq_sentinel", CORE, GUARD, "    if op == EQ && left == UNDEFINED && right == UNDEFINED { return 1 }\n" + GUARD),
+        eq_target, 0, ONE_PAIR, eq_control, 0, ONE_PAIR)
+
+    # Zero times an undefined operand is undefined (#2618).
+    let mul_target: ptr<ProcStrs> = adequacy("x1 254 == 0 1 255 x1 - / * 0 == and")
+    let mul_control: ptr<ProcStrs> = adequacy("x1 254 == 0 1 * 0 == and")
+    check("mul_zero_undefined", mul_target, 1, LATE)
+    check("mul_defined", mul_control, 0, ONE_PAIR)
+    caught("mul_mutant", mutant("mul_zero", CORE, GUARD, "    if op == MUL && (left == 0 || right == 0) { return 0 }\n" + GUARD),
+        mul_target, 0, ONE_PAIR, mul_control, 0, ONE_PAIR)
+}
+
+function excluded_outputs() {
+    # NEXT_PRE need not be defined for an output the guarantee excludes, even
+    # after a permitted one (#2600).
+    let partial: string = "0 x0 1 + / 0 =="
+    let early: string = "x1 0 == x1 254 == or"
+    let target: ptr<ProcStrs> = clauses("compose", "x0 255 ==", early, partial, "")
+    let control: ptr<ProcStrs> = clauses("compose", "x0 255 ==", early + " x1 255 == or", "true", "")
+    let undefined: string = "refuted: undefined NEXT_PRE x0=255 x1=255"
+    check("late_excluded_output", target, 0, "bounded: 1 admitted inputs, 2 permitted pairs")
+    check("late_permitted_output", clauses("compose", "x0 255 ==", early + " x1 255 == or", partial, ""), 1, undefined)
+    check("total_next_pre", control, 0, "bounded: 1 admitted inputs, 3 permitted pairs")
+    let probe: string = "                } elif compose && allows == 0 && first >= 0 && evaluate(next, &values[1]) < 0 {\n" +
+        "                    let _printed: i32 = printf(\"refuted: undefined NEXT_PRE x0=%d x1=%d\\n\", input, output)\n" +
+        "                    return 1\n"
+    caught("late_probe_mutant", mutant("late_probe", TOOL, "                } elif allows == 1 {\n", probe + "                } elif allows == 1 {\n"),
+        target, 1, undefined, control, 0, "bounded: 1 admitted inputs, 3 permitted pairs")
+}
+
+function clause_types() {
+    let all: string = "bounded: 256 admitted inputs, 256 permitted pairs"
+    # A candidate PRE reads the input alone (#2625).
+    let same: string = "x0 x1 =="
+    let arity: ptr<ProcStrs> = clauses("refines", "x0 0 ==", same, "x1 x1 ==", same)
+    let unary: ptr<ProcStrs> = clauses("refines", "x0 0 ==", same, "x0 x0 ==", same)
+    check("candidate_pre_reads_output", arity, 2, "unsupported: expected bool candidate PRE")
+    check("candidate_pre_unary", unary, 0, all)
+    check("candidate_post_reads_output", clauses("refines", "x0 0 ==", same, "true", "x1 x1 == x0 x1 == and"), 0, all)
+    caught("candidate_pre_mutant", mutant("binary_pre", TOOL, "parse_clause(proc_argv(4), &unary, &candidate_pre)", "parse_clause(proc_argv(4), &binary, &candidate_pre)"),
+        arity, 0, all, unary, 0, all)
+
+    # An ill-typed candidate POST is reported before a vacuous PRE (#2631).
+    let vacuous: string = "refuted: vacuous PRE"
+    let typed: ptr<ProcStrs> = clauses("refines", "false", "true", "true", "true")
+    let ill_typed: ptr<ProcStrs> = clauses("refines", "false", "true", "true", "x0")
+    check("ill_typed_candidate_post", ill_typed, 2, "unsupported: expected bool candidate POST")
+    check("vacuous_pre", typed, 1, vacuous)
+    check("one_input", clauses("refines", "x0 0 ==", same, "x0 0 ==", same), 0, ONE_PAIR)
+    let post: string = "    if refines && !parse_clause(proc_argv(if separate_pre"
+    caught("early_vacuous_mutant", mutant("early_vacuous", TOOL, post,
+        "    if proc_argv(2) == \"false\" {\n        let _printed: i32 = printf(\"refuted: vacuous PRE\\n\")\n        return 1\n    }\n" + post),
+        ill_typed, 1, vacuous, typed, 1, vacuous)
+}
+
+function main() -> i32 {
+    t_begin("vs_scalar_contract_masking")
+    masked_operands()
+    excluded_outputs()
+    clause_types()
+    t_done()
+    return 0
+}
