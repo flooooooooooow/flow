@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Checker: `==` and the other comparisons on a struct are refused inside a generic function too
+  (#2240). `same<T>(a: T, b: T)` with `a == b` passed the checker for a struct and failed in the C
+  compiler or in mlir-opt. It now says "'==' is not defined for struct 'Two': compare its fields".
+  Covered by `tests/scripts/struct_compare_refused.flow`.
 - Standard library: `std.json_path` finds values in JSON text with the query language of RFC 9535. See
   `docs/library/json-path.md`.
 - Standard library: `std.rtree` answers which of many rectangles touch a given one, `std.clock` waits
