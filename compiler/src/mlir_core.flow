@@ -100,6 +100,9 @@ export struct Mlg {
     # structs: AST_STRUCT node per index
     st_node: ptr<i32>,
     nst: i32,
+    # The impl markers of the module, and their number: -1 until asked for.
+    marks: ptr<i32>,
+    nmarks: i32,
     # operator sugar: -1 unknown, else 1 when a Dual or Tensor struct exists
     sugar: i32,
     # !llvm.array<N x E> and memref<NxE> tables

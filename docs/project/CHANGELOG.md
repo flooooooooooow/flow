@@ -38,6 +38,11 @@ All notable changes to FLOW will be documented in this file.
 - `embed_file("logo.svg")` is the text of a file, read when the program is compiled, and
   `embed_size("logo.svg")` is its number of bytes. The path is relative to the source file.
 - Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
+- Compiler (C backend): an overload picked by a struct literal argument is called by its mangled
+  name. `area(Ci { r: 2 })` failed to link. Covered by `tests/lang/test_overload_struct_literal.flow`.
+- Compiler (C and MLIR backends): `s.method()` on a trait impl calls the impl's function. It passed
+  the type checker and failed to link. Covered by `tests/lang/test_trait_method_call.flow` and
+  `tests/lang/test_trait_method_call_imported.flow` (C backend).
 - Standard library: `std.float_format` writes an `f64` with a chosen number of decimals or significant
   digits, or in hexadecimal.
 - Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
