@@ -1,0 +1,39 @@
+# A span borrowed from a const array, kept by the callee and returned by its
+# caller, and a kept pointer that the callee has written (#2673).
+const TABLE: array<i32, 4> = [10, 20, 30, 40]
+
+struct Window { s: span<i32>, at: i32 }
+
+function same(s: span<i32>) -> span<i32> { return s }
+
+function window(s: span<i32>, at: i32) -> Window { return Window { s: s, at: at } }
+
+function bump(t: ptr<i32>) -> ptr<i32> {
+    t[0] = t[0] + 1
+    return t
+}
+
+function spanned() -> span<i32> { return same(TABLE) }
+function windowed() -> Window { return window(TABLE, 3) }
+function bumped() -> ptr<i32> { return bump(TABLE) }
+
+function churn(n: i32) -> i32 {
+    let mut a: array<i32, 512> = []
+    for i in 0..512 { a[i] = n + i }
+    let mut s: i32 = 0
+    for i in 0..512 { s = s + a[i] }
+    return s
+}
+
+function main() -> i32 {
+    let s: span<i32> = spanned()
+    let w: Window = windowed()
+    let x: ptr<i32> = bumped()
+    let y: ptr<i32> = bumped()
+    x[1] = 99
+    let c: i32 = churn(1000)
+    printf("%d %d %d\n", s.len, s[0], s[3])
+    printf("%d %d\n", w.s[w.at], c)
+    printf("%d %d %d %d\n", x[0], x[1], y[0], y[1])
+    return 0
+}
