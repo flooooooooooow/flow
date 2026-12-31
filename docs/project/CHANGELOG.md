@@ -4,22 +4,17 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
-- Standard library: HTTPS. `std.https` runs the HTTP client and server over TLS 1.2 and 1.3, and
-  `std.tls` is the layer for other protocols. A client always checks the certificate and its name.
-  See `docs/library/http.md`.
-- Standard library: an HTTP/1.1 client, `std.http_client`, with redirects, a time limit for the whole
-  call and a connection that is kept for the next one. See `docs/library/http.md`.
-- Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
-  and timeouts, `std.http_message` reads requests and builds responses, and `std.socket` has the TCP sockets.
-  See `docs/library/http.md` and `examples/net/http_hello.flow`.
-- Standard library: `std.net` no longer has `http_get` and `http_post`. They returned a failure
-  without sending anything.
+- Standard library: `std.json_path` finds values in JSON text with the query language of RFC 9535. See
+  `docs/library/json-path.md`.
+- Standard library: `std.rtree` answers which of many rectangles touch a given one, `std.clock` waits
+  until a moment, `std.wire` turns arrays of numbers into bytes in either order, and `slice_run_end`
+  finds the end of a run of equal items.
+- `flow test`: `@skip("reason")` before a named test leaves it out of a normal run. `--skipped`, or the
+  full name of the test in `--filter`, runs it.
 - Compiler (C and MLIR backends): a struct field can hold a function that takes pointers, structs or
   enums. The C used its type before declaring it. A function named as the value of a field, in a
   struct literal or an assignment, is stored as a function value. It was stored as a bare pointer, and
   the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
-- `flow test`: `@skip("reason")` before a named test leaves it out of a normal run. `--skipped`, or the
-  full name of the test in `--filter`, runs it.
 - `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
   several machines.
 - Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
@@ -31,15 +26,22 @@ All notable changes to FLOW will be documented in this file.
 - Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
 - Standard library: `std.float_format` writes an `f64` with a chosen number of decimals or significant
   digits, or in hexadecimal.
+- Standard library: an HTTP/1.1 server. `std.http_server` serves a handler on one thread, with limits
+  and timeouts, `std.http_message` reads requests and builds responses, and `std.socket` has the TCP sockets.
+  See `docs/library/http.md` and `examples/net/http_hello.flow`.
 - Standard library: `str_next_word` in `std.string` splits on Unicode white space.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and
   `tests/scripts/refinement_import.flow`.
+- Standard library: `std.net` no longer has `http_get` and `http_post`. They returned a failure
+  without sending anything.
 - C backend: a variable, parameter or field named `far` or `near` compiles on Windows, where
   `windef.h` defines both as empty macros (#2555).
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of
   its costliest overload. They kept only the last overload, so the bound could be too low.
+- Standard library: an HTTP/1.1 client, `std.http_client`, with redirects, a time limit for the whole
+  call and a connection that is kept for the next one. See `docs/library/http.md`.
 - Compiler (C and MLIR backends): a negative index into a span stops the program, and an `i64` index into
   a sized array is checked in full. The C backend let a negative span index through and cut an array index
   to 32 bits. The MLIR backend did the same with the `i64` index. Covered by
@@ -47,6 +49,9 @@ All notable changes to FLOW will be documented in this file.
   `tests/cgen/negative_index_array.flow`.
 - `flow fmt`, `flow python` and the language server read a file with a refinement type or a checked
   conversion (`let m: Month = n else { ... }`). They stopped at `where` and at `else` (#2576).
+- Standard library: HTTPS. `std.https` runs the HTTP client and server over TLS 1.2 and 1.3, and
+  `std.tls` is the layer for other protocols. A client always checks the certificate and its name.
+  See `docs/library/http.md`.
 - Dynamics: `matrix_spectral_radius` works for a square matrix of any size. `ga_analyze_control_search` and
   `guide_state_evolution` read only the top left 2x2 of a larger plant. Covered by
   `tests/lang/test_spectral_radius.flow`.
