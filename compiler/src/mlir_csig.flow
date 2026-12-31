@@ -1,0 +1,150 @@
+# @module flowc.mlir_csig
+# @means  The signature of a C function an @cImport header declares.
+#
+# clang is asked for the LLVM IR of a file that takes the function's
+# address. It answers with one line, such as
+#
+#   declare ptr @mmap(ptr noundef, i64 noundef, i32 noundef, ...)
+#
+# which gives the types a call has to pass and return on this target. Each
+# name is asked for once.
+
+import .mlir_core {
+    MT_NONE, MT_I1, MT_I8, MT_I16, MT_I32, MT_I64, MT_I128, MT_F32, MT_F64, MT_PTR, MT_VOID
+}
+import .sem_util { sem_s_eq, sem_s_len, sem_s_span, sem_s_span_is, sem_s_starts }
+
+extern {
+    function popen(cmd: string, mode: string) -> ptr<void>
+    function pclose(fp: ptr<void>) -> i32
+    function malloc(n: i64) -> ptr<void>
+    function fgets(buf: ptr<u8>, n: i32, fp: ptr<void>) -> ptr<u8>
+}
+
+const CSIG_MAX: i32 = 256
+const CSIG_ARGS: i32 = 16
+
+# A signature: `ret` is MT_NONE when the headers declare no such function.
+# `fits` is false when a type in it has no scalar form here, such as a
+# struct passed by value.
+export struct CSig {
+    ret: i32,
+    count: i32,
+    variadic: bool,
+    fits: bool,
+    args: [i32; 16]
+}
+
+let mut csig_names: ptr<string> = null
+let mut csig_known: ptr<CSig> = null
+let mut csig_n: i32 = 0
+
+# The type that starts at line[at], or MT_NONE.
+function csig_type(line: ptr<u8>, at: i32, n: i32) -> i32 {
+    let mut e: i32 = at
+    while e < n and line[e] != 32 and line[e] != 44 and line[e] != 41 { e = e + 1 }
+    if sem_s_span_is(line, at, e, "ptr") { return MT_PTR }
+    if sem_s_span_is(line, at, e, "i32") { return MT_I32 }
+    if sem_s_span_is(line, at, e, "i64") { return MT_I64 }
+    if sem_s_span_is(line, at, e, "double") { return MT_F64 }
+    if sem_s_span_is(line, at, e, "float") { return MT_F32 }
+    if sem_s_span_is(line, at, e, "void") { return MT_VOID }
+    if sem_s_span_is(line, at, e, "i1") { return MT_I1 }
+    if sem_s_span_is(line, at, e, "i8") { return MT_I8 }
+    if sem_s_span_is(line, at, e, "i16") { return MT_I16 }
+    if sem_s_span_is(line, at, e, "i128") { return MT_I128 }
+    return MT_NONE
+}
+
+# Read `declare [attributes] TYPE @name(TYPE attributes, ...)`.
+export function csig_parse(text: string) -> CSig {
+    let line: ptr<u8> = text as ptr<u8>
+    let n: i32 = sem_s_len(text)
+    let mut sig: CSig = CSig { ret: MT_NONE, count: 0, variadic: false, fits: false, args: [0; 16] }
+    let mut name: i32 = 0
+    while name < n and line[name] != 64 { name = name + 1 }
+    if name >= n or name < 2 { return sig }
+    # The type is the word before the name.
+    let mut s: i32 = name - 2
+    while s > 0 and line[s] != 32 { s = s - 1 }
+    sig.ret = csig_type(line, s + 1, n)
+    sig.fits = sig.ret != MT_NONE
+    # A type of several words, such as { i64, i64 }, is a function all the same.
+    if sig.ret == MT_NONE { sig.ret = MT_VOID }
+    let mut p: i32 = name
+    while p < n and line[p] != 40 { p = p + 1 }
+    p = p + 1
+    while p < n and line[p] != 41 {
+        while p < n and line[p] == 32 { p = p + 1 }
+        if sem_s_span_is(line, p, p + 3, "...") {
+            sig.variadic = true
+            return sig
+        }
+        let t: i32 = csig_type(line, p, n)
+        if t == MT_NONE or t == MT_VOID or sig.count >= CSIG_ARGS {
+            sig.fits = false
+            return sig
+        }
+        sig.args[sig.count] = t
+        sig.count = sig.count + 1
+        # The attributes of the parameter, which may hold brackets.
+        let mut depth: i32 = 0
+        while p < n and (depth > 0 or (line[p] != 44 and line[p] != 41)) {
+            if line[p] == 40 { depth = depth + 1 }
+            if line[p] == 41 { depth = depth - 1 }
+            p = p + 1
+        }
+        # A struct passed in memory is a pointer with this attribute.
+        if p < n and line[p] == 44 { p = p + 1 }
+    }
+    return sig
+}
+
+function csig_ask(includes: string, dir: string, name: string) -> CSig {
+    let cmd: string = "printf '%s\\n' '" + includes + "' 'void *flowc_c_function = (void *)&" + name + ";' | clang -x c -S -emit-llvm -O0 -o - -I '" + dir + "' -I /usr/include -I /usr/local/include - 2>/dev/null"
+    let mut sig: CSig = csig_parse("")
+    let fp: ptr<void> = popen(cmd, "r")
+    if fp == null { return sig }
+    let mut buf: [u8; 4096] = [0; 4096]
+    let mut found: bool = false
+    while fgets(&buf[0], 4096, fp) != null {
+        let text: string = &buf[0] as string
+        if not found and sem_s_starts(text, "declare ") {
+            found = true
+            sig = csig_parse(text)
+            # byval: the caller copies a struct, which a scalar call does not.
+            let n: i32 = sem_s_len(text)
+            for i in 0 to n {
+                if sem_s_span_is(&buf[0], i, i + 5, "byval") or sem_s_span_is(&buf[0], i, i + 4, "sret") { sig.fits = false }
+            }
+        }
+    }
+    pclose(fp)
+    return sig
+}
+
+# The place in the table of the signature of `name`, or -1 when it was not
+# asked for yet.
+export function csig_find(name: string) -> i32 {
+    for i in 0 to csig_n {
+        if sem_s_eq(csig_names[i], name) { return i }
+    }
+    return 0 - 1
+}
+
+# Ask for the signature of `name`, which must outlive the compilation.
+export function csig_add(includes: string, dir: string, name: string) -> i32 {
+    if csig_n >= CSIG_MAX { return 0 - 1 }
+    if csig_n == 0 {
+        csig_names = malloc((CSIG_MAX as i64) * 8) as ptr<string>
+        csig_known = malloc((CSIG_MAX as i64) * sizeof<CSig>()) as ptr<CSig>
+    }
+    csig_names[csig_n] = name
+    csig_known[csig_n] = csig_ask(includes, dir, name)
+    csig_n = csig_n + 1
+    return csig_n - 1
+}
+
+export function csig_at(i: i32) -> CSig {
+    return csig_known[i]
+}

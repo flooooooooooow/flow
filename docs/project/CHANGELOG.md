@@ -6,6 +6,9 @@ All notable changes to FLOW will be documented in this file.
 
 - `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in
   `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
+- MLIR backend: a C function from an `@cImport` header is called with the types the header gives it. A pointer
+  it returned, such as the one from `mmap`, was cut to 32 bits.
+
 ## [2.1.0] - 2026-12-31
 
 Flow 2.1.0, with compiler 0.12.0.

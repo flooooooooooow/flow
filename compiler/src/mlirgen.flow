@@ -114,6 +114,7 @@ import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt, mlg_ct_puts, mlg_ct_put }
 import .mlir_extern_const {
     mlg_lower_extern_consts, mlg_put_extern_consts, mlg_extern_consts_size
 }
+import .mlir_csig { CSig, csig_find, csig_add, csig_at }
 import .sem_cheader { sem_header_macro_value, sem_header_include_line }
 
 extern {
@@ -2655,6 +2656,8 @@ function mlg_type_meta_kind(m: ptr<Mlg>, e: i32) -> i32
 function mlg_type_meta_mt(m: ptr<Mlg>, e: i32) -> i32
 function mlg_len_mt(m: ptr<Mlg>, e: i32) -> i32
 
+function mlg_c_signature(m: ptr<Mlg>, ns: i32, ne: i32) -> i32
+
 function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
     mlg_sugar_rewrite(m, e)
     let kind: i32 = mlg_kind(m, e)
@@ -2806,6 +2809,11 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
         let lrt: i32 = mlg_libc_sig(m, mlg_ns(m, e), mlg_ne(m, e), &lpts[0], &lnp)
         if lrt != MT_NONE {
             return lrt
+        }
+        let header: i32 = mlg_c_signature(m, mlg_ns(m, e), mlg_ne(m, e))
+        if header >= 0 {
+            let sig: CSig = csig_at(header)
+            if sig.ret != MT_NONE { return sig.ret }
         }
         return MT_I32
     }
@@ -4551,8 +4559,9 @@ function mlg_uk_find(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
 }
 
 # A call to a name nothing declares: a libc function the C backend reaches
-# through its headers (typed from mlg_libc_sig), or any other name as C's
-# implicit declaration types it (the arguments' types, returning i32). The
+# through its headers (typed from mlg_libc_sig), a function an @cImport
+# header declares, or any other name as C's implicit declaration types it
+# (the arguments' types, returning i32). The
 # callee is declared once, in the module header.
 function mlg_emit_unknown_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
     let ns: i32 = mlg_ns(m, e)
@@ -4581,6 +4590,23 @@ function mlg_emit_unknown_call(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
         }
     } else {
         rt = mlg_libc_sig(m, ns, ne, &pts[0], &np)
+        let header: i32 = if rt == MT_NONE { mlg_c_signature(m, ns, ne) } else { 0 - 1 }
+        if header >= 0 {
+            let sig: CSig = csig_at(header)
+            if sig.ret != MT_NONE {
+                if not sig.fits {
+                    mlg_refuse(m, e, "call to a C function that takes or returns a struct by value")
+                    return V_NONE
+                }
+                if sig.variadic and nargs > sig.count {
+                    mlg_refuse(m, e, "extra arguments to a variadic C function from an @cImport header")
+                    return V_NONE
+                }
+                rt = sig.ret
+                np = sig.count
+                for i in 0 to np { pts[i] = sig.args[i] }
+            }
+        }
         if rt == MT_NONE {
             rt = MT_I32
             np = nargs
@@ -10780,6 +10806,24 @@ function mlg_cmacro_lookup(m: ptr<Mlg>, ns: i32, ne: i32, val: ptr<i64>) -> i32 
         return 1
     }
     return 2
+}
+
+# Where mlir_csig keeps the signature of C function src[ns..ne], or -1 when
+# the program imports no header.
+function mlg_c_signature(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
+    let mut has: i32 = 0
+    let includes: string = mlg_cmacro_includes(m, &has)
+    if has == 0 { return 0 - 1 }
+    let nb: ptr<u8> = malloc((ne - ns + 1) as i64)
+    let _nl: i32 = mlg_ct_put(nb, 0, ne - ns + 1, &m[0].src[ns], ne - ns)
+    nb[ne - ns] = 0
+    let known: i32 = csig_find(nb as string)
+    if known >= 0 {
+        free(nb)
+        return known
+    }
+    # The table keeps the name.
+    return csig_add(includes, mlg_cmacro_dir(), nb as string)
 }
 
 function mlg_emit_expr(m: ptr<Mlg>, e: i32) -> i32 {
