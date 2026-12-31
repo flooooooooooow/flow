@@ -525,7 +525,7 @@ function bigint_mod_pow(base: BigInt, exp: BigInt, modulus: BigInt) -> BigInt {
         bigint_free(result)
         result = bigint_mod(sq, modulus)
         bigint_free(sq)
-        if (exp.limbs[i / 32] >> (i % 32) as u32) & 1 == 1 {
+        if ((exp.limbs[i / 32] >> (i % 32) as u32) & 1) == 1 {
             let pr: BigInt = bigint_mul(result, b)
             bigint_free(result)
             result = bigint_mod(pr, modulus)

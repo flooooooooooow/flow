@@ -7,7 +7,7 @@
 # Encoding policy: docs/library/strings.md.
 
 extern {
-    function snprintf(buf: ptr<i8>, size: i64, fmt: string, val: i32) -> i32
+    function snprintf(buf: ptr<u8>, n: i64, fmt: string, ...) -> i32
     function strlen(s: string) -> i64
     function strcmp(a: string, b: string) -> i32
     function malloc(size: i64) -> ptr<void>

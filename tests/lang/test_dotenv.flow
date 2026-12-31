@@ -8,15 +8,16 @@ extern {
 
 function has(e: DotEnv, name: string, want: string) -> bool {
     let v: string = dotenv_get(e, name)
-    if v != null and strcmp(v, want) == 0 { return true }
-    if v == null { println(name + " is not set") } else { println(name + " is [" + v + "]") }
+    if v as ptr<u8> != null and strcmp(v, want) == 0 { return true }
+    if v as ptr<u8> == null { println(name + " is not set") } else { println(name + " is [" + v + "]") }
     return false
 }
 
 function main() -> i32 {
     setenv("FLOW_DOTENV_HOST", "db.local", 1)
     unsetenv("FLOW_DOTENV_NONE")
-    let text: string = "# settings\n\nUSER=ada\nexport PORT = 5432  # the default\r\nURL=pg://$USER@${FLOW_DOTENV_HOST}:${PORT}/app\nRAW='$USER # kept'\nQUOTED=\"a\\tb \\$USER $USER\"  # after\nEMPTY=\nGONE=[$FLOW_DOTENV_NONE]\nHASH=a#b\nPRICE=\\$5 and $ alone\nLINES=\"one\ntwo\"\nUSER=grace\nAGAIN=$USER"
+    # \x7b and \x7d are braces, which would name a value in a string.
+    let text: string = "# settings\n\nUSER=ada\nexport PORT = 5432  # the default\r\nURL=pg://$USER@$\x7bFLOW_DOTENV_HOST\x7d:$\x7bPORT\x7d/app\nRAW='$USER # kept'\nQUOTED=\"a\\tb \\$USER $USER\"  # after\nEMPTY=\nGONE=[$FLOW_DOTENV_NONE]\nHASH=a#b\nPRICE=\\$5 and $ alone\nLINES=\"one\ntwo\"\nUSER=grace\nAGAIN=$USER"
     let e: DotEnv = dotenv_parse(text, true)
     if e.error_line != 0 { return 1 }
     if e.count != 12 { return 2 }
@@ -30,18 +31,18 @@ function main() -> i32 {
     if not has(e, "PRICE", "$5 and $ alone") { return 10 }
     if not has(e, "LINES", "one\ntwo") { return 11 }
     if not has(e, "USER", "grace") or not has(e, "AGAIN", "grace") { return 12 }
-    if dotenv_get(e, "MISSING") != null { return 13 }
+    if dotenv_get(e, "MISSING") as ptr<u8> != null { return 13 }
     dotenv_free(e)
 
     # Without `expand`, a dollar sign is text.
-    let plain: DotEnv = dotenv_parse("A=1\nB=$A/${A}\n", false)
-    if not has(plain, "B", "$A/${A}") { return 20 }
+    let plain: DotEnv = dotenv_parse("A=1\nB=$A/$\x7bA\x7d\n", false)
+    if not has(plain, "B", "$A/$\x7bA\x7d") { return 20 }
     dotenv_free(plain)
 
     # A line that is no assignment is left out, and named.
     let bad: DotEnv = dotenv_parse("A=1\nnot a line\n2X=3\nB=2\nC=\"open", true)
     if bad.error_line != 2 or bad.count != 2 { return 21 }
-    if not has(bad, "B", "2") or dotenv_get(bad, "C") != null { return 22 }
+    if not has(bad, "B", "2") or dotenv_get(bad, "C") as ptr<u8> != null { return 22 }
     dotenv_free(bad)
 
     # Values longer than the first buffer, one built from the other.

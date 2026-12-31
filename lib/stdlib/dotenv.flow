@@ -54,7 +54,7 @@ function de_is_name(c: u8, first: bool) -> bool {
 # The value of the last entry called `name`, before byte `limit` of the
 # table, or null.
 function de_find(e: DotEnv, name: string, limit: i32) -> string {
-    let mut found: string = null
+    let mut found: string = null as string
     let mut i: i32 = 0
     while i < limit {
         let key: string = (e.text + i) as string
@@ -91,11 +91,11 @@ function de_expand(e: ptr<DotEnv>, p: ptr<u8>, i: i32, entry: i32) -> i32 {
     }
     name[j] = 0
     let mut v: string = de_find(e[0], name as string, entry)
-    if v == null {
+    if v as ptr<u8> == null {
         v = getenv(name as string)
     }
     free(name)
-    if v != null {
+    if v as ptr<u8> != null {
         # The value can be in the table, which moves when it grows.
         let inside: i64 = (v as ptr<u8>) as i64 - e[0].text as i64
         let from_table: bool = inside >= 0 and inside < e[0].len as i64
