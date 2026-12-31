@@ -4,6 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Standard library: `bigint_mul`, `bigint_div_u32`, `bigint_mod_u32` and `bigint_mod_pow_u32` gave wrong
+  results for limbs of 2^31 and more, because they worked in signed 64 bits. The top limb of
+  `(2^32 - 1)^2` was one too large. Covered by `tests/lang/test_bigint_limbs.flow`.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and
