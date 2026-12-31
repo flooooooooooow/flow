@@ -1,0 +1,68 @@
+import "stdlib/tasks.flow"
+
+const EAST: i32 = 0
+const EU: i32 = 1
+const WEST: i32 = 2
+const ASIA: i32 = 3
+
+struct Reply { ms: i64, down: bool }
+
+effect Network { reply(m: i32) -> Reply, }
+
+effect Trace { saw(m: i32, what: string) -> void, }
+
+function release(m: i32) with Trace {
+    task_pause(2 + (m as i64) * 2)
+    Trace.saw(m, "closed")
+}
+
+function fetch(m: i32) -> i32 with Network, Trace {
+    defer release(m)
+    let r: Reply = Network.reply(m)
+    if !task_sleep(r.ms) {
+        Trace.saw(m, "cancelled")
+        return TASK_CANCELLED
+    }
+    if r.down {
+        Trace.saw(m, "failed")
+        return TASK_FAILED
+    }
+    Trace.saw(m, "done")
+    return TASK_OK
+}
+
+function sync_all() -> GroupResult with Network, Trace {
+    return all {
+        fetch(EAST),
+        fetch(EU),
+        fetch(WEST),
+        fetch(ASIA)
+    }
+}
+
+function first_reply() -> GroupResult with Network, Trace {
+    return race {
+        fetch(EAST),
+        fetch(EU),
+        fetch(WEST),
+        fetch(ASIA)
+    }
+}
+
+function first_ok() -> GroupResult with Network, Trace {
+    return race_ok {
+        fetch(EAST),
+        fetch(EU),
+        fetch(WEST),
+        fetch(ASIA)
+    }
+}
+
+function two_at_a_time() -> GroupResult with Network, Trace {
+    return scope(2) {
+        fork fetch(EAST)
+        fork fetch(EU)
+        fork fetch(WEST)
+        fork fetch(ASIA)
+    }
+}

@@ -1,0 +1,3 @@
+@derive(Url)
+@url(path: "/charts/{name}")
+struct Chart { name: string }

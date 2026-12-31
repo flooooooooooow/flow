@@ -1388,6 +1388,10 @@ function copy_site_shell(b: ptr<WBuf>) -> void {
     if ft_exists("site/wasm-crossings") {
         add_copy_tree(b, "site/wasm-crossings", OUT + "/wasm-crossings")
     }
+    # The home page written in Flow (examples/blood/page/build.flow).
+    if ft_exists("site/vs-blood") {
+        add_copy_tree(b, "site/vs-blood", OUT + "/vs-blood")
+    }
     if ft_exists("site/tutorials") {
         add_mkdir(b, OUT + "/tutorials")
         let items: ptr<StrList> = wu_lines_of("find site/tutorials -mindepth 1 -maxdepth 1 2>/dev/null")
