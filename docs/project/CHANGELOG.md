@@ -4,6 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: an enum variant in an arm of an `if` expression, or passed to a generic function of a
+  module imported twice, is a value of its enum. The C was given an `int`. Covered by
+  `tests/lang/test_enum_value_if_expr.flow` and `tests/lang/test_enum_value_import_twice.flow`.
 - Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
   accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
   parse there. Covered by `tests/lang/test_refinement_import.flow` and
