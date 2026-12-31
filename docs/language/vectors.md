@@ -1,0 +1,144 @@
+# Vector types
+
+> **Status:** `vecN<T>` is checked in strict mode and compiled by the C
+> backend. The MLIR backend compiles vector literals and arithmetic. It
+> refuses lane access, comparisons and the builtins on this page until they
+> are lowered there.
+
+`vecN<T>` is N lanes of one scalar type, held in one value. `vec32<u8>` is
+32 bytes and `vec4<f32>` is four floats. The C backend writes it as a
+vector type of the C compiler, so one operation on the value is one or two
+machine instructions on x86-64 and arm64.
+
+The lane type is an integer or a float of 8, 16, 32 or 64 bits. The lane
+count is 2, 4, 8, 16, 32 or 64.
+
+```flow
+function has_byte(data: ptr<u8>, len: i32, b: u8) -> bool {
+    let needle: vec32<u8> = b as vec32<u8>
+    let mut pos: i32 = 0
+    while pos + 32 <= len {
+        if vec_any(vec_load<vec32<u8>>(&data[pos]) == needle) { return true }
+        pos = pos + 32
+    }
+    while pos < len {
+        if data[pos] == b { return true }
+        pos = pos + 1
+    }
+    return false
+}
+
+function main() -> i32 {
+    let mut text: [u8; 40]
+    for i in 0 to 40 {
+        text[i] = (i + 1) as u8
+    }
+    if has_byte(&text[0], 40, 37) { return 0 }
+    return 1
+}
+```
+
+## Making a vector
+
+| Form | Value |
+|---|---|
+| `x as vec32<u8>` | 32 copies of the scalar `x` |
+| `<1.0, 2.0, 3.0, 4.0>` | a literal. It has `i32` or `f32` lanes, and takes the lane type of the `let` it initializes or the vector it is combined with |
+| `vec_load<vec32<u8>>(p)` | the 32 lanes at `p`, a `ptr<u8>`. The address needs no alignment |
+| `v as vec4<u64>` | the bytes of `v` read as another vector type of the same size |
+
+`vec_store(p, v)` writes the lanes of `v` to `p`. It needs no alignment
+either.
+
+## Lanes
+
+`v[i]` reads lane `i` and `v[i] = x` writes it, on a `let mut`.
+
+```flow
+function ramp() -> vec4<i32> {
+    let mut v: vec4<i32> = 0 as vec4<i32>
+    for i in 0 to 4 {
+        v[i] = i * 10
+    }
+    return v
+}
+
+function main() -> i32 {
+    let v: vec4<i32> = ramp()
+    return v[3] - 30
+}
+```
+
+## Operators
+
+An operator takes two vectors of one type and works lane by lane.
+
+| Operators | Lanes |
+|---|---|
+| `+` `-` `*` `/` and unary `-` | integer and float |
+| `%` `&` `|` `^` `<<` `>>` | integer |
+| `==` `!=` `<` `<=` `>` `>=` | integer and float |
+
+A scalar operand is refused. Write it as a vector: `v + (1 as vec4<i32>)`.
+
+The run-time checks on scalar division and shifts do not cover vectors. A
+lane divided by zero, or shifted by its width or more, has no defined
+result.
+
+## Masks
+
+A comparison gives a mask. A mask is a vector of integer lanes of the same
+width as the operands: each lane is all ones where the comparison holds and
+zero elsewhere. Two `vec32<u8>` compare to a `vec32<u8>` of 255 and 0. Two
+`vec4<f32>` compare to a `vec4<i32>` of -1 and 0. Unsigned lanes compare as
+unsigned.
+
+Masks combine with `&`, `|` and `^`. Three builtins read one:
+
+| Builtin | Result |
+|---|---|
+| `vec_any(m)` | `true` when some lane is nonzero |
+| `vec_all(m)` | `true` when every lane is nonzero |
+| `vec_mask(m)` | a `u64`. Bit `i` is the top bit of lane `i` |
+
+```flow
+function first_at_least(v: vec8<u16>, floor: u16) -> i32 {
+    let mut bits: u64 = vec_mask(v >= (floor as vec8<u16>))
+    if bits == 0 { return 8 }
+    let mut at: i32 = 0
+    while (bits & 1) == 0 {
+        bits = bits >> 1
+        at = at + 1
+    }
+    return at
+}
+
+function main() -> i32 {
+    let mut v: vec8<u16> = 0 as vec8<u16>
+    for i in 0 to 8 {
+        v[i] = (i * 100) as u16
+    }
+    return first_at_least(v, 450) - 5
+}
+```
+
+A program that declares a function named `vec_any`, `vec_all`, `vec_mask`,
+`vec_load` or `vec_store` keeps its own.
+
+## What stays unchecked
+
+A `vecN<T>` outside the shapes above keeps the behaviour it had before the
+type was checked: three lanes, or a lane that is itself a vector (the
+register tiles of the MLIR optimizer). The checker treats it as an unknown
+type.
+
+## In C
+
+`vec32<u8>` is `uint8_t __attribute__((vector_size(32)))`. A load and a
+store go through `memcpy`, which GCC and Clang compile to one unaligned
+move. `vec_any`, `vec_all` and `vec_mask` read the vector as 64-bit words.
+`vec_mask` gathers the top bits of each word with one multiply.
+
+Related: [c-simd-loops.md](c-simd-loops.md) ·
+[types.md](types.md) ·
+[LANGUAGE_SPEC](../LANGUAGE_SPEC.md)

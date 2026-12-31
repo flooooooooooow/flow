@@ -1,0 +1,8 @@
+import std.sum
+
+@derive(Json)
+struct Observation {
+    @json(rename: "target")
+    name: string,
+    crater: Option<string>
+}

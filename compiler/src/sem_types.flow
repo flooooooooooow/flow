@@ -48,6 +48,8 @@ export const TK_NULL: i32 = 23
 export const TK_TYPE_ALIAS: i32 = 24
 export const TK_DISTINCT: i32 = 25
 export const TK_UNKNOWN: i32 = 26
+# vecN<T>: N lanes of one scalar type. `elem` is the lane, `size` is N.
+export const TK_VECTOR: i32 = 27
 
 # Python None for an optional integer (array size, span extent).
 export const NO_SIZE: i32 = -2147483647
@@ -177,6 +179,9 @@ export function sem_ty_array_literal(t: ptr<SemTys>, elem: i32, size: i32) -> i3
 # The type a name takes from its initializer. `let a = [1, 2, 3]` makes `a`
 # an array of three elements, which can no longer fill a longer one.
 export function sem_ty_settle(t: ptr<SemTys>, id: i32) -> i32 {
+    if id >= 0 and t.kind[id] == TK_VECTOR and t.lit[id] == 1 {
+        return sem_ty_vector(t, t.elem[id], t.size[id])
+    }
     if id < 0 or t.kind[id] != TK_ARRAY or t.lit[id] == 0 {
         return id
     }
@@ -193,6 +198,22 @@ export function sem_ty_array_size_fits(t: ptr<SemTys>, actual: i32, expected: i3
         return true
     }
     return t.lit[actual] == 1 and have < want
+}
+
+# vecN<T>. The name is the one the parsed type has: vec32_u8.
+export function sem_ty_vector(t: ptr<SemTys>, elem: i32, lanes: i32) -> i32 {
+    let id: i32 = sem_ty_named(t, TK_VECTOR, "vec" + sem_s_itoa(lanes as i64) + "_" + sem_ty_str(t, elem))
+    t.elem[id] = elem
+    t.size[id] = lanes
+    return id
+}
+
+# The type of a vector literal `<a, b, c, d>`. It takes the lane type of
+# the vector it is assigned to or combined with.
+export function sem_ty_vector_literal(t: ptr<SemTys>, elem: i32, lanes: i32) -> i32 {
+    let id: i32 = sem_ty_vector(t, elem, lanes)
+    t.lit[id] = 1
+    return id
 }
 
 export function sem_ty_struct(t: ptr<SemTys>, name: string) -> i32 {
@@ -365,6 +386,9 @@ export function sem_ty_str(t: ptr<SemTys>, id: i32) -> string {
         }
         return b
     }
+    if k == TK_VECTOR {
+        return "vec" + sem_s_itoa(t.size[id] as i64) + "<" + sem_ty_str(t, t.elem[id]) + ">"
+    }
     if k == TK_UNKNOWN {
         if sem_s_len(t.name[id]) > 0 {
             return t.name[id]
@@ -442,6 +466,15 @@ export function sem_ty_eq(t: ptr<SemTys>, a: i32, b: i32) -> bool {
 
 export function sem_tk_is_int(k: i32) -> bool {
     return k >= TK_I8 and k <= TK_U128
+}
+
+# The width in bits of a scalar that can be a vector lane, or 0.
+export function sem_tk_lane_bits(k: i32) -> i32 {
+    if k == TK_I8 or k == TK_U8 { return 8 }
+    if k == TK_I16 or k == TK_U16 { return 16 }
+    if k == TK_I32 or k == TK_U32 or k == TK_F32 { return 32 }
+    if k == TK_I64 or k == TK_U64 or k == TK_F64 { return 64 }
+    return 0
 }
 
 export function sem_tk_is_float(k: i32) -> bool {

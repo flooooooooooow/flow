@@ -1,0 +1,893 @@
+# The drum machine.
+#
+# Ported from Blood's home page (site/app in github.com/anomalyco/blood, tag
+# v0.0.28). Copyright (c) 2026 Anomaly, MIT. licenses/THIRD-PARTY-NOTICES.md
+# has the notice.
+
+import "ink.flow"
+import "shared.flow"
+
+struct BeatState {
+    os: u8,
+    rows: [[u8; 4]; 4],
+    beat: u8,
+    playing: bool,
+    paused_for_motion: bool,
+    bpm: u32,
+    step: u32,
+    phase_ms: f32,
+    hit_age: f32,
+    tap_age: f32,
+    tapped: u32,
+    hover: u32,
+    focus: u32,
+    ptr_focus: bool,
+    lit: u8,
+    lit_gen: u32,
+    time_v: f32,
+    now_ms: f64,
+    css_w: f32,
+    css_h: f32,
+    dpr: f32,
+    muted: bool,
+    visible: bool,
+    hidden: bool,
+    reduced: bool,
+    started: bool,
+    armed: bool,
+    sfx_loaded: bool,
+    beat_vseq: u32,
+    raf_on: bool,
+    needs_paint: bool,
+    sprites_ready: bool,
+    kawaii: bool,
+    dancing: bool,
+    dance_col: u32,
+    chant: u8,
+    chant_bar: i32
+}
+
+struct BeatCol {
+    r: u8,
+    g: u8,
+    b: u8
+}
+
+struct BeatLook {
+    win: BeatCol,
+    side: BeatCol,
+    card: BeatCol,
+    line: BeatCol,
+    soft: BeatCol,
+    ctrl: BeatCol,
+    hover: BeatCol,
+    wash: BeatCol,
+    text: BeatCol,
+    dim: BeatCol,
+    ghost: BeatCol,
+    faint: BeatCol,
+    accent: BeatCol,
+    on_accent: BeatCol,
+    shine: BeatCol,
+    deeps: [BeatCol; 4],
+    inks: [BeatCol; 4],
+    his: [BeatCol; 4],
+    roses: [BeatCol; 4],
+    kawaii: bool
+}
+
+const BEAT_CTRL_NONE: u32 = 255
+# Canvas renderer and shared control geometry for the native UI drum machine exhibit (BWC2).
+# All items are private and prefixed with beat_ / BEAT_ so they can share namespace bl_app.
+const BEAT_CTRL_PLAY: u32 = 32
+const BEAT_CTRL_PRESET0: u32 = 35
+const BEAT_CTRL_SLOWER: u32 = 33
+const BEAT_CTRL_FASTER: u32 = 34
+
+function beat_art_paint(s: BeatState, build_sprites: bool) {
+    let mut c: Canvas = canvas_new()
+    let lw: f32 = if s.css_w >= 440.0 { 500.0 } else { 360.0 }
+    canvas_size(&c, lw, 352.0, 2.0)
+    canvas_set_transform(&c, 2.0, 0.0, 0.0, 2.0, 0.0, 0.0)
+    canvas_alpha(&c, 1.0)
+    canvas_line_dash(&c, 0.0, 0.0)
+    canvas_shadow(&c, 0.0, 0.0, 0.0, "rgba(0,0,0,0)")
+    canvas_composite(&c, "source-over")
+    canvas_line_cap(&c, 0)
+    canvas_line_join(&c, 0)
+    let look: BeatLook = beat_look(s.os)
+    if build_sprites { beat_build_sprites(&c, look) }
+    beat_fill_c(&c, look.win, 1.0)
+    canvas_fill_rect(&c, 0.0, 0.0, lw, 352.0)
+    if s.os == 1 {
+        beat_draw_mac(&c, s, look, lw)
+    } elif s.os == 2 {
+        beat_draw_linux(&c, s, look, lw)
+    } else {
+        beat_draw_web(&c, s, look, lw)
+    }
+    if s.focus != BEAT_CTRL_NONE { beat_draw_focus(&c, s.os, lw, s.focus, look) }
+    let bytes: Canvas = c
+    canvas_show("#cv-beat", &bytes)
+}
+
+function beat_new(init: ptr<u8>) -> BeatState {
+    text_len(init)
+    return BeatState { os: 0, rows: beat_patterns(), beat: 0, playing: false, paused_for_motion: false, bpm: 96, step: 0, phase_ms: 0.0, hit_age: 1000.0, tap_age: 1000.0, tapped: 0, hover: BEAT_CTRL_NONE, focus: BEAT_CTRL_NONE, ptr_focus: false, lit: 0, lit_gen: 0, time_v: 0.0, now_ms: -1.0, css_w: 500.0, css_h: 352.0, dpr: 1.0, muted: false, visible: true, hidden: false, reduced: false, started: false, armed: false, sfx_loaded: false, beat_vseq: 0, raf_on: false, needs_paint: false, sprites_ready: false, kawaii: false, dancing: false, dance_col: 255, chant: 0, chant_bar: 0 }
+}
+
+# Returns `(x, y, w, h, radius)` in logical `lw × 352` coordinates for control `id`.
+# Returns `w == 0.0` when the control is not shown at the current width.
+function beat_ctrl_rect(os: u8, lw: f32, id: u32) -> T_f32_f32_f32_f32_f32 {
+    let wide: bool = lw > 420.0
+    if id < 32 {
+        let got_1: T_f32_f32_f32 = beat_geom(os, lw)
+        let gx: f32 = got_1.v0
+        let gy: f32 = got_1.v1
+        let gw: f32 = got_1.v2
+        let cw: f32 = gw / 8.0
+        let row: f32 = ((id / 8) as f32)
+        let col: f32 = ((id % 8) as f32)
+        return T_f32_f32_f32_f32_f32 { v0: gx + col * cw, v1: gy + 34.0 + row * 57.0, v2: cw, v3: 44.0, v4: 8.0 }
+    }
+    if os == 0 {
+        if id == BEAT_CTRL_PLAY {
+            let phw: f32 = if wide { 38.0 } else { 42.0 }
+            let phh: f32 = if wide { 28.0 } else { 40.0 }
+            return T_f32_f32_f32_f32_f32 { v0: 14.0, v1: 329.0 - phh * 0.5, v2: phw, v3: phh, v4: 3.0 }
+        }
+        if id >= BEAT_CTRL_PRESET0 and id < BEAT_CTRL_PRESET0 + 4 {
+            if not wide { return T_f32_f32_f32_f32_f32 { v0: 0.0, v1: 0.0, v2: 0.0, v3: 0.0, v4: 0.0 } }
+            let idx: u64 = ((id - BEAT_CTRL_PRESET0) as u64)
+            let xs: [f32; 4] = [66.0, 116.0, 193.2, 236.4]
+            let tws: [f32; 4] = [36.0, 63.2, 29.2, 29.2]
+            return T_f32_f32_f32_f32_f32 { v0: xs[idx], v1: 315.0, v2: tws[idx], v3: 28.0, v4: 4.0 }
+        }
+        let hw: f32 = if wide { 26.0 } else { 40.0 }
+        let bw: f32 = if wide { 56.0 } else { 46.0 }
+        let gap: f32 = if wide { 2.0 } else { 0.0 }
+        let tx: f32 = lw - 14.0 - (hw + gap + bw + gap + hw)
+        if id == BEAT_CTRL_SLOWER { return T_f32_f32_f32_f32_f32 { v0: tx, v1: 329.0 - hw * 0.5, v2: hw, v3: hw, v4: 3.0 } }
+        if id == BEAT_CTRL_FASTER { return T_f32_f32_f32_f32_f32 { v0: tx + hw + gap + bw + gap, v1: 329.0 - hw * 0.5, v2: hw, v3: hw, v4: 3.0 } }
+        return T_f32_f32_f32_f32_f32 { v0: 0.0, v1: 0.0, v2: 0.0, v3: 0.0, v4: 0.0 }
+    }
+    if os == 1 {
+        if wide {
+            if id >= BEAT_CTRL_PRESET0 and id < BEAT_CTRL_PRESET0 + 4 {
+                let i: f32 = ((id - BEAT_CTRL_PRESET0) as f32)
+                return T_f32_f32_f32_f32_f32 { v0: 16.0, v1: 75.0 + i * 29.0, v2: 112.0, v3: 27.0, v4: 7.0 }
+            }
+            if id == BEAT_CTRL_SLOWER { return T_f32_f32_f32_f32_f32 { v0: 320.0, v1: 15.0, v2: 26.0, v3: 26.0, v4: 13.0 } }
+            if id == BEAT_CTRL_FASTER { return T_f32_f32_f32_f32_f32 { v0: 406.0, v1: 15.0, v2: 26.0, v3: 26.0, v4: 13.0 } }
+            if id == BEAT_CTRL_PLAY { return T_f32_f32_f32_f32_f32 { v0: 444.0, v1: 14.0, v2: 42.0, v3: 28.0, v4: 14.0 } }
+            return T_f32_f32_f32_f32_f32 { v0: 0.0, v1: 0.0, v2: 0.0, v3: 0.0, v4: 0.0 }
+        }
+        if id == BEAT_CTRL_SLOWER { return T_f32_f32_f32_f32_f32 { v0: 172.0, v1: 8.0, v2: 40.0, v3: 40.0, v4: 20.0 } }
+        if id == BEAT_CTRL_FASTER { return T_f32_f32_f32_f32_f32 { v0: 258.0, v1: 8.0, v2: 40.0, v3: 40.0, v4: 20.0 } }
+        if id == BEAT_CTRL_PLAY { return T_f32_f32_f32_f32_f32 { v0: 306.0, v1: 8.0, v2: 42.0, v3: 40.0, v4: 15.0 } }
+        return T_f32_f32_f32_f32_f32 { v0: 0.0, v1: 0.0, v2: 0.0, v3: 0.0, v4: 0.0 }
+    }
+    if id == BEAT_CTRL_PLAY {
+        if wide {
+            return T_f32_f32_f32_f32_f32 { v0: 8.0, v1: 8.0, v2: 38.0, v3: 30.0, v4: 6.0 }
+        }
+        return T_f32_f32_f32_f32_f32 { v0: 4.0, v1: 3.0, v2: 42.0, v3: 40.0, v4: 6.0 }
+    }
+    if wide {
+        if id >= BEAT_CTRL_PRESET0 and id < BEAT_CTRL_PRESET0 + 4 {
+            let i2: f32 = ((id - BEAT_CTRL_PRESET0) as f32)
+            return T_f32_f32_f32_f32_f32 { v0: 14.0 + i2 * 72.0, v1: 317.5, v2: 72.0, v3: 26.0, v4: 7.0 }
+        }
+        if id == BEAT_CTRL_SLOWER { return T_f32_f32_f32_f32_f32 { v0: 376.0, v1: 317.5, v2: 26.0, v3: 26.0, v4: 6.0 } }
+        if id == BEAT_CTRL_FASTER { return T_f32_f32_f32_f32_f32 { v0: 462.0, v1: 317.5, v2: 26.0, v3: 26.0, v4: 6.0 } }
+        return T_f32_f32_f32_f32_f32 { v0: 0.0, v1: 0.0, v2: 0.0, v3: 0.0, v4: 0.0 }
+    }
+    if id == BEAT_CTRL_SLOWER { return T_f32_f32_f32_f32_f32 { v0: 222.0, v1: 310.5, v2: 40.0, v3: 40.0, v4: 6.0 } }
+    if id == BEAT_CTRL_FASTER { return T_f32_f32_f32_f32_f32 { v0: 308.0, v1: 310.5, v2: 40.0, v3: 40.0, v4: 6.0 } }
+    return T_f32_f32_f32_f32_f32 { v0: 0.0, v1: 0.0, v2: 0.0, v3: 0.0, v4: 0.0 }
+}
+
+function stage_beat_tick(s: ptr<BeatState>, dt: f32) -> bool {
+    s.time_v += dt / 1000.0
+    s.hit_age += dt
+    s.tap_age += dt
+    let mut moved: bool = false
+    if s.playing {
+        let step_ms: f32 = 30000.0 / (s.bpm as f32)
+        s.phase_ms += dt
+        while s.phase_ms >= step_ms {
+            s.phase_ms -= step_ms
+            s.step = (s.step + 1) % 8
+            s.hit_age = 0.0
+            moved = true
+        }
+    }
+    return moved
+}
+
+function beat_look(os: u8) -> BeatLook {
+    let deep: BeatCol = beat_rgb(0xa31429)
+    let red: BeatCol = beat_rgb(0xe0213c)
+    let coral: BeatCol = beat_rgb(0xf54860)
+    let rose: BeatCol = beat_rgb(0xff9aa8)
+    let mut pick_1: T_u32_u32_u32_u32_u32_u32_u32_u32 = T_u32_u32_u32_u32_u32_u32_u32_u32 { v0: 0, v1: 0, v2: 0, v3: 0, v4: 0, v5: 0, v6: 0, v7: 0 }
+    if os == 1 {
+        pick_1 = T_u32_u32_u32_u32_u32_u32_u32_u32 { v0: 0x191816, v1: 0x23211f, v2: 0x191816, v3: 0x35322e, v4: 0x262421, v5: 0x2e2b28, v6: 0x3d3935, v7: 0x22201d }
+    } elif os == 2 {
+        pick_1 = T_u32_u32_u32_u32_u32_u32_u32_u32 { v0: 0x1e1d1c, v1: 0x2a2826, v2: 0x252321, v3: 0x393633, v4: 0x2f2d2a, v5: 0x383633, v6: 0x474440, v7: 0x2f2d2a }
+    } else {
+        pick_1 = T_u32_u32_u32_u32_u32_u32_u32_u32 { v0: 0x0c0c0c, v1: 0x131211, v2: 0x0c0c0c, v3: 0x23211e, v4: 0x1a1816, v5: 0x151413, v6: 0x22201d, v7: 0x151413 }
+    }
+    let got_2: T_u32_u32_u32_u32_u32_u32_u32_u32 = pick_1
+    let win: u32 = got_2.v0
+    let side: u32 = got_2.v1
+    let card: u32 = got_2.v2
+    let line: u32 = got_2.v3
+    let soft: u32 = got_2.v4
+    let ctrl: u32 = got_2.v5
+    let hover: u32 = got_2.v6
+    let wash: u32 = got_2.v7
+    return BeatLook { win: beat_rgb(win), side: beat_rgb(side), card: beat_rgb(card), line: beat_rgb(line), soft: beat_rgb(soft), ctrl: beat_rgb(ctrl), hover: beat_rgb(hover), wash: beat_rgb(wash), text: beat_rgb(0xefeee9), dim: beat_rgb(0x9a958c), ghost: beat_rgb(0x807b72), faint: beat_rgb(0x635f56), accent: red, on_accent: beat_rgb(0xfaf8f5), shine: beat_rgb(0xfaf1ec), deeps: [deep, deep, deep, deep], inks: [red, red, red, red], his: [coral, coral, coral, coral], roses: [rose, rose, rose, rose], kawaii: false }
+}
+
+function beat_build_sprites(c: ptr<Canvas>, look: BeatLook) {
+    for track in (0 as u64) to 4 {
+        let t: u32 = (track as u32)
+        beat_emit_sprite(c, 1 + t, track, 0, look)
+        beat_emit_sprite(c, 5 + t, track, 1, look)
+        beat_emit_sprite(c, 9 + t, track, 2, look)
+        beat_emit_sprite(c, 13 + t, track, 3, look)
+        beat_emit_sprite(c, 17 + t, track, 4, look)
+    }
+}
+
+function beat_fill_c(c: ptr<Canvas>, col: BeatCol, a: f32) {
+    canvas_fill_rgba(c, (col.r as i32), (col.g as i32), (col.b as i32), a)
+}
+
+function beat_draw_mac(c: ptr<Canvas>, s: BeatState, look: BeatLook, lw: f32) {
+    let wide: bool = lw > 420.0
+    let hov_play: bool = s.hover == BEAT_CTRL_PLAY
+    let pf: BeatCol = if hov_play { look.hover } else { look.ctrl }
+    let pb: BeatCol = if hov_play { look.hover } else { look.line }
+    if wide {
+        beat_box(c, 8.0, 8.0, 128.0, 336.0, 9.5, look.side, 1.0, look.line, 0.5, 1.0)
+        beat_lights(c, 26.0, 37.0, 6.0, 8.0)
+        beat_text(c, "Beats", 25.0, 63.5, 10.5, 3, 0, 2, look.faint, 1.0)
+        for i in (0 as u64) to 4 {
+            let top: f32 = 75.0 + (i as f32) * 29.0
+            let here: bool = s.beat == (i as u8)
+            let near_v: bool = s.hover == BEAT_CTRL_PRESET0 + (i as u32)
+            if here {
+                beat_fill_rr(c, 16.0, top, 112.0, 27.0, 7.0, look.accent, 1.0)
+            } elif near_v {
+                beat_fill_rr(c, 16.0, top, 112.0, 27.0, 7.0, look.ctrl, 1.0)
+            }
+            let ink: BeatCol = if here { look.on_accent } else { look.text }
+            beat_text(c, beat_preset_name((i as u8)), 25.0, top + 13.5, 13.0, if here { 2 } else { 1 }, 0, 2, ink, 1.0)
+        }
+        beat_text(c, "Beat", 150.0, 25.5, 14.5, 4, 0, 0, look.text, 1.0)
+        beat_text(c, beat_preset_name(s.beat), 150.0, 40.5, 11.0, 1, 0, 0, look.dim, 1.0)
+        beat_draw_tempo(c, s, look, 1, 434.0, 28.0, true, true)
+        beat_box(c, 444.0, 14.0, 42.0, 28.0, 14.0, pf, 1.0, pb, 0.5, 1.0)
+        beat_play_icon(c, 465.0, 28.0, s.playing, look.text)
+        beat_fill_c(c, look.soft, 1.0)
+        canvas_fill_rect(c, 136.0, 56.0, lw - 136.0, 1.0)
+    } else {
+        beat_lights(c, 17.5, 28.0, 5.5, 6.0)
+        beat_text(c, "Beat", 65.0, 25.5, 14.5, 4, 0, 0, look.text, 1.0)
+        beat_text(c, beat_preset_name(s.beat), 65.0, 40.5, 11.0, 1, 0, 0, look.dim, 1.0)
+        beat_draw_tempo(c, s, look, 1, 298.0, 28.0, false, true)
+        beat_box(c, 306.0, 13.0, 42.0, 30.0, 15.0, pf, 1.0, pb, 0.5, 1.0)
+        beat_play_icon(c, 327.0, 28.0, s.playing, look.text)
+        beat_fill_c(c, look.soft, 1.0)
+        canvas_fill_rect(c, 0.0, 56.0, lw, 1.0)
+    }
+    let got_1: T_f32_f32_f32 = beat_geom(1, lw)
+    let gx: f32 = got_1.v0
+    let gy: f32 = got_1.v1
+    let gw: f32 = got_1.v2
+    beat_draw_grid(c, s, look, 1, gx, gy, gw)
+}
+
+function beat_draw_linux(c: ptr<Canvas>, s: BeatState, look: BeatLook, lw: f32) {
+    let wide: bool = lw > 420.0
+    beat_fill_c(c, look.side, 1.0)
+    canvas_fill_rect(c, 0.0, 0.0, lw, 46.0)
+    beat_text(c, "Beat", lw * 0.5, 23.0, 13.5, 4, 1, 2, look.text, 1.0)
+    let pcx: f32 = if wide { 27.0 } else { 25.0 }
+    let pf: BeatCol = if s.hover == BEAT_CTRL_PLAY { look.hover } else { look.ctrl }
+    beat_box(c, pcx - 19.0, 8.0, 38.0, 30.0, 6.0, pf, 1.0, pf, 0.0, 0.0)
+    beat_play_icon(c, pcx, 23.0, s.playing, look.text)
+    beat_dot(c, lw - 23.0, 23.0, 12.0, look.ctrl, look.ctrl)
+    beat_text(c, "×", lw - 23.0, 23.0, 14.5, 2, 1, 2, look.text, 1.0)
+    beat_fill_c(c, look.line, 1.0)
+    canvas_fill_rect(c, 0.0, 46.0, lw, 1.0)
+    let inner: f32 = lw - 24.0
+    beat_box(c, 12.0, 53.0, inner, 256.0, 11.0, look.card, 1.0, look.soft, 0.5, 1.0)
+    let got_1: T_f32_f32_f32 = beat_geom(2, lw)
+    let gx: f32 = got_1.v0
+    let gy: f32 = got_1.v1
+    let gw: f32 = got_1.v2
+    beat_draw_grid(c, s, look, 2, gx, gy, gw)
+    if wide {
+        beat_box(c, 12.0, 315.5, 292.0, 30.0, 9.0, look.side, 1.0, look.line, 0.5, 1.0)
+        for i in (0 as u64) to 4 {
+            let x: f32 = 14.0 + (i as f32) * 72.0
+            let here: bool = s.beat == (i as u8)
+            let near_v: bool = s.hover == BEAT_CTRL_PRESET0 + (i as u32)
+            if here {
+                beat_fill_rr(c, x, 317.5, 72.0, 26.0, 7.0, look.hover, 1.0)
+            } elif near_v {
+                beat_fill_rr(c, x, 317.5, 72.0, 26.0, 7.0, look.ctrl, 1.0)
+            }
+            let ink: BeatCol = if here { look.text } else { look.dim }
+            beat_text(c, beat_preset_name((i as u8)), x + 36.0, 330.5, 11.5, if here { 3 } else { 1 }, 1, 2, ink, 1.0)
+        }
+        beat_draw_tempo(c, s, look, 2, 488.0, 330.5, true, false)
+    } else {
+        beat_draw_tempo(c, s, look, 2, 348.0, 330.5, false, false)
+    }
+}
+
+function beat_draw_web(c: ptr<Canvas>, s: BeatState, look: BeatLook, lw: f32) {
+    let wide: bool = lw > 420.0
+    beat_fill_c(c, look.side, 1.0)
+    canvas_fill_rect(c, 0.0, 0.0, lw, 37.0)
+    beat_text(c, "‹", 17.0, 18.5, 16.0, 0, 1, 2, look.dim, 1.0)
+    beat_text(c, "›", 35.5, 18.5, 16.0, 0, 1, 2, look.faint, 1.0)
+    beat_box(c, 57.0, 7.0, lw - 114.0, 23.0, 4.0, look.win, 1.0, look.soft, 1.0, 1.0)
+    beat_text(c, "beat.wasm", lw * 0.5, 18.5, 11.0, 0, 1, 2, look.dim, 1.0)
+    beat_fill_c(c, look.line, 1.0)
+    canvas_fill_rect(c, 0.0, 37.0, lw, 1.0)
+    let got_1: T_f32_f32_f32 = beat_geom(0, lw)
+    let gx: f32 = got_1.v0
+    let gy: f32 = got_1.v1
+    let gw: f32 = got_1.v2
+    beat_draw_grid(c, s, look, 0, gx, gy, gw)
+    let inner: f32 = lw - 28.0
+    beat_fill_c(c, look.soft, 1.0)
+    canvas_fill_rect(c, 14.0, 305.0, inner, 1.0)
+    let phw: f32 = if wide { 38.0 } else { 42.0 }
+    let pvh: f32 = if wide { 28.0 } else { 30.0 }
+    let pcx: f32 = 14.0 + phw * 0.5
+    let hov_play: bool = s.hover == BEAT_CTRL_PLAY
+    let pf: BeatCol = if hov_play { look.hover } else { look.ctrl }
+    let pb: BeatCol = if hov_play { look.hover } else { look.line }
+    beat_box(c, pcx - 19.0, 329.0 - pvh * 0.5, 38.0, pvh, 3.0, pf, 1.0, pb, 1.0, 1.0)
+    beat_play_icon(c, pcx, 329.0, s.playing, look.accent)
+    if wide {
+        let mut x: f32 = 66.0
+        for i in (0 as u64) to 4 {
+            let nm: ptr<u8> = beat_preset_name((i as u8))
+            let tw: f32 = (text_len(nm) as f32) * 6.8 + 2.0
+            let active: bool = s.beat == (i as u8)
+            let near_v: bool = s.hover == BEAT_CTRL_PRESET0 + (i as u32)
+            let mut pick_2: BeatCol = BeatCol { r: 0, g: 0, b: 0 }
+            if active {
+                pick_2 = look.accent
+            } elif near_v {
+                pick_2 = look.text
+            } else {
+                pick_2 = look.dim
+            }
+            let ink: BeatCol = pick_2
+            beat_text(c, nm, x + tw * 0.5, 329.0, 11.0, 0, 1, 2, ink, 1.0)
+            if active { beat_fill_rr(c, x + 1.0, 338.5, tw - 2.0, 1.5, 0.0, look.accent, 1.0) }
+            x += tw + 14.0
+        }
+    }
+    beat_draw_tempo(c, s, look, 0, 14.0 + inner, 329.0, wide, false)
+}
+
+function beat_draw_focus(c: ptr<Canvas>, os: u8, lw: f32, id: u32, look: BeatLook) {
+    let got_1: T_f32_f32_f32_f32_f32 = beat_ctrl_rect(os, lw, id)
+    let x: f32 = got_1.v0
+    let y: f32 = got_1.v1
+    let w: f32 = got_1.v2
+    let h: f32 = got_1.v3
+    let r: f32 = got_1.v4
+    if not (w > 2.0 and h > 2.0) { return }
+    let inset: f32 = 1.0
+    beat_rr_path(c, x + inset, y + inset, w - inset * 2.0, h - inset * 2.0, maxf(1.0, r - 0.5))
+    canvas_stroke_rgba(c, (look.accent.r as i32), (look.accent.g as i32), (look.accent.b as i32), 0.95)
+    canvas_line_width(c, 2.0)
+    canvas_stroke(c)
+}
+
+function beat_patterns() -> [[u8; 4]; 4] {
+    return [[0x29, 0x44, 0xD5, 0x89], [0x33, 0x80, 0x44, 0x11], [0x01, 0x10, 0xA4, 0x09], [0x55, 0x44, 0xFF, 0x6B]]
+}
+
+function beat_geom(os: u8, lw: f32) -> T_f32_f32_f32 {
+    if os == 0 {
+        return T_f32_f32_f32 { v0: 14.0, v1: 46.5, v2: lw - 28.0 }
+    }
+    if os == 1 {
+        if lw > 420.0 {
+            return T_f32_f32_f32 { v0: 150.0, v1: 79.5, v2: 336.0 }
+        }
+        return T_f32_f32_f32 { v0: 12.0, v1: 79.5, v2: 336.0 }
+    }
+    return T_f32_f32_f32 { v0: 17.0, v1: 56.0, v2: lw - 34.0 }
+}
+
+function beat_rgb(hex: u32) -> BeatCol {
+    return BeatCol { r: (((hex >> 16) & 255) as u8), g: (((hex >> 8) & 255) as u8), b: ((hex & 255) as u8) }
+}
+
+# mode: 0 = lit, 1 = off idle, 2 = off downbeat, 3 = off active column, 4 = off hovered.
+function beat_emit_sprite(c: ptr<Canvas>, slot: u32, track: u64, mode: u8, look: BeatLook) {
+    let sp: f32 = 2.0
+    canvas_offscreen_begin(c, slot, 118, 88)
+    canvas_clear_rect(c, 0.0, 0.0, 118.0, 88.0)
+    let mut b0: Vec<f32> = vec_new<f32>(512)
+    let mut b1: Vec<f32> = vec_new<f32>(512)
+    let mut b2: Vec<f32> = vec_new<f32>(512)
+    let mut b3: Vec<f32> = vec_new<f32>(512)
+    let mut b4: Vec<f32> = vec_new<f32>(512)
+    let mut pick_1: f32 = 0.0
+    if track == 2 {
+        pick_1 = 9.4
+    } elif track == 1 {
+        pick_1 = 8.4
+    } else {
+        pick_1 = 7.6
+    }
+    let base_ghost: f32 = pick_1
+    let mut pick_2: f32 = 0.0
+    if mode == 4 {
+        pick_2 = base_ghost + 1.8
+    } elif mode == 3 {
+        pick_2 = base_ghost + 0.7
+    } else {
+        pick_2 = base_ghost
+    }
+    let off_size: f32 = pick_2
+    let quiet: f32 = if track == 2 { 0.17 } else { 0.15 }
+    let mut pick_3: f32 = 0.0
+    if mode == 4 {
+        pick_3 = 0.34
+    } elif mode == 3 {
+        pick_3 = 0.23
+    } else {
+        pick_3 = quiet
+    }
+    let off_mark: f32 = pick_3
+    for grow in (0 as u64) to 28 {
+        let gy: f32 = 1.75 + (grow as f32) * 1.5
+        let shift: f32 = if grow % 2 == 0 { 0.0 } else { 0.75 }
+        let dy: f32 = gy - 22.0
+        for col in (0 as u64) to 29 {
+            let gx: f32 = 29.5 + ((col as f32) - 14.0) * 1.5 + shift
+            let dx: f32 = gx - 29.5
+            if mode == 0 {
+                let got_4: T_f32_f32 = beat_shade(track, dx / 13.6, dy / 13.6)
+                let tone: f32 = got_4.v0
+                let spec: f32 = got_4.v1
+                if tone > 0.04 {
+                    let jitter: f32 = (beat_grain(grow, col) - 0.5) * 0.09
+                    let glint: f32 = spec + jitter * 0.45
+                    let lit: f32 = tone + jitter
+                    let cap: f32 = if spec > 0.65 { 0.49 } else { 0.46 }
+                    let half: f32 = 1.5 * cap * sqrtf(tone)
+                    let rx: f32 = (gx - half) * sp
+                    let ry: f32 = (gy - half) * sp
+                    let rw: f32 = half * 2.0 * sp
+                    if glint > 0.62 {
+                        beat_push_rect(&b4, rx, ry, rw, rw)
+                    } elif glint > 0.30 {
+                        beat_push_rect(&b3, rx, ry, rw, rw)
+                    } elif lit > 0.66 {
+                        beat_push_rect(&b2, rx, ry, rw, rw)
+                    } elif lit < 0.24 {
+                        beat_push_rect(&b0, rx, ry, rw, rw)
+                    } else {
+                        beat_push_rect(&b1, rx, ry, rw, rw)
+                    }
+                }
+            } else {
+                let got_5: T_f32_f32 = beat_shade(track, dx / off_size, dy / off_size)
+                let tone2: f32 = got_5.v0
+                let _unused: f32 = got_5.v1
+                if tone2 > 0.0 {
+                    let half2: f32 = 1.5 * 0.46 * sqrtf(off_mark)
+                    beat_push_rect(&b0, (gx - half2) * sp, (gy - half2) * sp, half2 * 2.0 * sp, half2 * 2.0 * sp)
+                }
+            }
+        }
+    }
+    if mode == 0 {
+        beat_flush_bucket(c, b0, look.deeps[track])
+        beat_flush_bucket(c, b1, look.inks[track])
+        beat_flush_bucket(c, b2, look.his[track])
+        beat_flush_bucket(c, b3, look.roses[track])
+        beat_flush_bucket(c, b4, look.shine)
+    } elif mode == 3 or mode == 4 {
+        beat_flush_bucket(c, b0, look.dim)
+    } elif mode == 2 {
+        beat_flush_bucket(c, b0, look.ghost)
+    } else {
+        beat_flush_bucket(c, b0, look.faint)
+    }
+    canvas_offscreen_end(c)
+}
+
+function beat_box(c: ptr<Canvas>, x: f32, y: f32, w: f32, h: f32, r: f32, fill: BeatCol, fa: f32, border: BeatCol, bw: f32, ba: f32) {
+    beat_rr_path(c, x, y, w, h, r)
+    if fa > 0.0 {
+        beat_fill_c(c, fill, fa)
+        canvas_fill(c)
+    }
+    if bw > 0.0 {
+        canvas_stroke_rgba(c, (border.r as i32), (border.g as i32), (border.b as i32), ba)
+        canvas_line_width(c, bw)
+        canvas_stroke(c)
+    }
+}
+
+function beat_lights(c: ptr<Canvas>, x: f32, cy: f32, rad: f32, gap: f32) {
+    let got_1: T_u32_u32_u32_u32_u32_u32 = T_u32_u32_u32_u32_u32_u32 { v0: 0xff5f57, v1: 0xe0443e, v2: 0xfebc2e, v3: 0xd89e24, v4: 0x28c840, v5: 0x1aab29 }
+    let a: u32 = got_1.v0
+    let ar: u32 = got_1.v1
+    let b: u32 = got_1.v2
+    let br: u32 = got_1.v3
+    let g: u32 = got_1.v4
+    let gr: u32 = got_1.v5
+    beat_dot(c, x, cy, rad, beat_rgb(a), beat_rgb(ar))
+    beat_dot(c, x + rad * 2.0 + gap, cy, rad, beat_rgb(b), beat_rgb(br))
+    beat_dot(c, x + (rad * 2.0 + gap) * 2.0, cy, rad, beat_rgb(g), beat_rgb(gr))
+}
+
+function beat_text(c: ptr<Canvas>, words: ptr<u8>, x: f32, y: f32, px: f32, face: u8, align: u8, base: u8, col: BeatCol, a: f32) {
+    canvas_font(c, beat_font(px, face))
+    canvas_text_align(c, align)
+    canvas_text_baseline(c, base)
+    canvas_fill_rgba(c, (col.r as i32), (col.g as i32), (col.b as i32), a)
+    canvas_fill_text(c, words, x, y)
+}
+
+function beat_fill_rr(c: ptr<Canvas>, x: f32, y: f32, w: f32, h: f32, r: f32, col: BeatCol, a: f32) {
+    beat_rr_path(c, x, y, w, h, r)
+    beat_fill_c(c, col, a)
+    canvas_fill(c)
+}
+
+function beat_preset_name(idx: u8) -> ptr<u8> {
+    if idx == 1 {
+        return "heartbeat"
+    }
+    if idx == 2 {
+        return "drip"
+    }
+    if idx == 3 { return "rush" }
+    return "pulse"
+}
+
+function beat_draw_tempo(c: ptr<Canvas>, s: BeatState, look: BeatLook, os: u8, right: f32, cy: f32, wide: bool, mac_pill: bool) {
+    let bpm_s: ptr<u8> = beside(digits(s.bpm as f32), " bpm")
+    let hov_less: bool = s.hover == BEAT_CTRL_SLOWER
+    let hov_more: bool = s.hover == BEAT_CTRL_FASTER
+    if os == 1 and wide {
+        let px: f32 = right - 116.0
+        let py: f32 = cy - 14.0
+        beat_box(c, px, py, 116.0, 28.0, 14.0, look.ctrl, 1.0, look.line, 0.5, 1.0)
+        if hov_less { beat_fill_rr(c, px + 3.0, cy - 12.0, 24.0, 24.0, 12.0, look.hover, 1.0) }
+        if hov_more { beat_fill_rr(c, px + 89.0, cy - 12.0, 24.0, 24.0, 12.0, look.hover, 1.0) }
+        beat_text(c, "−", px + 15.0, cy, 14.0, 2, 1, 2, look.text, 1.0)
+        canvas_fill_rgba(c, (look.line.r as i32), (look.line.g as i32), (look.line.b as i32), 1.0)
+        canvas_fill_rect(c, px + 28.0, cy - 6.0, 1.0, 12.0)
+        beat_text(c, bpm_s, px + 57.5, cy, 11.0, 1, 1, 2, look.dim, 1.0)
+        canvas_fill_rgba(c, (look.line.r as i32), (look.line.g as i32), (look.line.b as i32), 1.0)
+        canvas_fill_rect(c, px + 87.0, cy - 6.0, 1.0, 12.0)
+        beat_text(c, "+", px + 101.0, cy, 14.0, 2, 1, 2, look.text, 1.0)
+        return
+    }
+    let vw: f32 = if wide { 26.0 } else { 30.0 }
+    let hw: f32 = if wide { 26.0 } else { 40.0 }
+    let bw: f32 = if wide { 56.0 } else { 46.0 }
+    let gap: f32 = if wide { 2.0 } else { 0.0 }
+    let total: f32 = hw + gap + bw + gap + hw
+    let tx: f32 = right - total
+    let mut pick_1: f32 = 0.0
+    if mac_pill {
+        pick_1 = vw * 0.5
+    } elif os == 2 {
+        pick_1 = 6.0
+    } else {
+        pick_1 = 3.0
+    }
+    let radius: f32 = pick_1
+    let mut pick_2: f32 = 0.0
+    if mac_pill {
+        pick_2 = 0.5
+    } elif os == 2 {
+        pick_2 = 0.0
+    } else {
+        pick_2 = 1.0
+    }
+    let bwid: f32 = pick_2
+    let f_less: BeatCol = if hov_less { look.hover } else { look.ctrl }
+    let b_less: BeatCol = if hov_less { look.hover } else { look.line }
+    beat_box(c, tx + hw * 0.5 - vw * 0.5, cy - vw * 0.5, vw, vw, radius, f_less, 1.0, b_less, bwid, 1.0)
+    beat_text(c, "−", tx + hw * 0.5, cy, 14.0, if os == 0 { 0 } else { 2 }, 1, 2, look.text, 1.0)
+    let bx: f32 = tx + hw + gap
+    beat_text(c, bpm_s, bx + bw * 0.5, cy, 11.0, if os == 0 { 0 } else { 1 }, 1, 2, look.dim, 1.0)
+    let mx: f32 = bx + bw + gap
+    let f_more: BeatCol = if hov_more { look.hover } else { look.ctrl }
+    let b_more: BeatCol = if hov_more { look.hover } else { look.line }
+    beat_box(c, mx + hw * 0.5 - vw * 0.5, cy - vw * 0.5, vw, vw, radius, f_more, 1.0, b_more, bwid, 1.0)
+    beat_text(c, "+", mx + hw * 0.5, cy, 14.0, if os == 0 { 0 } else { 2 }, 1, 2, look.text, 1.0)
+}
+
+function beat_play_icon(c: ptr<Canvas>, cx: f32, cy: f32, playing: bool, col: BeatCol) {
+    if playing {
+        beat_fill_rr(c, cx - 4.3, cy - 5.25, 2.8, 10.5, 0.75, col, 1.0)
+        beat_fill_rr(c, cx + 1.5, cy - 5.25, 2.8, 10.5, 0.75, col, 1.0)
+    } else {
+        canvas_begin_path(c)
+        canvas_move_to(c, cx - 3.8, cy - 5.4)
+        canvas_line_to(c, cx + 5.2, cy)
+        canvas_line_to(c, cx - 3.8, cy + 5.4)
+        canvas_close_path(c)
+        beat_fill_c(c, col, 1.0)
+        canvas_fill(c)
+    }
+}
+
+function beat_draw_grid(c: ptr<Canvas>, s: BeatState, look: BeatLook, os: u8, gx: f32, gy: f32, gw: f32) {
+    let cw: f32 = gw / 8.0
+    let face_step: u8 = if os == 0 { 0 } else { 1 }
+    let face_label: u8 = if os == 0 { 0 } else { 2 }
+    let live: bool = s.playing
+    if live {
+        let wx: f32 = gx + (s.step as f32) * cw
+        beat_fill_rr(c, wx, gy + 2.0, cw, 246.0, 9.0, look.wash, 1.0)
+    }
+    let labels: [ptr<u8>; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"]
+    for col in (0 as u64) to 8 {
+        let here: bool = live and s.step == (col as u32)
+        let colr: BeatCol = if here { look.text } else { look.faint }
+        beat_text(c, labels[col], gx + (col as f32) * cw + cw * 0.5, gy + 12.0, 10.0, face_step, 1, 2, colr, 1.0)
+    }
+    for track in (0 as u64) to 4 {
+        let top: f32 = gy + 21.0 + (track as f32) * 57.0
+        beat_text(c, beat_track_name(track), gx + 7.0, top + 14.0, 10.0, face_label, 0, 0, look.dim, 1.0)
+        for col2 in (0 as u64) to 8 {
+            beat_draw_pad(c, s, look, track, col2, gx + (col2 as f32) * cw, top + 13.0, cw)
+        }
+    }
+}
+
+function beat_dot(c: ptr<Canvas>, cx: f32, cy: f32, rad: f32, fill: BeatCol, rim: BeatCol) {
+    canvas_begin_path(c)
+    canvas_arc(c, cx, cy, rad, 0.0, 6.2831853, false)
+    beat_fill_c(c, fill, 1.0)
+    canvas_fill(c)
+    canvas_stroke_rgba(c, (rim.r as i32), (rim.g as i32), (rim.b as i32), 1.0)
+    canvas_line_width(c, 0.5)
+    canvas_stroke(c)
+}
+
+function beat_rr_path(c: ptr<Canvas>, x: f32, y: f32, w: f32, h: f32, r: f32) {
+    canvas_begin_path(c)
+    canvas_round_rect(c, x, y, w, h, r)
+}
+
+function beat_shade(track: u64, x: f32, y: f32) -> T_f32_f32 {
+    let mut pick_1: T_f32_f32_f32_f32_bool = T_f32_f32_f32_f32_bool { v0: 0.0, v1: 0.0, v2: 0.0, v3: 0.0, v4: false }
+    if track == 0 {
+        let d2: f32 = x * x + y * y
+        if d2 >= 0.96 {
+            pick_1 = T_f32_f32_f32_f32_bool { v0: 0.0, v1: 0.0, v2: 1.0, v3: 0.0, v4: false }
+        } else {
+            pick_1 = T_f32_f32_f32_f32_bool { v0: x, v1: y, v2: sqrtf(1.0 - d2), v3: 1.0, v4: true }
+        }
+    } elif track == 1 {
+        let r: f32 = sqrtf(x * x + y * y)
+        let across: f32 = (r - 0.64) / 0.36
+        let a2: f32 = across * across
+        if a2 >= 0.92 {
+            pick_1 = T_f32_f32_f32_f32_bool { v0: 0.0, v1: 0.0, v2: 1.0, v3: 0.0, v4: false }
+        } else {
+            let k: f32 = if r > 0.001 { across / r } else { 0.0 }
+            pick_1 = T_f32_f32_f32_f32_bool { v0: x * k, v1: y * k, v2: sqrtf(1.0 - a2), v3: 0.92, v4: true }
+        }
+    } elif track == 2 {
+        let bx: f32 = x / 0.35
+        let by_v: f32 = (y + 0.13) / 0.23
+        let bd2: f32 = bx * bx + by_v * by_v
+        if bd2 < 1.0 and y < 0.06 {
+            let bnz: f32 = sqrtf(1.0 - bd2)
+            pick_1 = T_f32_f32_f32_f32_bool { v0: bx * 0.85, v1: by_v * 0.85 - 0.08, v2: bnz, v3: 1.05, v4: true }
+        } else {
+            let wx: f32 = x / 1.14
+            let wy: f32 = (y - 0.10) / 0.37
+            let wd2: f32 = wx * wx + wy * wy
+            if wd2 >= 1.0 {
+                pick_1 = T_f32_f32_f32_f32_bool { v0: 0.0, v1: 0.0, v2: 1.0, v3: 0.0, v4: false }
+            } else {
+                let wnz: f32 = sqrtf(1.0 - wd2)
+                let sx: f32 = wx * 0.68
+                let sy: f32 = wy * 0.90 - 0.16
+                let sz: f32 = wnz * 0.72 + 0.26
+                let inv: f32 = 1.0 / sqrtf(sx * sx + sy * sy + sz * sz)
+                pick_1 = T_f32_f32_f32_f32_bool { v0: sx * inv, v1: sy * inv, v2: sz * inv, v3: 0.86, v4: true }
+            }
+        }
+    } else {
+        let bx2: f32 = x / 0.70
+        let by_v2: f32 = (y - 0.28) / 0.70
+        let d2_2: f32 = bx2 * bx2 + by_v2 * by_v2
+        if y > -0.10 {
+            if d2_2 >= 0.97 {
+                pick_1 = T_f32_f32_f32_f32_bool { v0: 0.0, v1: 0.0, v2: 1.0, v3: 0.0, v4: false }
+            } else {
+                pick_1 = T_f32_f32_f32_f32_bool { v0: bx2, v1: by_v2, v2: sqrtf(1.0 - d2_2), v3: 1.0, v4: true }
+            }
+        } else {
+            let t: f32 = (y + 1.0) / 0.90
+            if t <= 0.0 {
+                pick_1 = T_f32_f32_f32_f32_bool { v0: 0.0, v1: 0.0, v2: 1.0, v3: 0.0, v4: false }
+            } else {
+                let wide: f32 = 0.588 * t * (0.82 + 0.18 * t)
+                let rx: f32 = x / wide
+                let rx2: f32 = rx * rx
+                if rx2 >= 1.0 {
+                    pick_1 = T_f32_f32_f32_f32_bool { v0: 0.0, v1: 0.0, v2: 1.0, v3: 0.0, v4: false }
+                } else {
+                    let rz: f32 = sqrtf(1.0 - rx2)
+                    pick_1 = T_f32_f32_f32_f32_bool { v0: rx * 0.84, v1: -0.543, v2: rz * 0.84, v3: beat_unit(t * 1.6 - 0.6), v4: true }
+                }
+            }
+        }
+    }
+    let got_2: T_f32_f32_f32_f32_bool = pick_1
+    let nx: f32 = got_2.v0
+    let ny: f32 = got_2.v1
+    let nz: f32 = got_2.v2
+    let spec_mask: f32 = got_2.v3
+    let ok: bool = got_2.v4
+    if not ok { return T_f32_f32 { v0: 0.0, v1: 0.0 } }
+    let ndotl: f32 = (-0.56) * nx - 0.58 * ny + 0.59 * nz
+    let wrap: f32 = beat_unit((ndotl + 0.12) / 1.12)
+    let diff: f32 = 0.11 + 0.89 * wrap * (0.30 + 0.70 * wrap)
+    let ndoth: f32 = beat_unit((-0.314) * nx - 0.325 * ny + 0.892 * nz)
+    let s2: f32 = ndoth * ndoth
+    let s4: f32 = s2 * s2
+    let s8: f32 = s4 * s4
+    let s16: f32 = s8 * s8
+    let spec: f32 = s16 * s8 * s4 * spec_mask
+    let edge: f32 = 1.0 - nz
+    let rim: f32 = edge * edge * beat_unit(0.58 * nx + 0.54 * ny + 0.22 * nz) * 0.26
+    return T_f32_f32 { v0: beat_unit(diff * 0.92 + rim + spec * 0.45), v1: spec }
+}
+
+function beat_grain(row: u64, col: u64) -> f32 {
+    let h: f32 = (((row * 37 + col * 17 + (row & 1) * 5) % 13) as f32)
+    return h / 13.0
+}
+
+function beat_push_rect(b: ptr<Vec<f32>>, x: f32, y: f32, w: f32, h: f32) {
+    vec_push<f32>(b, x)
+    vec_push<f32>(b, y)
+    vec_push<f32>(b, w)
+    vec_push<f32>(b, h)
+}
+
+function beat_flush_bucket(c: ptr<Canvas>, b: Vec<f32>, col: BeatCol) {
+    if b.len > 0 {
+        beat_fill_c(c, col, 1.0)
+        canvas_fill_rects_batch(c, b)
+    }
+}
+
+function beat_font(px: f32, face: u8) -> ptr<u8> {
+    if face == 0 {
+        return beside(beside("400 ", digits(px as f32)), "px 'OpenMono Kinky', ui-monospace, Menlo, monospace")
+    }
+    if face == 1 {
+        return beside(beside("400 ", digits(px as f32)), "px system-ui, sans-serif")
+    }
+    if face == 2 {
+        return beside(beside("500 ", digits(px as f32)), "px system-ui, sans-serif")
+    }
+    if face == 3 {
+        return beside(beside("600 ", digits(px as f32)), "px system-ui, sans-serif")
+    }
+    return beside(beside("700 ", digits(px as f32)), "px system-ui, sans-serif")
+}
+
+function beat_track_name(row: u64) -> ptr<u8> {
+    if row == 0 {
+        return "kick"
+    }
+    if row == 1 {
+        return "snare"
+    }
+    if row == 2 { return "hat" }
+    return "bass"
+}
+
+function beat_draw_pad(c: ptr<Canvas>, s: BeatState, look: BeatLook, track: u64, col: u64, x: f32, y: f32, cw: f32) {
+    let cx: f32 = x + cw * 0.5
+    let cy: f32 = y + 22.0
+    let id: u32 = ((track * 8 + col) as u32)
+    let bit: u8 = (1 as u8) << (col as u8)
+    let lit: bool = (s.rows[(s.beat as u64)][track] & bit) != 0
+    let here: bool = s.playing and s.step == (col as u32)
+    let near_v: bool = s.hover == id
+    if lit {
+        let hit: f32 = if here and not s.reduced { beat_ring(s.hit_age) } else { 0.0 }
+        let pop: f32 = if not s.reduced and s.tapped == id { beat_pop(s.tap_age) } else { 1.0 }
+        let ic: BeatCol = look.inks[track]
+        canvas_save(c)
+        canvas_alpha(c, 0.08 + 0.22 * hit)
+        canvas_radial_grad_fill(c, cx, cy, 1.0, cx, cy, 24.0, beside(beside(beside(beside(beside(beside("rgba(", digits(ic.r as f32)), ","), digits(ic.g as f32)), ","), digits(ic.b as f32)), ",1)"), beside(beside(beside(beside(beside(beside("rgba(", digits(ic.r as f32)), ","), digits(ic.g as f32)), ","), digits(ic.b as f32)), ",0)"))
+        canvas_begin_path(c)
+        canvas_arc(c, cx, cy, 24.0, 0.0, 6.2831853, false)
+        canvas_fill(c)
+        canvas_restore(c)
+        let sc: f32 = pop * (1.0 + 0.147 * hit)
+        canvas_save(c)
+        canvas_translate(c, cx, cy)
+        canvas_scale(c, sc, sc)
+        canvas_draw_offscreen(c, 1 + (track as u32), -29.5, -22.0, 59.0, 44.0)
+        canvas_restore(c)
+        if hit > 0.05 { beat_ring_dots(c, cx, cy, hit, look, track) }
+    } else {
+        let down: bool = col % 4 == 0
+        let mut pick_1: u32 = 0
+        if near_v {
+            pick_1 = 17
+        } elif here {
+            pick_1 = 13
+        } elif down {
+            pick_1 = 9
+        } else {
+            pick_1 = 5
+        }
+        let base_slot: u32 = pick_1
+        canvas_draw_offscreen(c, base_slot + (track as u32), cx - 29.5, y, 59.0, 44.0)
+    }
+}
+
+function beat_unit(x: f32) -> f32 {
+    if x > 1.0 {
+        return 1.0
+    }
+    if x < 0.0 { return 0.0 }
+    return x
+}
+
+function beat_ring(age_ms: f32) -> f32 {
+    if age_ms >= 640.0 { return 0.0 }
+    return expf(0.0 - age_ms / 104.0)
+}
+
+function beat_pop(age_ms: f32) -> f32 {
+    if age_ms >= 640.0 { return 1.0 }
+    let t: f32 = age_ms / 16.0
+    return 1.0 - 0.55 * expf(0.0 - t / 4.2) * cosf(t * 0.44)
+}
+
+function beat_ring_dots(c: ptr<Canvas>, cx: f32, cy: f32, hit: f32, look: BeatLook, track: u64) {
+    let ring: f32 = 15.2 + 4.4 * (1.0 - hit)
+    let side: f32 = 1.38 * sqrtf(hit * 0.5)
+    let mut pick_1: BeatCol = BeatCol { r: 0, g: 0, b: 0 }
+    if hit > 0.80 {
+        pick_1 = look.roses[track]
+    } elif hit > 0.45 {
+        pick_1 = look.his[track]
+    } else {
+        pick_1 = look.inks[track]
+    }
+    let col: BeatCol = pick_1
+    canvas_fill_rgba(c, (col.r as i32), (col.g as i32), (col.b as i32), 1.0)
+    for i in (0 as u64) to 32 {
+        let a: f32 = (i as f32) * 6.2831853 / 32.0
+        let px: f32 = cx + cosf(a) * ring
+        let py: f32 = cy + sinf(a) * ring
+        canvas_fill_rect(c, px - side * 0.5, py - side * 0.5, side, side)
+    }
+}
