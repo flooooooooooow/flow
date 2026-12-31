@@ -114,6 +114,7 @@ import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt, mlg_ct_puts, mlg_ct_put }
 import .mlir_extern_const {
     mlg_lower_extern_consts, mlg_put_extern_consts, mlg_extern_consts_size
 }
+import .sem_cheader { sem_header_macro_value, sem_header_include_line }
 
 extern {
     function strlen(s: string) -> i64
@@ -10499,6 +10500,81 @@ function mlg_emit_record_update(m: ptr<Mlg>, e: i32) -> i32 {
 
 function mlg_emit_assign(m: ptr<Mlg>, st: i32)
 
+# The directory of FLOWC_IN, for -I when an @cImport header is local.
+function mlg_cmacro_dir() -> string {
+    let inp: string = getenv("FLOWC_IN")
+    let ip: ptr<u8> = inp
+    if ip == null {
+        return "."
+    }
+    let il: i32 = strlen(inp) as i32
+    let mut s: i32 = il - 1
+    while s > 0 and ip[s] != 47 {
+        s = s - 1
+    }
+    if s <= 0 {
+        return "."
+    }
+    let db: ptr<u8> = malloc((s + 1) as i64)
+    let _dl: i32 = mlg_ct_put(db, 0, s + 1, ip, s)
+    db[s] = 0
+    return db as string
+}
+
+# The include lines of all @cImport / @cInclude headers in the program,
+# in source order. has[0] is 1 when the program imports at least one header.
+function mlg_cmacro_includes(m: ptr<Mlg>, has: ptr<i32>) -> string {
+    let mut out: string = ""
+    has[0] = 0
+    let mut i: i32 = 0
+    while i < m[0].arena.len {
+        let k: i32 = m[0].arena.nodes[i].kind
+        if k == AST_C_IMPORT or k == AST_C_INCLUDE {
+            let hs: i32 = m[0].arena.nodes[i].name_start
+            let he: i32 = m[0].arena.nodes[i].name_end
+            if he - hs >= 2 {
+                let hb: ptr<u8> = malloc((he - hs) as i64)
+                let _hl: i32 = mlg_ct_put(hb, 0, he - hs, &m[0].src[hs + 1], he - hs - 2)
+                hb[he - hs - 2] = 0
+                let line: string = sem_header_include_line(hb as string)
+                if has[0] == 1 {
+                    out = out + "\n"
+                }
+                out = out + line
+                has[0] = 1
+                free(hb)
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+# Resolve a C constant named src[ns..ne] with clang over the program's
+# @cImport or @cInclude headers. Returns 1 and stores the integer value in
+# val; returns 2 when the program imports a header but the name has no
+# integer value; returns 0 when the program imports no header.
+function mlg_cmacro_lookup(m: ptr<Mlg>, ns: i32, ne: i32, val: ptr<i64>) -> i32 {
+    let mut has: i32 = 0
+    let includes: string = mlg_cmacro_includes(m, &has)
+    if has == 0 {
+        return 0
+    }
+    let nb: ptr<u8> = malloc((ne - ns + 1) as i64)
+    let _nl: i32 = mlg_ct_put(nb, 0, ne - ns + 1, &m[0].src[ns], ne - ns)
+    nb[ne - ns] = 0
+    let name: string = nb as string
+    let dir: string = mlg_cmacro_dir()
+    let mut status: i32 = 0
+    let v: i64 = sem_header_macro_value(includes, dir, name, &status)
+    free(nb)
+    if status == 1 {
+        val[0] = v
+        return 1
+    }
+    return 2
+}
+
 function mlg_emit_expr(m: ptr<Mlg>, e: i32) -> i32 {
     if m[0].err != 0 or e == AST_NONE {
         return V_NONE
@@ -10558,6 +10634,34 @@ function mlg_emit_expr(m: ptr<Mlg>, e: i32) -> i32 {
             let fk: i32 = mlg_find_fn(m, mlg_ns(m, e), mlg_ne(m, e))
             if fk >= 0 {
                 return mlg_emit_function_as_ptr(m, fk)
+            }
+            # A constant from an @cImport / @cInclude header: emit the
+            # integer value clang reads on the machine that compiles. With a
+            # header imported, refuse a name clang cannot read as an integer.
+            let mut mv: i64 = 0
+            let mk: i32 = mlg_cmacro_lookup(m, mlg_ns(m, e), mlg_ne(m, e), &mv)
+            if mk == 1 {
+                if mv < 0 - 2147483648 or mv > 2147483647 {
+                    let nb2: ptr<u8> = malloc((mlg_ne(m, e) - mlg_ns(m, e) + 1) as i64)
+                    let _nl2: i32 = mlg_ct_put(nb2, 0, mlg_ne(m, e) - mlg_ns(m, e) + 1, &m[0].src[mlg_ns(m, e)], mlg_ne(m, e) - mlg_ns(m, e))
+                    nb2[mlg_ne(m, e) - mlg_ns(m, e)] = 0
+                    let msg2: ptr<u8> = malloc(256)
+                    snprintf(msg2, 256, "C constant %s does not fit i32", nb2 as string)
+                    mlg_refuse(m, e, msg2 as string)
+                    free(nb2)
+                    return V_NONE
+                }
+                return mlg_const_int(m, mv as i32, MT_I32)
+            }
+            if mk == 2 {
+                let nb2: ptr<u8> = malloc((mlg_ne(m, e) - mlg_ns(m, e) + 1) as i64)
+                let _nl2: i32 = mlg_ct_put(nb2, 0, mlg_ne(m, e) - mlg_ns(m, e) + 1, &m[0].src[mlg_ns(m, e)], mlg_ne(m, e) - mlg_ns(m, e))
+                nb2[mlg_ne(m, e) - mlg_ns(m, e)] = 0
+                let msg: ptr<u8> = malloc(256)
+                snprintf(msg, 256, "C constant %s has no integer value the MLIR backend can read", nb2 as string)
+                mlg_refuse(m, e, msg as string)
+                free(nb2)
+                return V_NONE
             }
             # Python generate_variable: an unknown name becomes the text
             # `# Undefined variable: <name>`, typed i32.
