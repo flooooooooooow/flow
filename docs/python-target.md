@@ -64,9 +64,10 @@ Types that cannot cross the Python boundary are excluded with diagnostics:
 
 - Pointers, arrays, spans and function types
 - Enums and generic types
-- Structs. A public struct with fields stops generation with exit status 1,
-  naming the struct. Private structs (leading underscore) and empty structs
-  do not.
+- Structs with fields
+
+The other functions of the program are exported. When none is left, generation
+stops with exit status 1.
 
 ## CLI Options
 

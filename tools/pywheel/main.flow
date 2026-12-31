@@ -90,7 +90,6 @@ struct Prog {
     n_effects: i32,
     n_caps: i32,
     error: string,
-    crash_struct: string,
     pr: Project
 }
 
@@ -915,20 +914,7 @@ function abi_reason(pg: ptr<Prog>, t: string) -> string {
     let s: ptr<St> = find_struct(pg, base)
     if s != null {
         if s.fnames.len > 0 {
-            # The Python generator stopped here: it unpacked each field as a
-            # (name, type) pair, and a struct field is not one.
-            if t_len(pg.crash_struct) == 0 {
-                pg.crash_struct = base
-            }
-            return ""
-        }
-        let mut i: i32 = 0
-        while i < s.fnames.len {
-            let r: string = abi_reason(pg, tl_get(&s.ftypes, i))
-            if t_len(r) > 0 {
-                return t_cat3("Struct field '", tl_get(&s.fnames, i), t_cat("' not compatible: ", r))
-            }
-            i = i + 1
+            return t_cat3("Struct '", base, "' cannot cross the Python boundary")
         }
         return ""
     }
@@ -974,9 +960,6 @@ function infer_exports(pg: ptr<Prog>, exports: ptr<PList>, diags: ptr<PList>) {
             continue
         }
         let rr: string = abi_reason(pg, f.ret)
-        if t_len(pg.crash_struct) > 0 {
-            return
-        }
         if t_len(rr) > 0 {
             diag(diags, f.name, "excluded", t_cat("Return type not ABI-compatible: ", rr))
             continue
@@ -985,9 +968,6 @@ function infer_exports(pg: ptr<Prog>, exports: ptr<PList>, diags: ptr<PList>) {
         let mut k: i32 = 0
         while k < f.ptypes.len {
             let pr_: string = abi_reason(pg, tl_get(&f.ptypes, k))
-            if t_len(pg.crash_struct) > 0 {
-                return
-            }
             if t_len(pr_) > 0 {
                 diag(diags, f.name, "excluded", t_cat3("Parameter '", tl_get(&f.pnames, k), t_cat("' not ABI-compatible: ", pr_)))
                 params_ok = false
@@ -1020,9 +1000,6 @@ function infer_exports(pg: ptr<Prog>, exports: ptr<PList>, diags: ptr<PList>) {
             continue
         }
         let r: string = abi_reason(pg, st.name)
-        if t_len(pg.crash_struct) > 0 {
-            return
-        }
         if t_len(r) == 0 {
             let e: ptr<Export> = calloc(1, 48) as ptr<Export>
             e.name = st.name
@@ -1180,8 +1157,11 @@ function function_wrapper(e: ptr<Export>, code: string) -> string {
     tb_puts(&tb, join(&parse_vars, "\n"))
     tb_puts(&tb, "\n    \n    if (!PyArg_ParseTuple(args, \"")
     tb_puts(&tb, tb_str(&fmt))
-    tb_puts(&tb, "\", ")
-    tb_puts(&tb, join(&c_args, ", "))
+    tb_puts(&tb, "\"")
+    if c_args.len > 0 {
+        tb_puts(&tb, ", ")
+        tb_puts(&tb, join(&c_args, ", "))
+    }
     tb_puts(&tb, ")) {\n        return NULL;\n    }\n    \n")
     tb_puts(&tb, ret_decl)
     tb_puts(&tb, call_prefix)
@@ -1333,7 +1313,6 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
     pg.n_effects = 0
     pg.n_caps = 0
     pg.error = ""
-    pg.crash_struct = ""
     pg.pr = load_project(root_path, repo)
     if not resolve_module(pg, root_path, true) {
         err(t_cat("Error resolving modules: ", pg.error))
@@ -1366,11 +1345,11 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
     let mut exports: PList = pl_new()
     let mut diags: PList = pl_new()
     infer_exports(pg, &exports, &diags)
-    if t_len(pg.crash_struct) > 0 {
-        err(t_cat3("Python generation error: struct '", pg.crash_struct, "' cannot cross the Python boundary. flow python exports functions over i32, i64, u32, u64, f32, f64, bool and string."))
+    print_diagnostics(module_name, &diags)
+    if exports.len == 0 {
+        err("Python generation error: no function can cross the Python boundary. flow python exports functions over i32, i64, u32, u64, f32, f64, bool and string.")
         return 1
     }
-    print_diagnostics(module_name, &diags)
 
     let code: string = t_read_file(c_path)
     let ext: string = extension_source(module_name, &exports, code)

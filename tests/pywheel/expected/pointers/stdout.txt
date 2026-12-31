@@ -13,4 +13,3 @@ Python Export Analysis: pointers
    firsts: Parameter 'ps' not ABI-compatible: Unknown type 'array_2_ptr_i32'
    main: Entry point 'main' not exported
 
-✅ Generated: dist/pointers_ext.c

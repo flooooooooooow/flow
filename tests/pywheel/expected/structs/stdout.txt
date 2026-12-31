@@ -1,1 +1,13 @@
 [0;34mℹ️  Generating Python package from structs.flow...[0m
+
+============================================================
+Python Export Analysis: structs
+============================================================
+
+✅ Exported (0 symbols):
+
+⚠️  Excluded (3 symbols):
+   vec2_length: Parameter 'v' not ABI-compatible: Struct 'Vec2' cannot cross the Python boundary
+   main: Entry point 'main' not exported
+   Vec2: Struct not ABI-compatible: Struct 'Vec2' cannot cross the Python boundary
+
