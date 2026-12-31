@@ -1,0 +1,20 @@
+# A file may hold a shader and ordinary code. The code runs. It used to be
+# replaced by a main that returns 0, so a failing test beside a shader passed.
+
+fn soft(d: f32) -> f32 {
+    return exp(d * -4.0)
+}
+
+function twice(n: i32) -> i32 {
+    return n * 2
+}
+
+shader fill glow {
+    let p = uv - vec2(0.5, 0.5)
+    color = vec4(soft(length(p)), 0.0, 0.0, 1.0)
+}
+
+function main() -> i32 {
+    println(twice(21))
+    return 0
+}

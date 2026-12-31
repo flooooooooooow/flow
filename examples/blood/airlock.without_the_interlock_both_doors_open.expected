@@ -1,0 +1,7 @@
+reach failed: 4 steps from the start
+  Inner
+  Outer
+  Inner
+  Outer
+  s = State { inner: Open, outer: Open }
+  expect failed (line 54)

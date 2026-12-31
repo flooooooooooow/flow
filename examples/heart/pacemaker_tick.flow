@@ -1,0 +1,19 @@
+import "heart.flow"
+
+# One millisecond on a small device. `@rt_safe` refuses a call that allocates,
+# waits or prints. It returns true when the device should pace.
+@rt_safe
+export function tick(h: ptr<Heart>, quiet_ms: ptr<i32>) -> bool {
+    quiet_ms[0] = if beats(h) { 0 } else { quiet_ms[0] + 1 }
+    return quiet_ms[0] > 1600
+}
+
+function main() -> i32 {
+    let mut h: Heart = heart_at(40)
+    let mut quiet: i32 = 0
+    for ms in 0 to 10000 {
+        if tick(&h, &quiet) { return 1 }
+    }
+    println("a heart at 40 needs no pacing")
+    return 0
+}
