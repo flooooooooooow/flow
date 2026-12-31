@@ -1642,6 +1642,17 @@ export function gfx_backend_ldflags() -> ptr<ProcStrs> {
     return sl_of1("-lSDL2")
 }
 
+# The processor flags in CFLAGS (`-march=x86-64-v3`), which the C backend
+# reads. The rest of CFLAGS is about C.
+function target_flags() -> ptr<ProcStrs> {
+    let words: ptr<ProcStrs> = s_words(env("CFLAGS"))
+    let out: ptr<ProcStrs> = sl_new()
+    for i in 0 to sl_len(words) {
+        if s_starts(sl_get(words, i), "-m") { sl_push(out, sl_get(words, i)) }
+    }
+    return out
+}
+
 # `ll` compiled by the clang that came with the mlir-translate that wrote it, or
 # `ll` itself when that clang is missing or fails. LLVM's text is only sure to be
 # read by the same LLVM: Apple's clang refuses `float 3.333300e-03`, which LLVM 23
@@ -1654,6 +1665,7 @@ function mlir_ll_object(ll: string, object: string) -> string {
     }
     let a: ptr<ProcStrs> = sl_of3(own, "-c", "-O" + env_or("FLOW_OPT_LEVEL", "2"))
     sl_extend(a, COLLECTED_CFLAGS)
+    sl_extend(a, target_flags())
     sl_push2(a, "-fno-omit-frame-pointer", "-Wno-override-module")
     sl_push2(a, "-Wno-unused-command-line-argument", ll)
     sl_push2(a, "-o", object)
@@ -1724,6 +1736,7 @@ function mlir_ll_with_embed(ll: string, embed: string) -> string {
     sl_push2(a, "-Xclang", "-disable-llvm-passes")
     sl_push2(a, "-fno-omit-frame-pointer", "-I" + TC_ROOT + "/runtime")
     sl_extend(a, COLLECTED_CFLAGS)
+    sl_extend(a, target_flags())
     sl_push2(a, source, "-o")
     sl_push(a, compiled)
     let b: ptr<ProcStrs> = sl_of3(linker, "-S", ll)
