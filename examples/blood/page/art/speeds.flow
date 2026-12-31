@@ -1,0 +1,53 @@
+# The numbers behind the bars. build.flow prints them and the bars read them.
+#
+# One Apple M4 Max, macOS arm64, one thread, the same files. Blood is 0.0.28.
+# docs/comparisons/blood.md has the method. The rows landed with 08984b873
+# (deflate, inflate), 03d0eebe2 (JPEG and the rest) and 52805ba2a (JSON).
+
+struct Speed { tab: i32, what: string, unit: string, flow: f64, blood: f64, rival: f64 }
+
+# `blood` is 0 where Blood's program was not timed in the same session.
+let speeds: [Speed; 8] = [
+    Speed { tab: 0, what: "regex, 50 MB log", unit: "ms", flow: 26.3, blood: 27.7, rival: 64.1 },
+    Speed { tab: 0, what: "count, 50 MB log", unit: "ms", flow: 9.9, blood: 10.6, rival: 14.5 },
+    Speed { tab: 1, what: "3.3 MB document", unit: "M", flow: 12.19, blood: 12.54, rival: 13.27 },
+    Speed { tab: 2, what: "deflate, level 6", unit: "M", flow: 1953.0, blood: 2023.0, rival: 3175.0 },
+    Speed { tab: 2, what: "inflate", unit: "M", flow: 399.0, blood: 412.0, rival: 463.0 },
+    Speed { tab: 3, what: "2,000,000 decimals", unit: "M", flow: 66.2, blood: 67.4, rival: 104.7 },
+    Speed { tab: 4, what: "decode a 4K JPEG", unit: "M", flow: 53.9, blood: 53.8, rival: 61.7 },
+    Speed { tab: 5, what: "wasm, six functions", unit: "B", flow: 546.0, blood: 0.0, rival: 608.0 }
+]
+
+function bench_rows(tab: u32) -> u64 {
+    let mut n: u64 = 0
+    for i in 0 to 8 { if speeds[i].tab == tab as i32 { n += 1 } }
+    return n
+}
+
+# The nine workloads that ran in Blood 0.0.28 and in Flow in one session.
+struct Duel { what: string, unit: string, flow: f64, blood: f64 }
+
+let duels: [Duel; 9] = [
+    Duel { what: "select, 60 MB of JSON lines", unit: "ms", flow: 112.0, blood: 144.0 },
+    Duel { what: "select, 15 MB JSON array", unit: "ms", flow: 24.2, blood: 29.1 },
+    Duel { what: "count a word, 50 MB log", unit: "ms", flow: 9.9, blood: 10.6 },
+    Duel { what: "regex, 50 MB log", unit: "ms", flow: 26.3, blood: 27.7 },
+    Duel { what: "deflate, 143 MB tar", unit: "M cycles", flow: 1953.0, blood: 2023.0 },
+    Duel { what: "inflate it again", unit: "M cycles", flow: 399.0, blood: 412.0 },
+    Duel { what: "walk a 3.3 MB document", unit: "M cycles", flow: 12.19, blood: 12.54 },
+    Duel { what: "parse 2,000,000 decimals", unit: "M cycles", flow: 66.2, blood: 67.4 },
+    Duel { what: "decode a 4K JPEG", unit: "M cycles", flow: 53.9, blood: 53.8 }
+]
+
+# How long Flow's bar is beside the rival's.
+function bench_target(tab: u32, slot: u64) -> f32 {
+    let mut n: u64 = 0
+    for i in 0 to 8 {
+        if speeds[i].tab != tab as i32 { continue }
+        if n == slot { return (speeds[i].flow / speeds[i].rival) as f32 }
+        n += 1
+    }
+    return 0.0
+}
+
+function bench_rival_mark(tab: u32) -> f32 { return 1.0 }

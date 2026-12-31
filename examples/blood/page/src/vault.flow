@@ -1,0 +1,26 @@
+import "stdlib/proptest.flow"
+
+@derive(Draw, Show)
+enum Action { Deposit(u8), Withdraw(u8), Lock }
+
+struct Vault { balance: u64, locked: bool }
+
+function apply(v: ptr<Vault>, action: Action) {
+    match action {
+        Action.Deposit(n) => { if not v.locked { v.balance += n as u64 } }
+        # Forgets the lock. The test below finds out.
+        Action.Withdraw(n) => { if v.balance >= n as u64 { v.balance -= n as u64 } }
+        Action.Lock => { v.locked = true }
+    }
+}
+
+test "a locked balance never decreases" (random: ptr<Tape>) {
+    let mut v: Vault = Vault { balance: 0, locked: false }
+    for i in 0 to tape_pick(random, 10) as i32 {
+        let before: Vault = v
+        let action: Action = Action_draw(random)
+        prop_note(random, Action_show(action))
+        apply(&v, action)
+        expect not before.locked or v.balance >= before.balance
+    }
+}

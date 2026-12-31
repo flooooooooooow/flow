@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: a refinement type keeps its checks in the files that import it (#2576). `next(13)` was
+  accepted where `next` takes a `Month` of another file, and `let m: Month = n else { ... }` did not
+  parse there. Covered by `tests/lang/test_refinement_import.flow` and
+  `tests/scripts/refinement_import.flow`.
 - C backend: a variable, parameter or field named `far` or `near` compiles on Windows, where
   `windef.h` defines both as empty macros (#2555).
 - `flow analyze --stack-depth` and `--wcet` count a call of an overloaded function as a call of

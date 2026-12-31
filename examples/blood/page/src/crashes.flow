@@ -1,0 +1,47 @@
+const NOTE: i32 = 0
+const TEMP: i32 = 1
+const NEW: i32 = 100
+let mut sizes: [i32; 2] = [0, 0]
+
+effect Disk {
+    clear(file: i32) -> bool,
+    put(file: i32, block: i32) -> bool,
+    rename(src: i32, dst: i32) -> bool,
+}
+
+capability FailsAt(op: i32) {
+    effect Disk,
+    state done: i32 = 0,
+    function clear(file: i32) -> bool {
+        self.done = self.done + 1
+        if self.done == self.op { return false }
+        sizes[file] = 0
+        return true
+    },
+    function put(file: i32, block: i32) -> bool {
+        self.done = self.done + 1
+        if self.done == self.op { return false }
+        sizes[file] = block + 1
+        return true
+    },
+    function rename(src: i32, dst: i32) -> bool {
+        self.done = self.done + 1
+        if self.done == self.op { return false }
+        sizes[dst] = sizes[src] + NEW
+        return true
+    },
+}
+
+function write_note(file: i32) -> bool with Disk {
+    if !Disk.clear(file) { return false }
+    for block in 0 to 4 {
+        if !Disk.put(file, block) { return false }
+    }
+    return true
+}
+
+function save_in_place() -> bool with Disk { return write_note(NOTE) }
+
+function save_atomic() -> bool with Disk {
+    return write_note(TEMP) and Disk.rename(TEMP, NOTE)
+}
