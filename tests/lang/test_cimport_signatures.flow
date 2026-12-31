@@ -1,0 +1,47 @@
+# A C function from an @cImport header is called with the types the header
+# gives it: a pointer or a double comes back whole, and an int argument is
+# widened where the function takes a long. A variadic function gets its extra
+# arguments where C puts them.
+
+@cImport("sys/mman.h")
+@cImport("math.h")
+@cImport("stdlib.h")
+@cImport("string.h")
+@cImport("fcntl.h")
+
+extern {
+    function close(fd: i32) -> i32
+    function unlink(path: string) -> i32
+    function access(path: string, mode: i32) -> i32
+}
+
+function main() -> i32 {
+    # mmap returns a pointer, and one above 4 GiB on 64-bit systems.
+    let p: ptr<u8> = mmap(null, 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, 0 - 1, 0) as ptr<u8>
+    if (p as i64) == 0 - 1 { return 1 }
+    p[0] = 7
+    p[65535] = 9
+    if p[0] != 7 or p[65535] != 9 { return 2 }
+    if munmap(p as ptr<void>, 65536) != 0 { return 3 }
+
+    # A double is passed and returned as one.
+    if hypot(3.0, 4.0) != 5.0 { return 4 }
+    if ldexp(1.5, 3) != 12.0 { return 5 }
+
+    # A long comes back whole.
+    if strtoll("5000000000", null, 10) != 5000000000 { return 6 }
+
+    # A pointer into a string.
+    let at: ptr<u8> = strpbrk("a,b;c", ";") as ptr<u8>
+    if at[1] != 99 { return 7 }
+
+    # The third argument of open is the mode of a file it makes.
+    let path: string = "build/cimport_signatures.tmp"
+    unlink(path)
+    let fd: i32 = open(path, O_CREAT | O_WRONLY, 384)
+    if fd < 0 { return 8 }
+    close(fd)
+    if access(path, 6) != 0 or access(path, 1) == 0 { return 9 }
+    unlink(path)
+    return 0
+}
