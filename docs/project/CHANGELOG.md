@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- Compiler: in a program of several modules, a call is typed by the function it calls (#2636). `mk(7).v`
+  had the type it has in the first overload declared, and a call of a function had the result type of a
+  function of the same name in another file. A bundle build of one
+  file types a call of its own overloads the same way. A build without the bundle is unchanged. Covered by `tests/lang/test_overload_result_type_imported.flow`.
 - `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in
   `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
 - MLIR backend: a loop counter combined with a 64-bit or 128-bit value gives a result of that width.
