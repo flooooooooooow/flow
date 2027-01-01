@@ -1,30 +1,28 @@
 <div class="wiki-hero">
 <div class="wiki-hero-intro">
-<h1 class="wiki-hero-brand">Flow</h1>
-<p class="wiki-hero-eyebrow">v2.0.0 / Documentation</p>
-<p class="wiki-hero-title">The model is<br>the program.</p>
-<p class="wiki-hero-lead">A compiled language for systems that evolve through time. Write typed state and equations, then run your model as a native program.</p>
-<div class="wiki-hero-actions">
-<a href="getting-started.md" class="wiki-cta wiki-cta-primary">Install Flow</a>
-<a href="book/README.md" class="wiki-cta">Read the book</a>
-</div>
-<p class="wiki-hero-note">Self-hosted compiler. Portable C output.<br><a href="comparison.md">Compare Flow with other languages</a></p>
+<h1 class="wiki-hero-brand">Flow documentation</h1>
+<p class="wiki-hero-lead">Flow is a compiled language for systems that evolve through time. Write typed state and equations, then run your model as a native program.</p>
+<nav class="wiki-doc-index" aria-label="Documentation sections">
+<a class="wiki-doc" href="getting-started.md"><strong>Getting started</strong><span>Install the compiler and run your first program.</span></a>
+<a class="wiki-doc" href="book/README.md"><strong>The Flow book</strong><span>Work through the language, from functions to evolving systems.</span></a>
+<a class="wiki-doc" href="guides/README.md"><strong>Guides</strong><span>Use Flow for simulations, audio, graphics, and systems.</span></a>
+<a class="wiki-doc" href="language/README.md"><strong>Language reference</strong><span>Look up syntax, types, and language rules.</span></a>
+<a class="wiki-doc" href="comparison.md"><strong>Language comparisons</strong><span>Read detailed language comparisons and recorded benchmarks.</span></a>
+<a class="wiki-doc" href="project/README.md"><strong>Contributing</strong><span>Follow the compiler roadmap and contribute a change.</span></a>
+</nav>
 </div>
 <div class="wiki-hero-example">
 <p class="wiki-example-label">pendulum.flow</p>
 <pre class="wiki-hero-code"><code class="language-flow">extern {
     function sin(x: f64) -> f64
-}
-
+}&#10;
 flow Pendulum {
     state angle: f64 = 0.5
     state velocity: f64 = 0.0
-    param damping: f64 = 0.3
-
+    param damping: f64 = 0.3&#10;
     angle evolves as velocity
     velocity evolves as -9.81 * sin(angle) - damping * velocity
-}
-
+}&#10;
 function main() -> i32 {
     let mut p: Pendulum = Pendulum_new()
     for step in 0..10000 {
@@ -36,17 +34,6 @@ function main() -> i32 {
 <p class="wiki-example-caption">Run with <code>flow run pendulum.flow</code>.<br><a href="book/07-from-updates-to-flows.md">Learn how evolution works</a></p>
 </div>
 </div>
-
-## Find your next step
-
-<nav class="wiki-doc-index" aria-label="Documentation sections">
-<a class="wiki-doc" href="getting-started.md"><strong>01 / Start</strong><span>Install the compiler and run your first program.</span></a>
-<a class="wiki-doc" href="book/README.md"><strong>02 / Learn</strong><span>Work through the language, from functions to evolving systems.</span></a>
-<a class="wiki-doc" href="guides/README.md"><strong>03 / Build</strong><span>Use Flow for simulations, audio, graphics, and systems.</span></a>
-<a class="wiki-doc" href="language/README.md"><strong>04 / Reference</strong><span>Find language rules, library APIs, and compiler commands.</span></a>
-<a class="wiki-doc" href="comparison.md"><strong>05 / Compare</strong><span>Read detailed language comparisons and recorded benchmarks.</span></a>
-<a class="wiki-doc" href="project/README.md"><strong>06 / Contribute</strong><span>Follow the compiler roadmap and contribute a change.</span></a>
-</nav>
 
 ## Built with Flow
 
@@ -60,7 +47,7 @@ These recordings come from compiled Flow programs. Open a collection for source 
 
 [Browse all examples](demos/overview.md) · [Try interactive tutorials](tutorials/README.md)
 
-## Go deeper
+## Technical topics
 
 | Topic | Start here |
 |---|---|

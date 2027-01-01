@@ -23,10 +23,10 @@ html[data-theme="dark"] {
     /* De-emphasised, but still >= 4.5:1 on --surface-2. */
     --text-faint: #828e9f;
 
-    --accent: #22d3ee;
-    --accent-strong: #67e8f9;
-    --accent-soft: rgba(34, 211, 238, 0.13);
-    --accent-line: rgba(34, 211, 238, 0.35);
+    --accent: #92baff;
+    --accent-strong: #bad5ff;
+    --accent-soft: rgba(146, 186, 255, 0.13);
+    --accent-line: rgba(146, 186, 255, 0.35);
     --on-accent: #04222a;
 
     --purple: #b39dff;
@@ -46,12 +46,12 @@ html[data-theme="dark"] {
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-md: 0 6px 20px -6px rgba(0, 0, 0, 0.55);
     --shadow-lg: 0 24px 64px -12px rgba(0, 0, 0, 0.75);
-    --ring: 0 0 0 3px rgba(34, 211, 238, 0.32);
+    --ring: 0 0 0 3px rgba(146, 186, 255, 0.32);
 
     /* Syntax */
     --syn-comment: #7d8b9e;
     --syn-keyword: #c79cff;
-    --syn-dsl: #22d3ee;
+    --syn-dsl: #92baff;
     --syn-type: #7dd3fc;
     --syn-string: #9ede6d;
     --syn-number: #ffb086;
@@ -65,23 +65,23 @@ html[data-theme="dark"] {
 html[data-theme="light"] {
     color-scheme: light;
 
-    --bg: #f8f7f3;
-    --bg-far: #eeede7;
+    --bg: #ffffff;
+    --bg-far: #f7f8fa;
     --surface: #ffffff;
-    --surface-2: #f1f0eb;
-    --surface-3: #e8e7e0;
-    --border: #e2e1d9;
-    --border-light: #d5d5cb;
+    --surface-2: #f4f6f8;
+    --surface-3: #e9edf2;
+    --border: #dfe4ea;
+    --border-light: #cfd6df;
     --border-strong: #b6c0cd;
 
-    --text: #202923;
+    --text: #182230;
     --text-muted: #505c6b;
     --text-faint: #5f6b7a;
 
-    --accent: #21634f;
-    --accent-strong: #174b3b;
-    --accent-soft: rgba(10, 96, 118, 0.09);
-    --accent-line: rgba(10, 96, 118, 0.32);
+    --accent: #2056a2;
+    --accent-strong: #123e7d;
+    --accent-soft: rgba(32, 86, 162, 0.09);
+    --accent-line: rgba(32, 86, 162, 0.32);
     --on-accent: #ffffff;
 
     --purple: #7c3aed;
@@ -93,7 +93,7 @@ html[data-theme="light"] {
     --danger: #be123c;
     --danger-soft: rgba(190, 18, 60, 0.08);
 
-    --header-bg: rgba(248, 247, 243, 0.96);
+    --header-bg: rgba(255, 255, 255, 0.97);
     --overlay: rgba(19, 24, 32, 0.34);
     --row-hover: rgba(19, 24, 32, 0.028);
     --code-hover: rgba(19, 24, 32, 0.035);
@@ -113,7 +113,7 @@ html[data-theme="light"] {
     --syn-func: #0f5ecf;
     --syn-meta: #b91c4c;
     --syn-op: #0f766e;
-    --syn-var: #202923;
+    --syn-var: #182230;
 }
 
 :root {
@@ -139,9 +139,9 @@ html[data-theme="light"] {
     --toc-w: 200px;
     --content-w: 48rem;
 
-    --radius-sm: 6px;
-    --radius: 10px;
-    --radius-lg: 10px;
+    --radius-sm: 3px;
+    --radius: 4px;
+    --radius-lg: 5px;
 
     --ease: cubic-bezier(0.4, 0, 0.2, 1);
     --fast: 0.14s var(--ease);
@@ -261,16 +261,7 @@ html[data-theme="light"] .brand-mark { color: #fff; }
     letter-spacing: -0.025em;
 }
 
-.brand-tag {
-    font-size: 0.6rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.09em;
-    color: var(--text-muted);
-    border: 1px solid var(--border-light);
-    padding: 0.1rem 0.38rem;
-    border-radius: 999px;
-}
+.brand-tag { font-size: .94rem; color: var(--text-muted); }
 
 .version-picker {
     flex: 1;
@@ -426,32 +417,8 @@ html[data-theme="light"] .brand-mark { color: #fff; }
 
 .btn-icon { display: none; padding: 0.4rem 0.55rem; font-size: 1rem; }
 
-.btn-discord {
-    border-color: rgba(88, 101, 242, 0.35);
-    color: #cdd3ff;
-}
-
-html[data-theme="dark"] .btn-discord {
-    background: rgba(88, 101, 242, 0.12);
-}
-
-html[data-theme="dark"] .btn-discord:hover {
-    background: rgba(88, 101, 242, 0.22);
-    border-color: rgba(88, 101, 242, 0.6);
-    color: #e3e7ff;
-    box-shadow: 0 6px 16px -6px rgba(88, 101, 242, 0.55);
-}
-
-html[data-theme="light"] .btn-discord {
-    color: #4a56c7;
-    border-color: rgba(88, 101, 242, 0.35);
-    background: rgba(88, 101, 242, 0.06);
-}
-
-html[data-theme="light"] .btn-discord:hover {
-    background: rgba(88, 101, 242, 0.13);
-    color: #3d48ad;
-}
+.header-tools a.btn:not(.btn-accent) { border-color: transparent; background: transparent; box-shadow: none; }
+.header-tools a.btn:hover { text-decoration: underline; }
 
 .theme-toggle {
     width: 34px;
@@ -588,7 +555,7 @@ kbd.key {
     width: 100%;
     transform-origin: 0 50%;
     transform: scaleX(0);
-    background: linear-gradient(90deg, var(--accent), var(--purple));
+    background: var(--accent);
     z-index: 1;
     pointer-events: none;
 }
@@ -1576,35 +1543,34 @@ kbd.key {
 .wiki-hero {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-    align-items: center;
-    gap: 2.5rem;
-    padding: 2rem 0 3rem;
-    margin-bottom: 2rem;
-    border-bottom: 1px solid var(--border);
+    align-items: start;
+    gap: clamp(2rem, 4vw, 5rem);
+    margin-bottom: 3rem;
 }
 .wiki-hero-intro, .wiki-hero-example { min-width: 0; }
 .markdown-body h1.wiki-hero-brand {
-    margin: 0 0 .5rem;
-    font: 600 1.2rem var(--display);
-    letter-spacing: -.03em;
+    display: block;
+    margin: 0 0 1rem;
+    font: 600 clamp(1.85rem, 2.65vw, 2.75rem)/1.15 var(--display);
+    letter-spacing: -.035em;
 }
-.wiki-hero-eyebrow {
-    color: var(--text-muted);
-    font: .72rem var(--mono);
-    letter-spacing: .04em;
-    margin-bottom: 2rem;
+.markdown-body .wiki-hero-lead { font-size: 1.05rem; line-height: 1.6; color: var(--text-muted); }
+.markdown-body .wiki-hero nav.wiki-doc-index {
+    display: block;
+    border: 0;
+    border-radius: 0;
+    margin: 1.5rem 0 0;
+    background: transparent;
 }
-.markdown-body p.wiki-hero-title {
-    font-family: var(--display);
-    font-size: clamp(2.8rem, 4.5vw, 4.6rem);
-    font-weight: 600;
-    line-height: 1.04;
-    letter-spacing: -.055em;
-    color: var(--text);
-    margin-bottom: 1.5rem;
+.markdown-body .wiki-hero a.wiki-doc {
+    border: 0;
+    border-top: 1px solid var(--border);
+    padding: .68rem 0;
+    gap: .1rem;
 }
-.wiki-hero-lead { font-size: 1.08rem; line-height: 1.65; max-width: 36ch; color: var(--text-muted); }
-.wiki-hero-actions { display: flex; flex-wrap: wrap; gap: .65rem; margin: 1.75rem 0; }
+.markdown-body .wiki-hero a.wiki-doc:hover { background: transparent; }
+.wiki-hero a:hover strong { text-decoration: underline; }
+.wiki-hero strong::after { content: "→"; float: right; font-weight: 400; }
 .wiki-cta {
     display: inline-flex;
     padding: .7rem 1rem;
@@ -1619,10 +1585,10 @@ kbd.key {
 .wiki-cta:hover { border-color: var(--accent); }
 .wiki-cta-primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .wiki-cta-primary:hover { background: var(--accent-strong); color: var(--on-accent); }
-.wiki-hero-note, .wiki-example-caption { font-size: .82rem; color: var(--text-muted); }
-.wiki-hero-example { border: 1px solid var(--border-light); border-radius: 8px; background: var(--surface); overflow: hidden; }
+.wiki-example-caption { font-size: .82rem; color: var(--text-muted); }
+.wiki-hero-example { border: 1px solid var(--border-light); border-radius: var(--radius); background: var(--surface-2); overflow: hidden; }
 .markdown-body .wiki-example-label { padding: .8rem 1.2rem; margin: 0; border-bottom: 1px solid var(--border); font: .75rem var(--mono); color: var(--text-muted); }
-.markdown-body pre.wiki-hero-code { margin: 0; padding: 1.2rem; border: 0; border-radius: 0; background: var(--surface); font: .73rem/1.65 var(--mono); overflow-x: auto; box-shadow: none; }
+.markdown-body pre.wiki-hero-code { margin: 0; padding: 1.2rem; border: 0; border-radius: 0; background: var(--surface-2); font: .81rem/1.65 var(--mono); overflow-x: auto; box-shadow: none; }
 .markdown-body .wiki-example-caption { padding: .8rem 1.2rem; margin: 0; border-top: 1px solid var(--border); }
 .wiki-projects { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; margin: 1.5rem 0; }
 .wiki-project { display: flex; flex-direction: column; gap: .5rem; text-decoration: none !important; color: var(--text) !important; }
@@ -1630,7 +1596,7 @@ kbd.key {
 .wiki-project strong { font-size: .95rem; }
 .wiki-project span { font-size: .85rem; color: var(--text-muted); }
 
-.wiki-hero-code code { background: none; border: none; padding: 0; }
+.wiki-hero-code code { white-space: pre-wrap; overflow-wrap: anywhere; background: none; border: none; padding: 0; }
 
 /* ── Home stats strip ───────────────────────────────────────────────────── */
 
@@ -1870,7 +1836,7 @@ kbd.key {
     position: absolute;
     inset: 0 0 auto 0;
     height: 2px;
-    background: linear-gradient(90deg, var(--accent), var(--purple));
+    background: var(--accent);
     transform: scaleX(0);
     transform-origin: 0 50%;
     transition: transform var(--med);
@@ -2150,7 +2116,7 @@ body.page-home .doc-header { display: none; }
 
 body.page-home .breadcrumb, body.page-home .toc-column { display: none; }
 body.page-home .main-column, body.page-home .markdown-body { max-width: none; }
-@media (max-width: 1150px) { .wiki-hero { grid-template-columns: 1fr; } .wiki-hero-intro { max-width: 40rem; } }
+@media (max-width: 1120px) { .wiki-hero { grid-template-columns: 1fr; } .wiki-hero-intro { max-width: 40rem; } }
 @media (max-width: 600px) { .wiki-projects { grid-template-columns: 1fr; } }
 
 /* Reference views (EBNF grammar) need the full column, not the reading measure. */
@@ -2209,13 +2175,13 @@ body.page-wide .markdown-body { max-width: none; }
     --text: #e6f6fb;
     --text-muted: #9fb3bf;
     --text-faint: #7f909c;
-    --accent: #22d3ee;
-    --accent-strong: #67e8f9;
-    --accent-soft: rgba(34, 211, 238, 0.13);
+    --accent: #92baff;
+    --accent-strong: #bad5ff;
+    --accent-soft: rgba(146, 186, 255, 0.13);
     --code-hover: rgba(255, 255, 255, 0.035);
     --syn-comment: #7d8b9e;
     --syn-keyword: #c79cff;
-    --syn-dsl: #22d3ee;
+    --syn-dsl: #92baff;
     --syn-type: #7dd3fc;
     --syn-string: #9ede6d;
     --syn-number: #ffb086;
@@ -2385,8 +2351,6 @@ body.page-wide .markdown-body { max-width: none; }
     .doc-header-row { flex-direction: column; gap: 0.5rem; }
     .doc-edit-link { margin-top: 0; }
 
-    .wiki-hero { padding: 2rem 1.35rem 1.75rem; border-radius: var(--radius); }
-    .wiki-hero-actions { gap: 0.5rem; }
     .wiki-cta { flex: 1 1 auto; justify-content: center; }
     .wiki-card-grid { grid-template-columns: 1fr; }
     .wiki-stat-row { gap: 0.45rem 1rem; font-size: 0.8rem; }
