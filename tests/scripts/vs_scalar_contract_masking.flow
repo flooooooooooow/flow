@@ -1,8 +1,8 @@
 # An undefined operand, an ill-typed clause and an excluded output are each
 # reported by vs_scalar_contract, and a checker that loses one is caught. So is
 # one that rounds a quotient up or saturates a product in a composition.
-# So are a late second output, a late missing output and an unwrapped
-# difference.
+# So are a late second output, a late missing output, an unwrapped
+# difference and a late exclusion on a row only the candidate admits.
 # Every group runs the tool and one mutant of it: a copy whose source has a
 # single edit. The mutant must change the target and no control.
 import "tools/flow_cli/sys.flow"
@@ -239,6 +239,27 @@ function wrapped_difference() {
     caught("difference_mutant_reversed", clamp, clamped, 0, ONE_PAIR, literal, 0, ONE_PAIR)
 }
 
+function candidate_only_rows() {
+    # A row outside the reference PRE keeps every candidate output, and the
+    # reference POST excludes none of them (#2665).
+    let two: string = "x0 0 == x0 255 == or"
+    let zero: string = "x1 0 =="
+    let more: string = "x1 0 == x0 255 == x1 255 == and or"
+    let excluded: string = "refuted: candidate permits an excluded output x0=255 x1=255"
+    let target: ptr<ProcStrs> = clauses("refines", "x0 0 ==", zero, two, more)
+    let single: ptr<ProcStrs> = clauses("refines", "x0 0 ==", zero, two, zero)
+    let widened: ptr<ProcStrs> = clauses("refines", two, zero, two, more)
+    let pairs: string = "bounded: 2 admitted inputs, 2 permitted pairs"
+    check("candidate_only_two_outputs", target, 0, "bounded: 2 admitted inputs, 3 permitted pairs")
+    check("candidate_only_one_output", single, 0, pairs)
+    check("widened_reference_excludes", widened, 1, excluded)
+    let late: string = mutant("late_exclusion", TOOL,
+        "                    if accepts == 1 && candidate == 1 && allows == 0 {\n",
+        "                    if candidate == 1 && ((accepts == 1 && allows == 0) || (accepts == 0 && first >= 0)) {\n")
+    caught("late_exclusion_mutant", late, target, 1, excluded, single, 0, pairs)
+    caught("late_exclusion_mutant_widened", late, target, 1, excluded, widened, 1, excluded)
+}
+
 function main() -> i32 {
     t_begin("vs_scalar_contract_masking")
     masked_operands()
@@ -248,6 +269,7 @@ function main() -> i32 {
     late_nonunique()
     late_missing_output()
     wrapped_difference()
+    candidate_only_rows()
     t_done()
     return 0
 }
