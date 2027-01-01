@@ -27,6 +27,8 @@ function allowed() -> ptr<ProcStrs> {
         "FLOWC_MLIR_REGISTER_TILES FLOWC_MLIR_SIMD128 FLOWC_MLIR_SIZE_T FLOWC_MLIR_TILE FLOWC_MLIR_TILE_L2 " +
         # Read by a deploy block only, and a module with one is never stored.
         "FLOW_REPO_ROOT FLOW_TARGETS_DIR " +
+        # Written by flowc for the sh it starts on Windows, and never read back.
+        "FLOWC_SHELL_COMMAND " +
         # Rename the finished C, after the stored modules are put together.
         "FLOWC_SYMBOL_KEEP FLOWC_SYMBOL_KEY FLOWC_SYMBOL_MAP " +
         # About reuse and timing themselves. FLOW_CACHE_SALT is in the salt the
