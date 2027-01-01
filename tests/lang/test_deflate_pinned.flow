@@ -1,6 +1,8 @@
 # The compressed bytes of std.deflate for one input, pinned by length and
-# CRC-32 at levels 1, 4, 6 and 9, and the way back. The constants are the
+# CRC-32 at levels 1, 4, 6 and 9, and the way back. Levels 1 and 4 hold the
 # output of the encoder at Flow d3492c555, before its tables became spans.
+# Levels 6 and 9 were pinned again when the planned parser began to file
+# positions under a 3 or 5 byte key, which makes both outputs smaller.
 import "stdlib/deflate.flow"
 
 extern {
@@ -29,8 +31,8 @@ function main() -> i32 {
     let out: ptr<u8> = malloc(cap) as ptr<u8>
     let back: ptr<u8> = malloc(N + 16) as ptr<u8>
     let levels: [i32; 4] = [1, 4, 6, 9]
-    let lengths: [i64; 4] = [172155, 172166, 166192, 164365]
-    let sums: [u32; 4] = [4017785690, 7476693, 2736131851, 280062950]
+    let lengths: [i64; 4] = [172155, 172166, 162608, 162583]
+    let sums: [u32; 4] = [4017785690, 7476693, 3984492299, 1017542002]
     let mut bad: i32 = 0
     for k in 0 to 4 {
         let n: i64 = deflate_raw(src, N, out, cap, levels[k])
