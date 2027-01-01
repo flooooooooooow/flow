@@ -1,0 +1,239 @@
+# Direct pushes to main for a short list of files, written in Flow.
+#
+# main is protected: a change lands through the merge queue. The workflow
+# .github/workflows/direct-push.yml holds the one key that may bypass the
+# queue. It lands a commit when this check accepts it and the documentation
+# gates pass.
+#
+#   ./flow tool direct_push check [COMMIT]   may COMMIT (HEAD) go direct?
+#   ./flow tool direct_push send [COMMIT]    check, push a branch, start the workflow
+#
+# Options:
+#   --base REF     the protected branch (default origin/main)
+#   --allow FILE   read the patterns from FILE instead of from the base
+#
+# A commit is accepted when all of these hold:
+#   - it has one parent, and that parent is already on the base
+#   - every file it adds or edits matches a pattern in allow.txt
+#   - every file is a regular file without the executable bit
+#   - it deletes, renames and retypes nothing
+#   - its message does not ask CI to skip
+#
+# Exit codes: 0 accepted or sent, 1 refused, 2 usage error or a failed command.
+
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcStrs }
+
+const ALLOW_PATH: string = "tools/direct_push/allow.txt"
+const REPO: string = "flooooooooooow/flow"
+
+function repo_root() -> string {
+    let root: string = env("FLOW_REPO_ROOT")
+    if s_len(root) == 0 {
+        return cwd_physical()
+    }
+    return root
+}
+
+function git(args: ptr<ProcStrs>) -> string {
+    let argv: ptr<ProcStrs> = sl_of3("git", "-c", "core.quotePath=true")
+    sl_extend(argv, args)
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(c, repo_root())
+    return capture(c)
+}
+
+function matches(path: string, pattern: string) -> bool {
+    if s_ends(pattern, "/*.md") {
+        let dir: string = s_slice(pattern, 0, s_len(pattern) - 4)
+        return s_starts(path, dir) and s_ends(path, ".md")
+    }
+    return s_eq(path, pattern)
+}
+
+function allowed(path: string, patterns: ptr<ProcStrs>) -> bool {
+    let mut i: i32 = 0
+    while i < sl_len(patterns) {
+        let p: string = s_strip_all_space(sl_get(patterns, i))
+        if s_len(p) > 0 and not s_starts(p, "#") and matches(path, p) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# One line of `git diff-tree --raw`:
+#   :100644 100644 <old blob> <new blob> M<TAB>path
+# Returns the reason the line is refused, or "".
+function refusal(line: string, patterns: ptr<ProcStrs>) -> string {
+    let tab: i32 = s_find_byte(line, 9, 0)
+    let fields: ptr<ProcStrs> = s_words(line)
+    if tab < 0 or sl_len(fields) < 5 {
+        return "unreadable diff line: " + line
+    }
+    let path: string = s_from(line, tab + 1)
+    let status: string = sl_get(fields, 4)
+    if not s_eq(status, "M") and not s_eq(status, "A") {
+        return path + ": only edits and new files may go direct (status " + status + ")"
+    }
+    if not s_eq(sl_get(fields, 1), "100644") {
+        return path + ": not a regular file (mode " + sl_get(fields, 1) + ")"
+    }
+    if not allowed(path, patterns) {
+        return path + ": not in " + ALLOW_PATH
+    }
+    return ""
+}
+
+function asks_to_skip_ci(message: string) -> bool {
+    let m: string = s_lower(message)
+    return s_contains(m, "[skip ci]") or s_contains(m, "[ci skip]") or s_contains(m, "[no ci]") or s_contains(m, "[skip actions]") or s_contains(m, "[actions skip]") or s_contains(m, "skip-checks:")
+}
+
+function check_commit(commit: string, base: string, patterns: ptr<ProcStrs>) -> i32 {
+    let parents: ptr<ProcStrs> = sl_of3("rev-list", "--parents", "-n1")
+    sl_push(parents, commit)
+    let ids: ptr<ProcStrs> = s_words(git(parents))
+    if last_status() != 0 {
+        errln("direct_push: no such commit: " + commit)
+        return 2
+    }
+    if sl_len(ids) != 2 {
+        errln("refused: the commit must have exactly one parent")
+        return 1
+    }
+    let anc: ptr<ProcStrs> = sl_of3("merge-base", "--is-ancestor", sl_get(ids, 1))
+    sl_push(anc, base)
+    let _a: string = git(anc)
+    if last_status() != 0 {
+        errln("refused: the parent is not on " + base + "; send one commit made on top of it")
+        return 1
+    }
+    let show: ptr<ProcStrs> = sl_of3("show", "-s", "--format=%B")
+    sl_push(show, sl_get(ids, 0))
+    if asks_to_skip_ci(git(show)) {
+        errln("refused: the message asks CI to skip")
+        return 1
+    }
+    let diff: ptr<ProcStrs> = sl_of3("diff-tree", "-r", "--raw")
+    sl_push2(diff, "--no-renames", "--no-commit-id")
+    sl_push(diff, sl_get(ids, 0))
+    let lines: ptr<ProcStrs> = s_lines(git(diff))
+    if last_status() != 0 {
+        errln("direct_push: git diff-tree failed")
+        return 2
+    }
+    let mut files: i32 = 0
+    let mut bad: i32 = 0
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        if s_len(line) > 0 {
+            files = files + 1
+            let why: string = refusal(line, patterns)
+            if s_len(why) > 0 {
+                errln("refused: " + why)
+                bad = bad + 1
+            }
+        }
+        i = i + 1
+    }
+    if files == 0 {
+        errln("refused: the commit changes no file")
+        return 1
+    }
+    if bad > 0 {
+        errln("direct_push: open a pull request for this commit")
+        return 1
+    }
+    outln("direct_push: " + s_itoa(files) + " file(s) may go direct")
+    return 0
+}
+
+function run_in_root(argv: ptr<ProcStrs>) -> i32 {
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(c, repo_root())
+    return run(c)
+}
+
+function send(commit: string) -> i32 {
+    let sha: string = s_chomp_all(git(sl_of2("rev-parse", commit + "^{commit}")))
+    let branch: string = "direct/" + s_slice(sha, 0, 12)
+    if run_in_root(sl_push4("git", "push", "origin", sha + ":refs/heads/" + branch)) != 0 {
+        errln("direct_push: could not push " + branch)
+        return 2
+    }
+    let start: ptr<ProcStrs> = sl_push4("gh", "workflow", "run", "direct-push.yml")
+    sl_push2(start, "-R", REPO)
+    sl_push2(start, "--ref", "main")
+    sl_push2(start, "-f", "commit=" + sha)
+    if run_in_root(start) != 0 {
+        errln("direct_push: pushed " + branch + " but could not start the workflow")
+        return 2
+    }
+    outln("direct_push: sent " + sha)
+    outln("It is on main when this run passes:")
+    outln("  gh run list -R " + REPO + " --workflow direct-push.yml")
+    return 0
+}
+
+function sl_push4(a: string, b: string, c: string, d: string) -> ptr<ProcStrs> {
+    let l: ptr<ProcStrs> = sl_of3(a, b, c)
+    sl_push(l, d)
+    return l
+}
+
+function usage() -> i32 {
+    errln("usage: ./flow tool direct_push check|send [COMMIT] [--base REF] [--allow FILE]")
+    return 2
+}
+
+function main(argc: i32, argv: ptr<string>) -> i32 {
+    if argc < 2 {
+        return usage()
+    }
+    let verb: string = argv[1]
+    if not s_eq(verb, "check") and not s_eq(verb, "send") {
+        return usage()
+    }
+    let mut commit: string = "HEAD"
+    let mut base: string = "origin/main"
+    let mut allow: string = ""
+    let mut i: i32 = 2
+    while i < argc {
+        let a: string = argv[i]
+        if (s_eq(a, "--base") or s_eq(a, "--allow")) and i + 1 < argc {
+            if s_eq(a, "--base") {
+                base = argv[i + 1]
+            } else {
+                allow = argv[i + 1]
+            }
+            i = i + 1
+        } elif s_starts(a, "-") {
+            return usage()
+        } else {
+            commit = a
+        }
+        i = i + 1
+    }
+    let mut text: string = ""
+    if s_len(allow) > 0 {
+        if not is_file(allow) {
+            errln("direct_push: cannot read " + allow)
+            return 2
+        }
+        text = read_text(allow)
+    } else {
+        text = git(sl_of2("show", base + ":" + ALLOW_PATH))
+        if last_status() != 0 {
+            errln("direct_push: " + base + " has no " + ALLOW_PATH)
+            return 2
+        }
+    }
+    let rc: i32 = check_commit(commit, base, s_lines(text))
+    if rc != 0 or s_eq(verb, "check") {
+        return rc
+    }
+    return send(commit)
+}
