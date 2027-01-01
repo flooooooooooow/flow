@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ['${{ inputs.os || 'ubuntu-latest' }}']
+        os: ["${{ inputs.os || 'ubuntu-latest' }}"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
