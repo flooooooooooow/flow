@@ -4,6 +4,7 @@ let navData = null;
 let searchIndex = [];
 let versionsData = null;
 let currentPath = null;
+let documentRequest = 0;
 let activeTab = 'start';
 let flatNav = [];
 const sectionState = new Map();
@@ -608,8 +609,7 @@ function buildPageToc(container) {
     const tocCol = document.getElementById('tocColumn');
     const tocNav = document.getElementById('pageToc');
     assignHeadingIds(container);
-    const headingSelector = container.querySelector('.comparison-menu') ? 'h2' : 'h2, h3';
-    const headings = [...container.querySelectorAll(headingSelector)];
+    const headings = [...container.querySelectorAll('h2, h3')].filter(h => !h.closest('[hidden]'));
 
     tocObserver?.disconnect();
     tocObserver = null;
@@ -765,7 +765,7 @@ function wireInternalLinks(container, basePath) {
     container.querySelectorAll('a[href]').forEach((a) => {
         const href = a.getAttribute('href');
         if (!href || href.startsWith('http') || href.startsWith('#') || href.startsWith('mailto:')) return;
-        const resolved = resolveRelative(basePath, href);
+        const resolved = comparisonRoute(resolveRelative(basePath, href));
         const sourceUrl = repoSourceUrl(resolved);
         if (sourceUrl) {
             a.setAttribute('href', sourceUrl);
@@ -814,7 +814,172 @@ function looksLikeHtmlDocument(text) {
     return head.startsWith('<!doctype html') || head.startsWith('<html');
 }
 
+// Keep the published study URLs usable alongside the comparison index.
+function comparisonRoute(path) {
+    return path.replace(/^comparisons\/(blood|mojo)\.md(?:#(.+))?$/, (_, study, section) =>
+        'comparison.md#' + study + (section ? '-' + section : ''));
+}
+
+function comparisonView(content, anchor) {
+    assignHeadingIds(content);
+    const menu = content.querySelector('.comparison-menu');
+    const links = [...menu.querySelectorAll('a')];
+    const ids = links.map(a => decodeURIComponent(a.hash.slice(1)).split('#')[1] || '');
+    const groups = new Map();
+    let group;
+    for (const node of [...content.children]) {
+        if (!(menu.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+        const boundary = node.tagName === 'H2' && ids.includes(node.id);
+        if (!group || boundary) {
+            group = document.createElement('section');
+            groups.set(boundary ? node.id : '', group);
+            node.before(group);
+        }
+        group.appendChild(node);
+    }
+    const target = document.getElementById(anchor);
+    const selected = [...groups].find(([id, block]) =>
+        (target && block.contains(target)) || (id && anchor.startsWith(id + '-')))?.[0] || '';
+    for (const [id, block] of groups) block.hidden = id !== selected;
+    groups.get('')?.querySelector('table')?.classList.add('language-guide');
+    const active = links[ids.indexOf(selected)];
+    active.setAttribute('aria-current', 'page');
+    menu.scrollLeft = active.offsetLeft - (menu.clientWidth - active.offsetWidth) / 2;
+    return selected;
+}
+
+function insertStudy(content, study, source) {
+    const article = document.createElement('section');
+    const file = 'comparisons/' + study + '.md';
+    article.innerHTML = marked.parse(source);
+    article.querySelector('h1')?.remove();
+    rewriteMediaUrls(article, file);
+    wireInternalLinks(article, file);
+    assignHeadingIds(article);
+    for (const h of article.querySelectorAll('h2,h3')) h.id = study + '-' + h.id;
+    const index = document.createElement('nav');
+    index.className = 'study-index';
+    index.setAttribute('aria-label', 'Study sections');
+    const headings = [...article.querySelectorAll('h2')];
+    const shortcuts = study === 'blood' ? {
+        'paired-runs-on-x86-64': 'Paired results',
+        'where-the-lines-went': 'Feature comparison',
+        'metaprogramming': 'Code examples',
+        'when-blood-is-the-better-choice': 'When to use Blood',
+    } : {
+        'cpu-results': 'CPU results',
+        'one-equation-two-programs': 'Code examples',
+        'choosing-a-language': 'Choosing a language',
+        'measurement-record': 'Method',
+    };
+    const jump = document.createElement('select');
+    jump.setAttribute('aria-label', 'Jump to a study section');
+    jump.add(new Option('All sections', ''));
+    for (const h of headings) jump.add(new Option(h.textContent, h.id));
+    function visit(id) {
+        if (!id) return;
+        const hash = docHash('comparison.md#' + id);
+        if (location.hash !== hash) history.pushState(null, '', hash);
+        document.getElementById(id).scrollIntoView({behavior: 'instant'});
+    }
+    jump.addEventListener('change', () => { visit(jump.value); jump.selectedIndex = 0; });
+    if (headings.length > 5) index.appendChild(jump);
+    for (const [slug, label] of Object.entries(shortcuts)) {
+        const id = study + '-' + slug;
+        if (!article.querySelector('#' + id)) continue;
+        const link = document.createElement('a');
+        link.href = docHash('comparison.md#' + id);
+        link.textContent = label;
+        link.addEventListener('click', event => {
+            if (!plainClick(event)) return;
+            event.preventDefault();
+            visit(id);
+        });
+        index.appendChild(link);
+    }
+    article.prepend(index);
+    const heading = content.querySelector('#' + study);
+    heading.textContent = 'Flow vs ' + heading.textContent;
+    if (study === 'blood') heading.nextElementSibling?.remove();
+    heading.after(article);
+}
+
+// Draw one workload at a time. The table remains the source of values and units.
+function workloadChart(table, unit) {
+    const original = table.previousElementSibling;
+    const image = original?.querySelector('img[src*="assets/comparisons/"]');
+    if (image) {
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'Original chart for all workloads';
+        details.appendChild(summary);
+        details.appendChild(original);
+        table.after(details);
+    }
+    const labels = [...table.tHead.rows[0].cells].slice(1).map(c => c.textContent.replace(/,? seconds$/, ''));
+    const rows = [...table.tBodies[0].rows];
+    const panel = document.createElement('div');
+    panel.className = 'workload-chart';
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', labels[0].includes('clang') ? 'Build workload' : 'Runtime workload');
+    rows.forEach((row, i) => select.add(new Option(row.cells[0].textContent, i)));
+    const bars = document.createElement('div');
+    bars.setAttribute('aria-live', 'polite');
+    const python = document.createElement('input');
+    python.type = 'checkbox';
+    python.checked = true;
+    function draw() {
+        const cells = [...rows[select.selectedIndex].cells].slice(1);
+        if (!python.checked) cells.pop();
+        const values = cells.map(cell => Number(cell.textContent.replaceAll(',', '')));
+        const max = Math.max(...values);
+        bars.replaceChildren();
+        cells.forEach((cell, i) => {
+            const line = document.createElement('div');
+            line.className = 'workload-line';
+            const name = document.createElement('span');
+            name.textContent = labels[i];
+            const bar = document.createElement('span');
+            bar.className = 'workload-bar';
+            if (labels[i].startsWith('Flow')) bar.classList.add('flow-series');
+            bar.style.width = (100 * values[i] / max) + '%';
+            const value = document.createElement('span');
+            value.textContent = cell.textContent + ' ' + unit;
+            line.append(name, bar, value);
+            bars.appendChild(line);
+        });
+    }
+    select.addEventListener('change', draw);
+    panel.append(select, ' Lower is faster.');
+    if (labels.at(-1) === 'CPython') {
+        const toggle = document.createElement('label');
+        toggle.append(python, 'Include CPython');
+        python.addEventListener('change', draw);
+        panel.append(toggle);
+    }
+    panel.append(bars);
+    table.before(panel);
+    draw();
+}
+
+function showMeasurements(content) {
+    for (const table of content.querySelectorAll('table')) {
+        if (table.closest('[hidden]') || !table.tHead) continue;
+        const column = table.tHead.rows[0].cells[1]?.textContent;
+        if (column === 'Flow seconds' || column === 'Flow transpile + clang, seconds') workloadChart(table, 's');
+        if (table.tHead.rows[0].cells[0].textContent === 'Float64 workload') workloadChart(table, 'µs');
+        if (column?.startsWith('Through C (')) {
+            for (const cell of table.querySelectorAll('td:not(:first-child)')) {
+                if (/faster$/.test(cell.textContent)) cell.classList.add('result-faster');
+                if (/slower$/.test(cell.textContent)) cell.classList.add('result-slower');
+            }
+        }
+    }
+}
+
 async function loadDoc(path, fromRoute = false) {
+    const request = ++documentRequest;
+    path = comparisonRoute(path);
     closeMobileSidebar();
     const filter = document.getElementById('pageFilter');
     filter.blur();
@@ -853,7 +1018,7 @@ async function loadDoc(path, fromRoute = false) {
         // is visible immediately instead of after the Pages max-age window.
         const text = await fetchPageText(path);
         // A slower earlier request must not overwrite the page asked for since.
-        if (path !== currentPath) return;
+        if (request !== documentRequest) return;
         // nginx try_files falls back to index.html with HTTP 200. Never render that as a doc.
         if (looksLikeHtmlDocument(text)) {
             throw new Error('Not found (got site shell HTML instead of the document)');
@@ -874,11 +1039,21 @@ async function loadDoc(path, fromRoute = false) {
             annotateChangelogHeadings(content);
             rewriteMediaUrls(content, path);
             wireInternalLinks(content, path);
+            if (path === 'comparison.md') {
+                const selected = comparisonView(content, anchor);
+                if (selected === 'blood' || selected === 'mojo') {
+                    const source = await fetchPageText('comparisons/' + selected + '.md');
+                    if (request !== documentRequest) return;
+                    insertStudy(content, selected, source);
+                }
+                showMeasurements(content);
+                document.getElementById('docPager').hidden = true;
+            }
             renderMath(content);
             highlightCode(content);
             if (isRunnablePage(path)) {
                 await ensureRunner();
-                if (path !== currentPath) return;
+                if (request !== documentRequest) return;
                 initTutorialRunners(content, { autoMain: true });
             }
             // After the runners claim their blocks, so interactive embeds keep
@@ -890,7 +1065,11 @@ async function loadDoc(path, fromRoute = false) {
             addHeadingAnchors(content);
             if (anchor) {
                 const target = document.getElementById(anchor);
-                if (target) setTimeout(() => target.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+                if (target) requestAnimationFrame(() => {
+                    if (request === documentRequest) target.scrollIntoView({
+                        behavior: path === 'comparison.md' ? 'instant' : 'smooth', block: 'start'
+                    });
+                });
             }
         }
 
@@ -945,6 +1124,7 @@ async function loadDoc(path, fromRoute = false) {
         if (!anchor) window.scrollTo({ top: 0, behavior: 'instant' });
         updateReadProgress();
     } catch (err) {
+        if (request !== documentRequest) return;
         document.body.classList.remove('page-home', 'page-wide');
         content.innerHTML = renderNotFound(path, err.message);
     }

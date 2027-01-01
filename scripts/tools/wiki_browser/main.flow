@@ -500,8 +500,8 @@ function verify_comparison_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme
     let _load: ptr<Json> = eval_ok(c, "loadDoc('comparison.md')", tag)
     check(failures, theme, "comparison page rendered", eval_bool(c,
         "currentPath === 'comparison.md' && document.getElementById('docTitle').textContent.trim() === 'Compare Flow'", tag) == 1, "")
-    check(failures, theme, "nine language headings", eval_bool(c,
-        "['c','cpp','rust','zig','go','python','julia','mojo','rattle'].every(id => document.querySelectorAll('#markdownContent h2[id=\"' + id + '\"]').length === 1)", tag) == 1, "")
+    check(failures, theme, "ten language headings", eval_bool(c,
+        "['c','cpp','rust','zig','go','python','julia','mojo','rattle','blood'].every(id => document.querySelectorAll('#markdownContent h2[id=\"' + id + '\"]').length === 1)", tag) == 1, "")
     check(failures, theme, "four comparison charts loaded", eval_bool(c,
         "new Promise(resolve => {const end=Date.now()+5000; const poll=()=>{const imgs=[...document.querySelectorAll('#markdownContent img[src*=\"assets/comparisons/\"]')]; const ok=imgs.length===4 && imgs.every(img=>img.complete && img.naturalWidth>0); if(ok || Date.now()>end) resolve(ok); else setTimeout(poll,50);}; poll();})", tag) == 1, "")
 
@@ -514,6 +514,7 @@ function verify_comparison_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme
     ft_list_push(anchors, "go")
     ft_list_push(anchors, "python")
     ft_list_push(anchors, "julia")
+    ft_list_push(anchors, "blood")
     ft_list_push(anchors, "mojo")
     ft_list_push(anchors, "rattle")
     ft_list_push(anchors, "funding-and-outlook")
@@ -524,6 +525,13 @@ function verify_comparison_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme
             "new Promise(resolve => {const path='comparison.md#" + id + "'; const link=[...document.querySelectorAll('.comparison-menu a')].find(a=>decodeURIComponent(a.getAttribute('href').slice(1))===path); if(!link){resolve(false); return;} link.click(); const end=Date.now()+4000; const poll=()=>{const h=document.getElementById('" + id + "'); const r=h?.getBoundingClientRect(); const menu=document.querySelector('.comparison-menu')?.getBoundingClientRect(); const ok=decodeURIComponent(location.hash.slice(1))===path && r && menu && r.top>=menu.bottom && r.bottom<=innerHeight; if(ok || Date.now()>end) resolve(!!ok); else setTimeout(poll,50);}; setTimeout(poll,100);})", tag) == 1, "")
         i = i + 1
     }
+
+    let _study: ptr<Json> = eval_ok(c, "loadDoc('comparisons/blood.md#paired-runs-on-x86-64')", tag)
+    check(failures, theme, "Blood results share the language menu", eval_bool(c,
+        "document.querySelector('.comparison-menu [aria-current]')?.textContent === 'Blood' && document.querySelector('#blood-paired-runs-on-x86-64')?.getBoundingClientRect().height > 0 && document.querySelectorAll('.result-faster, .result-slower').length > 0", tag) == 1, "")
+    let _mojo: ptr<Json> = eval_ok(c, "loadDoc('comparison.md#mojo-cpu-results')", tag)
+    check(failures, theme, "Mojo workload changes the displayed timings", eval_bool(c,
+        "(() => {const s=document.querySelector('.workload-chart select'); if(!s || s.options.length < 2) return false; s.selectedIndex=1; s.dispatchEvent(new Event('change')); const cell=document.querySelector('.workload-chart + .table-wrap tbody tr:nth-child(2) td:nth-child(2)'); return !!cell && document.querySelector('.workload-line span:last-child')?.textContent.startsWith(cell.textContent);})()", tag) == 1, "")
 
     let _home: ptr<Json> = eval_ok(c, "loadDoc('comparison.md')", tag)
     let _mobile: ptr<Json> = cdp_call(c, "Emulation.setDeviceMetricsOverride", "{\"width\":390,\"height\":844,\"deviceScaleFactor\":1,\"mobile\":true}", true)
@@ -576,23 +584,24 @@ function run_verify() -> i32 {
         check(failures, theme, "no console errors", ft_list_len(errors) == 0, py_list_repr(errors, 3))
 
         # Hero headline must survive the H1 promotion logic.
-        check(failures, theme, "hero title visible", eval_bool(c, visible_expr(".wiki-hero-title"), tag) == 1, "")
+        check(failures, theme, "hero title visible", eval_bool(c, visible_expr(".wiki-hero-brand"), tag) == 1, "")
 
         let _home_mobile: ptr<Json> = cdp_call(c, "Emulation.setDeviceMetricsOverride", "{\"width\":390,\"height\":844,\"deviceScaleFactor\":1,\"mobile\":true}", true)
         cdp_sleep(c, 250)
         check(failures, theme, "home fits mobile viewport", eval_bool(c,
-            "document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.wiki-hero-actions a')].every(a => {const r=a.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth;})", tag) == 1, "")
-        check(failures, theme, "home has six task destinations", eval_int(c, count_expr(".wiki-doc-index a"), tag) == 6, "")
+            "document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.wiki-start a')].every(a => {const r=a.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth;})", tag) == 1, "")
+        check(failures, theme, "home exposes installation and all reference paths", eval_bool(c,
+            "document.querySelectorAll('.wiki-start a').length === 2 && document.querySelectorAll('.wiki-doc-index a').length === 5 && document.querySelector('.wiki-start a').hash === '#getting-started.md'", tag) == 1, "")
         let _home_desktop: ptr<Json> = cdp_call(c, "Emulation.setDeviceMetricsOverride", "{\"width\":1500,\"height\":1000,\"deviceScaleFactor\":1,\"mobile\":false}", true)
 
         # Primary CTA must not be accent-on-accent.
-        if eval_int(c, count_expr(".wiki-cta-primary"), tag) < 1 {
-            ft_errln(tag + ": no .wiki-cta-primary element on " + base)
+        if eval_int(c, count_expr(".wiki-start a:first-child"), tag) < 1 {
+            ft_errln(tag + ": no .wiki-start a:first-child element on " + base)
             cdp_stop(c)
             return 1
         }
-        let fg: i32 = parse_rgb(eval_str(c, first_expr(".wiki-cta-primary", "e => getComputedStyle(e).color"), tag))
-        let bg: i32 = parse_rgb(eval_str(c, first_expr(".wiki-cta-primary", "e => getComputedStyle(e).backgroundColor"), tag))
+        let fg: i32 = parse_rgb(eval_str(c, first_expr(".wiki-start a:first-child", "e => getComputedStyle(e).color"), tag))
+        let bg: i32 = parse_rgb(eval_str(c, first_expr(".wiki-start a:first-child", "e => getComputedStyle(e).backgroundColor"), tag))
         let ratio: f64 = contrast(fg, bg)
         check(failures, theme, "CTA contrast >= 4.5", ratio >= 4.5, "got " + bn_fixed(ratio, 2))
 

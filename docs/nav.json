@@ -68,10 +68,6 @@
         {
           "label": "Compare languages",
           "path": "comparison.md"
-        },
-        {
-          "label": "Flow vs Blood",
-          "path": "comparisons/blood.md"
         }
       ]
     },
@@ -1154,6 +1150,7 @@
     "comparisons/go.md": "Compatibility link to the consolidated comparisons page.",
     "comparisons/python.md": "Compatibility link to the consolidated comparisons page.",
     "comparisons/julia.md": "Compatibility link to the consolidated comparisons page.",
-    "comparisons/mojo.md": "Compatibility link to the consolidated comparisons page."
+    "comparisons/blood.md": "Full study under Compare languages.",
+    "comparisons/mojo.md": "Full study under Compare languages."
   }
 }

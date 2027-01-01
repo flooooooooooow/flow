@@ -2458,18 +2458,76 @@ html, body { overflow-x: clip; }
 }
 .markdown-body:has(.comparison-menu) h2,
 .markdown-body:has(.comparison-menu) h3 {
-    scroll-margin-top: calc(var(--chrome-h) + 5.5rem);
+    scroll-margin-top: 4rem;
 }
-.comparison-menu a {
+.markdown-body .comparison-menu a {
     flex: 0 0 auto;
-    padding: 0.55rem 0.85rem;
-    border: 1px solid var(--border-strong);
+    border: 1px solid;
     border-radius: var(--radius);
-    background: var(--surface-2);
-    color: var(--text);
+    color: var(--text-muted);
+    padding: .45rem .7rem;
+    border-color: transparent;
+    background: transparent;
+    font-size: .88rem;
+    font-weight: 500;
     text-decoration: none;
 }
-.comparison-menu a:hover, .comparison-menu a:focus-visible {
-    border-color: var(--accent);
-    color: var(--accent);
+.markdown-body .comparison-menu a:is([aria-current], :hover, :focus-visible) {
+    color: var(--accent-strong);
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+}
+.main-column:has(.comparison-menu) { max-width: none; }
+.markdown-body:has(.comparison-menu) { max-width: none; }
+.markdown-body:has(.comparison-menu) section > p { max-width: 77ch; }
+.comparison-menu ~ section > h2:first-child { margin-top: 1.25rem; }
+.study-index { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem 1.25rem; margin-block: 1.25rem; font-size: .9rem; }
+.workload-chart {
+    margin: 1.5rem 0;
+    background: var(--surface-2);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius);
+    padding: 1rem;
+    font-size: .85rem;
+    color: var(--text-muted);
+}
+.study-index select, .workload-chart select {
+    max-width: 100%;
+    padding: .45rem;
+    border-radius: var(--radius);
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border-strong);
+    font: inherit;
+}
+.workload-line {
+    display: grid;
+    grid-template-columns: minmax(7rem, 26%) 1fr 7rem;
+    gap: .6rem;
+    align-items: center;
+    margin-top: .8rem;
+}
+.workload-line span:last-child { font-family: var(--mono); color: var(--text); text-align: right; }
+.workload-bar { min-width: 1px; height: .65rem; background: var(--text-faint); }
+.workload-chart label { display: block; margin-top: .65rem; cursor: pointer; }
+.workload-bar.flow-series { background: var(--accent); }
+.result-faster { color: var(--accent-strong); background: var(--accent-soft); }
+.result-slower { color: var(--warn); background: var(--warn-soft); }
+.markdown-body:has(.comparison-menu) td { font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+    .workload-line { grid-template-columns: 1fr auto; gap: .25rem; }
+    .workload-bar { grid-area: 2 / 1 / 3 / 3; }
+    .workload-chart select { display: block; margin-bottom: .5rem; }
+}
+
+.study-index select { width: 10rem; }
+.markdown-body:has(.comparison-menu) details summary { cursor: pointer; color: var(--accent); }
+.markdown-body:has(.comparison-menu) .table-wrap > table { margin: 0; }
+@media (max-width: 600px) {
+    .language-guide thead { position: absolute; clip-path: inset(100%); }
+    .language-guide tbody, .language-guide tr, .language-guide td { display: block; }
+    .markdown-body .language-guide td { padding: .1rem .85rem; border: 0; }
+    .markdown-body .language-guide td:first-child { padding-top: .8rem; font-weight: 600; }
+    .markdown-body .language-guide td:last-child { padding-bottom: .8rem; color: var(--text-muted); }
+    .language-guide tr + tr { border-top: 1px solid var(--border); }
 }
