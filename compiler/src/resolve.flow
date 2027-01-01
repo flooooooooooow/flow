@@ -7068,12 +7068,8 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
 # counts[1] = the errors that stop the compile. Returns 1 when the imports
 # do not resolve; the caller then checks the module alone.
 export function flowc_semcheck_imports(entry_path: string, counts: ptr<i32>) -> i32 {
-    flowc_resolve_size_for(entry_path)
-    let psz: i32 = FLOWC_RESOLVE_MAX_MODS * FLOWC_RESOLVE_PATH_CAP
-    let path_store: ptr<u8> = calloc(psz as i64, 1)
     let dir_buf: ptr<u8> = calloc(FLOWC_RESOLVE_PATH_CAP as i64, 1)
-    let proj_buf: ptr<u8> = calloc(FLOWC_RESOLVE_PATH_CAP as i64, 1)
-    if path_store == null or dir_buf == null or proj_buf == null {
+    if dir_buf == null {
         return 1
     }
     let mut search_dir: string = "."
@@ -7083,6 +7079,21 @@ export function flowc_semcheck_imports(entry_path: string, counts: ptr<i32>) -> 
     } elif flowc_resolve_dirname(entry_path, dir_buf, FLOWC_RESOLVE_PATH_CAP) > 0 {
         search_dir = dir_buf as string
     }
+    let rc: i32 = flowc_semcheck_imports_in(entry_path, search_dir, counts)
+    free(dir_buf)
+    return rc
+}
+
+# The same check for a caller that knows where imports are searched (the
+# MLIR bundle).
+export function flowc_semcheck_imports_in(entry_path: string, search_dir: string, counts: ptr<i32>) -> i32 {
+    flowc_resolve_size_for(entry_path)
+    let psz: i32 = FLOWC_RESOLVE_MAX_MODS * FLOWC_RESOLVE_PATH_CAP
+    let path_store: ptr<u8> = calloc(psz as i64, 1)
+    let proj_buf: ptr<u8> = calloc(FLOWC_RESOLVE_PATH_CAP as i64, 1)
+    if path_store == null or proj_buf == null {
+        return 1
+    }
     let _proj_len: i32 = flowc_resolve_project_root(entry_path, proj_buf, FLOWC_RESOLVE_PATH_CAP)
     let project_root: string = proj_buf as string
     let nmods: i32 = flowc_resolve_gather(entry_path, search_dir, project_root, path_store)
@@ -7091,7 +7102,6 @@ export function flowc_semcheck_imports(entry_path: string, counts: ptr<i32>) -> 
         rc = flowc_bundle_semcheck(path_store, nmods, search_dir, project_root, counts)
     }
     free(proj_buf)
-    free(dir_buf)
     free(path_store)
     return rc
 }

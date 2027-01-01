@@ -22096,7 +22096,9 @@ function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i
             }
         }
         mlg_free_i32(used)
-        if ntp > 1 {
+        # `Result_Ok_T_i32` in a generic with one parameter names `T` in the
+        # middle, and `Result_Ok_i32_E` ends with one of two arguments.
+        if ntp > 1 or hit == 0 or mn_find_gf(m, mo, s, t - (tps[1] - tps[0]) - 1) < 0 {
             mn_subst_call_name_all(m, mo, c, s, t, tps, ntp, targs)
         }
         return c
