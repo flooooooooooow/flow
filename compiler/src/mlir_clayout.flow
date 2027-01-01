@@ -15,7 +15,7 @@
 # `mlg_new_node` / `mlg_synth_field` (in mlir_core) and resolves Flow type
 # references through the facade's own type helpers.
 
-import .fileio { flowc_write_file }
+import .fileio { flowc_io_popen, flowc_write_file }
 import .ast { AST_C_INCLUDE, AST_C_EMBED, AST_C_IMPORT }
 import .mlir_core { Mlg, MLG_MAX_CTYPES, mlg_span_eq, mlg_ns, mlg_ne }
 import .mlir_type { mlg_llarr_of }
@@ -25,7 +25,6 @@ extern {
     function malloc(size: i64) -> ptr<u8>
     function free(p: ptr<u8>) -> void
     function getenv(name: string) -> string
-    function popen(cmd: string, mode: string) -> ptr<void>
     function pclose(fp: ptr<void>) -> i32
     function fgets(buf: ptr<u8>, n: i32, fp: ptr<void>) -> ptr<u8>
     function unlink(path: string) -> i32
@@ -212,7 +211,7 @@ export function mlg_ct_probe(m: ptr<Mlg>, ns: i32, ne: i32) -> i32 {
             dir = db as string
         }
     }
-    let fp: ptr<void> = popen("clang -S -emit-llvm -w -o - -I . -I '" + dir + "' '" + path + "' 2>/dev/null", "r")
+    let fp: ptr<void> = flowc_io_popen("clang -S -emit-llvm -w -o - -I . -I '" + dir + "' '" + path + "' 2>/dev/null", "r")
     if fp == null {
         free(buf)
         return MT_NONE

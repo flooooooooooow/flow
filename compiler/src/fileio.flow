@@ -219,11 +219,36 @@ export function flowc_ast_cap(n: i32, floor: i32) -> i32 {
     return floor
 }
 
+# The commands the compiler runs are written for sh, and on Windows the C
+# library gives a command to cmd.exe. So there sh, from MSYS2 or Git for
+# Windows, reads the command from the environment. A path under /usr stays as
+# it is written: the headers MSYS2 keeps there belong to its own programs.
+function flowc_shell_command(cmd: string) -> string {
+    let os: string = getenv("OS")
+    let o: ptr<u8> = os
+    # Windows sets OS to Windows_NT.
+    if o == null or strlen(os) != 10 or o[0] != 87 or o[8] != 78 or o[9] != 84 {
+        return cmd
+    }
+    let _c: i32 = flowc_env_replace("FLOWC_SHELL_COMMAND", cmd)
+    let kept: string = getenv("MSYS2_ARG_CONV_EXCL")
+    let k: ptr<u8> = kept
+    if k == null {
+        let _e: i32 = flowc_env_replace("MSYS2_ARG_CONV_EXCL", "/usr/")
+    }
+    return "sh -c \"eval \\\"$FLOWC_SHELL_COMMAND\\\"\""
+}
+
+# Start a shell command and read its output through the stream.
+export function flowc_io_popen(cmd: string, mode: string) -> ptr<void> {
+    return popen(flowc_shell_command(cmd), mode)
+}
+
 # Run a shell command and capture stdout into buf.
 # Returns bytes read, or -1 on error.
 # Caller should NUL-terminate the buffer if needed.
 export function flowc_io_popen_read(cmd: string, buf: ptr<u8>, cap: i32) -> i32 {
-    let fp: ptr<void> = popen(cmd, "r")
+    let fp: ptr<void> = flowc_io_popen(cmd, "r")
     if fp == null {
         return -1
     }
@@ -241,5 +266,5 @@ export function flowc_io_popen_read(cmd: string, buf: ptr<u8>, cap: i32) -> i32 
 
 # Run a shell command via system(). Returns exit code.
 export function flowc_io_system(cmd: string) -> i32 {
-    return system(cmd)
+    return system(flowc_shell_command(cmd))
 }

@@ -456,7 +456,7 @@ function main() -> i32 {
     hdrs(hdr, "strutil version denotation sem_util")
     compile_module(host, "sem_types", "sem_util")
     hdrs(hdr, "sem_types")
-    compile_module(host, "sem_cheader", "sem_util")
+    compile_module(host, "sem_cheader", "fileio sem_util")
     hdrs(hdr, "sem_cheader")
     compile_module(host, "sem_model", "token ast lexer sem_util sem_types")
     hdrs(hdr, "sem_model")
