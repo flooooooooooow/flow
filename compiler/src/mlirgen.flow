@@ -6979,6 +6979,9 @@ function mlg_emit_span_borrow(m: ptr<Mlg>, a: i32) -> i32 {
     if mlg_kind(m, a) == AST_INDEX and m[0].arena.nodes[a].ival != 0 {
         return mlg_emit_slice(m, a)
     }
+    if mlg_is_null(m, a) == 1 {
+        return mlg_zero(m, mlg_span_mt(m, a))
+    }
     let sft: i32 = mlg_expr_ft(m, a)
     let table: i32 = mlg_whole_const_array(m, a, sft, a)
     if table != AST_NONE {
@@ -12085,7 +12088,8 @@ function mlg_emit_memref_lit(m: ptr<Mlg>, e: i32, hint: i32) -> i32 {
 
 # Python generate_array_literal with an !llvm.array hint.
 # e where a span is expected and no callee decides how long it lives: a let, a
-# return, a struct literal field or a store. A fixed array is borrowed.
+# return, a struct literal field or a store. A fixed array is borrowed and null
+# is the empty span.
 function mlg_emit_as_span(m: ptr<Mlg>, e: i32) -> i32 {
     let sft: i32 = mlg_expr_ft(m, e)
     let mut fixed: i32 = if sft >= 0 and mlg_ft_is_array(m, sft) == 1 and mlg_ft_is_span(m, sft) == 0 { 1 } else { 0 }
@@ -12093,7 +12097,7 @@ function mlg_emit_as_span(m: ptr<Mlg>, e: i32) -> i32 {
         let l: i32 = mlg_find_local(m, mlg_ns(m, e), mlg_ne(m, e))
         if l >= 0 and m[0].l_llarr[l] != 0 { fixed = 1 }
     }
-    if fixed == 1 {
+    if fixed == 1 or mlg_is_null(m, e) == 1 {
         return mlg_emit_span_borrow(m, e)
     }
     return mlg_emit_expr(m, e)

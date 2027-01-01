@@ -177,7 +177,7 @@ a fixed array give the slice a compile-time extent, which is what makes a
 `span<T, N>` parameter checkable.
 
 The same sources become a span in a `let`, a `return`, a struct literal field
-and an assignment. A span is
+and an assignment. `null` is the empty span in each of those places. A span is
 not a pointer: write `&s[0]` for one.
 
 Three sources borrow; everything else is an error:

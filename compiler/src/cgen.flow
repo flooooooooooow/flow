@@ -1992,10 +1992,15 @@ function flowc_cgen_emit_sl_member(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
 }
 
 # The length of the span `value` becomes where a span is expected: the
-# length of a fixed array (#1691). -1 when it needs no conversion.
+# length of a fixed array (#1691), 0 for null. -1 when it needs no conversion.
 function flowc_cgen_span_source_len(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, value: i32) -> i32 {
     if value == AST_NONE {
         return 0 - 1
+    }
+    if arena.nodes[value].kind == AST_IDENT {
+        if flowc_cgen_span_is(src, arena.nodes[value].name_start, arena.nodes[value].name_end, "null") == 1 {
+            return 0
+        }
     }
     # A slice is already a span.
     if arena.nodes[value].kind == AST_INDEX and arena.nodes[value].ival != 0 {
@@ -2022,9 +2027,13 @@ function flowc_cgen_emit_as_span(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
     flowc_cgen_puts(w, "((")
     flowc_cgen_emit_type(w, arena, src, ty)
     flowc_cgen_puts(w, "){ ")
-    flowc_cgen_emit_expr(w, arena, src, value)
-    flowc_cgen_puts(w, ", ")
-    flowc_cgen_put_i32(w, n)
+    if n == 0 {
+        flowc_cgen_putc(w, 48)
+    } else {
+        flowc_cgen_emit_expr(w, arena, src, value)
+        flowc_cgen_puts(w, ", ")
+        flowc_cgen_put_i32(w, n)
+    }
     flowc_cgen_puts(w, " })")
     return 1
 }
@@ -10242,7 +10251,7 @@ function flowc_cgen_emit_local_arg(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         flowc_cgen_emit_as_fat(w, arena, src, arg, fat_pty)
         return 1
     }
-    # A span parameter converts an array.
+    # A span parameter converts an array or null.
     if flowc_cgen_fn_param_is_span(arena, src, fn_id, param_idx) == 1 {
         if flowc_cgen_emit_as_span(w, arena, src, arg, flowc_cgen_fn_param_type(arena, fn_id, param_idx)) == 1 {
             return 1

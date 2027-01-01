@@ -3805,6 +3805,15 @@ function sem_borrow_source_mutable(c: ptr<Sem>, e: i32) -> i32 {
     return 0 - 1
 }
 
+# The type of `e` where `expected` is wanted: null is the empty span, so it
+# takes the type of a span with no static extent.
+function sem_null_as(c: ptr<Sem>, e: i32, actual: i32, expected: i32) -> i32 {
+    if sem_is_span(c, expected) and sem_tsize(c, expected) == NO_SIZE and sem_nk(c, e) == AST_IDENT and sem_nname_is(c, e, "null") {
+        return expected
+    }
+    return actual
+}
+
 # A span where a pointer is wanted builds on neither backend, so it is fatal in
 # lenient mode too. Returns true when it reported it.
 function sem_span_as_pointer(c: ptr<Sem>, e: i32, actual: i32, expected: i32, place: string) -> bool {
@@ -3835,7 +3844,7 @@ function sem_check_span_arguments(c: ptr<Sem>, name: string, args: ptr<SemIntVec
                 pname = sem_fi_param_name(c, fi, i)
             }
             let actual: i32 = sem_infer_type_quiet(c, arg)
-            if sem_tkind(c, actual) == TK_POINTER {
+            if sem_tkind(c, actual) == TK_POINTER and sem_null_as(c, arg, actual, expected) != expected {
                 let mut root: string = sem_borrow_root_name(c, arg)
                 if root as ptr<u8> == null {
                     root = "p"
@@ -4550,7 +4559,7 @@ function sem_check_record_update(c: ptr<Sem>, e: i32) -> i32 {
         let fval: i32 = sem_na(c, f)
         let actual: i32 = sem_check_expression(c, fval)
         if sem_span_as_pointer(c, fval, actual, expected, "record update: field '" + fname + "'") == false and
-            sem_can_coerce(c, actual, expected) == false {
+            sem_can_coerce(c, sem_null_as(c, fval, actual, expected), expected) == false {
             sem_err(c, "record update: field '" + fname + "' expects " + sem_tstr(c, expected) + ", got " + sem_tstr(c, actual))
         }
         if last >= 0 {
@@ -4651,7 +4660,7 @@ function sem_check_struct_fields(c: ptr<Sem>, name: string, first: i32) -> i32 {
                 if value != AST_NONE {
                     told = sem_span_as_pointer(c, value, ptypes.data[pi], expected, "Struct '" + name + "' field '" + fname2 + "'")
                 }
-                if told == false and (value == AST_NONE or sem_can_coerce(c, ptypes.data[pi], expected) == false) {
+                if told == false and (value == AST_NONE or sem_can_coerce(c, sem_null_as(c, value, ptypes.data[pi], expected), expected) == false) {
                     sem_err(c, "Struct '" + name + "' field '" + fname2 + "' expects " + sem_tstr(c, expected) + ", got " + sem_tstr(c, ptypes.data[pi]))
                 }
             }
@@ -5615,7 +5624,7 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
         expected2 = sem_parse_type(c, ann)
         sem_record_rt_safe_binding(c, init, et, expected2)
         if sem_span_as_pointer(c, init, et, expected2, "Variable '" + name + "'") == false and
-            sem_can_coerce(c, et, expected2) == false {
+            sem_can_coerce(c, sem_null_as(c, init, et, expected2), expected2) == false {
             let und: string = sem_undeclared_type_name(c, expected2, et)
             if sem_s_len(und) > 0 {
                 sem_err(c, "Variable '" + name + "' is annotated with unknown type '" + und + "', which is not declared in this scope")
@@ -5755,6 +5764,7 @@ function sem_check_return_stmt(c: ptr<Sem>, s: i32) -> i32 {
         rt = sem_tmk(c, TK_VOID)
     }
     if v != AST_NONE {
+        rt = sem_null_as(c, v, rt, c.current_return_type)
         if sem_span_as_pointer(c, v, rt, c.current_return_type, "This return") {
             rt = c.current_return_type
         }
@@ -5782,7 +5792,7 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
         }
         let vt: i32 = sem_check_expression(c, value)
         let tt: i32 = sem_infer_type_quiet(c, lhs)
-        let et: i32 = vt
+        let et: i32 = if tt >= 0 { sem_null_as(c, value, vt, tt) } else { vt }
         if tt >= 0 and sem_span_as_pointer(c, value, et, tt, "This assignment") == false {
             if et >= 0 and sem_tkind(c, et) != TK_UNKNOWN and
                 sem_tkind(c, tt) != TK_UNKNOWN and sem_tkind(c, tt) != TK_VOID and
@@ -6000,7 +6010,7 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
     }
     sem_record_rt_safe_binding(c, value, et2, st)
     if sem_span_as_pointer(c, value, et2, st, "Variable '" + target + "'") == false and
-        sem_can_coerce(c, et2, st) == false {
+        sem_can_coerce(c, sem_null_as(c, value, et2, st), st) == false {
         sem_err(c, "Cannot assign " + sem_tstr(c, et2) + " to variable '" + target + "' of type " + sem_tstr(c, st))
     }
     return et2

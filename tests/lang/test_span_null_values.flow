@@ -1,0 +1,28 @@
+# null is the empty span in a let, a return, a struct literal field, a store
+# and an argument (#2707). Exit 0 on success.
+
+struct Doc { src: span<u8>, n: i32 }
+
+function count(s: span<u8>) -> i32 { return len(s) as i32 }
+function nothing() -> span<u8> { return null }
+
+function main() -> i32 {
+    let d: Doc = Doc { src: null, n: 1 }
+    if d.src.len != 0 { return 1 }
+
+    let none: span<u8> = null
+    if none.len != 0 { return 2 }
+    if nothing().len != 0 { return 3 }
+    if count(null) != 0 { return 4 }
+
+    let mut b: [u8; 4] = [3; 4]
+    let mut s: span<u8> = b[0..4]
+    s = null
+    if s.len != 0 { return 5 }
+    let mut e: Doc = Doc { src: b[0..4], n: 1 }
+    e.src = null
+    if e.src.len != 0 { return 6 }
+    let f: Doc = Doc { ..e, src: null }
+    if f.src.len != 0 { return 7 }
+    return 0
+}
