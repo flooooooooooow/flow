@@ -9,11 +9,17 @@
 <p align="center">
   <a href="https://flooooooooooow.github.io/flow/">Docs</a>
   ·
-  <a href="docs/getting-started.md">Getting started</a>
+  <a href="https://flooooooooooow.github.io/flow/#getting-started.md">Install</a>
+  ·
+  <a href="https://flooooooooooow.github.io/flow/#language/README.md">Reference</a>
+  ·
+  <a href="https://flooooooooooow.github.io/flow/#ecosystem.md">Ecosystem</a>
   ·
   <a href="https://flooooooooooow.github.io/flow/#demos/overview.md">Galleries</a>
   ·
-  <a href="docs/faq.md">FAQ</a>
+  <a href="https://flooooooooooow.github.io/flow/#project/CHANGELOG.md">Changelog</a>
+  ·
+  <a href="https://flooooooooooow.github.io/flow/#project/release-outlook.md">Roadmap</a>
   ·
   <a href="https://discord.gg/YK7VaHy24T">Discord</a>
   ·

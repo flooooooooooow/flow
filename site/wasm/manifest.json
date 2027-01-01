@@ -1,5 +1,5 @@
 {
-  "generated_by": "./flow tool wasm_build gallery",
+  "generated_by": "flow tool wasm_build gallery",
   "examples": 161,
   "built": 161,
   "failed": 0,
@@ -2612,7 +2612,7 @@
       "category": "systems",
       "source": "examples/wasm/tcp_echo.flow",
       "summary": "A TCP round trip from inside a browser tab",
-      "note": "Uses Flow's BSD socket API (runtime/flow_tcp.c). Start ./flow tool ws_echo_relay --port 9505 first; the browser maps connect() to a WebSocket on that port. Without the relay the program times out and exits 1. The same source also runs natively against the relay's TCP port.",
+      "note": "Uses Flow's BSD socket API (runtime/flow_tcp.c). Start flow tool ws_echo_relay --port 9505 first; the browser maps connect() to a WebSocket on that port. Without the relay the program times out and exits 1. The same source also runs natively against the relay's TCP port.",
       "status": "ok",
       "gfx": false,
       "wasm_bytes": 36480,
