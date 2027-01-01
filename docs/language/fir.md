@@ -89,7 +89,7 @@ no information about the target. `form=` forces a form and `form=plain` opts
 out.
 
 From 16 taps a step holds four vectors. Below 128 taps the kernel also has a
-two vector copy, taken when a call has fewer than 128 samples. The bits are
+two vector copy, taken when a call has fewer than 64 samples. The bits are
 the same.
 
 The constants of the choice have a column for x86-64 and one for AArch64,

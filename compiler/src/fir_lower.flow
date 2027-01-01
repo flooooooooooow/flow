@@ -1535,7 +1535,7 @@ function fir_choose(g: ptr<FirGen>) {
         let wide: i32 = if g.taps >= fir_cost(g, "wide_taps", 16, 16) { 1 } else { 0 }
         g.sums = if wide == 1 and short_calls == 0 { 4 } else { FIR_VEC_SUMS }
         if g.sums == 4 and g.block == 0 and g.rkind == 0 and g.taps < fir_cost(g, "narrow_max_taps", 128, 128) {
-            g.narrow = fir_cost(g, "narrow_call", 128, 128)
+            g.narrow = fir_cost(g, "narrow_call", 64, 64)
         }
     }
     let limit: i32 = if g.relaxed == 1 and g.constant == 1 { FIR_UNROLL_RELAXED } else { FIR_UNROLL_TAPS }
