@@ -615,9 +615,6 @@ function worker_main(args: ptr<ProcStrs>) -> i32 {
     let rows: ptr<ProcStrs> = gl_file_lines(sl_get(args, 4))
     env_set("FLOWC_CHECK_ONLY", "1")
     env_set("FLOWC_WARNINGS", "all")
-    # The old path spellings (#2184) are a warning the Python checker never
-    # had. tests/scripts/old_path_warnings.flow covers it.
-    env_set("FLOWC_OLD_PATHS", "off")
     env_set("FLOWC_BIN", bin)
     let mut i: i32 = 0
     while i < sl_len(rows) {

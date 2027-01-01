@@ -54,11 +54,11 @@ function half(n: i32) -> Result<i32, string> {
 function main() -> i32 {
     # A plain enum: the dotted value is the tagged struct.
     let d: Door = Door.Open
-    if d.tag != Door_Open { return 1 }
+    if d.tag != Door.Open { return 1 }
     if d != Door.Open { return 2 }
     if d == Door.Shut { return 3 }
     if strcmp(name(Door.Cleared), "cleared") != 0 { return 4 }
-    let legacy: Door = Door { tag: Door_Shut }
+    let legacy: Door = Door { tag: Door.Shut }
     if legacy != Door.Shut { return 5 }
     let s: State = State { inner: Door.Shut, outer: Door.Open }
     if s.outer != Door.Open or s.inner == Door.Open { return 6 }

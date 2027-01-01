@@ -2,4 +2,4 @@
 # Two enums whose variants spell one global: A_B_C (#2184).
 enum A_B { C }
 enum A { B_C }
-function main() -> i32 { return A_B_C }
+function main() -> i32 { return 0 }

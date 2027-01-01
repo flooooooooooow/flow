@@ -46,7 +46,7 @@ function flip(m: Mode) -> Option<Mode> {
 function main() -> i32 {
     let by_tag: Mode = Mode { tag: Mode.Triple }
     let typed: Mode = Mode.Double
-    if by_tag.tag != Mode_Triple { return 1 }
+    if by_tag.tag != Mode.Triple { return 1 }
     if typed != Mode.Double { return 2 }
     if scale(5, typed) != 10 or scale(5, by_tag) != 15 { return 3 }
     if name_of(typed) != 2 or name_of(by_tag) != 3 { return 4 }

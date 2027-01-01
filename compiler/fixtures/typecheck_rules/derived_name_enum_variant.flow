@@ -2,4 +2,4 @@
 # A function named like an enum variant: both are the global Kind_B (#2184).
 enum Kind { A, B }
 function Kind_B() -> i32 { return 7 }
-function main() -> i32 { return Kind_B() }
+function main() -> i32 { return 0 }

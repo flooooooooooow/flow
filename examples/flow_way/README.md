@@ -159,15 +159,15 @@ function triple(x: i32) -> i32 { return x * 3 }
 function run(m: Mode, x: i32) -> i32 {
     return x
         |> choose m.tag {
-            Mode_Double => double,
-            Mode_Triple => triple,
+            Mode.Double => double,
+            Mode.Triple => triple,
         }
         |> double
 }
 
 function main() -> i32 {
-    let d: Mode = Mode { tag: Mode_Double }
-    let t: Mode = Mode { tag: Mode_Triple }
+    let d: Mode = Mode { tag: Mode.Double }
+    let t: Mode = Mode { tag: Mode.Triple }
     if run(d, 10) != 40 || run(t, 10) != 60 { return 1 }
     return 0
 }
