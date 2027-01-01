@@ -26,3 +26,7 @@ updates:
     labels:
       - "dependencies"
       - "tooling"
+    # These types name the oldest editor the extension supports. vsce refuses to
+    # package it when they are newer than engines.vscode, so move both by hand.
+    ignore:
+      - dependency-name: "@types/vscode"
