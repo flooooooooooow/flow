@@ -2604,6 +2604,8 @@ const SEM_OP_GEN_ARG: i32 = 9
 # A generic body is checked once, with its type parameters unknown. These
 # record what it compares and what it is instantiated with, so that a `==`
 # reached by a struct is refused afterwards (#2240).
+# True while a 64-bit `let` takes a value of plain numbers.
+let mut sem_wide_shift: bool = false
 let mut sem_gc_cmp_fn: ptr<SemStrVec> = null
 let mut sem_gc_cmp_op: ptr<SemStrVec> = null
 let mut sem_gc_cmp_param: ptr<SemIntVec> = null
@@ -3413,6 +3415,13 @@ function sem_binary_types(c: ptr<Sem>, e: i32, op: string, lt: i32, rt: i32) -> 
         if width > 0 and width < 32 {
             width = 32
         }
+        if sem_wide_shift {
+            let ok4: array<i32, 1> = [0]
+            let _plain: i64 = sem_literal_int(c, sem_na(c, e), false, &ok4[0] as ptr<i32>)
+            if ok4[0] == 1 {
+                width = 64
+            }
+        }
         if ok2[0] == 1 {
             if amount < 0 or (width > 0 and amount >= (width as i64)) {
                 sem_err(c, "Shift amount " + sem_s_itoa(amount) + " out of range for " + sem_tstr(c, lt) + " (MISRA Rule 12.2 / CERT INT34-C)")
@@ -4216,7 +4225,17 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
     if implicit >= 0 {
         return tys.ret[implicit]
     }
-    if sem_builtin_kind(name) != 0 {
+    # A program's own `round` is the one meant when the builtin cannot take a
+    # string (#2517).
+    let mut text_math: bool = false
+    if sem_builtin_kind(name) == TK_F32 {
+        for ti in 0..arg_types.len {
+            if sem_tkind(c, arg_types.data[ti]) == TK_STRING {
+                text_math = true
+            }
+        }
+    }
+    if sem_builtin_kind(name) != 0 and text_math == false {
         return sem_builtin_type(c, name)
     }
     # null is the empty span for a span parameter. An overloaded name is left
@@ -5695,7 +5714,13 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
         sem_define_var(c, name, expected, is_mut)
         return expected
     }
+    # `let big: i64 = 1 << 40` is worked out in 64 bits (#2517).
+    if has_ann {
+        let want: i32 = sem_integer_bit_width(c, sem_parse_type(c, ann))
+        sem_wide_shift = want == 64
+    }
     let et: i32 = sem_check_expression(c, init)
+    sem_wide_shift = false
     let mut expected2: i32 = et
     if has_ann {
         expected2 = sem_parse_type(c, ann)
@@ -6105,10 +6130,15 @@ function sem_check_condition(c: ptr<Sem>, cond: i32, what: string) {
 # _check_if_stmt. flowc nests `elif` as an if inside an else block.
 function sem_check_if_stmt(c: ptr<Sem>, s: i32) -> i32 {
     sem_check_condition(c, sem_na(c, s), "If")
+    # A name declared in a branch ends with it (#2517).
+    sem_push_scope(c)
     let then_t: i32 = sem_check_block(c, sem_nb(c, s))
+    sem_pop_scope(c)
     let els: i32 = sem_ncc(c, s)
     if els != AST_NONE {
+        sem_push_scope(c)
         sem_check_block(c, els)
+        sem_pop_scope(c)
         return then_t
     }
     return sem_tmk(c, TK_VOID)
@@ -7062,6 +7092,14 @@ function sem_is_const_scalar(c: ptr<Sem>, e: i32) -> bool {
             item = sem_nnext(c, item)
         }
         return true
+    }
+    # A constant, and arithmetic on constants (#2517).
+    if k == AST_IDENT {
+        let s: i32 = sem_lookup(c, sem_nname(c, e))
+        return s >= 0 and sem_sym_kind(c, s) == SK_CONST
+    }
+    if k == AST_BINOP {
+        return sem_is_const_scalar(c, sem_na(c, e)) and sem_is_const_scalar(c, sem_nb(c, e))
     }
     return false
 }
