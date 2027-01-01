@@ -1,0 +1,50 @@
+# The verifier of the `@fir` node refuses a malformed one (#2767).
+
+import "compiler/src/fir_node.flow"
+
+function good() -> FirNode {
+    return FirNode { taps: 3, form: 1, rate: 1, rkind: 0, channels: 0, q: 0, element_bits: 32, spans: 0, hz: 48000, relaxed: 0, recognized: 0, state_cells: 2 }
+}
+
+function refused(n: FirNode) -> bool {
+    let mut m: FirNode = n
+    return strlen(fir_node_verify(&m)) > 0
+}
+
+function main() -> i32 {
+    if refused(good()) {
+        return 1
+    }
+    let mut n: FirNode = good()
+    n.taps = 0
+    if not refused(n) {
+        return 2
+    }
+    n = good()
+    n.form = 0
+    if not refused(n) {
+        return 3
+    }
+    n = good()
+    n.rate = 2
+    if not refused(n) {
+        return 4
+    }
+    n = good()
+    n.rkind = 2
+    n.rate = 4
+    if not refused(n) {
+        return 5
+    }
+    n = good()
+    n.element_bits = 16
+    if not refused(n) {
+        return 6
+    }
+    n = good()
+    n.channels = 2
+    if not refused(n) {
+        return 7
+    }
+    return 0
+}

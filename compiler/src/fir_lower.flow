@@ -46,6 +46,7 @@
 #
 # FLOW_FIR_REMARKS=1 prints the choice and the reasons for it.
 
+import .fir_node { FirNode, fir_node_verify, fir_node_print }
 import .fileio { flowc_stderr_write }
 
 extern {
@@ -2659,6 +2660,39 @@ export function fir_fail(g: ptr<FirGen>, at: i32, attr: string, why: string) {
 
 # Expand the declaration whose `@fir` is at `at`, writing the header and the
 # new body. Returns the offset past what it consumed, or -1.
+# The parsed declaration as a node, verified, and printed when asked for.
+function fir_check_node(g: ptr<FirGen>) -> string {
+    let n: ptr<FirNode> = malloc(sizeof<FirNode>()) as ptr<FirNode>
+    n.taps = g.taps
+    n.form = g.form
+    n.rate = g.rate
+    n.rkind = g.rkind
+    n.channels = g.channels
+    n.q = g.q
+    n.element_bits = if g.is_f64 == 1 { 64 } else { 32 }
+    n.spans = g.spans
+    n.hz = g.hz
+    n.relaxed = g.relaxed
+    n.recognized = g.recognized
+    n.state_cells = fir_state_cells(g)
+    let invalid: string = fir_node_verify(n)
+    let dump: string = getenv("FLOW_DSP_DUMP")
+    if dump as ptr<u8> != null and strcmp(dump, "node") == 0 {
+        let len: i32 = g.nm_e - g.nm_s
+        let name: ptr<u8> = malloc((len + 1) as i64)
+        let mut j: i32 = 0
+        while j < len {
+            name[j] = g.src[g.nm_s + j]
+            j = j + 1
+        }
+        name[len] = 0
+        fir_node_print(n, name as string)
+        free(name)
+    }
+    free(n as ptr<u8>)
+    return invalid
+}
+
 function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     g.taps = 0
     g.form = FIR_AUTO
@@ -2747,6 +2781,11 @@ function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
         return 0 - 1
     }
     fir_choose(g)
+    let invalid: string = fir_check_node(g)
+    if strlen(invalid) > 0 {
+        fir_fail(g, at, "fir", invalid)
+        return 0 - 1
+    }
     fir_remark(g)
     fir_candidates(g)
     fir_dsp_note(g, if g.rkind != 0 { 1 } else { 0 })
