@@ -3043,7 +3043,7 @@ function mli_postfix_end(arena: AstArena, e: i32) -> i32 {
 # `recv.m(a)` where recv is a `S<A>` and a generic `S_m(self, ...)` came from
 # `impl<T> S<T>` (#2517). It is written `S_m<A>(recv, a)`, with `&recv` when
 # `self` is a pointer. Returns the generic function, else AST_NONE; *span
-# gets the type node of the receiver.
+# gets where the receiver's type arguments are written.
 function mli_generic_method(arena: AstArena, src: ptr<u8>, call: i32, gen: ptr<i32>, ngen: i32, span: ptr<i32>) -> i32 {
     let ns: i32 = arena.nodes[call].name_start
     let ne: i32 = arena.nodes[call].name_end
@@ -3053,16 +3053,49 @@ function mli_generic_method(arena: AstArena, src: ptr<u8>, call: i32, gen: ptr<i
     }
     let fn: i32 = mli_enclosing_fn(arena, arena.nodes[call].start)
     let mut ty: i32 = mli_expr_type_node(arena, src, fn, recv, 0)
-    if ty == AST_NONE {
-        return AST_NONE
-    }
     let mut by_ptr: i32 = 0
-    if arena.nodes[ty].a != AST_NONE and mli_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "ptr") == 1 {
-        ty = arena.nodes[ty].a
-        by_ptr = 1
+    # The type's name, and where its `<...>` is written.
+    let mut ts: i32 = 0
+    let mut te: i32 = 0
+    let mut args: i32 = 0
+    if ty != AST_NONE {
+        if arena.nodes[ty].a != AST_NONE and mli_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "ptr") == 1 {
+            ty = arena.nodes[ty].a
+            by_ptr = 1
+        }
+        ts = arena.nodes[ty].name_start
+        te = arena.nodes[ty].name_end
+        args = te
+    } else {
+        # `let x = S<A> { ... }` or `let x = make<A>()`, with no type
+        # written: the arguments written there are the receiver's.
+        if arena.nodes[recv].kind != AST_IDENT {
+            return AST_NONE
+        }
+        let decl: i32 = mli_find_decl(arena, src, fn, arena.nodes[recv].name_start, arena.nodes[recv].name_end, arena.nodes[recv].start)
+        if decl == AST_NONE or arena.nodes[decl].kind != AST_LET or arena.nodes[decl].a != AST_NONE {
+            return AST_NONE
+        }
+        let init: i32 = arena.nodes[decl].b
+        if init == AST_NONE or arena.nodes[init].b == AST_NONE {
+            return AST_NONE
+        }
+        args = arena.nodes[init].name_end
+        if arena.nodes[init].kind == AST_STRUCT_LIT {
+            ts = arena.nodes[init].name_start
+            te = arena.nodes[init].name_end
+        } elif arena.nodes[init].kind == AST_CALL {
+            let made: i32 = mli_find_generic_fn(arena, src, arena.nodes[init].name_start, arena.nodes[init].name_end)
+            if made == AST_NONE or arena.nodes[made].b == AST_NONE {
+                return AST_NONE
+            }
+            ts = arena.nodes[arena.nodes[made].b].name_start
+            te = arena.nodes[arena.nodes[made].b].name_end
+        } else {
+            return AST_NONE
+        }
     }
-    let ts: i32 = arena.nodes[ty].name_start
-    let tl: i32 = arena.nodes[ty].name_end - ts
+    let tl: i32 = te - ts
     let ml: i32 = ne - ns
     let mut g: i32 = 0
     while g < ngen {
@@ -3079,7 +3112,7 @@ function mli_generic_method(arena: AstArena, src: ptr<u8>, call: i32, gen: ptr<i
             if pt != AST_NONE and arena.nodes[pt].a != AST_NONE and mli_span_is(src, arena.nodes[pt].name_start, arena.nodes[pt].name_end, "ptr") == 1 {
                 want_ptr = 1
             }
-            span[0] = ty
+            span[0] = args
             span[1] = want_ptr - by_ptr
             return f
         }
@@ -3163,7 +3196,7 @@ function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
                     r = r - 1
                 }
                 # The type arguments, as written on the receiver's type.
-                let mut a0: i32 = arena.nodes[info[0]].name_end
+                let mut a0: i32 = info[0]
                 while a0 < n and src[a0] == 32 {
                     a0 = a0 + 1
                 }

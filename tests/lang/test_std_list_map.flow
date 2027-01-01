@@ -1,0 +1,53 @@
+# std.list, std.map and the split, lines and join of std.strings (#2517).
+
+import std.list { List, list_new }
+import std.map { Map, map_new }
+import std.strings { split, lines, join }
+
+extern { function strcmp(a: string, b: string) -> i32 }
+
+struct P { x: i32, y: i32 }
+
+function main() -> i32 {
+    let mut xs: List<i32> = list_new<i32>()
+    for i in 0..20 { xs.push(i) }
+    if xs.len != 20 or xs.get(7) != 7 { return 1 }
+    xs.set(7, 70)
+    if xs.get(7) != 70 { return 2 }
+    if xs.pop() != 19 or xs.len != 19 { return 3 }
+    let s: &[i32] = xs.items()
+    let mut sum: i32 = 0
+    for x in s { sum = sum + x }
+    if sum != 190 - 19 + 63 { return 4 }
+    xs.release()
+
+    let mut ps = list_new<P>()
+    ps.push(P { x: 1, y: 2 })
+    let p: P = ps.get(0)
+    if p.y != 2 { return 5 }
+    ps.release()
+
+    let mut m: Map<i32> = map_new<i32>()
+    m.set("ada", 36)
+    m.set("alan", 41)
+    m.set("ada", 37)
+    if m.len != 2 or m.get("ada", 0) != 37 or m.get("bob", -1) != -1 { return 6 }
+    if not m.has("alan") or not m.remove("alan") or m.has("alan") or m.remove("alan") { return 7 }
+    let mut total: i32 = 0
+    let mut at: i32 = m.next(0)
+    while at >= 0 {
+        total = total + m.value_at(at)
+        at = m.next(at + 1)
+    }
+    if total != 37 { return 8 }
+    m.release()
+
+    let mut parts: List<string> = split("a,bb,,c", ",")
+    if parts.len != 4 or strcmp(parts.get(1), "bb") != 0 or strcmp(parts.get(2), "") != 0 { return 9 }
+    if strcmp(join(parts, "+"), "a+bb++c") != 0 { return 10 }
+    parts.release()
+    let mut ls: List<string> = lines("one\r\ntwo\n")
+    if ls.len != 2 or strcmp(ls.get(0), "one") != 0 or strcmp(ls.get(1), "two") != 0 { return 11 }
+    ls.release()
+    return 0
+}

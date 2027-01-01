@@ -218,7 +218,7 @@ impl Counter {
 
 `c.bump()` calls `Counter_bump` with the address of `c`. `&self` is a pointer,
 `self` is the value and `Self` is the type. A function named `bump` wins over
-the method. Another module calls `Counter.bump(&c)`.
+the method.
 
 ### Methods of a generic type
 

@@ -18,7 +18,3 @@ a chain, an untyped `let` of a generic static call), a method with its own
 type parameters, and a static call that leaves out the type arguments of a
 generic type. `dyn Trait`, `std.list`, `std.map` and `examples/database` are
 not built.
-
-A method of a plain `impl Type` is called as `x.m()` only in the module that
-declares it. The C emitter names methods from its own module, so another
-module is refused. A generic `impl<T>` works across modules.

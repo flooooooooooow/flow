@@ -4080,10 +4080,88 @@ function flowc_cgen_copy_span(out: ptr<u8>, n: i32, src: ptr<u8>, s: i32, e: i32
     return k
 }
 
-# `src` followed by one line `Type_Trait_method` for each method call and
-# impl marker, or null when there is no such pair. The caller frees it.
-function flowc_cgen_method_names(arena: AstArena, src: ptr<u8>, marks: ptr<i32>, nmarks: i32) -> ptr<u8> {
-    if nmarks == 0 {
+# The key of the signature table for a method of an `impl Type` that an
+# earlier module declares: `~m Type_method`.
+function flowc_cgen_is_method_key(buf: ptr<u8>, p: i32, len: i32) -> bool {
+    return len > 3 and buf[p] == 126 and buf[p + 1] == 109 and buf[p + 2] == 32
+}
+
+# Record the methods this module's `impl Type` blocks declare, so that a
+# later module can call them as `x.m()` (#2517).
+function flowc_cgen_sig_put_methods(arena: AstArena, src: ptr<u8>, root: i32, buf: ptr<u8>, cap: i32, len: i32) -> i32 {
+    let mut nmarks: i32 = 0
+    let marks: ptr<i32> = flowc_cgen_impl_markers(src, &nmarks)
+    let mut n: i32 = len
+    let mut item: i32 = arena.nodes[root].a
+    while nmarks > 0 and item != AST_NONE {
+        let fn: i32 = flowc_cgen_unwrap(arena, item, AST_FN)
+        if fn != AST_NONE {
+            let ns: i32 = arena.nodes[fn].name_start
+            let ne: i32 = arena.nodes[fn].name_end
+            let mut k: i32 = 0
+            while k < nmarks * 4 {
+                let yl: i32 = marks[k + 3] - marks[k + 2]
+                if marks[k] == marks[k + 1] and ne - ns > yl + 1 and src[ns + yl] == 95 and
+                   flowc_cgen_span_eq(src, ns, ns + yl, marks[k + 2], marks[k + 3]) == 1 and n + (ne - ns) + 8 < cap {
+                    buf[n] = 126
+                    buf[n + 1] = 109
+                    buf[n + 2] = 32
+                    n = flowc_cgen_copy_span(buf, n + 3, src, ns, ne)
+                    buf[n] = 0
+                    buf[n + 1] = 49
+                    buf[n + 2] = 0
+                    n = n + 3
+                    k = nmarks * 4
+                }
+                k = k + 4
+            }
+        }
+        item = arena.nodes[item].next
+    }
+    if marks != null {
+        free(marks as ptr<u8>)
+    }
+    return n
+}
+
+# Copy the imported method names, one per line, to out at n; `count` gets
+# how many. With out null, only their size is added to n.
+function flowc_cgen_imported_methods(sigs: ptr<u8>, sigs_len: i32, out: ptr<u8>, at: i32, count: ptr<i32>) -> i32 {
+    let mut n: i32 = at
+    let mut p: i32 = 0
+    count[0] = 0
+    while sigs != null and p < sigs_len {
+        let mut i: i32 = 0
+        while p + i < sigs_len and sigs[p + i] != 0 {
+            i = i + 1
+        }
+        if flowc_cgen_is_method_key(sigs, p, i) {
+            if out != null {
+                n = flowc_cgen_copy_span(out, n, sigs, p + 3, p + i)
+                out[n] = 10
+                n = n + 1
+            } else {
+                n = n + i - 2
+            }
+            count[0] = count[0] + 1
+        }
+        let v: i32 = p + i + 1
+        let mut k: i32 = 0
+        while v + k < sigs_len and sigs[v + k] != 0 {
+            k = k + 1
+        }
+        p = v + k + 1
+    }
+    return n
+}
+
+# `src`, then the imported method names, then one line `Type_Trait_method`
+# for each method call and impl marker, or null when there is neither. The
+# caller frees it.
+function flowc_cgen_method_names(arena: AstArena, src: ptr<u8>, marks: ptr<i32>, nmarks: i32, sigs: ptr<u8>, sigs_len: i32, nimported: ptr<i32>) -> ptr<u8> {
+    nimported[0] = 0
+    let imported: i32 = flowc_cgen_imported_methods(sigs, sigs_len, null, 0, nimported)
+    if nmarks == 0 and imported == 0 {
         return null
     }
     let own: i32 = strlen(src as string) as i32
@@ -4099,16 +4177,23 @@ function flowc_cgen_method_names(arena: AstArena, src: ptr<u8>, marks: ptr<i32>,
         }
         id = id + 1
     }
-    if extra == 0 {
+    let mut calls: i32 = 0
+    id = 0
+    while id < arena.len and calls == 0 {
+        calls = flowc_cgen_is_dot_call(arena, src, id)
+        id = id + 1
+    }
+    if calls == 0 {
         return null
     }
-    let out: ptr<u8> = malloc((own + extra + 2) as i64) as ptr<u8>
+    let out: ptr<u8> = malloc((own + extra + imported + 2) as i64) as ptr<u8>
     if out == null {
         return null
     }
     let mut n: i32 = flowc_cgen_copy_span(out, 0, src, 0, own)
     out[n] = 10
     n = n + 1
+    n = flowc_cgen_imported_methods(sigs, sigs_len, out, n, nimported)
     id = 0
     while id < arena.len {
         if flowc_cgen_is_dot_call(arena, src, id) == 1 {
@@ -4134,6 +4219,42 @@ function flowc_cgen_method_names(arena: AstArena, src: ptr<u8>, marks: ptr<i32>,
     return out
 }
 
+# The call that gives `recv` its value: recv itself, or the initialiser of
+# the untyped `let` it names. Else AST_NONE.
+function flowc_cgen_value_call(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, recv: i32) -> i32 {
+    if arena.nodes[recv].kind == AST_CALL {
+        return recv
+    }
+    if arena.nodes[recv].kind == AST_IDENT {
+        let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, recv)
+        if decl != AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
+            let init: i32 = arena.nodes[decl].b
+            if init != AST_NONE and arena.nodes[init].kind == AST_CALL {
+                return init
+            }
+        }
+    }
+    return AST_NONE
+}
+
+# 1 when buf[ns, ne) is `<t[ts, te)>_<src[ms, me)>`.
+function flowc_cgen_is_method_of(buf: ptr<u8>, ns: i32, ne: i32, t: ptr<u8>, ts: i32, te: i32, src: ptr<u8>, ms: i32, me: i32) -> bool {
+    if ne - ns != (te - ts) + (me - ms) + 1 or buf[ns + te - ts] != 95 {
+        return false
+    }
+    for i in 0..te - ts {
+        if buf[ns + i] != t[ts + i] {
+            return false
+        }
+    }
+    for i in 0..me - ms {
+        if buf[ne - (me - ms) + i] != src[ms + i] {
+            return false
+        }
+    }
+    return true
+}
+
 # The struct a receiver is, or points to, as a span in src. 1 when known.
 function flowc_cgen_recv_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, recv: i32, span: ptr<i32>) -> i32 {
     if arena.nodes[recv].kind == AST_STRUCT_LIT {
@@ -4157,6 +4278,13 @@ function flowc_cgen_recv_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
     if ty == AST_NONE {
         ty = flowc_cgen_infer_value_type(w, arena, src, recv, 0)
     }
+    # `let s = Type.new()` and `a.f().g()`: what the function returns.
+    if ty == AST_NONE {
+        let call: i32 = flowc_cgen_value_call(w, arena, src, recv)
+        if call != AST_NONE {
+            ty = flowc_cgen_infer_type_node(w, arena, src, call)
+        }
+    }
     if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE {
         return 0
     }
@@ -4171,9 +4299,16 @@ function flowc_cgen_recv_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
 # Name each dot call on an impl method after its function. `names_at` is
 # where the appended names start. A node is allocated after its receiver,
 # so in `a.f().g()` the inner call is named first.
-function flowc_cgen_bind_methods(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, names_at: i32, marks: ptr<i32>, nmarks: i32) {
+function flowc_cgen_bind_methods(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, names_at: i32, marks: ptr<i32>, nmarks: i32, nimported: i32) {
     let mut st: array<i32, 2> = [0, 0]
     let mut cursor: i32 = names_at
+    # The imported method names come first.
+    for skip in 0..nimported {
+        while src[cursor] != 10 {
+            cursor = cursor + 1
+        }
+        cursor = cursor + 1
+    }
     let mut id: i32 = 0
     while id < arena.len {
         # The `.` test reads the original text, which the copy starts with.
@@ -4208,6 +4343,48 @@ function flowc_cgen_bind_methods(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
                     }
                 }
                 k = k + 4
+            }
+            # A method of another module's `impl Type`.
+            let ms: i32 = arena.nodes[id].name_start
+            let me: i32 = arena.nodes[id].name_end
+            if found == 0 and nimported > 0 and flowc_cgen_find_fn(arena, src, ms, me) == AST_NONE and
+               flowc_cgen_wsig_find(w, src, ms, me) < 0 {
+                let mut tbuf: ptr<u8> = src
+                let mut ts: i32 = st[0]
+                let mut te: i32 = st[1]
+                let mut typed: bool = known == 1
+                # The receiver's type is another module's: its name is the
+                # C type recorded for the function that gave the value.
+                if not typed {
+                    let call: i32 = flowc_cgen_value_call(w, arena, src, arena.nodes[id].a)
+                    if call != AST_NONE {
+                        let off: i32 = flowc_cgen_wsig_find(w, src, arena.nodes[call].name_start, arena.nodes[call].name_end)
+                        if off >= 0 {
+                            tbuf = w[0].sigs
+                            ts = off
+                            te = off
+                            while tbuf[te] != 0 and tbuf[te] != 42 {
+                                te = te + 1
+                            }
+                            typed = te > ts
+                        }
+                    }
+                }
+                let mut at: i32 = names_at
+                let mut n: i32 = 0
+                while typed and n < nimported {
+                    let ns: i32 = at
+                    while src[at] != 10 {
+                        at = at + 1
+                    }
+                    if flowc_cgen_is_method_of(src, ns, at, tbuf, ts, te, src, ms, me) {
+                        arena.nodes[id].name_start = ns
+                        arena.nodes[id].name_end = at
+                        n = nimported
+                    }
+                    at = at + 1
+                    n = n + 1
+                }
             }
             if found == 1 {
                 arena.nodes[id].name_start = fs
@@ -21253,7 +21430,8 @@ export function flowc_cgen_emit_sigs(
     # put back: the caller reads the arena against its own text.
     let mut nmarks: array<i32, 1> = [0]
     let marks: ptr<i32> = flowc_cgen_impl_markers(src, &nmarks[0])
-    let msrc: ptr<u8> = flowc_cgen_method_names(arena, src, marks, nmarks[0])
+    let mut nimported: array<i32, 1> = [0]
+    let msrc: ptr<u8> = flowc_cgen_method_names(arena, src, marks, nmarks[0], sigs, sigs_len, &nimported[0])
     let mut text: ptr<u8> = src
     let mut names_at: i32 = 0
     let mut saved: ptr<i32> = null
@@ -21272,7 +21450,7 @@ export function flowc_cgen_emit_sigs(
     }
     let mut ixa: AstArena = arena
     ixa.ix = flowc_ast_index_build(arena, text)
-    let rc: i32 = flowc_cgen_emit_module(ixa, root, text, out, out_cap, flags, sigs, sigs_len, names_at, marks, nmarks[0])
+    let rc: i32 = flowc_cgen_emit_module(ixa, root, text, out, out_cap, flags, sigs, sigs_len, names_at, marks, nmarks[0], nimported[0])
     flowc_ast_index_free(ixa.ix)
     if saved != null {
         let mut i: i32 = 0
@@ -21500,7 +21678,8 @@ function flowc_cgen_emit_module(
     sigs_len: i32,
     names_at: i32,
     marks: ptr<i32>,
-    nmarks: i32
+    nmarks: i32,
+    nimported: i32
 ) -> i32 {
     let mut w: CgenBuf = flowc_cgen_buf_init(out, out_cap)
     w.sigs = sigs
@@ -21527,7 +21706,7 @@ function flowc_cgen_emit_module(
         w.fiber_main = flowc_eff_has_fiber_cap(eff_buf, w.eff_len)
     }
     if names_at > 0 {
-        flowc_cgen_bind_methods(&w, arena, src, names_at, marks, nmarks)
+        flowc_cgen_bind_methods(&w, arena, src, names_at, marks, nmarks, nimported)
     }
     # Allocate cembed function name table (up to 32 entries).
     let cembed_name_buf: array<u8, 4096> = []
@@ -23366,6 +23545,7 @@ export function flowc_cgen_collect_sigs(
     # What each function does with its parameters, and the const arrays
     # (#2642).
     n = flowc_cgen_cc_collect(arena, root, src, buf, cap, n)
+    n = flowc_cgen_sig_put_methods(arena, src, root, buf, cap, n)
     # Aliases this module wrote (#1030), so a later module skips them.
     n = flowc_cgen_export_mark(arena, src, root, buf, cap, n)
     return n
