@@ -1639,6 +1639,8 @@ struct Opts {
     backend: string,
     sanitize: string,
     profile: string,
+    # A type error fails the test: `flow compile --strict`.
+    strict: bool,
     host: string,
     timeout: f64,
     fail_fast: bool,
@@ -1796,6 +1798,9 @@ function compile_command(ctx: ptr<Ctx>, o: ptr<Opts>, program: string, backend: 
     }
     if t_len(o.profile) > 0 {
         tl_push(&cmd, "--profile=" + o.profile)
+    }
+    if o.strict {
+        tl_push(&cmd, "--strict")
     }
     return cmd
 }
@@ -1965,14 +1970,14 @@ function run_case_inner(ctx: ptr<Ctx>, o: ptr<Opts>, source: string, backend: st
 # ── Arguments ───────────────────────────────────────────────────
 
 function usage() -> string {
-    return "usage: flow test [-h] [--filter FILTER] [--kind {example,some,every,reach}]\n                 [--list] [--backend {c,mlir,all}]\n                 [--sanitize SANITIZE] [--profile {safety,flight}]\n                 [--host {flowc,python,auto}] [--timeout TIMEOUT]\n                 [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]\n                 [--jobs JOBS] [--shard K/N] [--skipped]\n                 [paths ...]\n"
+    return "usage: flow test [-h] [--filter FILTER] [--kind {example,some,every,reach}]\n                 [--list] [--backend {c,mlir,all}]\n                 [--sanitize SANITIZE] [--profile {safety,flight}] [--strict]\n                 [--host {flowc,python,auto}] [--timeout TIMEOUT]\n                 [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]\n                 [--jobs JOBS] [--shard K/N] [--skipped]\n                 [paths ...]\n"
 }
 
 function print_help() {
     out(usage())
     out("\nDiscover, compile and run tests in the current Flow project.\n\npositional arguments:\n  paths                 test files/directories; defaults to [test].paths or\n                        tests/\n\n")
     out("options:\n  -h, --help            show this help message and exit\n  --filter FILTER, -f FILTER\n                        substring or glob matched against file::test name\n  --kind {example,some,every,reach}\n                        only the test blocks of one kind\n  --list                list discovered cases without compiling\n  --backend {c,mlir,all}\n")
-    out("  --sanitize SANITIZE   ub, asan, tsan, or a comma-separated combination\n  --profile {safety,flight}\n  --host {flowc,python,auto}\n                        override FLOW_HOST for compilation\n  --timeout TIMEOUT     per compile/run timeout in seconds\n  --seed SEED           seed of the random tapes of a property test\n  --cases CASES         how many random tapes a property test runs\n  --jobs JOBS, -j JOBS  how many files to test at once; 0 is one per core\n  --shard K/N           part K of N of the selected tests; a file is not split\n  --skipped             run the tests marked @skip, and no others\n  --fail-fast\n  --keep                keep generated native-test wrappers/artifacts\n  -v, --verbose\n")
+    out("  --sanitize SANITIZE   ub, asan, tsan, or a comma-separated combination\n  --profile {safety,flight}\n  --strict              a type error fails the test\n  --host {flowc,python,auto}\n                        override FLOW_HOST for compilation\n  --timeout TIMEOUT     per compile/run timeout in seconds\n  --seed SEED           seed of the random tapes of a property test\n  --cases CASES         how many random tapes a property test runs\n  --jobs JOBS, -j JOBS  how many files to test at once; 0 is one per core\n  --shard K/N           part K of N of the selected tests; a file is not split\n  --skipped             run the tests marked @skip, and no others\n  --fail-fast\n  --keep                keep generated native-test wrappers/artifacts\n  -v, --verbose\n")
 }
 
 function arg_error(msg: string) {
@@ -1991,6 +1996,7 @@ function long_names() -> TList {
     tl_push(&l, "--backend")
     tl_push(&l, "--sanitize")
     tl_push(&l, "--profile")
+    tl_push(&l, "--strict")
     tl_push(&l, "--host")
     tl_push(&l, "--timeout")
     tl_push(&l, "--seed")
@@ -2136,6 +2142,8 @@ function apply_flag(o: ptr<Opts>, opt: string) {
         print_help()
         fflush(null)
         exit(0)
+    } elif t_eq(opt, "--strict") {
+        o.strict = true
     } elif t_eq(opt, "--list") {
         o.list = true
     } elif t_eq(opt, "--skipped") {
@@ -2465,7 +2473,7 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
         }
     }
 
-    let mut o: Opts = Opts { kind: "", filter: "", has_filter: false, list: false, backend: default_backend, sanitize: "", profile: "", host: "", timeout: default_timeout, skipped: false, shard: 0, shards: 0, jobs: default_jobs, fail_fast: false, keep: false, verbose: false, paths: tl_new() }
+    let mut o: Opts = Opts { kind: "", filter: "", has_filter: false, list: false, backend: default_backend, sanitize: "", profile: "", strict: false, host: "", timeout: default_timeout, skipped: false, shard: 0, shards: 0, jobs: default_jobs, fail_fast: false, keep: false, verbose: false, paths: tl_new() }
     parse_args(argc, argv, &o)
 
     let mut backends: TList = tl_new()
