@@ -787,9 +787,8 @@ function fp_product(w: u64, q: i64) -> FpProduct {
 
 # fp_bits for a w that is not zero and a q from -27 to -5, as the digits of a
 # number with no exponent give. The result is a normal double, far from both
-# ends of the range. No product lies halfway between two doubles: that takes a
-# w that 5^-q divides, and from q = -5 down those are left to the general
-# rule, which has no tie below q = -4.
+# ends of the range. fp_bits looks for a tie only when q is -4 or more, so
+# there is none to look for.
 @always_inline
 function fp_bits_short(w0: u64, q: i64) -> u64 {
     let lz: i64 = fp_clz(w0)
@@ -797,8 +796,7 @@ function fp_bits_short(w0: u64, q: i64) -> u64 {
     let upper: i64 = (hi >> 63) as i64
     let m: u64 = hi >> (upper + 9)
     let e2: i64 = ((217706 * q) >> 16) + 63 + upper - lz + 1023
-    # m has 54 bits. Rounded to 53 it may carry to 2^53, and the addition
-    # carries that into the exponent.
+    # The last step is the one in fp_bits.
     return (((e2 - 1) as u64) << 52) + ((m + (m & 1)) >> 1)
 }
 
@@ -820,7 +818,7 @@ function fp_bits(w0: u64, q: i64) -> u64 {
     let upper: i64 = (hi >> 63) as i64
     let shift: i64 = upper + 9
     let mut m: u64 = hi >> shift
-    let mut e2: i64 = ((217706 * q) >> 16) + 63 + upper - lz + 1023
+    let e2: i64 = ((217706 * q) >> 16) + 63 + upper - lz + 1023
     if e2 <= 0 {
         # Subnormal, or the smallest normal after rounding up.
         if 1 - e2 >= 64 {
@@ -836,17 +834,10 @@ function fp_bits(w0: u64, q: i64) -> u64 {
             m = m & 0xFFFFFFFFFFFFFFFE
         }
     }
-    m = m + (m & 1)
-    m = m >> 1
-    if m >= 0x0020000000000000 {
-        m = 0x0010000000000000
-        e2 = e2 + 1
-    }
-    m = m & 0x000FFFFFFFFFFFFF
-    if e2 >= 0x7FF {
-        return 0x7FF0000000000000
-    }
-    return ((e2 as u64) << 52) | m
+    # m has 54 bits. Rounded to 53 it may carry to 2^53, and the addition
+    # carries that into the exponent.
+    let bits: u64 = (((e2 - 1) as u64) << 52) + ((m + (m & 1)) >> 1)
+    return if bits >= 0x7FF0000000000000 { 0x7FF0000000000000 } else { bits }
 }
 
 # Word i of the table of powers of five, for the test that checks it.
@@ -1145,6 +1136,14 @@ function fp_digits(p: span<u8>, at: i64, k: i64) -> u64 {
     return fp_eight((fp_load8(p, at) ^ 0x3030303030303030) << ((64 - 8 * k) as u64))
 }
 
+# fp_digits at 0 for k from 1 to 3. The digits end up in the top three bytes,
+# with zeros below them.
+@always_inline
+function fp_three(p: span<u8>, k: i64) -> u64 {
+    let v: u64 = (fp_load8(p, 0) ^ 0x3030303030303030) << ((64 - 8 * k) as u64)
+    return (v >> 56) + ((v >> 48) & 255) * 10 + ((v >> 40) & 255) * 100
+}
+
 @always_inline
 function fp_sign(v: f64, neg: bool) -> f64 {
     return if neg { -v } else { v }
@@ -1163,11 +1162,12 @@ function fp_sign(v: f64, neg: bool) -> f64 {
 # power of five.
 @always_inline
 function fp_parse_32(p: span<u8>, out: ptr<f64>) -> i64 {
-    let n: i64 = 32
     let neg: bool = p[0] == 45
     let start: i64 = neg as i64
     let marks: u64 = vec_mask((vec_load<vec32<u8>>(p, 0) - (48 as vec32<u8>)) > (9 as vec32<u8>)) >> (start as u64)
-    let q: span<u8> = p[start..n]
+    # The bytes after the sign. A length that does not vary lets the compiler
+    # prove most of the reads below.
+    let q: span<u8> = p[start..start + 31]
     let k: i64 = bits_ctz64(marks) as i64
     if k == 0 or k > 15 { return 0 }
     let mut stop: i64 = k
@@ -1178,16 +1178,15 @@ function fp_parse_32(p: span<u8>, out: ptr<f64>) -> i64 {
         stop = bits_ctz64(marks & (marks - 1)) as i64
         r = stop - k - 1
         if r < 1 or r > 16 { return 0 }
-        let head: u64 = fp_digits(q, 0, k)
         if r <= 8 {
-            w = head * FP_TEN[r] + fp_digits(q, k + 1, r)
+            w = fp_digits(q, 0, k) * FP_TEN[r] + fp_digits(q, k + 1, r)
             if (q[stop] | 32) != 101 {
                 out[0] = fp_sign((w as f64) / FP_POW10[r], neg)
                 return start + stop
             }
         } else {
             if k > 3 { return 0 }
-            w = (head * 100000000 + fp_digits(q, k + 1, 8)) * FP_TEN[r - 8] + fp_digits(q, k + 9, r - 8)
+            w = (fp_three(q, k) * 100000000 + fp_digits(q, k + 1, 8)) * FP_TEN[r - 8] + fp_digits(q, k + 9, r - 8)
             if w != 0 and (q[stop] | 32) != 101 {
                 fp_from_bits(fp_bits_short(w, 0 - r), neg, out)
                 return start + stop
