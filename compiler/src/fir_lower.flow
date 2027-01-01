@@ -864,7 +864,12 @@ export function fir_swap(g: ptr<FirGen>) {
 function fir_emit_kernel_body(g: ptr<FirGen>) {
     let t: i32 = g.taps
     let cells: i32 = fir_state_cells(g)
-    let step: i32 = if g.rkind == 0 { g.sums * 4 } elif g.rkind == 1 { 4 } else { 1 }
+    let mut step: i32 = 1
+    if g.rkind == 0 {
+        step = g.sums * 4
+    } elif g.rkind == 1 {
+        step = 4
+    }
     # Taps of one phase.
     let reach: i32 = cells + 1
     fir_buffer(g, "__fw", reach)
