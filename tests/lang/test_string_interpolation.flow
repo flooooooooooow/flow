@@ -24,6 +24,6 @@ function main() -> i32 {
     if strcmp("sum ${m.count + 2}.", "sum 5.") != 0 { return 4 }
     let name: string = "io"
     if strcmp("$${name} is ${name}", "$${name} is io") != 0 { return 5 }
-    if strlen("${TMPDIR:-/tmp}") != 16 { return 6 }
+    if strlen("${TMPDIR:-/tmp}") != 15 { return 6 }
     return 0
 }

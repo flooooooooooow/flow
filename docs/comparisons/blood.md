@@ -816,7 +816,7 @@ function longer_bytes(x: span<u8>, y: span<u8>) -> span<u8> {
 }
 ```
 
-Returning `longer_bytes(orbit[0..5], sun[0..3])` for two local arrays is refused with "span outlives borrowed storage `orbit`". The check follows calls inside one module. A string built in a local buffer is refused the same way, with "string outlives local `buf`". Flow copies where Blood moves, so a view stays good until its storage goes out of scope, and there is no move to reject.
+Returning `longer_bytes(orbit[0..5], sun[0..3])` for two local arrays is refused with "span outlives borrowed storage `orbit`". The check follows calls inside one module. A string built in a local buffer is refused the same way, with "string outlives local `buf`". Flow copies where Blood moves, so a view stays good until its storage goes out of scope, and there is no move to reject. Heap memory can be released early with `free`. A read through a copy or a slice of freed memory further down the same block is an error.
 
 ## concurrency
 

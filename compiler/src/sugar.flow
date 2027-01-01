@@ -548,17 +548,20 @@ function sg_destructure(s: ptr<Sg>, k: i32) -> i32 {
     if not literal {
         sg_puts(s, "let tup__")
         sg_int(s, id)
-        # The count of names is checked: `tuple2_of` takes a Tuple2 only.
         sg_puts(s, " = ")
-        sg_name(s, "tuple", arity)
-        sg_puts(s, "_of(")
         sg_newlines(s, start)
         sg_span(s, s.ts[start], s.te[start])
         if start + 1 < end {
             sg_gap(s, start + 1)
             sg_emit(s, start + 1, end, false, 0 - 1)
         }
-        sg_puts(s, ") ")
+        # The count of names is checked: only a Tuple2 has `of_2`.
+        sg_puts(s, " let tup__")
+        sg_int(s, id)
+        sg_puts(s, "_of: bool = tup__")
+        sg_int(s, id)
+        sg_puts(s, ".of_")
+        sg_int(s, arity)
     }
     let mut at: i32 = lp + 1
     let mut value_at: i32 = start + 1

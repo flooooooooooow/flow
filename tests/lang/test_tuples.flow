@@ -39,7 +39,7 @@ function main() -> i32 {
         100, 7)
     if c != 14 or d != 2 { return 6 }
     let both: (i32, i32) = (c as i32, d as i32)
-    let t = (a, b)
+    let t: (i32, i32) = (a, b)
     if both._0 != 14 or t._0 != 2 { return 7 }
     let (wide: u64, _) = (5000000000, 1)
     if wide != 5000000000 { return 8 }
