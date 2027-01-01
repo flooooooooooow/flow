@@ -49,16 +49,16 @@ function main() -> i32 {
         puts("FAIL: normal ascending sort")
         return 7
     }
-    if flowc_order_after_sort(0, 1, 0) != FLOWC_ORDER_ASC_STRICT {
-        puts("FAIL: unique ascending sort")
+    if flowc_order_after_sort(0, 1, 0) != FLOWC_ORDER_UNKNOWN {
+        puts("FAIL: unique ascending sort leaves stale elements")
         return 8
     }
     if flowc_order_after_sort(1, 0, 0) != FLOWC_ORDER_DESC {
         puts("FAIL: descending sort")
         return 9
     }
-    if flowc_order_after_sort(1, 1, 0) != FLOWC_ORDER_DESC_STRICT {
-        puts("FAIL: unique descending sort")
+    if flowc_order_after_sort(1, 1, 0) != FLOWC_ORDER_UNKNOWN {
+        puts("FAIL: unique descending sort leaves stale elements")
         return 10
     }
     if flowc_order_after_sort(0, 0, 1) != FLOWC_ORDER_UNKNOWN {
