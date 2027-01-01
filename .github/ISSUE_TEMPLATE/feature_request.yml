@@ -1,7 +1,7 @@
 ---
 name: Language / feature proposal
 description: Propose a language or toolchain change
-labels: ["enhancement"]
+labels: ["enhancement", "discuss-first"]
 body:
   - type: textarea
     id: problem

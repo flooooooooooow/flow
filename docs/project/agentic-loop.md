@@ -125,9 +125,11 @@ session:
 5. Has the configured global work-in-progress limit been reached?
 
 The implementation claim should be visible on GitHub, not only in a local JSON
-file. A claim may be represented by a label or a machine-readable issue
-comment containing the provider/session identifier and timestamp. Claims need
-a lease so abandoned sessions do not block the queue forever.
+file. `./flow tool issue_access claim N --agent NAME` makes it: a `claimed`
+label and a comment with the agent's name and how long the claim holds. An
+expired claim no longer blocks anyone. Do not put a session identifier or the
+name of a provider in it. [Reserved work](reserved-work.md) has the labels
+that keep an issue for the owner, for one agent, or for a discussion first.
 
 Local state is a cache. GitHub is authoritative.
 

@@ -668,6 +668,24 @@ function overlapping_pr(pulls: ptr<Pull>, n: i32, issues: ptr<Issue>, k: i32) ->
     return 0
 }
 
+# The label that keeps an issue from an unnamed session, or "". The labels
+# are the ones docs/project/reserved-work.md describes.
+function kept_from_dispatch(labels: string) -> string {
+    if ft_contains(labels, "discuss-first") {
+        return "discuss-first"
+    }
+    if ft_contains(labels, "reserved:owner") {
+        return "reserved:owner"
+    }
+    if ft_contains(labels, "claimed") {
+        return "claimed"
+    }
+    if ft_contains(labels, "agent:") {
+        return "for a named agent"
+    }
+    return ""
+}
+
 function issue_priority(issues: ptr<Issue>, k: i32) -> i32 {
     let text: string = uc_lower_str(issues[k].title + " " + issues[k].labels)
     let mut score: i32 = 0
@@ -852,7 +870,10 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
             decisions = decisions + decision_line(issues[i].number, "covered", "live Jules session")
         } else {
             let overlap: i64 = overlapping_pr(pulls, pr_count[0], issues, i)
-            if overlap > 0 {
+            let kept: string = kept_from_dispatch(issues[i].labels)
+            if ft_len(kept) > 0 {
+                decisions = decisions + decision_line(issues[i].number, "deferred", "labelled " + kept)
+            } elif overlap > 0 {
                 decisions = decisions + decision_line(
                     issues[i].number, "deferred",
                     "overlaps open PR #" + i64_str(overlap)

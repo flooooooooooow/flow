@@ -1,0 +1,331 @@
+# Claims on issues, and the check that keeps reserved work reserved. The
+# rules are in tools/issue_access/rules.flow and are described in
+# docs/project/reserved-work.md.
+#
+#   ./flow tool issue_access list                        who may take each issue
+#   ./flow tool issue_access claim 123 --agent compiler  take an issue
+#   ./flow tool issue_access release 123                 give it back
+#   ./flow tool issue_access check --pr 456              may it merge
+#   ./flow tool issue_access check --range BASE HEAD     the same for a batch
+#                                                        of the merge queue
+#   ./flow tool issue_access labels                      create the labels
+#
+#   --repo OWNER/NAME   default: $GITHUB_REPOSITORY, then flooooooooooow/flow
+#   --hours N           with claim: how long it holds (default 24)
+#   --renew             with claim: extend a claim this agent already holds
+#
+# It needs gh, authenticated. Exit codes: 0 done or allowed, 1 refused,
+# 2 usage error, gh missing or GitHub did not answer.
+
+import "tools/flow_cli/sys.flow"
+import "tools/issue_access/rules.flow"
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_cmd, proc_arg, proc_stdin, proc_stdout, proc_stderr, proc_timeout_ms, proc_run, PROC_CAPTURE, PROC_NULL }
+
+const DEFAULT_REPO: string = "flooooooooooow/flow"
+
+# author, labels, and every issue the pull request closes or is part of.
+const PR_QUERY: string = "query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { author{login} body labels(first:50){nodes{name}} closingIssuesReferences(first:50){nodes{number}} } } }"
+const PR_JQ: string = ".data.repository.pullRequest | [(.author.login // \"\"), ([.labels.nodes[].name] | join(\",\")), (([.closingIssuesReferences.nodes[].number | tostring] + [(.body // \"\") | scan(\"(?i)\\\\b(?:part of|closes|fixes|resolves) #([0-9]+)\") | .[0]]) | unique | join(\",\"))] | @tsv"
+
+# live, expired or none, from the newest claim or release the project wrote.
+# A comment from another account is not read.
+const CLAIM_JQ: string = "[.[] | select(.user.login == \"godofecht\") | select(.body | test(\"<!-- flow-(claim|release)\"))] | last | if . == null then \"none\" elif (.body | test(\"<!-- flow-release\")) then \"expired\" else ((.body | capture(\"hours=(?<h>[0-9]+)\").h | tonumber) as $h | if (.created_at | fromdate) + $h * 3600 > now then \"live\" else \"expired\" end) end"
+
+let mut REPO: string = ""
+
+function gh(args: ptr<ProcStrs>) -> ptr<ProcResult> {
+    let c: ptr<ProcCmd> = proc_cmd("gh")
+    let mut i: i32 = 0
+    while i < sl_len(args) {
+        proc_arg(c, sl_get(args, i))
+        i = i + 1
+    }
+    proc_stdin(c, PROC_NULL)
+    proc_stdout(c, PROC_CAPTURE)
+    proc_stderr(c, PROC_CAPTURE)
+    proc_timeout_ms(c, 60000 as i64)
+    return proc_run(c)
+}
+
+function gh_ok(r: ptr<ProcResult>) -> bool {
+    return s_len(r.error) == 0 and r.exit_code == 0 and not r.timed_out
+}
+
+# A read, tried three times. Exits 2 when GitHub does not answer: a check
+# that could not read the labels must not pass.
+function gh_read(args: ptr<ProcStrs>) -> string {
+    let mut last: string = ""
+    for attempt in 0 to 3 {
+        let r: ptr<ProcResult> = gh(args)
+        if gh_ok(r) {
+            return s_chomp_all(r.stdout)
+        }
+        last = r.error + r.stderr
+    }
+    errln("issue_access: gh " + sl_get(args, 0) + " failed: " + s_chomp_all(last))
+    exit(2)
+    return ""
+}
+
+function gh_write(args: ptr<ProcStrs>) -> bool {
+    let r: ptr<ProcResult> = gh(args)
+    if gh_ok(r) {
+        return true
+    }
+    errln("issue_access: " + s_chomp_all(r.error + r.stderr))
+    return false
+}
+
+function issue_labels(number: string) -> ptr<ProcStrs> {
+    let args: ptr<ProcStrs> = sl_of2("api", "repos/" + REPO + "/issues/" + number)
+    sl_push2(args, "--jq", "[.labels[].name] | join(\",\")")
+    return ia_labels(gh_read(args))
+}
+
+function field(row: ptr<ProcStrs>, i: i32) -> string {
+    if i < sl_len(row) {
+        return sl_get(row, i)
+    }
+    return ""
+}
+
+# Print the verdict on one pull request. True when it may merge.
+function check_pull(number: string) -> bool {
+    let slash: i32 = s_find(REPO, "/", 0)
+    let args: ptr<ProcStrs> = sl_of2("api", "graphql")
+    sl_push2(args, "-f", "query=" + PR_QUERY)
+    sl_push2(args, "-f", "owner=" + s_slice(REPO, 0, slash))
+    sl_push2(args, "-f", "name=" + s_from(REPO, slash + 1))
+    sl_push2(args, "-F", "number=" + number)
+    sl_push2(args, "--jq", PR_JQ)
+    let row: ptr<ProcStrs> = s_split(gh_read(args), 9)
+    let author: string = field(row, 0)
+    let labels: ptr<ProcStrs> = ia_labels(field(row, 1))
+    let mut why: string = ia_merge_refusal("#" + number, labels, labels, author)
+    let issues: ptr<ProcStrs> = ia_labels(field(row, 2))
+    let mut i: i32 = 0
+    while i < sl_len(issues) and s_len(why) == 0 {
+        let issue: string = sl_get(issues, i)
+        if s_len(issue) > 0 {
+            why = ia_merge_refusal("#" + issue, issue_labels(issue), labels, author)
+        }
+        i = i + 1
+    }
+    if s_len(why) > 0 {
+        outln("#" + number + " may not merge: " + why)
+        if env_isset("GITHUB_ACTIONS") {
+            outln("::error::" + why)
+        }
+        return false
+    }
+    outln("#" + number + " may merge")
+    return true
+}
+
+# The pull requests of a merge queue batch. GitHub ends each squashed title
+# with the number, so the last (#N) of the first line is the one to read.
+function check_range(base: string, head: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of2("api", "repos/" + REPO + "/compare/" + base + "..." + head)
+    sl_push2(args, "--jq", ".commits[].commit.message | split(\"\\n\")[0] | [scan(\"\\\\(#([0-9]+)\\\\)\")] | last | .[0]? // empty")
+    let pulls: ptr<ProcStrs> = s_lines(gh_read(args))
+    let mut good: bool = true
+    let mut i: i32 = 0
+    while i < sl_len(pulls) {
+        if s_is_digits(sl_get(pulls, i)) and not check_pull(sl_get(pulls, i)) {
+            good = false
+        }
+        i = i + 1
+    }
+    return good
+}
+
+# An open pull request that closes the issue or is part of it, or "".
+function open_pull_for(number: string) -> string {
+    let args: ptr<ProcStrs> = sl_of2("pr", "list")
+    sl_push2(args, "--repo", REPO)
+    sl_push2(args, "--state", "open")
+    sl_push2(args, "--limit", "200")
+    sl_push2(args, "--json", "number,body,closingIssuesReferences")
+    sl_push2(args, "--jq", "[.[] | select(([.closingIssuesReferences[].number] | index(" + number + ")) or ((.body // \"\") | test(\"(?i)part of #" + number + "\\\\b\"))) | .number] | first // \"\"")
+    return gh_read(args)
+}
+
+function comment(number: string, body: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("issue", "comment", number)
+    sl_push2(args, "--repo", REPO)
+    sl_push2(args, "--body", body)
+    return gh_write(args)
+}
+
+function set_claimed(number: string, on: bool) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("issue", "edit", number)
+    sl_push2(args, "--repo", REPO)
+    if on {
+        sl_push2(args, "--add-label", IA_CLAIMED)
+    } else {
+        sl_push2(args, "--remove-label", IA_CLAIMED)
+    }
+    return gh_write(args)
+}
+
+# A claimed label with no comment behind it was set by a person and holds.
+function claim_is_live(number: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of2("api", "repos/" + REPO + "/issues/" + number + "/comments?per_page=100")
+    sl_push(args, "--paginate")
+    sl_push2(args, "--jq", CLAIM_JQ)
+    # One answer per page of comments. The newest page with a claim decides.
+    let pages: ptr<ProcStrs> = s_lines(gh_read(args))
+    let mut i: i32 = sl_len(pages) - 1
+    while i >= 0 {
+        if not s_eq(sl_get(pages, i), "none") {
+            return s_eq(sl_get(pages, i), "live")
+        }
+        i = i - 1
+    }
+    return true
+}
+
+function claim(number: string, agent: string, hours: string, renew: bool) -> i32 {
+    let labels: ptr<ProcStrs> = issue_labels(number)
+    let live: bool = not renew and sl_has(labels, IA_CLAIMED) and claim_is_live(number)
+    let mut pull: string = ""
+    if not renew {
+        pull = open_pull_for(number)
+    }
+    let why: string = ia_claim_refusal(labels, agent, live, pull)
+    if s_len(why) > 0 {
+        outln("#" + number + " is not free: " + why + ".")
+        return 1
+    }
+    if not comment(number, "<!-- flow-claim agent=" + agent + " hours=" + hours + " -->\nClaimed by agent:" + agent + " for " + hours + " hours.") {
+        return 2
+    }
+    if not set_claimed(number, true) {
+        return 2
+    }
+    outln("#" + number + " is yours for " + hours + " hours. Put the label on the pull request:")
+    outln("  gh pr create --label agent:" + agent)
+    return 0
+}
+
+function release(number: string) -> i32 {
+    if not comment(number, "<!-- flow-release -->\nReleased.") or not set_claimed(number, false) {
+        return 2
+    }
+    outln("#" + number + " is free.")
+    return 0
+}
+
+function list() -> i32 {
+    let args: ptr<ProcStrs> = sl_of2("issue", "list")
+    sl_push2(args, "--repo", REPO)
+    sl_push2(args, "--state", "open")
+    sl_push2(args, "--limit", "500")
+    sl_push2(args, "--json", "number,title,labels")
+    sl_push2(args, "--jq", ".[] | [(.number | tostring), ([.labels[].name] | join(\",\")), .title] | @tsv")
+    let rows: ptr<ProcStrs> = s_lines(gh_read(args))
+    let mut i: i32 = 0
+    while i < sl_len(rows) {
+        let row: ptr<ProcStrs> = s_split(sl_get(rows, i), 9)
+        outln("#" + field(row, 0) + "  " + ia_state(ia_labels(field(row, 1))) + "  " + field(row, 2))
+        i = i + 1
+    }
+    return 0
+}
+
+function label(name: string, colour: string, about: string) -> bool {
+    let args: ptr<ProcStrs> = sl_of3("label", "create", name)
+    sl_push2(args, "--repo", REPO)
+    sl_push2(args, "--color", colour)
+    sl_push2(args, "--description", about)
+    sl_push(args, "--force")
+    return gh_write(args)
+}
+
+function create_labels() -> i32 {
+    let mut good: bool = label(IA_OWNER, "5319E7", "Only the owner decides when this starts and merges")
+    good = label(IA_OWNER_OK, "0E8A16", "Set by the owner: this pull request may close reserved:owner work") and good
+    good = label(IA_TEAM, "1D76DB", "Kept for the owner and the owner's agents") and good
+    good = label(IA_DISCUSS, "FBCA04", "Discuss before any code. No pull request merges until this is removed") and good
+    good = label(IA_CLAIMED, "C2E0C6", "A session is working on this. See its newest claim comment") and good
+    good = label(IA_AGENT + "compiler", "BFD4F2", "For the agent that works on compiler/") and good
+    good = label(IA_AGENT + "runtime", "BFD4F2", "For the agent that works on runtime/ and lib/") and good
+    good = label(IA_AGENT + "performance", "BFD4F2", "For the agent that works on speed and benchmarks") and good
+    good = label(IA_AGENT + "ci", "BFD4F2", "For the agent that works on CI, tools and releases") and good
+    good = label(IA_AGENT + "docs", "BFD4F2", "For the agent that works on docs/ and site/") and good
+    if good {
+        return 0
+    }
+    return 2
+}
+
+function usage() -> i32 {
+    errln("usage: ./flow tool issue_access list | labels | claim N --agent NAME [--hours N] [--renew] | release N | check --pr N | check --range BASE HEAD  [--repo OWNER/NAME]")
+    return 2
+}
+
+function main(argc: i32, argv: ptr<string>) -> i32 {
+    REPO = env_or("GITHUB_REPOSITORY", DEFAULT_REPO)
+    let words: ptr<ProcStrs> = sl_new()
+    let mut agent: string = ""
+    let mut hours: string = "24"
+    let mut pull: string = ""
+    let mut range: bool = false
+    let mut renew: bool = false
+    let mut i: i32 = 1
+    while i < argc {
+        let a: string = argv[i]
+        let more: bool = i + 1 < argc
+        if s_eq(a, "--repo") and more {
+            i = i + 1
+            REPO = argv[i]
+        } elif s_eq(a, "--agent") and more {
+            i = i + 1
+            agent = argv[i]
+        } elif s_eq(a, "--hours") and more {
+            i = i + 1
+            hours = argv[i]
+        } elif s_eq(a, "--pr") and more {
+            i = i + 1
+            pull = argv[i]
+        } elif s_eq(a, "--range") {
+            range = true
+        } elif s_eq(a, "--renew") {
+            renew = true
+        } elif s_starts(a, "-") {
+            return usage()
+        } else {
+            sl_push(words, a)
+        }
+        i = i + 1
+    }
+    let verb: string = field(words, 0)
+    let number: string = field(words, 1)
+    if s_find(REPO, "/", 0) < 1 {
+        return usage()
+    }
+    if s_eq(verb, "list") and sl_len(words) == 1 {
+        return list()
+    }
+    if s_eq(verb, "labels") and sl_len(words) == 1 {
+        return create_labels()
+    }
+    if s_eq(verb, "claim") and s_is_digits(number) and s_is_digits(hours) and s_len(agent) > 0 {
+        return claim(number, agent, hours, renew)
+    }
+    if s_eq(verb, "release") and s_is_digits(number) {
+        return release(number)
+    }
+    let mut allowed: bool = false
+    if s_eq(verb, "check") and s_is_digits(pull) {
+        allowed = check_pull(pull)
+    } elif s_eq(verb, "check") and range and sl_len(words) == 3 {
+        allowed = check_range(number, field(words, 2))
+    } else {
+        return usage()
+    }
+    if allowed {
+        return 0
+    }
+    return 1
+}

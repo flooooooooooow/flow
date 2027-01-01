@@ -193,6 +193,14 @@ function main() -> i32 {
         }
     }
 
+    # An issue kept for someone, or for a discussion, opens no session.
+    let kept: string = "[{\"number\":44,\"title\":\"" + fix + "\",\"body\":\"b\",\"labels\":[{\"name\":\"discuss-first\"}]}]"
+    if run_case("kept_issue", kept, "[]", sl_new()) {
+        if check("no session opened", not opened()) and check("kept decision", has_decision("labelled discuss-first")) {
+            done_case()
+        }
+    }
+
     outln("jules_dispatch tests: pass=" + s_itoa(PASS) + " fail=" + s_itoa(FAIL))
     tr_exit(FAIL)
     return 0

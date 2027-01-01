@@ -26,6 +26,14 @@ neither.
 - A pull request whose base is another feature branch cannot enter the queue.
   Open it against `main`.
 
+## Reserved work
+
+Before you start on an issue, claim it: `./flow tool issue_access claim N
+--agent NAME`. When the answer is no, take another issue. Only the owner sets
+or removes `reserved:owner`, `owner-ok`, `reserved:agents`, `discuss-first` and
+`agent:` labels, unless the owner asks for it in the same session. See
+[reserved work](reserved-work.md).
+
 ## Your own branches
 
 - Push to the branch of a pull request you opened. Merge `main` into it when
