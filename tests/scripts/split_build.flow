@@ -32,6 +32,9 @@ function splits() -> i32 {
     if not a_contains(first, "first word") { return T_FAIL }
     if not a_contains(first, "42") { return T_FAIL }
     if not a_contains(first, "split build: compiled") { return T_FAIL }
+    # macOS ships the linker that the LLVM tools need, so the link uses ThinLTO.
+    if s_eq(uname_s(), "Darwin") and not a_contains(first, "linked with ThinLTO") { return T_FAIL }
+    # Where the linker supports it, calls between groups are inlined again.
     let again: string = flow_split("run", src)
     if not a_contains(again, "compiled 0 of") { return T_FAIL }
     if not write_text(src, source("second word")) { return T_FAIL }

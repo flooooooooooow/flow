@@ -170,6 +170,23 @@ the new side reused modules that the run before it had stored.
 The split program ran 13% slower at the median, above the 2% limit of #2593.
 The split build stays opt-in.
 
+The link now uses ThinLTO, which inlines across the groups. macOS arm64, M4 Max,
+1 January 2027, load average 10 to 110, so compare the rows and not the
+seconds. Rebuild is `flow compile` of the compiler after a one-line edit, one
+trial. Run time is median CPU time: the compiler compiling itself, 7 runs, and
+`benchmarks/aosoa.flow`, 9 runs with `ulimit -s 65520`.
+
+| Build | Rebuild, wall s | Compiler run time | AoSoA run time |
+|---|---|---|---|
+| whole | 35.8 | 1.00 | 1.00 |
+| split, `FLOW_SPLIT_LTO=0` | 10.6 | 1.18 | 1.33 |
+| split | 13.1 | 1.02 | 0.75 |
+
+The split build compiles with the LLVM tree's clang, 23 here, and the whole
+build with Apple's clang 17, which is part of the AoSoA difference. The compiler
+row comes from the same groups linked by hand at the same import limit. Linux
+has not been measured with ThinLTO.
+
 ### The C compiler's share, and native emission
 
 Median time a C compiler was running, as a share of the whole `./flow
@@ -278,5 +295,6 @@ and plan selection.
 
 ### Split build
 
-It stays opt-in (`FLOW_SPLIT_BUILD=1`). The program it builds ran 13% slower
-on the AoSoA benchmark (second round).
+It stays opt-in (`FLOW_SPLIT_BUILD=1`). The 13% slowdown of the second round was
+without ThinLTO. With it, macOS is within 2% on the compiler. See
+[Split build](#split-build).

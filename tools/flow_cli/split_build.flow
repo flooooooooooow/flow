@@ -3,13 +3,15 @@
 # One large C file is optimised on one core. Here clang writes it as LLVM IR
 # once, llvm-split divides the functions into groups, the groups are compiled
 # several at a time, and each object is cached under a hash of its group.
-# Calls between groups are not inlined, so this is for development builds.
+# With ThinLTO the groups are bitcode, and the link inlines across them with its
+# own cache. Without it, calls between groups are not inlined.
 #
 # A group's hash must not move when an unrelated part of the program does:
 #   - clang numbers string constants, so they are renamed by content
 #   - each group declares every function, so unused declarations are dropped
 #
 # FLOW_SPLIT_GROUPS (32) and FLOW_SPLIT_JOBS (8) set the sizes.
+# FLOW_SPLIT_LTO=0 turns ThinLTO off.
 
 import "tools/flow_cli/sys.flow"
 
@@ -244,7 +246,32 @@ function sb_all_ok(status: ptr<i32>, logs: ptr<ProcStrs>) -> bool {
 # flags of the link step that affect compilation. Returns the object paths, or
 # null when the tools are missing or a step fails, so the caller can build the
 # file whole.
-export function split_compile(lp: string, cache: string, cflags: ptr<ProcStrs>, c_file: string) -> ptr<ProcStrs> {
+# The linker that inlines across the groups: Apple's with the LLVM tree's
+# libLTO, or lld. An empty list when neither is there, or FLOW_SPLIT_LTO=0, and
+# the groups are then plain objects. `cc` links the plain objects.
+export function split_lto_linker(lp: string, cache: string, cc: string) -> ptr<ProcStrs> {
+    let a: ptr<ProcStrs> = sl_new()
+    if s_eq(env("FLOW_SPLIT_LTO"), "0") or s_len(cache) == 0 {
+        return a
+    }
+    if s_eq(uname_s(), "Darwin") and is_file(lp + "/../lib/libLTO.dylib") {
+        sl_push2(a, cc, "-flto=thin")
+        sl_push(a, "-Wl,-lto_library," + lp + "/../lib/libLTO.dylib")
+        sl_push(a, "-Wl,-cache_path_lto," + cache + "/lto")
+    } elif s_eq(uname_s(), "Linux") and is_exec(lp + "/clang") and is_exec(lp + "/ld.lld") {
+        sl_push2(a, lp + "/clang", "-flto=thin")
+        sl_push(a, "-fuse-ld=lld")
+        sl_push(a, "-Wl,--thinlto-cache-dir=" + cache + "/lto")
+    }
+    # Functions up to this size are inlined across groups. At LLVM's own limit
+    # of 100 the link of the compiler costs twice as much for 2 percent.
+    if sl_len(a) > 0 {
+        sl_push(a, "-Wl,-mllvm,-import-instr-limit=30")
+    }
+    return a
+}
+
+export function split_compile(lp: string, cache: string, cflags: ptr<ProcStrs>, c_file: string, thin: bool) -> ptr<ProcStrs> {
     let clang: string = lp + "/clang"
     let splitter: string = lp + "/llvm-split"
     let optimiser: string = lp + "/opt"
@@ -302,7 +329,8 @@ export function split_compile(lp: string, cache: string, cflags: ptr<ProcStrs>, 
     }
 
     # The key covers the compiler and its flags as well as the group.
-    let flags: string = clang + "\n" + capture(cmd(sl_of2(clang, "--version"))) + "\n" + sl_join(cflags, "\n")
+    let mode: string = if thin { "thin\n" } else { "" }
+    let flags: string = mode + clang + "\n" + capture(cmd(sl_of2(clang, "--version"))) + "\n" + sl_join(cflags, "\n")
     let seed: u64 = sb_hash(SB_SEED, flags as ptr<u8>, s_len(flags) as i64)
     let builds: ptr<ptr<ProcCmd>> = malloc((count as i64) * 8) as ptr<ptr<ProcCmd>>
     let build_logs: ptr<ProcStrs> = sl_new()
@@ -326,6 +354,7 @@ export function split_compile(lp: string, cache: string, cflags: ptr<ProcStrs>, 
             let a: ptr<ProcStrs> = sl_of1(clang)
             sl_extend(a, cflags)
             sl_push2(a, "-w", "-c")
+            if thin { sl_push(a, "-flto=thin") }
             sl_push2(a, "-x", "ir")
             sl_push2(a, ir, "-o")
             sl_push(a, sl_get(parts, i) + ".o")
