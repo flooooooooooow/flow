@@ -9141,6 +9141,32 @@ function mlg_vector_compare_op(op: i32, is_float: i32, uns: i32) -> string {
     return if uns == 1 { "arith.cmpi uge" } else { "arith.cmpi sge" }
 }
 
+# The element type that arithmetic on the pointer `p` steps by. An address
+# expression has no pointer type of its own, so it takes the type of what it
+# addresses (#2702). A byte when neither is known.
+function mlg_pointee_mt(m: ptr<Mlg>, p: i32, at: i32) -> i32 {
+    let pft: i32 = mlg_expr_ft(m, p)
+    if mlg_ft_is_pointer(m, pft) == 1 {
+        let t: i32 = mlg_ft_to_mt(m, m[0].arena.nodes[pft].a, at)
+        if t != MT_NONE and t != MT_VOID {
+            return t
+        }
+        return MT_I8
+    }
+    let k: i32 = mlg_kind(m, p)
+    if k == AST_UNARY and m[0].arena.nodes[p].ival == TOK_AMP {
+        let t: i32 = mlg_expr_mt(m, m[0].arena.nodes[p].a)
+        if t != MT_NONE and t != MT_VOID {
+            return t
+        }
+    }
+    let op: i32 = m[0].arena.nodes[p].ival
+    if k == AST_BINOP and (op == TOK_PLUS or op == TOK_MINUS) {
+        return mlg_pointee_mt(m, m[0].arena.nodes[p].a, at)
+    }
+    return MT_I8
+}
+
 function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
     let op: i32 = m[0].arena.nodes[e].ival
     let l: i32 = m[0].arena.nodes[e].a
@@ -9204,14 +9230,7 @@ function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
             mlg_nl(m)
             iv = neg
         }
-        let mut et: i32 = MT_I8
-        let pft: i32 = mlg_expr_ft(m, l)
-        if mlg_ft_is_pointer(m, pft) == 1 {
-            let e2: i32 = mlg_ft_to_mt(m, m[0].arena.nodes[pft].a, e)
-            if e2 != MT_NONE and e2 != MT_VOID {
-                et = e2
-            }
-        }
+        let et: i32 = mlg_pointee_mt(m, l, e)
         let g: i32 = mlg_new_val(m, MT_PTR)
         mlg_line(m)
         mlg_v(m, g)
@@ -9228,14 +9247,7 @@ function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
         # Pointer difference in elements (C's ptrdiff_t).
         let pa: i32 = mlg_emit_expr(m, l)
         let pb: i32 = mlg_emit_expr(m, r)
-        let mut det: i32 = MT_I8
-        let dft: i32 = mlg_expr_ft(m, l)
-        if mlg_ft_is_pointer(m, dft) == 1 {
-            let d2: i32 = mlg_ft_to_mt(m, m[0].arena.nodes[dft].a, e)
-            if d2 != MT_NONE and d2 != MT_VOID {
-                det = d2
-            }
-        }
+        let det: i32 = mlg_pointee_mt(m, l, e)
         let ia: i32 = mlg_new_val(m, MT_I64)
         mlg_line(m)
         mlg_v(m, ia)

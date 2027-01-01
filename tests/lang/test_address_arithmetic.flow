@@ -1,0 +1,36 @@
+# Adding to an address expression steps by elements on both backends, as a
+# pointer variable does (#2702).
+
+struct Pair { a: i64, b: i64 }
+
+function main() -> i32 {
+    let mut m: [i32; 8] = [0; 8]
+    for i in 0..8 {
+        m[i] = i * 10
+    }
+    let q: ptr<i32> = &m[0]
+    let from_name: ptr<i32> = q + 3
+    let from_address: ptr<i32> = &m[0] + 3
+    if from_name[0] != 30 or from_address[0] != 30 {
+        return 1
+    }
+    if ((&m[0] + 8) as i64) - (q as i64) != 32 {
+        return 2
+    }
+    if ((&m[6] - 2) as i64) - (q as i64) != 16 {
+        return 3
+    }
+    if ((&m[0] + 1 + 2) as i64) - (q as i64) != 12 {
+        return 4
+    }
+    if (&m[5] - &m[1]) != 4 {
+        return 5
+    }
+    let mut ps: [Pair; 3] = [Pair { a: 0, b: 0 }; 3]
+    ps[2].a = 7
+    let third: ptr<Pair> = &ps[0] + 2
+    if third[0].a != 7 {
+        return 6
+    }
+    return 0
+}
