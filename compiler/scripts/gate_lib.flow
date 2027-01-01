@@ -360,7 +360,7 @@ export function self_emit_plan() -> ptr<ProcStrs> {
     sl_push(p, "H fir_node")
     sl_push(p, "E fir_lower fileio fir_node")
     sl_push(p, "H fir_lower")
-    sl_push(p, "E biquad_lower fileio fir_lower")
+    sl_push(p, "E biquad_lower fileio fir_node fir_lower")
     sl_push(p, "H biquad_lower")
     sl_push(p, "E dsp_forms fileio fir_lower")
     sl_push(p, "H dsp_forms")
