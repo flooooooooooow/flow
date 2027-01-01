@@ -1,0 +1,8 @@
+exit 0
+stdout 33
+stdout 1 2
+stdout a1/b2 x3y4z5
+stdout 3
+stdout 8
+stdout in order
+stdout 6

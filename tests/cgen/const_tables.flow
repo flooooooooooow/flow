@@ -1,0 +1,14 @@
+# Constant arrays of arrays, as values, rows and copies.
+const NAMES: array<string, 3> = ["ann", "bob", "cy"]
+const GRID: array<array<i32, 3>, 2> = [[1, 2, 3], [4, 5, 6]]
+const WORDS: array<array<string, 2>, 2> = [["a", "b"], ["c", "d"]]
+struct H { grid: array<array<i32, 3>, 2> }
+function main() -> i32 {
+    println(GRID[1][2], len(GRID), len(GRID[0]), NAMES[2], WORDS[1][0])
+    let mut g: array<array<i32, 3>, 2> = GRID
+    g[0][0] = 10
+    println(g[0][0], GRID[0][0])
+    let h: H = H { grid: GRID }
+    println(h.grid[1][1])
+    return 0
+}

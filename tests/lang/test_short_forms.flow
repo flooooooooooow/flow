@@ -1,0 +1,69 @@
+# `1_000`, `0b1010`, `'a'`, `&=` and the other bit assignments, `xs[..b]` and
+# `for x in xs` (#2517). Exit 0 on success.
+
+struct Grid {
+    cells: array<i32, 3>
+}
+
+function sum(xs: &[i32]) -> i32 {
+    let mut t: i32 = 0
+    for x in xs {
+        t += x
+    }
+    return t
+}
+
+function tail(xs: &[i32]) -> &[i32] {
+    return xs[1..]
+}
+
+function main() -> i32 {
+    let mask: u32 = 0xFFFF_FFFF
+    if mask != 4294967295 { return 1 }
+    if 1_000_000 != 1000000 { return 2 }
+    if 0b1111_0000 != 240 { return 3 }
+    let c: i32 = 'a'
+    if c != 97 or '\n' != 10 or '\'' != 39 or ' ' != 32 { return 4 }
+
+    let mut a: u32 = 12
+    a &= 10
+    if a != 8 { return 5 }
+    a |= 1
+    a ^= 3
+    if a != 10 { return 6 }
+    a <<= 2
+    a >>= 1
+    if a != 20 { return 7 }
+    let mut g: Grid = Grid { cells: [1, 2, 3] }
+    g.cells[1] |= 8
+    if g.cells[1] != 10 { return 8 }
+
+    let xs: array<i32, 4> = [1, 2, 3, 4]
+    if sum(xs[..2]) != 3 or sum(xs[2..]) != 7 or sum(xs[..]) != 10 { return 9 }
+    let mut head_sum: i32 = 0
+    let head: &[i32] = xs[..2]
+    for v in head { head_sum = head_sum + v }
+    if head_sum != 3 { return 13 }
+    let fs: array<f64, 3> = [0.5, 1.5, 2.5]
+    let mut halves: f64 = 0.0
+    let rest: &[f64] = fs[1..]
+    for v in rest { halves = halves + v }
+    if halves != 4.0 { return 14 }
+    let mut seen: i32 = 0
+    for x in xs {
+        if x == 2 { continue }
+        if x > 3 { break }
+        seen = seen * 10 + x
+    }
+    if seen != 13 { return 10 }
+    let mut pairs: i32 = 0
+    for i, x in tail(xs) {
+        pairs += i * x
+    }
+    if pairs != 11 { return 11 }
+    for y in g.cells {
+        seen += y
+    }
+    if seen != 27 { return 12 }
+    return 0
+}

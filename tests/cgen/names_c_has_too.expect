@@ -1,0 +1,5 @@
+exit 0
+stdout 4.000000 0.125000 3.000000
+stdout P 4 four
+stdout P 4 four!
+stdout 4 3 1.000000

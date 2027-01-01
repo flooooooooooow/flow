@@ -1,0 +1,1 @@
+- Language: a module's own `type` alias of an array or function type is usable.

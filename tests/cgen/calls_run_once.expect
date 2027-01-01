@@ -1,0 +1,14 @@
+exit 0
+stdout read 1
+stdout 20
+stdout 2
+stdout slice bound 1
+stdout 0 1 2 range end 1
+stdout 1 2 3 range start 1
+stdout ababc
+stdout concat 2
+stdout 1 1
+stdout args 2
+stdout store 2
+stdout 6
+stdout and or 2
