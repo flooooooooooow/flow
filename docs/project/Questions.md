@@ -415,6 +415,17 @@ resolving the claim, binding arguments, and detecting missing or circular
 proof dependencies. The standalone checker rejects claim references until
 that rule is reviewed. [Issue #2041](https://github.com/flooooooooooow/flow/issues/2041)
 
+**Note (2027-01-01):** #2041's own acceptance is the checker, its vacuity
+check and this rejection; its text is "Check a restricted Boolean theorem
+directly from Flow source... Check assumptions, non-vacuity and conclusions
+exhaustively. Reject unsupported source constructs. No compiler or optimizer
+changes." `tests/scripts/vs_bool_theorem.flow` proves all four: `assumed_true`
+and `assumed_false` check the `if` assumption, `vacuous_assumption` refutes a
+contradictory one, and `assume_parameter_collision`, `assume_claim_with_argument`
+and `named_assumption` reject the claim-reference form this question is
+about. #2041 is complete without resolving this question; it stays open for
+whichever issue first asks the checker to accept a named `assume`.
+
 ### 2026-12-16: Wiring Jester transformations into the live cgen and MLIR path (#1980)
 
 **Context:** The Jester subsystem and the #1980 symbol-obfuscation foundation
