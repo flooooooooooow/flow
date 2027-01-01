@@ -4156,6 +4156,39 @@ FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format a
 | `str_is_unicode_ws` | `(c: i32) -> bool` | True for the 25 code points that Unicode gives the White_Space property. |
 | `str_next_word` | `(s: string, from: i32) -> Word` | The first word at or after byte `from`. Words are separated by Unicode white space. Bytes that are not valid UTF-8 belong to a word. let mut w: Word = str_next_word(line, 0) while w.found { |
 
+### `strings.flow`
+
+@module stdlib.strings @means  Everyday work with text: slices, searches, case, padding and `Text`, a buffer that builds a string piece by piece.
+
+**Structs:** `Text`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `length` | `(s: string) -> i32` | - |
+| `byte_at` | `(s: string, i: i32) -> i32` | The byte at i. |
+| `text_of` | `(p: ptr<u8>, n: i32) -> string` | A new string of n bytes at p. |
+| `to_int` | `(s: string) -> Option<i64>` | The whole number that s spells, or None. Space around it is allowed. |
+| `to_float` | `(s: string) -> Option<f64>` | The number that s spells, or None: `2`, `-0.5`, `1e9`. |
+| `slice` | `(s: string, start: i32, end: i32) -> string` | The bytes from `start` up to `end`. Positions outside s mean its ends. |
+| `find_from` | `(s: string, part: string, start: i32) -> i32` | Where `part` first starts at or after `start`, or -1. |
+| `find` | `(s: string, part: string) -> i32` | - |
+| `contains` | `(s: string, part: string) -> bool` | - |
+| `starts_with` | `(s: string, part: string) -> bool` | - |
+| `ends_with` | `(s: string, part: string) -> bool` | - |
+| `is_space` | `(c: i32) -> bool` | - |
+| `is_digit` | `(c: i32) -> bool` | - |
+| `is_letter` | `(c: i32) -> bool` | - |
+| `trim` | `(s: string) -> string` | s without the spaces at its ends. |
+| `upper` | `(s: string) -> string` | - |
+| `lower` | `(s: string) -> string` | - |
+| `same_word` | `(a: string, b: string) -> bool` | True when a and b differ at most in the case of ASCII letters. |
+| `compare` | `(a: string, b: string) -> i32` | Below 0 when a sorts before b by bytes, 0 when equal, above 0 after. |
+| `repeat` | `(s: string, times: i32) -> string` | - |
+| `pad_right` | `(s: string, width: i32) -> string` | s with spaces after it, or before it, to fill `width` bytes. |
+| `pad_left` | `(s: string, width: i32) -> string` | - |
+
 ### `sum.flow`
 
 Flow Standard Library: Option and Result  Two sum types with type parameters, and the functions most programs want

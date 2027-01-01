@@ -19,12 +19,12 @@ function main() -> i32 {
     if compare("a", "b") >= 0 or compare("ab", "ab") != 0 { return 8 }
     if strcmp(repeat("ab", 3), "ababab") != 0 { return 9 }
     if strcmp(pad_left("7", 3), "  7") != 0 or strcmp(pad_right("7", 3), "7  ") != 0 { return 10 }
-    if unwrap_or(to_int(" 42 "), 0) != 42 or unwrap_or(to_int("x"), 5) != 5 { return 11 }
+    if unwrap_or(to_int(" 42 "), 0 as i64) != 42 or unwrap_or(to_int("x"), 5 as i64) != 5 { return 11 }
     let mut t: Text = Text.new()
     t.add("n=")
     t.add_int(-12)
     t.add_byte(33)
     if strcmp(t.view(), "n=-12!") != 0 { return 12 }
-    t.free()
+    t.release()
     return 0
 }

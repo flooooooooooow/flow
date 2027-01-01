@@ -228,6 +228,12 @@ impl<T> Cell<T> {
     function get(self) -> T { return self.v }
     function put(&self, v: T) { self.v = v }
 }
+
+function main() -> i32 {
+    let mut c: Cell<i32> = Cell<i32> { v: 1 }
+    c.put(5)
+    return c.get() - 5
+}
 ```
 
 `c.put(5)` on a `Cell<i32>` is written as `Cell_put<i32>(&c, 5)` before the
@@ -238,7 +244,21 @@ type is written, such as `let mut c: Cell<i32> = ...`. A chain like
 ### Trait calls on a bounded parameter
 
 ```flow
+struct Sq { s: i32 }
+
+trait Area {
+    function area(self) -> i32
+}
+
+impl Area for Sq {
+    function area(self) -> i32 { return self.s * self.s }
+}
+
 function doubled<T: Area>(x: T) -> i32 { return x.area() * 2 }
+
+function main() -> i32 {
+    return doubled(Sq { s: 3 }) - 18
+}
 ```
 
 Each instance of `doubled` calls the `area` of its own type. A struct with no

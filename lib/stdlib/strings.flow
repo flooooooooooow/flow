@@ -7,7 +7,7 @@
 #   let mut out: Text = Text.new()
 #   out.add(trim("  a, b  "))
 #   println(out.view())
-#   out.free()
+#   out.release()
 #
 # Positions and lengths count bytes. A function that answers with a string
 # makes a new one, which the caller may free with `free(s as ptr<u8>)`.
@@ -151,7 +151,7 @@ export function compare(a: string, b: string) -> i32 {
 
 export function repeat(s: string, times: i32) -> string {
     let mut out: Text = Text.new()
-    defer out.free()
+    defer out.release()
     for i in 0..times { out.add(s) }
     return out.copy()
 }
@@ -159,7 +159,7 @@ export function repeat(s: string, times: i32) -> string {
 # s with spaces after it, or before it, to fill `width` bytes.
 export function pad_right(s: string, width: i32) -> string {
     let mut out: Text = Text.new()
-    defer out.free()
+    defer out.release()
     out.add(s)
     out.fill(32, width - length(s))
     return out.copy()
@@ -167,7 +167,7 @@ export function pad_right(s: string, width: i32) -> string {
 
 export function pad_left(s: string, width: i32) -> string {
     let mut out: Text = Text.new()
-    defer out.free()
+    defer out.release()
     out.fill(32, width - length(s))
     out.add(s)
     return out.copy()
@@ -251,7 +251,7 @@ impl Text {
     # The text so far as a string of its own.
     function copy(self) -> string { return text_of(self.data, self.len) }
 
-    function free(&self) {
+    function release(&self) {
         free(self.data)
         self.data = null
         self.len = 0
