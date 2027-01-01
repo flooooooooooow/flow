@@ -858,6 +858,10 @@
           "path": "project/standing-decisions.md"
         },
         {
+          "label": "DSP lowering inventory",
+          "path": "project/dsp-lowering-inventory.md"
+        },
+        {
           "label": "Bootstrap Regeneration",
           "path": "project/bootstrap-regeneration.md"
         },

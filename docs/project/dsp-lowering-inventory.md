@@ -96,7 +96,7 @@ cost rule is followed here. No code is shared.
 | Custom backend work | not started, no evidence asks for it |
 | Odd tap counts, short blocks, unaligned buffers | odd and short tested. Alignment is not assumed |
 | ABI, reset, coefficient updates, partition invariance | done, tested |
-| Source to assembly fixtures | partial: the test checks the emitted C, not assembly |
+| Source to assembly fixtures | partial: the test checks the emitted C. Assembly was read once by hand, not in a test |
 
 ### 5. Correctness and verification
 
@@ -109,7 +109,7 @@ cost rule is followed here. No code is shared.
 | Property tests, proofs | missing |
 | Negative tests | done for refused declarations |
 | Sanitizers | missing |
-| C and MLIR parity gate | missing as a CI gate |
+| C and MLIR parity gate | missing as a CI gate. The language test passed once with each backend on x86-64 Linux |
 
 ### 6. Performance evidence
 
@@ -131,5 +131,9 @@ All missing. No timing has been measured. No speed claim is made.
 Done: declaration, ring, split and mirrored candidates, deterministic choice,
 C and MLIR lowering, equivalence tests.
 
-Open: the choice ignores target and memory budget, emitted assembly has not
-been inspected, and there is no measured benefit over the plain loop.
+Assembly from gcc 13.3 `-O2` on x86-64 was read once for a 24 tap filter. The
+`mirror` tap loop reads one contiguous run, and neither `mirror` nor `block`
+contains a division.
+
+Open: the choice ignores target and memory budget, equality has not been run
+on AArch64, and there is no measured benefit over the plain loop.
