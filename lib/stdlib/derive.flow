@@ -152,10 +152,10 @@ export function json_out_text(w: ptr<JsonOut>) -> string {
 
 # ---- reading ---------------------------------------------------------------
 
-export struct JsonIn { text: ptr<u8>, pos: i32, ok: bool, need_comma: bool, key_s: i32, key_e: i32 }
+export struct JsonIn { text: ptr<u8>, pos: i32, ok: bool, need_comma: bool, key_s: i32, key_e: i32, wide: bool }
 
 export function json_in_new(text: string) -> JsonIn {
-    return JsonIn { text: text as ptr<u8>, pos: 0, ok: true, need_comma: false, key_s: 0, key_e: 0 }
+    return JsonIn { text: text as ptr<u8>, pos: 0, ok: true, need_comma: false, key_s: 0, key_e: 0, wide: false }
 }
 
 function json_in_space(c: ptr<JsonIn>) -> void {
@@ -358,8 +358,16 @@ export function json_in_i64(c: ptr<JsonIn>) -> i64 {
     # Accumulated as a negative number, which holds the full range.
     let mut v: i64 = 0
     while c.text[c.pos] >= 48 and c.text[c.pos] <= 57 {
-        v = v * 10 - ((c.text[c.pos] as i64) - 48)
+        let d: i64 = (c.text[c.pos] as i64) - 48
+        # `wide` records a number that i64 cannot hold, which wraps here.
+        if v < -922337203685477580 or (v == -922337203685477580 and d > 8) {
+            c.wide = true
+        }
+        v = v * 10 - d
         c.pos = c.pos + 1
+    }
+    if !neg and v < -9223372036854775807 {
+        c.wide = true
     }
     if neg {
         return v

@@ -1,0 +1,35 @@
+# `flow fir-g` reads a program that declares a refinement type and converts
+# to it.
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const PROGRAM: string = "type Rate = u8 where self >= 40\n\nfunction check(n: u8) -> i32 {\n    let r: Rate = n else { return 1 }\n    return 0\n}\n\nfunction main() -> i32 {\n    let rate: Rate = 72\n    return check(rate as u8)\n}\n"
+
+function reads() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let path: string = t_tmp() + "/refinement_fir_probe.flow"
+    if not write_text(path, PROGRAM) {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow fir-g")
+    sl_push(argv, path)
+    if t_run_argv(argv) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("refinement_fir")
+    t_end("fir_reads_refinements", reads())
+    t_done()
+    return 0
+}

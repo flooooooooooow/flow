@@ -21,7 +21,8 @@
 #   repeated call costs one checksum. Builds go to a temporary name first.
 #
 # emit: one Flow program to C, as `flow compile` does: type checker on,
-#   type errors warnings except the fatal ones (lenient), runtime checks on.
+#   a type error stops it unless lenient_mode says otherwise, runtime checks
+#   on.
 #   A program that imports modules or uses the Field or dynamics DSL is
 #   bundled from the repository root.
 #
@@ -488,11 +489,44 @@ function abs_from(cwd: string, p: string) -> string {
     return path_norm_abs(full) + "/" + path_basename(p)
 }
 
+# FLOWC_LENIENT for a build of `program` (#2276): what the caller set, "1" for
+# a file with a `# flow:lenient - reason` line near its top, else "0", where a
+# type error stops the build. `path` is `program` from the working directory.
+export function lenient_mode(path: string) -> string {
+    let set: string = env("FLOWC_LENIENT")
+    if s_len(set) > 0 {
+        return s_from(set, 0)
+    }
+    let lines: ptr<ProcStrs> = s_lines(read_text(path))
+    let mut i: i32 = 0
+    while i < sl_len(lines) and i < 5 {
+        if s_starts(sl_get(lines, i), "#") and s_contains(sl_get(lines, i), "flow:lenient") {
+            return "1"
+        }
+        i = i + 1
+    }
+    return "0"
+}
+
+# A program whose first three lines carry `# effects-mode: permissive` opts out
+# of strict effect handling (#1165): it is compiled with
+# FLOWC_PERMISSIVE_EFFECTS=1 and run with FLOW_PERMISSIVE_EFFECTS=1. run,
+# compile and the test commands all read the pragma through this function.
+export function effects_permissive(program: string) -> bool {
+    let lines: ptr<ProcStrs> = s_lines(read_text(program))
+    for i in 0 to sl_len(lines) {
+        if i < 3 and s_contains(sl_get(lines, i), "effects-mode: permissive") {
+            return true
+        }
+    }
+    return false
+}
+
 # Parse flowc_emit's arguments and decide how to run the driver. Runs
 # ensure when FLOWC_BIN does not name an executable. `cwd` is the caller's
 # working directory (relative paths are resolved against it).
 export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) -> ptr<EmitPlan> {
-    let mut lenient: string = env_or("FLOWC_LENIENT", "1")
+    let mut lenient: string = ""
     let mut checks: string = env_or("FLOWC_CHECKS", "1")
     let mut library: string = env_or("FLOWC_LIBRARY", "0")
     let mut rust_ffi: string = env_or("FLOWC_RUST_FFI", "0")
@@ -568,6 +602,9 @@ export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) 
         errln("flowc_emit: no such file: " + program)
         return plan_fail(1)
     }
+    if s_len(lenient) == 0 {
+        lenient = lenient_mode(under(cwd, program))
+    }
 
     # A copy: flowc_emit_call puts the environment back after planning,
     # which frees the string getenv returned.
@@ -588,6 +625,7 @@ export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) 
         checks = "0"
     }
 
+    let permissive: bool = effects_permissive(under(cwd, program))
     let out_dir: string = path_dirname(under(cwd, c_out))
     if not mkdir_p(out_dir) {
         errln("mkdir: " + out_dir + ": cannot create directory")
@@ -595,6 +633,9 @@ export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) 
     }
     let p: ptr<EmitPlan> = plan_fail(0)
     p.driver = driver
+    if permissive {
+        sl_push(p.sets, "FLOWC_PERMISSIVE_EFFECTS=1")
+    }
     let typecheck: string = env_or("FLOWC_TYPECHECK", "1")
     if needs_bundle(under(cwd, program)) {
         p.cwd = root

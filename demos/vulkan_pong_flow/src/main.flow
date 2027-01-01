@@ -35,12 +35,12 @@ function fill_instances(out: ptr<f32>, width: f32, height: f32, paddle_y: i32, p
     let start_x: f32 = (width - board_w) * 0.5 + tile * 0.5
     let start_y: f32 = (height - board_h) * 0.5 + tile * 0.5
 
-    let count: i32 = 0
+    let mut count: i32 = 0
     let paddle_h: i32 = 5
     let px: i32 = 2
     let px2: i32 = grid_w - 3
 
-    let s: i32 = 0
+    let mut s: i32 = 0
     while s < paddle_h {
         let y: i32 = paddle_y + s
         if y >= 0 && y < grid_h {
@@ -94,14 +94,14 @@ function main() -> i32 {
     upload_white_texture(renderer)
     let inst_handle: i32 = abi_renderer_create_instance_buffer(renderer, 64)
 
-    let paddle_y: i32 = 12
-    let paddle_y2: i32 = 12
-    let ball_x: i32 = 20
-    let ball_y: i32 = 15
-    let ball_dx: i32 = 1
-    let ball_dy: i32 = 1
+    let mut paddle_y: i32 = 12
+    let mut paddle_y2: i32 = 12
+    let mut ball_x: i32 = 20
+    let mut ball_y: i32 = 15
+    let mut ball_dx: i32 = 1
+    let mut ball_dy: i32 = 1
 
-    let frame: i32 = 0
+    let mut frame: i32 = 0
     let interval: i32 = 2
 
     while flow_vk_2048_should_close() == 0 && abi_renderer_begin_frame(renderer) == 1 {

@@ -20,7 +20,10 @@ export struct BoolInstruction {
 export struct BoolObligation {
     param_count: i32,
     instruction_count: i32,
-    # Left-to-right postorder; the last instruction is the conclusion.
+    # Instructions that form the assumption. Zero means there is none.
+    guard_count: i32,
+    # Left-to-right postorder. The assumption tree comes first when present.
+    # The last instruction is the conclusion.
     instructions: [BoolInstruction; 256],
 }
 

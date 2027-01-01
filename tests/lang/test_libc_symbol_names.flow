@@ -1,0 +1,88 @@
+# A Flow function named like a C library function is the program's own, and
+# the library's function stays in place for the C that calls it (#2610).
+import std.socket {
+    sock_listen, sock_port, sock_accept, sock_connect, sock_write, sock_read,
+    sock_close
+}
+import "tests/lang/libc_names_module.flow"
+
+function send(x: i32) -> i32 { return x + 1 }
+function recv(x: i32) -> i32 { return x + 10 }
+function connect(x: i32) -> i32 { return x + 2 }
+function bind(x: i32) -> i32 { return x + 3 }
+function listen(x: i32) -> i32 { return x + 4 }
+function accept(x: i32) -> i32 { return x + 5 }
+function socket(x: i32) -> i32 { return x + 6 }
+# Names no header in this program declares.
+function write(x: i32) -> i32 { return x + 7 }
+function sleep() -> i32 { return 11 }
+function pause(x: i32) -> i32 { return x + 3 }
+
+# C calls a @flow_api function by its plain name.
+@flow_api
+function closelog() -> i32 { return 77 }
+
+@cEmbed("static int32_t call_by_plain_name(void) { extern int32_t closelog(void); return closelog(); }")
+
+extern {
+    function call_by_plain_name() -> i32
+}
+
+function apply(f: (i32) -> i32, x: i32) -> i32 { return f(x) }
+
+# The C of std.socket calls socket, bind, listen, connect, accept, send and
+# recv of the library.
+function loopback() -> i32 {
+    let server: i32 = sock_listen("127.0.0.1", 0)
+    if server < 0 { return 1 }
+    let client: i32 = sock_connect("127.0.0.1", sock_port(server), 5000)
+    if client < 0 { return 2 }
+    let mut peer: i32 = sock_accept(server)
+    let mut tries: i32 = 0
+    @max_iterations(100000000)
+    while peer < 0 and tries < 100000000 {
+        peer = sock_accept(server)
+        tries += 1
+    }
+    if peer < 0 { return 3 }
+    let mut out: array<u8, 4> = [1 as u8, 2 as u8, 3 as u8, 4 as u8]
+    if sock_write(client, &out[0], 4) != 4 { return 4 }
+    let mut got: array<u8, 4> = [0 as u8, 0 as u8, 0 as u8, 0 as u8]
+    let mut n: i64 = sock_read(peer, &got[0], 4)
+    tries = 0
+    @max_iterations(100000000)
+    while n < 0 and tries < 100000000 {
+        n = sock_read(peer, &got[0], 4)
+        tries += 1
+    }
+    if n != 4 or got[0] != 1 or got[3] != 4 { return 5 }
+    let _a: i32 = sock_close(peer)
+    let _b: i32 = sock_close(client)
+    let _c: i32 = sock_close(server)
+    return 0
+}
+
+function main() -> i32 {
+    if send(1) != 2 { return 1 }
+    if recv(1) != 11 { return 2 }
+    if connect(1) != 3 { return 3 }
+    if bind(1) != 4 { return 4 }
+    if listen(1) != 5 { return 5 }
+    if accept(1) != 6 { return 6 }
+    if socket(1) != 7 { return 7 }
+    if write(1) != 8 { return 8 }
+    if sleep() != 11 { return 9 }
+    if apply(send, 20) != 21 { return 10 }
+    let f: (i32) -> i32 = write
+    if f(20) != 27 { return 11 }
+    if read(1) != 41 { return 12 }
+    if sync() != 9 { return 13 }
+    if pause(1) != 4 { return 15 }
+    if module_pause(1) != 3 { return 16 }
+    if call_by_plain_name() != 77 { return 17 }
+    # Printing goes through the runtime, which calls write.
+    println("libc names")
+    let step: i32 = loopback()
+    if step != 0 { return 20 + step }
+    return 0
+}

@@ -39,9 +39,9 @@ function piece_cell(shape: ptr<i32>, piece: i32, rot: i32, x: i32, y: i32) -> bo
 }
 
 function can_place(board: ptr<i32>, shape: ptr<i32>, piece: i32, rot: i32, px: i32, py: i32) -> bool {
-    let y: i32 = 0
+    let mut y: i32 = 0
     while y < 4 {
-        let x: i32 = 0
+        let mut x: i32 = 0
         while x < 4 {
             if piece_cell(shape, piece, rot, x, y) {
                 let gx: i32 = px + x
@@ -60,9 +60,9 @@ function can_place(board: ptr<i32>, shape: ptr<i32>, piece: i32, rot: i32, px: i
 }
 
 function merge_piece(board: ptr<i32>, shape: ptr<i32>, piece: i32, rot: i32, px: i32, py: i32) -> void {
-    let y: i32 = 0
+    let mut y: i32 = 0
     while y < 4 {
-        let x: i32 = 0
+        let mut x: i32 = 0
         while x < 4 {
             if piece_cell(shape, piece, rot, x, y) {
                 let gx: i32 = px + x
@@ -78,25 +78,25 @@ function merge_piece(board: ptr<i32>, shape: ptr<i32>, piece: i32, rot: i32, px:
 }
 
 function clear_lines(board: ptr<i32>) -> void {
-    let y: i32 = 19
+    let mut y: i32 = 19
     while y >= 0 {
-        let full: bool = true
-        let x: i32 = 0
+        let mut full: bool = true
+        let mut x: i32 = 0
         while x < 10 {
             if board[y * 10 + x] == 0 { full = false }
             x = x + 1
         }
         if full {
-            let row: i32 = y
+            let mut row: i32 = y
             while row > 0 {
-                let col: i32 = 0
+                let mut col: i32 = 0
                 while col < 10 {
                     board[row * 10 + col] = board[(row - 1) * 10 + col]
                     col = col + 1
                 }
                 row = row - 1
             }
-            let col2: i32 = 0
+            let mut col2: i32 = 0
             while col2 < 10 {
                 board[col2] = 0
                 col2 = col2 + 1
@@ -153,7 +153,7 @@ function fill_instances(board: ptr<i32>, shape: ptr<i32>, piece: i32, rot: i32, 
     let start_x: f32 = (width - board_w) * 0.5 + tile_size * 0.5
     let start_y: f32 = (height - board_h) * 0.5 + tile_size * 0.5
 
-    let count: i32 = 0
+    let mut count: i32 = 0
     ui_layout_set_view(_ui_state, width, height)
     ui_layout(12, 22, 1) {
         ui_row(1, 0, 0, UI_JUSTIFY_CENTER) {
@@ -162,12 +162,12 @@ function fill_instances(board: ptr<i32>, shape: ptr<i32>, piece: i32, rot: i32, 
         }
     }
 
-    let i: i32 = 0
+    let mut i: i32 = 0
     while i < 200 {
         let r: i32 = i / 10
         let c: i32 = i - r * 10
-        let v: i32 = board[i]
-        let pc: i32 = 0
+        let mut v: i32 = board[i]
+        let mut pc: i32 = 0
         if piece_cell(shape, piece, rot, c - px, r - py) { pc = piece + 1 }
         if pc != 0 { v = pc }
 
@@ -255,17 +255,17 @@ function main() -> i32 {
     let rng_buf: array<i32, 1> = [1]
     let rng_ptr: ptr<i32> = rng_buf
 
-    let piece: i32 = rng_next(rng_ptr) % 7
-    let rot: i32 = 0
-    let px: i32 = 3
-    let py: i32 = 0
+    let mut piece: i32 = rng_next(rng_ptr) % 7
+    let mut rot: i32 = 0
+    let mut px: i32 = 3
+    let mut py: i32 = 0
 
-    let left_down: bool = false
-    let right_down: bool = false
-    let up_down: bool = false
-    let down_down: bool = false
+    let mut left_down: bool = false
+    let mut right_down: bool = false
+    let mut up_down: bool = false
+    let mut down_down: bool = false
 
-    let frame: i32 = 0
+    let mut frame: i32 = 0
     let drop_interval: i32 = 20
 
     while flow_vk_2048_should_close() == 0 && abi_renderer_begin_frame(renderer) == 1 {
@@ -303,7 +303,7 @@ function main() -> i32 {
                 px = 3
                 py = 0
                 if !can_place(board_ptr, shape_ptr, piece, rot, px, py) {
-                    let i: i32 = 0
+                    let mut i: i32 = 0
                     while i < 200 { board[i] = 0; i = i + 1 }
                 }
             }

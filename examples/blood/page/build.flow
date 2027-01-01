@@ -274,7 +274,7 @@ function x86_table() -> string {
     let mut html: string = "<table><thead><tr><th>Flow against blood</th><th>through C</th><th>through MLIR</th></tr></thead><tbody>"
     for i in 0 to sl_len(rows) {
         let row: string = sl_get(rows, i)
-        html = html + "<tr><td>" + sl_get(whats, i) + "</td><td>" + settled("2026-12-31-x86-a", row + "-c") + "</td><td>" + settled("2026-12-31-x86-a", row + "-mlir") + "</td></tr>"
+        html = html + "<tr><td>" + sl_get(whats, i) + "</td><td>" + settled("2027-01-01-x86-checked", row + "-c") + "</td><td>" + settled("2027-01-01-x86-checked", row + "-mlir") + "</td></tr>"
     }
     return html + "</tbody></table>"
 }
@@ -426,7 +426,7 @@ function main() -> i32 {
     cards = fill(cards, "code race_ok", code("mirrors", 52, 59))
     cards = fill(cards, "code scope", code("mirrors", 61, 0))
     run_or_stop(s_words("./flow compile examples/blood/page/outages.flow"))
-    cards = fill(cards, "outages", s_chomp_all(proc_output(proc_cmd("build/outages"))))
+    cards = fill(cards, "outages", s_chomp_all(proc_output(proc_cmd(env_or("FLOW_BUILD_ROOT", "build") + "/outages"))))
     cards = fill(cards, "edits", edits_html())
     cards = fill(cards, "claims", claims_table())
     cards = fill(cards, "x86", x86_table())

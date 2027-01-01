@@ -1,6 +1,6 @@
 $ flow init
 [93mProject already initialized (flow.toml exists)[0m
-[exit 0]
+[exit 1]
 == files
 F ./flow.toml
   | [package]

@@ -26,7 +26,10 @@ FLOWC_EXPORT="foo,bar" FLOWC_IN=prog.flow FLOWC_OUT=prog.c flowc
 ## Generated aliases
 
 flowc keeps the plain name of a function that is not overloaded and mangles
-overloads by parameter type (`pick(a: i32)` becomes `pick_i32`). With
+overloads by parameter type (`pick(a: i32)` becomes `pick_i32`). A function
+named like a C library or POSIX function, such as `send` or `write`, is
+emitted as `__flowc_libc_<name>` so the library keeps its own. `@flow_api`
+functions and `--library` units keep plain names. With
 `--export add --export pick`, the generated C ends with:
 
 ```c

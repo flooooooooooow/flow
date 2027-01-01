@@ -1,0 +1,37 @@
+# The netpoll path for a host with neither kqueue nor epoll reports what the
+# descriptor is ready for (#2660). It used to sleep and then answer "ready"
+# for every descriptor. The test builds that path here, with
+# FLOW_NETPOLL_FALLBACK, and drives it over a pipe.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const DRIVER: string = "#include <unistd.h>\n#include \"flow_netpoll.h\"\nint main(void) {\n    int fds[2];\n    if (pipe(fds) != 0) return 1;\n    if (flow_netpoll_poll_read(fds[0], 10) != 0) return 2;\n    if (flow_netpoll_poll_write(fds[1], 10) != 1) return 3;\n    if (write(fds[1], \"A\", 1) != 1) return 4;\n    if (flow_netpoll_poll_read(fds[0], 10) != 1) return 5;\n    close(fds[0]);\n    close(fds[1]);\n    if (flow_netpoll_poll_read(fds[0], 10) != -1) return 6;\n    return 0;\n}\n"
+
+function check_readiness() -> i32 {
+    let need: i32 = t_need("cc")
+    if need != T_PASS { return need }
+    let source: string = t_tmp() + "/netpoll_driver.c"
+    let binary: string = t_tmp() + "/netpoll_driver"
+    let _w: bool = write_text(source, DRIVER)
+    let argv: ptr<ProcStrs> = sl_of3("cc", "-DFLOW_NETPOLL_FALLBACK", "-I" + t_root() + "/runtime")
+    sl_push(argv, source)
+    sl_push(argv, t_root() + "/runtime/flow_netpoll.c")
+    sl_push(argv, "-o")
+    sl_push(argv, binary)
+    if not a_eq_int(t_run_argv(argv), 0, "cc exit status") {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_eq_int(t_run_argv(sl_of1(binary)), 0, "failed check number") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("netpoll_fallback")
+    t_end("readiness", check_readiness())
+    t_done()
+    return 0
+}

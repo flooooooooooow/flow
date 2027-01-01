@@ -1,4 +1,6 @@
 # One-Shot Bufferization must lower tensor values across user-defined calls.
+#
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

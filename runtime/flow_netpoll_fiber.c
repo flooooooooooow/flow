@@ -30,6 +30,7 @@ typedef struct {
     int done;
     int result; /* 1 ready, 0 timeout, -1 error */
     int in_use;
+    uint32_t turn; /* which use of the slot this is */
 } np_wait;
 
 static np_wait g_waits[FLOW_NP_WAITS];
@@ -39,6 +40,24 @@ static int g_np_thread_live = 0;
 static int g_np_stop = 0;
 static int g_np_fd = -1; /* kqueue or epoll fd */
 static int g_waits_inited = 0;
+
+/* A wait that ends leaves its losing registration behind: the timer when the
+ * descriptor was ready, the descriptor when the timer ran out. Its event can
+ * come after the slot has a new owner, so an event carries the turn of the
+ * wait that asked for it, and one from an earlier turn is dropped. Call both
+ * with g_waits_mu held. */
+#if defined(FLOW_USE_KQUEUE) || defined(FLOW_USE_EPOLL)
+static uintptr_t np_claim(int slot) {
+    g_waits[slot].turn++;
+    return (uintptr_t)g_waits[slot].turn * FLOW_NP_WAITS + (uintptr_t)slot;
+}
+
+static int np_waiting(uintptr_t tag) {
+    int slot = (int)(tag % FLOW_NP_WAITS);
+    return g_waits[slot].in_use && !g_waits[slot].done &&
+           (uintptr_t)g_waits[slot].turn * FLOW_NP_WAITS + (uintptr_t)slot == tag;
+}
+#endif
 
 static void waits_init_once(void) {
     if (g_waits_inited) return;
@@ -60,11 +79,11 @@ static void *netpoll_fiber_thread(void *arg) {
         int n = kevent(g_np_fd, NULL, 0, &ev, 1, &ts);
         if (n <= 0) continue;
 
-        int slot = (int)(intptr_t)ev.udata;
-        if (slot < 0 || slot >= FLOW_NP_WAITS) continue;
+        uintptr_t tag = (uintptr_t)ev.udata;
+        int slot = (int)(tag % FLOW_NP_WAITS);
 
         pthread_mutex_lock(&g_waits_mu);
-        if (g_waits[slot].in_use && !g_waits[slot].done) {
+        if (np_waiting(tag)) {
             int32_t fid = g_waits[slot].fiber_id;
             if (ev.filter == EVFILT_TIMER) {
                 g_waits[slot].result = 0;
@@ -124,6 +143,7 @@ static int32_t fiber_poll_filt(int32_t fd, int32_t timeout_ms, int16_t filt) {
             : flow_netpoll_poll_write(fd, timeout_ms);
     }
     g_waits[slot].in_use = 1;
+    uintptr_t tag = np_claim(slot);
     g_waits[slot].fiber_id = self;
     g_waits[slot].fd = fd;
     g_waits[slot].is_read = (filt == EVFILT_READ);
@@ -134,11 +154,11 @@ static int32_t fiber_poll_filt(int32_t fd, int32_t timeout_ms, int16_t filt) {
     struct kevent ch[2];
     int nch = 0;
     EV_SET(&ch[nch++], (uintptr_t)fd, filt, EV_ADD | EV_ONESHOT, 0, 0,
-           (void *)(intptr_t)slot);
+           (void *)tag);
     if (timeout_ms >= 0) {
         /* Unique timer ident per slot (avoid colliding with fds). */
         EV_SET(&ch[nch++], (uintptr_t)(0x40000000u + (unsigned)slot), EVFILT_TIMER,
-               EV_ADD | EV_ONESHOT, 0, (intptr_t)timeout_ms, (void *)(intptr_t)slot);
+               EV_ADD | EV_ONESHOT, 0, (intptr_t)timeout_ms, (void *)tag);
     }
     if (kevent(g_np_fd, ch, nch, NULL, 0, NULL) < 0) {
         pthread_mutex_lock(&g_waits_mu);
@@ -181,10 +201,10 @@ static void *netpoll_fiber_thread(void *arg) {
         struct epoll_event ev;
         int n = epoll_wait(g_np_fd, &ev, 1, 50);
         if (n <= 0) continue;
-        int slot = (int)(intptr_t)ev.data.ptr;
-        if (slot < 0 || slot >= FLOW_NP_WAITS) continue;
+        uintptr_t tag = (uintptr_t)ev.data.ptr;
+        int slot = (int)(tag % FLOW_NP_WAITS);
         pthread_mutex_lock(&g_waits_mu);
-        if (g_waits[slot].in_use && !g_waits[slot].done) {
+        if (np_waiting(tag)) {
             int32_t fid = g_waits[slot].fiber_id;
             if (ev.events & (EPOLLERR | EPOLLHUP)) g_waits[slot].result = -1;
             else g_waits[slot].result = 1;
@@ -236,6 +256,7 @@ static int32_t fiber_poll_epoll(int32_t fd, int32_t timeout_ms, int want_write) 
                           : flow_netpoll_poll_read(fd, timeout_ms);
     }
     g_waits[slot].in_use = 1;
+    uintptr_t tag = np_claim(slot);
     g_waits[slot].fiber_id = self;
     g_waits[slot].fd = fd;
     g_waits[slot].done = 0;
@@ -246,7 +267,7 @@ static int32_t fiber_poll_epoll(int32_t fd, int32_t timeout_ms, int want_write) 
     memset(&ev, 0, sizeof(ev));
     ev.events = want_write ? EPOLLOUT : EPOLLIN;
     ev.events |= EPOLLONESHOT | EPOLLET;
-    ev.data.ptr = (void *)(intptr_t)slot;
+    ev.data.ptr = (void *)tag;
     if (epoll_ctl(g_np_fd, EPOLL_CTL_ADD, fd, &ev) < 0) {
         /* Already registered — try MOD */
         if (epoll_ctl(g_np_fd, EPOLL_CTL_MOD, fd, &ev) < 0) {
@@ -339,6 +360,7 @@ void flow_netpoll_fiber_sleep_ms(int32_t ms) {
         return;
     }
     g_waits[slot].in_use = 1;
+    uintptr_t tag = np_claim(slot);
     g_waits[slot].fiber_id = self;
     g_waits[slot].fd = -1;
     g_waits[slot].done = 0;
@@ -347,7 +369,7 @@ void flow_netpoll_fiber_sleep_ms(int32_t ms) {
 
     struct kevent ch;
     EV_SET(&ch, (uintptr_t)(0x50000000u + (unsigned)slot), EVFILT_TIMER,
-           EV_ADD | EV_ONESHOT, 0, (intptr_t)ms, (void *)(intptr_t)slot);
+           EV_ADD | EV_ONESHOT, 0, (intptr_t)ms, (void *)tag);
     if (kevent(g_np_fd, &ch, 1, NULL, 0, NULL) < 0) {
         pthread_mutex_lock(&g_waits_mu);
         g_waits[slot].in_use = 0;

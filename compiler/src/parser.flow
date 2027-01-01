@@ -1495,6 +1495,62 @@ function flowc_parse_primary(p: ptr<Parser>) -> i32 {
     return node
 }
 
+# `{ value }`, one arm of an `if` used as a value.
+function flowc_parse_if_arm(p: ptr<Parser>) -> i32 {
+    if flowc_parser_check(p[0], TOK_LBRACE) == 0 {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    flowc_parser_advance(p)
+    let value: i32 = flowc_parse_expr(p)
+    if flowc_parser_check(p[0], TOK_RBRACE) == 0 {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    flowc_parser_advance(p)
+    return value
+}
+
+# An `if` used as a value, from its `if` or `elif`. `elif c { .. }` is the
+# same tree as `else { if c { .. } }`.
+function flowc_parse_if_value(p: ptr<Parser>) -> i32 {
+    let start: i32 = p[0].cur.start
+    flowc_parser_advance(p)
+    let cond: i32 = flowc_parse_expr(p)
+    if cond == AST_NONE {
+        return AST_NONE
+    }
+    let then_e: i32 = flowc_parse_if_arm(p)
+    if then_e == AST_NONE {
+        return AST_NONE
+    }
+    let mut else_e: i32 = AST_NONE
+    if flowc_parser_check_kw(p[0], KW_ELIF) == 1 {
+        if flowc_parser_enter(p) == 1 {
+            else_e = flowc_parse_if_value(p)
+        }
+        flowc_parser_leave(p)
+        if else_e == AST_NONE {
+            return AST_NONE
+        }
+    } elif flowc_parser_check_kw(p[0], KW_ELSE) == 1 {
+        flowc_parser_advance(p)
+        else_e = flowc_parse_if_arm(p)
+        if else_e == AST_NONE {
+            return AST_NONE
+        }
+    }
+    let id: i32 = flowc_ast_alloc(&p[0].arena, AST_IF_EXPR, start, p[0].cur.start)
+    if id == AST_NONE {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    p[0].arena.nodes[id].a = cond
+    p[0].arena.nodes[id].b = then_e
+    p[0].arena.nodes[id].c = else_e
+    return id
+}
+
 function flowc_parse_primary_nested(p: ptr<Parser>) -> i32 {
     let tok: Token = p[0].cur
     if tok.kind == TOK_BANG or tok.kind == TOK_MINUS or tok.kind == TOK_AMP or tok.kind == TOK_TILDE {
@@ -1546,49 +1602,9 @@ function flowc_parse_primary_nested(p: ptr<Parser>) -> i32 {
         p[0].arena.nodes[id].a = operand
         return id
     }
-    # `if cond { then } else { else }` in expression position
+    # `if cond { a } elif other { b } else { c }` in expression position
     if tok.kind == TOK_KEYWORD and tok.kw == KW_IF {
-        let start: i32 = tok.start
-        flowc_parser_advance(p)
-        let cond: i32 = flowc_parse_expr(p)
-        if cond == AST_NONE {
-            return AST_NONE
-        }
-        if flowc_parser_check(p[0], TOK_LBRACE) == 0 {
-            flowc_parser_fail(p)
-            return AST_NONE
-        }
-        flowc_parser_advance(p)
-        let then_e: i32 = flowc_parse_expr(p)
-        if flowc_parser_check(p[0], TOK_RBRACE) == 0 {
-            flowc_parser_fail(p)
-            return AST_NONE
-        }
-        flowc_parser_advance(p)
-        let mut else_e: i32 = AST_NONE
-        if flowc_parser_check_kw(p[0], KW_ELSE) == 1 {
-            flowc_parser_advance(p)
-            if flowc_parser_check(p[0], TOK_LBRACE) == 0 {
-                flowc_parser_fail(p)
-                return AST_NONE
-            }
-            flowc_parser_advance(p)
-            else_e = flowc_parse_expr(p)
-            if flowc_parser_check(p[0], TOK_RBRACE) == 0 {
-                flowc_parser_fail(p)
-                return AST_NONE
-            }
-            flowc_parser_advance(p)
-        }
-        let id: i32 = flowc_ast_alloc(&p[0].arena, AST_IF_EXPR, start, p[0].cur.start)
-        if id == AST_NONE {
-            flowc_parser_fail(p)
-            return AST_NONE
-        }
-        p[0].arena.nodes[id].a = cond
-        p[0].arena.nodes[id].b = then_e
-        p[0].arena.nodes[id].c = else_e
-        return id
+        return flowc_parse_if_value(p)
     }
     # `dbg expr` → AST_UNARY with ival=KW_DBG; cgen lowers to __flow_dbg(expr)
     if tok.kind == TOK_KEYWORD and tok.kw == KW_DBG {
@@ -3303,6 +3319,16 @@ function flowc_parse_struct(p: ptr<Parser>) -> i32 {
             return AST_NONE
         }
         let ty: i32 = flowc_parse_type(p)
+        # `name: T = value`: the default sits in the field's `c`.
+        let mut dflt: i32 = AST_NONE
+        if flowc_parser_check(p[0], TOK_EQ) == 1 {
+            flowc_parser_advance(p)
+            dflt = flowc_parse_expr(p)
+            if dflt == AST_NONE {
+                flowc_parser_fail(p)
+                return AST_NONE
+            }
+        }
         let field: i32 = flowc_ast_alloc(&p[0].arena, AST_FIELD, fs, p[0].cur.start)
         if field == AST_NONE {
             flowc_parser_fail(p)
@@ -3311,6 +3337,7 @@ function flowc_parse_struct(p: ptr<Parser>) -> i32 {
         p[0].arena.nodes[field].name_start = fs
         p[0].arena.nodes[field].name_end = fe
         p[0].arena.nodes[field].a = ty
+        p[0].arena.nodes[field].c = dflt
         fields = flowc_ast_chain_push(&p[0].arena, fields, field)
         if flowc_parser_check(p[0], TOK_COMMA) == 1 {
             flowc_parser_advance(p)
@@ -5967,7 +5994,117 @@ export function flowc_parse_program(p: ptr<Parser>) -> i32 {
     flowc_parse_resolve_enum_paths(p)
     flowc_parse_resolve_type_calls(p)
     flowc_parse_resolve_enum_arms(p)
+    flowc_parse_fill_defaults(p)
     return id
+}
+
+# A copy of a field default, so that no two literals share a node.
+function flowc_parse_clone_default(p: ptr<Parser>, e: i32) -> i32 {
+    if e == AST_NONE {
+        return AST_NONE
+    }
+    let id: i32 = flowc_ast_alloc(&p[0].arena, p[0].arena.nodes[e].kind, p[0].arena.nodes[e].start, p[0].arena.nodes[e].end)
+    if id == AST_NONE {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    p[0].arena.nodes[id] = p[0].arena.nodes[e]
+    p[0].arena.nodes[id].next = AST_NONE
+    let kind: i32 = p[0].arena.nodes[e].kind
+    if kind == AST_UNARY or kind == AST_FIELD {
+        p[0].arena.nodes[id].a = flowc_parse_clone_default(p, p[0].arena.nodes[e].a)
+    } elif kind == AST_STRUCT_LIT {
+        let mut fields: i32 = AST_NONE
+        let mut f: i32 = p[0].arena.nodes[e].a
+        while f != AST_NONE {
+            let g: i32 = flowc_parse_clone_default(p, f)
+            if g == AST_NONE {
+                return AST_NONE
+            }
+            fields = flowc_ast_chain_push(&p[0].arena, fields, g)
+            f = p[0].arena.nodes[f].next
+        }
+        p[0].arena.nodes[id].a = fields
+    }
+    return id
+}
+
+# The first struct that has a field with a default, or AST_NONE.
+function flowc_parse_first_default(p: ptr<Parser>) -> i32 {
+    let n: i32 = p[0].arena.len
+    let mut i: i32 = 0
+    while i < n {
+        if p[0].arena.nodes[i].kind == AST_STRUCT {
+            let mut f: i32 = p[0].arena.nodes[i].a
+            while f != AST_NONE {
+                if p[0].arena.nodes[f].c != AST_NONE {
+                    return i
+                }
+                f = p[0].arena.nodes[f].next
+            }
+        }
+        i = i + 1
+    }
+    return AST_NONE
+}
+
+# A struct literal that leaves out a field with a default gets the field
+# here, so the checker and both backends see a complete literal. A record
+# update takes its missing fields from its base.
+function flowc_parse_fill_defaults(p: ptr<Parser>) {
+    if p[0].keep_source == 1 {
+        return
+    }
+    let src: ptr<u8> = p[0].lex.input
+    let n: i32 = p[0].arena.len
+    # Most programs have no default. Then no literal is looked at.
+    let first: i32 = flowc_parse_first_default(p)
+    if first == AST_NONE {
+        return
+    }
+    let mut i: i32 = 0
+    while i < n {
+        if p[0].arena.nodes[i].kind == AST_STRUCT_LIT and p[0].arena.nodes[i].c == AST_NONE {
+            let mut st: i32 = AST_NONE
+            let mut j: i32 = first
+            while j < n and st == AST_NONE {
+                if p[0].arena.nodes[j].kind == AST_STRUCT and flowc_parse_span_eq(src, p[0].arena.nodes[i].name_start, p[0].arena.nodes[i].name_end, p[0].arena.nodes[j].name_start, p[0].arena.nodes[j].name_end) == 1 {
+                    st = j
+                }
+                j = j + 1
+            }
+            let mut f: i32 = AST_NONE
+            if st != AST_NONE {
+                f = p[0].arena.nodes[st].a
+            }
+            while f != AST_NONE {
+                if p[0].arena.nodes[f].c != AST_NONE {
+                    let mut given: i32 = 0
+                    let mut g: i32 = p[0].arena.nodes[i].a
+                    while g != AST_NONE {
+                        if flowc_parse_span_eq(src, p[0].arena.nodes[f].name_start, p[0].arena.nodes[f].name_end, p[0].arena.nodes[g].name_start, p[0].arena.nodes[g].name_end) == 1 {
+                            given = 1
+                        }
+                        g = p[0].arena.nodes[g].next
+                    }
+                    if given == 0 {
+                        let value: i32 = flowc_parse_clone_default(p, p[0].arena.nodes[f].c)
+                        let field: i32 = flowc_ast_alloc(&p[0].arena, AST_FIELD, p[0].arena.nodes[f].start, p[0].arena.nodes[f].end)
+                        if value == AST_NONE or field == AST_NONE {
+                            flowc_parser_fail(p)
+                            return
+                        }
+                        p[0].arena.nodes[field].name_start = p[0].arena.nodes[f].name_start
+                        p[0].arena.nodes[field].name_end = p[0].arena.nodes[f].name_end
+                        p[0].arena.nodes[field].a = value
+                        p[0].arena.nodes[i].a = flowc_ast_chain_push(&p[0].arena, p[0].arena.nodes[i].a, field)
+                    }
+                }
+                f = p[0].arena.nodes[f].next
+            }
+        }
+        i = i + 1
+    }
 }
 
 # `Enum.Variant` in an expression parses as a field access on the identifier

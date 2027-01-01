@@ -144,18 +144,18 @@
 </ul>
 <!-- next: bench -->
 <h3>Blood's own programs against Flow's, on a rented AMD EPYC</h3>
-<div class="claims claims-wide">{{x86}}<p>medians of 20 alternating pairs, both sides built for x86-64-v3. a second run named the same leader in every row. <a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-x86-a">every pair and version</a>.</p></div>
+<div class="claims claims-wide">{{x86}}<p>medians of 20 alternating pairs, both sides built for x86-64-v3 and both checked. one run. <a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2027-01-01-x86-checked">every pair and version</a>. the document walk row predates a change to the Flow program and needs a new run.</p></div>
 <h3>Historical results on one Mac</h3>
 <div class="claims">{{claims}}</div>
 <ul class="vs-why">
-  <li><a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31">every pair, input and command</a> behind the ms rows. Blood is ahead on regex there. Flow is ahead on both queries and on <a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-decimals">decimals</a>. the Mac was busy.</li>
-  <li>Flow maps the decimals file and Blood reads it into a buffer. over twenty passes that hardly counts. there the two parsers are level on the Mac, and blood's is 8% ahead of the MLIR build on the EPYC.</li>
+  <li><a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31">every pair, input and command</a> behind the ms rows. Blood is ahead on regex there. Flow is ahead on both queries and on <a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-decimals">decimals</a>. the Mac was busy. the document walk row predates a change to the Flow program and needs a new run.</li>
+  <li>Flow maps the decimals file and Blood reads it into a buffer. over twenty passes that hardly counts. there the two parsers are level on the Mac, and blood's is 18.5% ahead of the MLIR build on the EPYC.</li>
   <li>two leads came out smaller here, simdjson and libjpeg-turbo. two came out larger, and ripgrep held.</li>
   <li>blood's benchmark repo names a cloud AMD EPYC and this is an M4 Max, which moves all five.</li>
   <li>Flow took Blood's table layouts and parsers, with credit.</li>
   <li>a row is level when the runs do not settle who is ahead.</li>
-  <li>most of the JSON row is a checksum. the two test programs do not write it the same way, and Flow's skips a copy that Blood's makes.</li>
-  <li>Flow's test programs read through raw pointers, which nothing checks. Blood's are checked. checked Flow versions are next.</li>
+  <li>most of the JSON row is a checksum. in these runs the two test programs did not write it the same way, and Flow's skipped a copy that Blood's makes.</li>
+  <li>the search, query, decimal and JSON walk programs read through checked spans on x86-64. the deflate, inflate and JPEG programs have no checked run yet.</li>
   <li>the size tab is six small functions. Blood's page claims 1.36x over Rust for six bigger workloads, which Flow has not built yet.</li>
   <li>the library tabs and the cycle rows are best runs of Blood 0.0.28 and of Flow at 08984b873, 03d0eebe2 and 52805ba2a, December 2026.</li>
 </ul>

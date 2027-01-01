@@ -1,0 +1,28 @@
+# An `if` used as a value takes `elif`, which means what `else { if .. }`
+# means.
+#
+# Returns 0, or the number of the failing check.
+
+function pick(n: i32) -> i32 {
+    return if n == 1 { 10 } elif n == 2 { 20 } elif n == 3 { 30 } else { 40 }
+}
+
+function nested(n: i32) -> i32 {
+    return if n == 1 { 10 } else { if n == 2 { 20 } else { if n == 3 { 30 } else { 40 } } }
+}
+
+function main() -> i32 {
+    let mut n: i32 = 0
+    while n < 6 {
+        if pick(n) != nested(n) { return 1 }
+        n = n + 1
+    }
+    let second: i32 = if n == 0 { 1 } elif n == 6 { 2 } else { 3 }
+    if second != 2 { return 2 }
+    # Over several lines, inside a larger expression.
+    let sum: i32 = 1 + (if n < 0 { 1 }
+        elif n > 5 { 2 }
+        else { 3 })
+    if sum != 3 { return 3 }
+    return 0
+}

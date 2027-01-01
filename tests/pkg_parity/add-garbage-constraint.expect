@@ -1,5 +1,5 @@
 $ flow_pkg add json@not.a.version
-[exit 0]
+[exit 1]
 == stdout
 [91mPackage 'json' not found in registry (flow-packages).[0m
   Try: [94mflow search json[0m  or  [94mflow add --git <url> --name json[0m

@@ -255,7 +255,7 @@ is a keyword, while the linked file kept the name that parses.
 |-------------|----------|
 | Project vision | VISION.md / README.md |
 | Current priorities | ROADMAP.md |
-| Open questions | docs/project/Questions.md |
+| Open questions | docs/project/questions/ and docs/project/Questions.md |
 | Issue checklist | docs/project/issues-checklist.md |
 | Next actions | docs/NEXT.md |
 | Language rules | docs/LANGUAGE_SPEC.md |

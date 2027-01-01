@@ -199,6 +199,7 @@ function problems(sections: string, unlisted: string, pages: ptr<ProcStrs>) -> s
     let _h: bool = write_text(docs + "/home.md", "# home")
     let mut i: i32 = 0
     while i < sl_len(pages) {
+        let _d: bool = mkdir_p(docs + "/" + dirname_of(sl_get(pages, i)))
         let _p: bool = write_text(docs + "/" + sl_get(pages, i), "# page")
         i = i + 1
     }
@@ -244,6 +245,14 @@ function check_a_page_in_no_section_is_a_failure() -> i32 {
 function check_an_unlisted_page_with_a_reason_is_accepted() -> i32 {
     let p: string = problems(HOME_ONLY, "{\"internal.md\": \"internal runbook, not reader documentation\"}", sl_of1("internal.md"))
     return no_problems(p)
+}
+
+function check_an_unlisted_folder_covers_the_pages_below_it() -> i32 {
+    let u: string = "{\"records/\": \"one file per record\"}"
+    if no_problems(problems(HOME_ONLY, u, sl_of2("records/a.md", "records/b.md"))) != T_PASS {
+        return T_FAIL
+    }
+    return expect_problem(problems(HOME_ONLY, u, sl_of2("records/a.md", "records-old.md")), "records-old.md")
 }
 
 function check_an_unlisted_page_with_a_blank_reason_is_a_failure() -> i32 {
@@ -604,6 +613,8 @@ function main() -> i32 {
     t_end("a_page_in_no_section_is_a_failure", check_a_page_in_no_section_is_a_failure())
     t_start()
     t_end("an_unlisted_page_with_a_reason_is_accepted", check_an_unlisted_page_with_a_reason_is_accepted())
+    t_start()
+    t_end("an_unlisted_folder_covers_the_pages_below_it", check_an_unlisted_folder_covers_the_pages_below_it())
     t_start()
     t_end("an_unlisted_page_with_a_blank_reason_is_a_failure", check_an_unlisted_page_with_a_blank_reason_is_a_failure())
     t_start()

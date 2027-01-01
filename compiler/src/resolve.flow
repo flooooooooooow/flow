@@ -28,7 +28,7 @@ import .flow_blocks { flowc_flow_blocks_expand_in_place }
 import .pipeline_fusion { flowc_fuse_pipelines }
 import .shader_dsl { flowc_shader_expand_in_place }
 import .enum_payload { flowc_ep_expand_local_in_place, flowc_ep_expand_with_in_place, flowc_ep_exported_decls }
-import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place, flowc_derive_exported_templates }
+import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place, flowc_derive_exported_templates, flowc_derive_refinements }
 import .refine { flowc_refine_expand_with_in_place, flowc_refine_exports, flowc_refine_pick }
 import .array_size { flowc_array_size_any, flowc_array_size_exports, flowc_array_size_expand_in_place }
 import .embed { flowc_embed_expand_in_place }
@@ -36,7 +36,7 @@ import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place, flowc_task_blocks_reset }
 import .cap_state { flowc_cap_state_expand_in_place }
-import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads }
+import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads, flowc_cgen_is_libc_symbol }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
 import .sem_model { Sem, sem_new, sem_add_module }
@@ -410,10 +410,10 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
         }
     }
     let m2r: i32 = flowc_refine_expand_with_in_place(src, mf, cap, refined, rlen)
-    if refined != null {
-        free(refined)
-    }
     if m2r < 0 {
+        if refined != null {
+            free(refined)
+        }
         return m2r
     }
     # @derive writes functions after the struct or enum it sits on. It runs
@@ -428,10 +428,16 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
             tlen = flowc_xenum_imported(path, src, m2r, templates, FLOWC_XENUM_IMPORT_CAP, 1)
         }
     }
+    # A derived function checks the fields of a refinement type.
+    flowc_derive_refinements(refined, rlen)
     if tlen > 0 {
         m3 = flowc_derive_expand_with_in_place(src, m2r, cap, templates, tlen)
     } else {
         m3 = flowc_derive_expand_in_place(src, m2r, cap)
+    }
+    flowc_derive_refinements(null, 0)
+    if refined != null {
+        free(refined)
     }
     if templates != null {
         free(templates)
@@ -5312,12 +5318,16 @@ function flowc_resolve_emit_renames(buf: ptr<u8>, len: i32, mi: i32, undef: i32,
         if em == mi and flowc_resolve_needs_rename(buf, len, e) == 1 {
             let name: string = (buf + (e + 2)) as string
             let nl: i32 = strlen(name) as i32
-            if n + 6 * nl + 192 >= cap {
+            if n + 8 * nl + 256 >= cap {
                 return 0 - 1
             }
             n = flowc_resolve_put_rename(out, n, "", name, mi, undef)
             n = flowc_resolve_put_rename(out, n, "__flowc_fnadapt_", name, mi, undef)
             n = flowc_resolve_put_rename(out, n, "__flowc_na_", name, mi, undef)
+            # A C library name is emitted with a prefix already (#2610).
+            if flowc_cgen_is_libc_symbol(buf + (e + 2), 0, nl) == 1 {
+                n = flowc_resolve_put_rename(out, n, "__flowc_libc_", name, mi, undef)
+            }
         }
         e = flowc_resolve_next_entry(buf, e)
     }

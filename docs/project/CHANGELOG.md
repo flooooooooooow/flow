@@ -2,6 +2,8 @@
 
 All notable changes to FLOW will be documented in this file.
 
+Changes since the last release are also in `changelog/` in the repository, one file each.
+
 ## Unreleased
 
 - MLIR backend: a pointer into a const array that comes back from a function value stays valid (#2722).

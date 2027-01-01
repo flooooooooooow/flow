@@ -1,3 +1,4 @@
+flags --lenient
 # A type argument that is itself generic is part of the name, so the two
 # element types give two structs.
 + typedef struct Box_Box_f64 {

@@ -39,7 +39,7 @@ Compatibility, performance, security, lifetime, backend, or release implications
 ## Compatibility
 
 - [ ] No user-visible compatibility change.
-- [ ] Compatibility change is documented in `docs/project/CHANGELOG.md`.
+- [ ] Compatibility change has an entry file in `changelog/`.
 
 ## Security & AI Safety
 

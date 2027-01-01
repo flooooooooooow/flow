@@ -2,10 +2,9 @@
 
 This file tracks questions that need human resolution before the AI can proceed.
 
-Format:
-- Questions are added by AI when uncertain
-- Answers are added by human
-- Resolved questions move to the archive at the bottom
+New questions go in [`questions/`](questions/README.md), one file each. This
+page keeps the earlier ones, and its links stay valid. An answer to a question
+on this page is still written here.
 
 ---
 
@@ -346,7 +345,9 @@ lifetime rules for spans and pointers run in strict mode only.
 - Recommended: A, after one release in which B has shipped and the warning
   says the default will change.
 
-B is built (#2288). A needs the owner's decision.
+**Answer:** A, decided by the owner on 1 January 2027. A file can opt out with
+a `# flow:lenient - reason` line, and a command with `--lenient` or
+`FLOWC_LENIENT=1`. `flow test`, the repository sweep, keeps its two modes.
 
 ### When are constant array initializers evaluated? (#2126)
 

@@ -1,5 +1,6 @@
 # Sample for GitHub Linguist — sourced from https://github.com/flooooooooooow/flow/blob/main/examples/effects/showcase.flow
 # License: MIT (same as the Flow repository)
+# effects-mode: permissive
 #
 # Effect System Showcase: One Service, Many Worlds
 #

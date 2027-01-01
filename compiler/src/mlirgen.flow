@@ -112,7 +112,7 @@ import .mlir_complex {
 }
 import .mlir_symbol {
     mlg_module_of,
-    mlg_find_fn, mlg_same_params, mlg_put_fn_sym, mlg_fn_entry_of,
+    mlg_find_fn, mlg_same_params, mlg_put_fn_sym, mlg_fn_entry_of, mlg_takes_libc_prefix,
     mlg_add_fn, mlg_is_name_char
 }
 import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt, mlg_ct_puts, mlg_ct_put }
@@ -6979,6 +6979,9 @@ function mlg_emit_span_borrow(m: ptr<Mlg>, a: i32) -> i32 {
     if mlg_kind(m, a) == AST_INDEX and m[0].arena.nodes[a].ival != 0 {
         return mlg_emit_slice(m, a)
     }
+    if mlg_is_null(m, a) == 1 {
+        return mlg_zero(m, mlg_span_mt(m, a))
+    }
     let sft: i32 = mlg_expr_ft(m, a)
     let table: i32 = mlg_whole_const_array(m, a, sft, a)
     if table != AST_NONE {
@@ -8529,7 +8532,7 @@ function mlg_emit_struct_lit(m: ptr<Mlg>, e: i32) -> i32 {
                     val = mlg_emit_callback_closure(m, cb)
                     vt = fmt
                 } else {
-                    val = mlg_emit_expr(m, pv)
+                    val = mlg_emit_sized(m, pv, m[0].arena.nodes[f].a)
                     vt = mlg_val_mt(m, val, pv)
                 }
             }
@@ -10070,6 +10073,11 @@ function mlg_accessor_target(m: ptr<Mlg>, fnode: i32) -> i32 {
     if mlg_is_module_global(m, mlg_ns(m, name), mlg_ne(m, name)) == 0 {
         return AST_NONE
     }
+    # Returning an array as a span converts it, which the bare name does not.
+    let rt: i32 = m[0].arena.nodes[fnode].b
+    if rt != AST_NONE and mlg_ft_is_span(m, rt) == 1 and mlg_ft_is_span(m, mlg_expr_ft(m, v)) == 0 {
+        return AST_NONE
+    }
     return v
 }
 
@@ -11362,8 +11370,10 @@ function mlg_emit_record_update(m: ptr<Mlg>, e: i32) -> i32 {
             # The field takes the array itself.
             v = mlg_emit_llarr_value(m, val_e, mlg_field_member_mt(m, sf))
         } else {
-            v = mlg_emit_expr(m, val_e)
-            let vt: i32 = mlg_expr_mt(m, val_e)
+            # An array or null for a span field converts to it.
+            let to_span: bool = sf != AST_NONE and mlg_ft_is_span(m, m[0].arena.nodes[sf].a) == 1
+            v = if to_span { mlg_emit_as_span(m, val_e) } else { mlg_emit_expr(m, val_e) }
+            let vt: i32 = if to_span { mlg_val_mt(m, v, val_e) } else { mlg_expr_mt(m, val_e) }
             let mut ft: i32 = vt
             if sf != AST_NONE {
                 ft = mlg_ft_to_mt(m, m[0].arena.nodes[sf].a, f)
@@ -12137,9 +12147,35 @@ function mlg_emit_memref_lit(m: ptr<Mlg>, e: i32, hint: i32) -> i32 {
 }
 
 # Python generate_array_literal with an !llvm.array hint.
+# e where a span is expected and no callee decides how long it lives: a let, a
+# return, a struct literal field or a store. A fixed array is borrowed, null is
+# the empty span, and a whole const array is a copy in static storage, which is
+# still there after the function returns.
+function mlg_emit_as_span(m: ptr<Mlg>, e: i32) -> i32 {
+    let sft: i32 = mlg_expr_ft(m, e)
+    let mut fixed: i32 = if sft >= 0 and mlg_ft_is_array(m, sft) == 1 and mlg_ft_is_span(m, sft) == 0 { 1 } else { 0 }
+    if mlg_kind(m, e) == AST_IDENT {
+        let l: i32 = mlg_find_local(m, mlg_ns(m, e), mlg_ne(m, e))
+        if l >= 0 and m[0].l_llarr[l] != 0 { fixed = 1 }
+    }
+    let table: i32 = mlg_whole_const_array(m, e, sft, e)
+    if table != AST_NONE {
+        let buf: i32 = mlg_emit_kept_copy(m, table, 0)
+        let len: i32 = mlg_const_int(m, m[0].la_n[mlg_vllarr(m, buf) - MT_LLARR], MT_I64)
+        return mlg_build_span(m, buf, len, e)
+    }
+    if fixed == 1 or mlg_is_null(m, e) == 1 {
+        return mlg_emit_span_borrow(m, e)
+    }
+    return mlg_emit_expr(m, e)
+}
+
 # The value e where one of type ft is wanted. An array literal is built at
 # the size and element type of ft, so that a short one is padded with zeros.
 function mlg_emit_sized(m: ptr<Mlg>, e: i32, ft: i32) -> i32 {
+    if ft >= 0 and mlg_kind(m, e) != AST_ARRAY_LIT and mlg_ft_is_span(m, ft) == 1 {
+        return mlg_emit_as_span(m, e)
+    }
     if mlg_kind(m, e) != AST_ARRAY_LIT or ft < 0 {
         return mlg_emit_expr(m, e)
     }
@@ -12586,7 +12622,7 @@ function mlg_emit_let(m: ptr<Mlg>, st: i32) {
             if lcb >= 0 {
                 v = mlg_emit_callback_closure(m, lcb)
             } else {
-                v = mlg_emit_expr(m, init)
+                v = mlg_emit_sized(m, init, ty)
             }
         }
     }
@@ -12820,7 +12856,7 @@ function mlg_try_rupdate_return(m: ptr<Mlg>, st: i32, ret_expr: i32) -> i32 {
         if mlg_is_llarr_mt(fmt) == 1 {
             v_cast = mlg_emit_llarr_value(m, m[0].arena.nodes[f].a, fmt)
         } else {
-            let v: i32 = mlg_emit_expr(m, m[0].arena.nodes[f].a)
+            let v: i32 = mlg_emit_sized(m, m[0].arena.nodes[f].a, m[0].arena.nodes[fp].a)
             if m[0].err != 0 { return 0 }
             v_cast = mlg_cast(m, v, mlg_val_mt(m, v, m[0].arena.nodes[f].a), fmt)
         }
@@ -13132,7 +13168,7 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
                 return
             }
             # Python _store_module_global.
-            let mut sv: i32 = mlg_emit_expr(m, rhs)
+            let mut sv: i32 = mlg_emit_sized(m, rhs, mlg_expr_ft(m, target))
             if m[0].err != 0 {
                 return
             }
@@ -13184,7 +13220,7 @@ function mlg_emit_assign(m: ptr<Mlg>, st: i32) {
         if cb >= 0 {
             v = mlg_emit_callback_closure(m, cb)
         } else {
-            v = mlg_emit_expr(m, rhs)
+            v = mlg_emit_sized(m, rhs, if tk == AST_IDENT { mlg_expr_ft(m, target) } else { tft })
         }
     }
     if m[0].err != 0 {
@@ -26603,7 +26639,7 @@ function mlg_lc_declared(m: ptr<Mlg>, name: string) -> i32 {
     let mut i: i32 = 0
     while i < m[0].nfn {
         let f: i32 = m[0].fn_node[i]
-        if mlg_span_is(m, mlg_ns(m, f), mlg_ne(m, f), name) == 1 and mlg_libc_mode(m, i) == 0 {
+        if mlg_span_is(m, mlg_ns(m, f), mlg_ne(m, f), name) == 1 and mlg_libc_mode(m, i) == 0 and mlg_takes_libc_prefix(m, i) == 0 {
             return 1
         }
         i = i + 1

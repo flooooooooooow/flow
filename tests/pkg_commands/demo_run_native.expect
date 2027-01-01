@@ -6,7 +6,7 @@ $ flow demo-run-native @ROOT@/build/pkg-commands/demo_run_native @ROOT@/build/pk
 [92m✓ Built demo[0m
 [94mRunning demo...[0m
 sum 5 product 20
-[exit 0]
+[exit 1]
 == files
 D ./build
 F ./build/demo

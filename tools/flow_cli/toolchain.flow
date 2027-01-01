@@ -422,6 +422,9 @@ export function run_without_env(c: ptr<ProcCmd>, names: ptr<ProcStrs>) -> i32 {
 }
 
 # One lib/runtime/*.flow module as its own C library unit (#1030).
+# The file is written beside `c_out` and renamed over it. Another build may be
+# compiling the old one at that moment: written in place, it changed under the
+# C compiler, and clang crashed.
 export function flowc_emit_runtime_module(module: string, c_out: string) -> i32 {
     let driver: string = flow_resolve_flowc()
     if s_len(driver) == 0 {
@@ -431,8 +434,18 @@ export function flowc_emit_runtime_module(module: string, c_out: string) -> i32 
     cmd_env(c, "FLOWC_LIBRARY", "1")
     cmd_env(c, "FLOWC_LENIENT", "1")
     cmd_env(c, "FLOWC_IN", module)
-    cmd_env(c, "FLOWC_OUT", c_out)
-    return run_without_env(c, sl_of2("FLOWC_BUNDLE", "FLOWC_EXPORT"))
+    let tmp: string = c_out + "." + s_itoa(pid()) + ".tmp"
+    cmd_env(c, "FLOWC_OUT", tmp)
+    let rc: i32 = run_without_env(c, sl_of2("FLOWC_BUNDLE", "FLOWC_EXPORT"))
+    if rc != 0 {
+        rm_f(tmp)
+        return rc
+    }
+    if not move_file(tmp, c_out) {
+        error("cannot write " + c_out)
+        return 1
+    }
+    return 0
 }
 
 # True when a .flow file under `dir` (recursively) is newer than `bin`:
@@ -1452,6 +1465,14 @@ export function check_mlir_deps() {
 # ---------------------------------------------------------------------------
 
 export function compile_program_flowc(program: string) -> i32 {
+    if emit_program_c(program) != 0 {
+        return 1
+    }
+    return link_program_c(program)
+}
+
+# The first half of compile_program_flowc: build/NAME.c from the program.
+export function emit_program_c(program: string) -> i32 {
     require_flow_file(program)
     let basename: string = path_stem(program, ".flow")
     let build_dir: string = TC_BUILD_ROOT
@@ -1462,6 +1483,13 @@ export function compile_program_flowc(program: string) -> i32 {
         return 1
     }
     success("FLOW → C: " + basename + ".c")
+    return 0
+}
+
+# The second half: build/NAME from build/NAME.c.
+export function link_program_c(program: string) -> i32 {
+    let basename: string = path_stem(program, ".flow")
+    let build_dir: string = TC_BUILD_ROOT
     # FLOW_EMIT_ONLY=1 stops before the C compiler and the linker, in both
     # backends. compiler/scripts/mlir_vs_c.flow keys its results on the text.
     if s_eq(env("FLOW_EMIT_ONLY"), "1") {

@@ -1,0 +1,39 @@
+# A fixed array becomes a span in a let, a return, a struct literal field and
+# a store, as it does for a parameter (#2700). Exit 0 on success.
+
+struct Text { src: span<u8>, n: i32 }
+struct Holder { buf: array<u8, 4> }
+
+function second(t: ptr<Text>) -> i32 { return t.src[1] as i32 }
+function sum(s: span<u8>) -> i32 { return s[0] as i32 + s[3] as i32 }
+function view(h: ptr<Holder>) -> span<u8> { return h.buf }
+
+function main() -> i32 {
+    let mut b: [u8; 4] = [3; 4]
+    let mut t: Text = Text { src: b, n: 4 }
+    if second(&t) != 3 { return 1 }
+
+    let s: span<u8> = b
+    if s.len != 4 { return 2 }
+    b[3] = 9
+    if s[3] != 9 { return 3 }
+
+    let mut h: Holder = Holder { buf: [1, 2, 3, 4] }
+    let f: span<u8> = h.buf
+    if f.len != 4 or f[3] != 4 { return 4 }
+    if sum(h.buf) != 5 { return 5 }
+    if view(&h)[1] != 2 { return 6 }
+    let w: Text = Text { src: h.buf, n: 4 }
+    if w.src[2] != 3 { return 7 }
+
+    let mut m: span<u8> = b[0..1]
+    m = b
+    if m.len != 4 { return 8 }
+    m = h.buf
+    if m[3] != 4 { return 9 }
+    t.src = h.buf
+    if second(&t) != 2 { return 10 }
+    let u: Text = Text { ..w, src: b }
+    if u.src[3] != 9 { return 11 }
+    return 0
+}

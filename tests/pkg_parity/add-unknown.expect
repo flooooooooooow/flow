@@ -1,5 +1,5 @@
 $ flow_pkg add no_such_package
-[exit 0]
+[exit 1]
 == stdout
 [91mPackage 'no_such_package' not found in registry (flow-packages).[0m
   Try: [94mflow search no_such_package[0m  or  [94mflow add --git <url> --name no_such_package[0m

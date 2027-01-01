@@ -1,6 +1,6 @@
 $ flow publish
 [91mPackage is outside the Flow repo. Pass --git <url> [--tag vX.Y.Z] to publish.[0m
-[exit 0]
+[exit 1]
 == files
 F ./flow.toml
   | [package]

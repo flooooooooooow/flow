@@ -1,6 +1,6 @@
 # CI gating check, written in Flow.
 #
-# The `flowc goldens and MLIR (no Python)` job in .github/workflows/ci.yml
+# The `flowc goldens` job in .github/workflows/ci.yml
 # runs only when the `goldens` path filter of the `changes` job matches.
 # Pull requests and merge queue batches go through the same filter, so if a
 # file the goldens read is outside it, a pull request that edits the file
@@ -35,7 +35,7 @@ const CI: string = ".github/workflows/ci.yml"
 const CORPUS: string = "compiler/fixtures/mlir/corpus.d"
 const CACHE_ACTION: string = ".github/actions/flow-bin-cache/action.yml"
 const DIGEST_EXT: string = ".sha256"
-const JOB_NAME: string = "    name: flowc goldens and MLIR (no Python)"
+const JOB_NAME: string = "    name: flowc goldens (${{ matrix.part }}, no Python)"
 const SCRIPT_JOB_NAME: string = "    name: Script tests (shard ${{ matrix.shard }} of 4)"
 const SCRIPT_JOB_IF: string = "    if: |\n" +
     "      (\n" +

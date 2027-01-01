@@ -5,10 +5,13 @@
 # docs/project/CHANGELOG.md is a section. The heading matcher follows the
 # Python pattern `^## \[([^]]+)\](?:\s+-\s+.*)?$` under re.MULTILINE, which
 # is what the script this replaces used.
+#
+# It also checks the form of the entries in changelog/, one file per change.
 
 import .text { ft_out, ft_outln, ft_err, ft_errln, ft_eq, ft_len, ft_read_file, ft_slice, ft_at, ft_list_new, ft_list_push, ft_list_len, ft_list_get, ft_list_sort, ft_itoa, StrList }
 import .unicode { uc_decode, uc_len, uc_is_space }
 import .repo { rp_enter_root }
+import .changelog { cl_files, cl_problem }
 
 const CHANGELOG: string = "docs/project/CHANGELOG.md"
 const VERSION: string = "VERSION"
@@ -177,6 +180,22 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
         ft_errln("duplicate version headings in canonical changelog: " + join_sorted(unexpected))
         return 1
     }
+    let entries: ptr<StrList> = cl_files(".")
+    let mut bad: i32 = 0
+    i = 0
+    while i < ft_list_len(entries) {
+        let file: string = ft_list_get(entries, i)
+        let problem: string = cl_problem(file, ft_read_file(file))
+        if ft_len(problem) > 0 {
+            ft_errln(file + ": " + problem)
+            bad = bad + 1
+        }
+        i = i + 1
+    }
+    if bad > 0 {
+        return 1
+    }
+    ft_outln("changelog: " + ft_itoa(ft_list_len(entries)) + " entries wait for the next release")
     ft_outln("changelog: " + ft_itoa(total) + " historical sections; current " + version + " present")
     if ft_list_len(dups) > 0 {
         ft_outln("changelog: preserving documented legacy duplicate(s): " + join_sorted(dups))

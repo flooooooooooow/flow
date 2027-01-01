@@ -1,0 +1,101 @@
+# `flow test` in a project type checks each test in strict mode, with --strict
+# or without it, through both backends (#2660, #2276). FLOWC_LENIENT=1 makes a
+# type error a warning, and `--strict` wins over it.
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const WRONG: string = "function main() -> i32 {\n    let x: i32 = \"text\"\n    return 0\n}\n"
+const SOUND: string = "test \"adds\" {\n    expect 1 + 1 == 2\n}\n"
+const MESSAGE: string = "Variable 'x' initialized with string but annotated as i32"
+
+function project(name: string, file: string, text: string) -> string {
+    let dir: string = t_tmp() + "/" + name
+    let _d: bool = mkdir_p(dir + "/tests")
+    let _t: bool = write_text(dir + "/flow.toml", "[project]\nname = \"" + name + "\"\n")
+    let _w: bool = write_text(dir + "/tests/" + file, text)
+    return dir
+}
+
+# `flow test` with up to two options, from inside the project.
+function flow_test(dir: string, first: string, second: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of2(t_root() + "/flow", "test")
+    if s_len(first) > 0 { sl_push(argv, first) }
+    if s_len(second) > 0 { sl_push(argv, second) }
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(c, dir)
+    return t_run(c)
+}
+
+function said(text: string) -> bool {
+    return a_file_contains(t_out(), text) or a_file_contains(t_err(), text)
+}
+
+function shown() {
+    t_cat(t_out())
+    t_cat(t_err())
+}
+
+function check_default_fails() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    let dir: string = project("strict_default", "flow_test_strict_default.flow", WRONG)
+    if not a_eq_int(flow_test(dir, "", ""), 1, "exit status") {
+        shown()
+        return T_FAIL
+    }
+    env_set("FLOWC_LENIENT", "1")
+    let lenient: i32 = flow_test(dir, "", "")
+    let strict: i32 = flow_test(dir, "--strict", "")
+    env_unset("FLOWC_LENIENT")
+    if not a_eq_int(lenient, 0, "exit status with FLOWC_LENIENT=1") { return T_FAIL }
+    if not a_eq_int(strict, 1, "exit status with FLOWC_LENIENT=1 and --strict") { return T_FAIL }
+    return T_PASS
+}
+
+function check_strict_fails(name: string, backend: string) -> i32 {
+    let dir: string = project(name, "flow_test_" + name + ".flow", WRONG)
+    let rc: i32 = flow_test(dir, "--strict", backend)
+    if rc != 1 or not said("error: " + MESSAGE) {
+        outln("flow test --strict did not fail on the type error")
+        shown()
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_strict_c() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    return check_strict_fails("strict_c", "--backend=c")
+}
+
+function check_strict_mlir() -> i32 {
+    let need: i32 = t_need("mlir-opt mlir-translate")
+    if need != T_PASS { return need }
+    return check_strict_fails("strict_mlir", "--backend=mlir")
+}
+
+# The wrapper the runner writes around a `test` block is strict clean.
+function check_strict_passes_a_sound_block() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    let dir: string = project("strict_sound", "flow_test_strict_sound.flow", SOUND)
+    if not a_eq_int(flow_test(dir, "--strict", ""), 0, "exit status") {
+        shown()
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("flow_test_strict")
+    t_end("default_fails", check_default_fails())
+    t_end("strict_c", check_strict_c())
+    t_end("strict_mlir", check_strict_mlir())
+    t_end("strict_passes_a_sound_block", check_strict_passes_a_sound_block())
+    t_done()
+    return 0
+}

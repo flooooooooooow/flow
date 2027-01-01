@@ -169,6 +169,16 @@ flow test --sanitize=ub,asan
 flow test --profile=safety
 ```
 
+## Strict type checking
+
+A type error fails the test, as it stops `flow run` and `flow compile`. With
+`FLOWC_LENIENT=1` it is a warning and the test runs. `--strict` wins over that
+variable.
+
+```bash
+flow test --strict
+```
+
 You can also select the compiler host while the self-hosted compiler is converging:
 
 ```bash

@@ -21,6 +21,31 @@ Common run/compile options include `--backend=c|mlir`,
 `--sanitize=ub,asan,tsan`, `--profile=safety`, and `--show-flags` where
 applicable.
 
+## Tuned builds
+
+```bash
+flow compile --tune program.flow -- input.txt
+```
+
+This builds the program four ways, runs each with the arguments after `--`,
+and remembers the fastest. The candidates are `-O2` (the default), `-O3`,
+`-O3` for the native processor, and a `-O2` build guided by a profile of one
+run. The profile-guided build needs clang and `llvm-profdata`. The MLIR
+transform schedules are not tried, and `--tune` works with the C backend only.
+
+A candidate whose stdout or exit status differs from the default build's is
+refused. The candidates run in turn over five rounds. The default stays unless
+another is at least 3% and 3 ms faster by median and faster in four rounds.
+The program runs many times, so it must be safe to run again.
+
+The choice is written to `build/tune`, keyed by the generated C and by the
+machine and C compiler. A later `flow compile` of the same sources on the same
+machine follows it and says so. A record is ignored when the C flags or the
+`[native]` objects have changed, or when the record or its profile is damaged.
+`FLOW_TUNE=0` ignores every record, and so does setting `FLOW_OPT_LEVEL`.
+Without a record the build is the same as it was before. `flow run` does not
+read records.
+
 ## Domain runners
 
 | Command | Purpose |

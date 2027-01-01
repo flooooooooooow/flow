@@ -49,8 +49,9 @@ function main() -> i32 {
     if !same(quarter_of(13), "") { return 24 }
     if !same(quarter_of(255), "") { return 25 }
 
-    # "Option<Month> fits in one byte": a Month is one byte here too. Flow
-    # has no one-byte Option<Month>, so the check is Month.is.
+    # "Option<Month> fits in one byte": a Month is one byte here too, and
+    # so is an Option<Month> (tests/lang/test_option_niche.flow). Month.is
+    # is the check.
     if sizeof<u8>() != 1 { return 30 }
     if sizeof<Month>() != 1 { return 31 }
     if Month.is(0) { return 32 }

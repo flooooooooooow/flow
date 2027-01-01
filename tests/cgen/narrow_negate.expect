@@ -1,0 +1,6 @@
++ (int8_t)(-
++ (int16_t)(-
+exit 0
+stdout -128 neg
+stdout -128 -32768 -128 -5 -128 5
+stdout -127

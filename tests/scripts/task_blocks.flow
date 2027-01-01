@@ -2,6 +2,8 @@
 # calls of lib/stdlib/tasks.flow (compiler/src/task_blocks.flow). A task is
 # a call. These checks give the compiler a block that breaks that rule and
 # read what it says, and blocks that keep it.
+#
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

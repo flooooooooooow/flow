@@ -1,0 +1,56 @@
+# `@derive(Json)` on a struct with fields of refinement types. A value that
+# is read has to pass the type's check, and one that does not leaves the
+# field as it was.
+#
+# Returns 0, or the number of the failing check.
+
+import tests.fixtures.refinement.months { Month }
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+type Rate = u8 where self >= 40
+type Depth = i16 where self <= 100
+type Ratio = f32 where self >= 0.0
+
+@derive(Json)
+struct Heart {
+    rate: Rate,
+    depth: Depth,
+    ratio: Ratio,
+    month: Month
+}
+
+# 1 when reading `text` fails and `rate` keeps its 72.
+function refused(text: string) -> i32 {
+    let mut h: Heart = Heart { rate: Rate.of(72), depth: Depth.of(3), ratio: Ratio.of(0.5), month: Month.of(5) }
+    if Heart_json_decode(text, &h) { return 0 }
+    if h.rate as i32 != 72 { return 0 }
+    return 1
+}
+
+function main() -> i32 {
+    let h: Heart = Heart { rate: Rate.of(72), depth: Depth.of(3), ratio: Ratio.of(0.5), month: Month.of(5) }
+    let text: string = Heart_json_encode(h)
+    if strcmp(text, "{\"rate\":72,\"depth\":3,\"ratio\":0.5,\"month\":5}") != 0 { return 1 }
+    let mut back: Heart = Heart { rate: Rate.of(40), depth: Depth.of(0), ratio: Ratio.of(1.0), month: Month.of(1) }
+    if !Heart_json_decode(text, &back) { return 2 }
+    if back.rate as i32 != 72 or back.depth as i32 != 3 or back.month as i32 != 5 { return 3 }
+    # The predicate refuses it.
+    if refused("{\"rate\":39,\"depth\":3,\"ratio\":0.5,\"month\":5}") != 1 { return 4 }
+    # These wrap into a good value in a u8, and in an i64.
+    if refused("{\"rate\":328,\"depth\":3,\"ratio\":0.5,\"month\":5}") != 1 { return 5 }
+    if refused("{\"rate\":-184,\"depth\":3,\"ratio\":0.5,\"month\":5}") != 1 { return 6 }
+    if refused("{\"rate\":18446744073709551688,\"depth\":3,\"ratio\":0.5,\"month\":5}") != 1 { return 7 }
+    # Not a number.
+    if refused("{\"rate\":\"80\",\"depth\":3,\"ratio\":0.5,\"month\":5}") != 1 { return 8 }
+    # The other fields are checked too.
+    let mut other: Heart = h
+    if Heart_json_decode("{\"rate\":72,\"depth\":101,\"ratio\":0.5,\"month\":5}", &other) { return 9 }
+    if Heart_json_decode("{\"rate\":72,\"depth\":3,\"ratio\":-1.0,\"month\":5}", &other) { return 10 }
+    if Heart_json_decode("{\"rate\":72,\"depth\":3,\"ratio\":1e39,\"month\":5}", &other) { return 11 }
+    if Heart_json_decode("{\"rate\":72,\"depth\":3,\"ratio\":0.5,\"month\":13}", &other) { return 12 }
+    if other.depth as i32 != 3 or other.month as i32 != 5 { return 13 }
+    return 0
+}

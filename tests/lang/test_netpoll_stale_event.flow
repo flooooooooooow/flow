@@ -1,0 +1,50 @@
+# A fiber that waited on a ready descriptor leaves that wait's timer behind.
+# The timer used to end the next wait in the same slot early.
+
+import "stdlib/concurrent.flow"
+
+extern {
+    function flow_fiber_init() -> void
+    function flow_fiber_set_maxprocs(n: i32) -> void
+    function flow_fiber_spawn(fn: ptr<void>, arg: ptr<void>) -> i32
+    function flow_fiber_run_until(id: i32) -> void
+    function flow_netpoll_fiber_poll_read(fd: i32, timeout_ms: i32) -> i32
+    function flow_netpoll_fiber_sleep_ms(ms: i32) -> void
+}
+
+@cEmbed("#include <time.h>
+#include <unistd.h>
+static int32_t ready_pipe(void) {
+  int fds[2];
+  if (pipe(fds) != 0) return -1;
+  return write(fds[1], \"A\", 1) == 1 ? fds[0] : -1;
+}
+static int64_t wall_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}")
+
+extern {
+    function ready_pipe() -> i32
+    function wall_ms() -> i64
+}
+
+let mut ready: i32 = -2
+let mut slept: i64 = 0
+
+function wait_twice(arg: ptr<void>) -> void {
+    ready = flow_netpoll_fiber_poll_read(ready_pipe(), 40)
+    let start: i64 = wall_ms()
+    flow_netpoll_fiber_sleep_ms(300)
+    slept = wall_ms() - start
+}
+
+function main() -> i32 {
+    flow_fiber_set_maxprocs(1)
+    flow_fiber_init()
+    flow_fiber_run_until(flow_fiber_spawn(wait_twice as ptr<void>, null))
+    if ready != 1 { return 1 }
+    if slept < 290 { return 2 }
+    return 0
+}

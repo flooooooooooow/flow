@@ -321,13 +321,24 @@ export function reparse_bool_source(bytes: ptr<u8>, size: i32, obligation: ptr<B
     parser.names = names
     obligation.param_count = 0
     obligation.instruction_count = 0
+    obligation.guard_count = 0
 
     source_advance(&parser)
     if !take_word(&parser, "theorem") ||
         !(take_kind(&parser, BoolSourceKind.Name) || take_kind(&parser, BoolSourceKind.Claim)) ||
         !take_kind(&parser, BoolSourceKind.Open) || !source_params(&parser, obligation) ||
-        !take_kind(&parser, BoolSourceKind.BodyOpen) || !take_word(&parser, "therefore") ||
-        source_disjunction(&parser, obligation) < 0 || !take_kind(&parser, BoolSourceKind.BodyClose) {
+        !take_kind(&parser, BoolSourceKind.BodyOpen) {
+        return false
+    }
+    let guarded: bool = take_kind(&parser, BoolSourceKind.If)
+    if guarded {
+        if source_disjunction(&parser, obligation) < 0 { return false }
+        obligation.guard_count = obligation.instruction_count
+        if !take_kind(&parser, BoolSourceKind.BodyOpen) { return false }
+    }
+    if !take_word(&parser, "therefore") || source_disjunction(&parser, obligation) < 0 ||
+        !take_kind(&parser, BoolSourceKind.BodyClose) ||
+        (guarded && !take_kind(&parser, BoolSourceKind.BodyClose)) {
         return false
     }
 
@@ -345,7 +356,8 @@ export function bool_source_matches_obligation(bytes: ptr<u8>, size: i32, extrac
     let mut reparsed: BoolObligation
     let mut reparsed_names: [BoolParamName; 12]
     if !reparse_bool_source(bytes, size, &reparsed, &reparsed_names[0]) ||
-        reparsed.param_count != extracted.param_count || reparsed.instruction_count != extracted.instruction_count {
+        reparsed.param_count != extracted.param_count || reparsed.instruction_count != extracted.instruction_count ||
+        reparsed.guard_count != extracted.guard_count {
         return false
     }
     # Both readers index the same bytes. Matching both offsets also matches

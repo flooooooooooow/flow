@@ -52,7 +52,7 @@ neither.
   record what you chose and why in the pull request body.
 - A choice that belongs to the owner (new syntax or semantics, a public API,
   a compatibility break, release or security policy): write the question in
-  `docs/project/Questions.md` or on the issue, with the options and the one
+  `docs/project/questions/` or on the issue, with the options and the one
   you recommend. Label the issue `needs-owner`. Then take the next eligible
   item. One blocked item does not block the session.
 

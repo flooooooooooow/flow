@@ -1,0 +1,81 @@
+# `flow tool PATH` finds the shared helpers of scripts/tools, and doc_links
+# and wiki_links read no links inside fenced code (#2517).
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, proc_env }
+
+# A broken link in a backtick fence, an indented fence and a tilde fence.
+const FENCED: string = "```flow\nlet a = fs[1](7)\n```\n\n- item\n\n    ```\n    [x](missing-two.md)\n    ```\n\n~~~~\n~~~\n[x](missing-three.md)\n~~~~\n"
+
+function tool(name: string) -> string {
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "--path")
+    sl_push(argv, name)
+    if t_run_argv(argv) != 0 {
+        t_cat(t_err())
+        return ""
+    }
+    return s_chomp_all(read_text(t_out()))
+}
+
+# Run `binary` with the scratch directory as the repository.
+function check_tree(binary: string) -> i32 {
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(binary))
+    proc_env(c, "FLOW_REPO_ROOT", t_tmp())
+    let rc: i32 = t_run(c)
+    t_cat(t_out())
+    t_cat(t_err())
+    return rc
+}
+
+function check_tool_by_path() -> i32 {
+    let argv: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "scripts/tools/doc_links/main.flow")
+    sl_push2(argv, "--slug", "Two Words")
+    let rc: i32 = t_run_argv(argv)
+    t_cat(t_err())
+    if not a_eq_int(rc, 0, "flow tool PATH builds") { return T_FAIL }
+    if not a_file_is(t_out(), "two-words\n") { return T_FAIL }
+    return T_PASS
+}
+
+function git_add() -> bool {
+    let init: ptr<ProcStrs> = sl_of3("git", "-C", t_tmp())
+    sl_push2(init, "init", "-q")
+    let add: ptr<ProcStrs> = sl_of3("git", "-C", t_tmp())
+    sl_push2(add, "add", "-A")
+    return t_run_argv(init) == 0 and t_run_argv(add) == 0
+}
+
+function check_doc_links() -> i32 {
+    let bin: string = tool("doc_links")
+    if not a_true("doc_links built", s_len(bin) > 0) { return T_FAIL }
+    if not a_true("page", write_text(t_tmp() + "/a.md", FENCED)) { return T_FAIL }
+    if not a_true("tracked", git_add()) { return T_FAIL }
+    if not a_eq_int(check_tree(bin), 0, "fenced links are not read") { return T_FAIL }
+    if not a_true("page", write_text(t_tmp() + "/a.md", FENCED + "[x](missing-after.md)\n")) { return T_FAIL }
+    if not a_true("a link after the fences is read", check_tree(bin) != 0) { return T_FAIL }
+    return T_PASS
+}
+
+function check_wiki_links() -> i32 {
+    let bin: string = tool("wiki_links")
+    if not a_true("wiki_links built", s_len(bin) > 0) { return T_FAIL }
+    let page: string = t_tmp() + "/build/wiki/a.md"
+    if not a_true("wiki", mkdir_p(t_tmp() + "/build/wiki") and write_text(page, FENCED)) { return T_FAIL }
+    if not a_eq_int(check_tree(bin), 0, "fenced links are not read") { return T_FAIL }
+    if not a_true("page", write_text(page, FENCED + "[x](missing-after.md)\n")) { return T_FAIL }
+    if not a_true("a link after the fences is read", check_tree(bin) != 0) { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("tool_paths_and_fences")
+    t_start()
+    t_end("tool_by_path", check_tool_by_path())
+    t_start()
+    t_end("doc_links", check_doc_links())
+    t_start()
+    t_end("wiki_links", check_wiki_links())
+    t_done()
+    return 0
+}
