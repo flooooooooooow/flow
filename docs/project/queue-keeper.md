@@ -1,7 +1,7 @@
 # Queue keeper
 
 `flow tool queue_keeper` reads every open pull request and decides what the
-merge queue should do with it. A green pull request is enqueued. A pull
+merge queue should do with it. Only PRs opened by `godofecht` (GitHub user ID 11516291) qualify for automatic queueing. Missing authors and bots require manual review. Removing a label never grants eligibility. A pull
 request that needs work is labelled for an agent or for the owner. The rest
 are left alone until the next run.
 
@@ -53,13 +53,13 @@ The first rule that matches wins.
 
 | # | When | Decision | Step |
 |---|------|----------|------|
+| 0 | Author ID differs or is missing | `EXTERNAL` | add label `external`, never enqueue |
 | 1 | The base branch is not `main` | `STACKED` | add label `stacked` |
 | 2 | Draft | `SKIP` | |
 | 3 | Opened from a fork | `SKIP` | |
 | 4 | Label `hold` | `SKIP` | |
 | 5 | Already in the merge queue | `QUEUED` | |
 | 6 | Conflicts with `main` | `NEEDS_AGENT` | add label `needs-agent` |
-| 7 | Stage-A snapshot from the workflow | `ENQUEUE_JUMP` when checks pass, else `WAIT` | enqueue at the front |
 | 8 | Touches a guarded path, or has more than 100 files | `NEEDS_OWNER` | add label `needs-owner` |
 | 9 | Checks failed (`FAILURE` or `ERROR`) | `NEEDS_AGENT` | add label `needs-agent` |
 | 10 | Checks not finished (`PENDING`, `EXPECTED`, none) | `WAIT` | |
@@ -67,15 +67,16 @@ The first rule that matches wins.
 | 12 | Otherwise | `ENQUEUE` | enqueue |
 
 Enqueueing names the head commit the decision was made on, so GitHub
-refuses it when the branch has moved since. When GitHub refuses to put a
-snapshot at the front, the keeper enqueues it at the back. A failed enqueue
+refuses it when the branch has moved since. A failed enqueue
 is shown in the table and makes the run exit 1 after the remaining pull
 requests are handled.
 
 ### Labels
 
-The keeper owns three labels: `needs-agent`, `needs-owner` and `stacked`.
-Each run adds the one that matches the decision and removes any of the three
+The metadata-only external-pr workflow labels new and reopened non-owner PRs even when the keeper is in dry-run mode. The active keeper also handles existing open PRs.
+
+The keeper owns four labels: `external`, `needs-agent`, `needs-owner` and `stacked`.
+Each run adds the one that matches the decision and removes any of the four
 that no longer applies, so the labels show the current state.
 
 `hold` belongs to people. The keeper reads it and never adds or removes it.
@@ -113,19 +114,11 @@ is also stale while a pull request is open from a branch that starts with
 `integration/bootstrap-snapshot-` or `fix/regen-bootstrap`. When the keeper
 cannot read the history, it assumes stale.
 
-Rule 7 applies only when all three hold: the branch starts with
-`integration/bootstrap-snapshot-`, the author is the GitHub Actions account,
-and the files are the generated C, with or without its source hash stamp
-`compiler/bootstrap/flowc_stage_a.srchash`. Once checks pass, the keeper asks GitHub
-to place the matching pull request at the front of the queue. One that has
-the branch name alone falls through to the ordinary rules, including the
-guarded paths.
+Bot snapshots receive `external` and require manual review.
 
 ### Manual snapshot recovery
 
-If the keeper reports `Resource not accessible by integration` (#2420),
-a maintainer with merge access can queue the latest snapshot from a local
-checkout. First check the author, branch and files against rule 7 above.
+Verify the GitHub Actions author, the `integration/bootstrap-snapshot-` prefix and the generated files before manually queuing a snapshot.
 Check that the branch names the latest compiler-source merge. If a newer
 regeneration is running, wait for its pull request.
 
