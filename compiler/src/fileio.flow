@@ -19,26 +19,6 @@ export function flowc_stderr_write(text: string, size: i64) -> i64 {
     return write(2, text, size)
 }
 
-@cEmbed("#include <stdlib.h>
-#if defined(_WIN32)
-/* The commands the compiler runs are written for sh, and the C library here
- * gives a command to cmd.exe. So sh, from MSYS2 or Git for Windows, reads the
- * command from the environment. A path under /usr stays as it is written:
- * the headers MSYS2 keeps there belong to its own programs. */
-static const char *flowc_shell_command(const char *cmd) {
-  _putenv_s(\"FLOWC_SHELL_COMMAND\", cmd);
-  if (getenv(\"MSYS2_ARG_CONV_EXCL\") == 0) { _putenv_s(\"MSYS2_ARG_CONV_EXCL\", \"/usr/\"); }
-  return \"sh -c \\\"eval \\\\\\\"$FLOWC_SHELL_COMMAND\\\\\\\"\\\"\";
-}
-#else
-static const char *flowc_shell_command(const char *cmd) { return cmd; }
-#endif
-")
-
-extern {
-    function flowc_shell_command(cmd: string) -> string
-}
-
 extern {
     function fopen(path: string, mode: string) -> ptr<void>
     function fclose(fp: ptr<void>) -> i32
@@ -237,6 +217,26 @@ export function flowc_ast_cap(n: i32, floor: i32) -> i32 {
         return n / 2
     }
     return floor
+}
+
+# The commands the compiler runs are written for sh, and on Windows the C
+# library gives a command to cmd.exe. So there sh, from MSYS2 or Git for
+# Windows, reads the command from the environment. A path under /usr stays as
+# it is written: the headers MSYS2 keeps there belong to its own programs.
+function flowc_shell_command(cmd: string) -> string {
+    let os: string = getenv("OS")
+    let o: ptr<u8> = os
+    # Windows sets OS to Windows_NT.
+    if o == null or strlen(os) != 10 or o[0] != 87 or o[8] != 78 or o[9] != 84 {
+        return cmd
+    }
+    let _c: i32 = flowc_env_replace("FLOWC_SHELL_COMMAND", cmd)
+    let kept: string = getenv("MSYS2_ARG_CONV_EXCL")
+    let k: ptr<u8> = kept
+    if k == null {
+        let _e: i32 = flowc_env_replace("MSYS2_ARG_CONV_EXCL", "/usr/")
+    }
+    return "sh -c \"eval \\\"$FLOWC_SHELL_COMMAND\\\"\""
 }
 
 # Start a shell command and read its output through the stream.
