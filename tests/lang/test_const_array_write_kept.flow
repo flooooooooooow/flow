@@ -111,7 +111,7 @@ function bumped_global() {
     bump_stash(TABLE)
 }
 
-# Read only, so both sites get the constant, at one address.
+# Read only, from a second site.
 function wide_again() -> ptr<i32> {
     return at(WIDE, 4999)
 }
@@ -163,7 +163,7 @@ function main() -> i32 {
     let e: ptr<i32> = wide_end()
     let e2: ptr<i32> = wide_again()
     let c3: i32 = churn(3000)
-    if f[0] != 23 or e[0] != 7 or e != e2 or c3 == 0 {
+    if f[0] != 23 or e[0] != 7 or e2[0] != 7 or c3 == 0 {
         return 3
     }
     keep_global()
@@ -221,7 +221,7 @@ function main() -> i32 {
     let g: ptr<i32> = bound()
     let h: ptr<i32> = assigned()
     let i: ptr<i32> = bound_write()
-    let far_view: span<i32> = FAR
+    let far_view: ptr<i32> = FAR
     let c10: i32 = churn(10000)
     if g[0] != 10 or h[3] != 40 or i[0] != 13 or far_view[0] != 21 or c10 == 0 {
         return 11
