@@ -45,6 +45,7 @@
     "cli:audio": "AI_FLOW_HANDBOOK.md",
     "cli:bpf": "language/bpf.md",
     "cli:build": "AI_FLOW_HANDBOOK.md",
+    "cli:lint": "book/appendix-c-command-reference.md",
     "cli:build-native": "project/archive/ROADMAP-0.x.md",
     "cli:check": "AI_FLOW_HANDBOOK.md",
     "cli:clean": "book/appendix-c-command-reference.md",

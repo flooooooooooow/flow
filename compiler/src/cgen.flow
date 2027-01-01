@@ -16260,6 +16260,11 @@ function flowc_cgen_uses_ui_state(arena: AstArena, src: ptr<u8>) -> i32 {
 # `#line N "file"` before a statement (FLOWC_DEBUG_INFO=1), so a debugger
 # maps the C back to the .flow source, as the Python host's --debug-info
 # did. The directive starts on a fresh line wherever the statement lands.
+# The path of the last `#@line N PATH` passed over, which a generic function of
+# another module stands under (resolve.flow). Empty: the module's own file.
+let mut FLOWC_CGEN_MARK_S: i32 = 0
+let mut FLOWC_CGEN_MARK_E: i32 = 0
+
 function flowc_cgen_line_directive(w: ptr<CgenBuf>, src: ptr<u8>, pos: i32) {
     let mut i: i32 = 0
     let mut line: i32 = 1
@@ -16267,7 +16272,26 @@ function flowc_cgen_line_directive(w: ptr<CgenBuf>, src: ptr<u8>, pos: i32) {
         i = w[0].dbg_pos
         line = w[0].dbg_line
     }
+    if i == 0 {
+        FLOWC_CGEN_MARK_S = 0
+        FLOWC_CGEN_MARK_E = 0
+    }
     while i < pos and src[i] != 0 {
+        if src[i] == 35 and src[i + 1] == 64 and src[i + 2] == 108 and (i == 0 or src[i - 1] == 10) {
+            # `#@line N PATH`: the next line is line N of PATH.
+            let mut marked: i32 = 0
+            i = i + 7
+            while src[i] >= 48 and src[i] <= 57 {
+                marked = marked * 10 + src[i] as i32 - 48
+                i = i + 1
+            }
+            FLOWC_CGEN_MARK_S = i + 1
+            while src[i] != 0 and src[i] != 10 {
+                i = i + 1
+            }
+            FLOWC_CGEN_MARK_E = i
+            line = marked - 1
+        }
         if src[i] == 10 {
             line = line + 1
         }
@@ -16278,7 +16302,11 @@ function flowc_cgen_line_directive(w: ptr<CgenBuf>, src: ptr<u8>, pos: i32) {
     flowc_cgen_puts(w, "\n#line ")
     flowc_cgen_put_i32(w, line)
     flowc_cgen_puts(w, " \"")
-    flowc_cgen_puts(w, w[0].dbg_file)
+    if FLOWC_CGEN_MARK_E > FLOWC_CGEN_MARK_S {
+        flowc_cgen_put_span(w, src, FLOWC_CGEN_MARK_S, FLOWC_CGEN_MARK_E)
+    } else {
+        flowc_cgen_puts(w, w[0].dbg_file)
+    }
     flowc_cgen_puts(w, "\"\n")
 }
 

@@ -299,6 +299,39 @@ export function run_patch_smoke(args: ptr<ProcStrs>) -> i32 {
     return run_program(sl_of1(harness))
 }
 
+# flow build [options]: the project here, with the options of `flow compile`.
+# A program named after them is compiled on its own.
+export function build_project(args: ptr<ProcStrs>) -> i32 {
+    let rest: ptr<ProcStrs> = sl_new()
+    let mut file: bool = false
+    let mut i: i32 = 0
+    while i < sl_len(args) {
+        let a: string = sl_get(args, i)
+        if s_eq(a, "-h") or s_eq(a, "--help") {
+            outln("Usage: flow build [--release] [--backend=c|mlir] [--sanitize=...] [--profile=safety|flight] [--strict|--lenient] [-O0..-O3]")
+            return 0
+        }
+        if s_eq(a, "-r") or s_eq(a, "--release") {
+            env_set("FLOW_OPT_LEVEL", "3")
+        } elif s_eq(a, "-O0") or s_eq(a, "-O1") or s_eq(a, "-O2") or s_eq(a, "-O3") {
+            env_set("FLOW_OPT_LEVEL", s_from(a, 2))
+        } else {
+            sl_push(rest, a)
+            file = file or s_ends(a, ".flow")
+        }
+        i = i + 1
+    }
+    if file {
+        check_deps()
+        return compile_program_cli(rest)
+    }
+    if sl_len(rest) > 0 {
+        # Leaves the options in the environment, where the build finds them.
+        let _p: Parsed = parse_program_backend(rest)
+    }
+    return flow_pkg_native(sl_of1("build"))
+}
+
 export function compile_program_cli(args: ptr<ProcStrs>) -> i32 {
     # These flags are compile's own; after `--` they belong to the program.
     let mut key: string = ""
@@ -441,8 +474,9 @@ export function debug_program(args: ptr<ProcStrs>) -> i32 {
         } elif s_eq(a, "--no-launch") or s_eq(a, "--keep") {
             no_launch = true
         } elif s_eq(a, "-h") or s_eq(a, "--help") {
-            outln("Usage: flow debug <program.flow> [--break N|--break main] [--no-launch]")
+            outln("Usage: flow debug <program.flow> [--break N|FILE:LINE|main] [--no-launch]")
             outln("  --break N     Break at Flow source line N (LLDB/GDB)")
+            outln("  --break FILE:LINE  Break in an imported module")
             outln("  --break main  Break at main (default)")
             outln("  --no-launch   Build only; print paths and exit")
             cli_exit(0)
@@ -519,8 +553,13 @@ export function debug_program(args: ptr<ProcStrs>) -> i32 {
     } elif s_is_digits(break_spec) {
         break_cmd = "breakpoint set --file \"" + abs_program + "\" --line " + break_spec
         gdb_break = "break " + abs_program + ":" + break_spec
+    } elif s_rfind_byte(break_spec, 58) > 0 and s_is_digits(s_from(break_spec, s_rfind_byte(break_spec, 58) + 1)) {
+        # The file as written: a debugger matches the end of the #line path.
+        let colon: i32 = s_rfind_byte(break_spec, 58)
+        break_cmd = "breakpoint set --file \"" + s_slice(break_spec, 0, colon) + "\" --line " + s_from(break_spec, colon + 1)
+        gdb_break = "break " + break_spec
     } else {
-        error("--break expects 'main' or a numeric Flow line")
+        error("--break expects 'main', a Flow line or FILE:LINE")
         cli_exit(1)
     }
     if have("lldb") {

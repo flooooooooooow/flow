@@ -25,7 +25,7 @@ import .pkg_json {
     jd_parse_json, jd_parse_toml, jd_dump_json
 }
 import .semver { Semver, flowc_semver_parse, flowc_semver_cmp, flowc_semver_matches }
-import .fileio { flowc_read_file, flowc_write_file, flowc_io_system, flowc_io_mkdir, flowc_io_remove }
+import .fileio { flowc_read_file, flowc_write_file, flowc_io_system, flowc_io_mkdir, flowc_io_remove, flowc_io_replace, flowc_env_replace }
 import std.process { ProcCmd, ProcResult, proc_cmd, proc_arg, proc_cwd, proc_stdin, proc_stdout, proc_stderr, proc_run, proc_which, PROC_INHERIT, PROC_CAPTURE, PROC_NULL }
 
 extern {
@@ -2048,6 +2048,11 @@ function config_name(pm: ptr<Pm>, cfg: i32) -> string {
     return cfg_str(pm, pkg_table(pm, cfg, "package"), "name", "unnamed")
 }
 
+function build_root_asked() -> string {
+    let v: string = getenv("FLOW_BUILD_ROOT")
+    return if v as ptr<u8> == null { "" } else { v }
+}
+
 export function pm_build(pm: ptr<Pm>) -> bool {
     let cfg: i32 = pm_load_config(pm)
     if cfg < 0 {
@@ -2060,8 +2065,16 @@ export function pm_build(pm: ptr<Pm>) -> bool {
         say_color(RED, str_cat("Entry file not found: ", entry))
         return false
     }
-    if path_is_dir(build_dir(pm)) == false {
-        let _m: i32 = flowc_io_mkdir(build_dir(pm))
+    # FLOW_BUILD_ROOT when the caller set one, else the project's build/.
+    let mut out_dir: string = build_root_asked()
+    let mut shown: string = ""
+    if str_len(out_dir) == 0 {
+        out_dir = build_dir(pm)
+        shown = str_cat("build/", name)
+        let _m: i32 = flowc_io_mkdir(out_dir)
+        let _e: i32 = flowc_env_replace("FLOW_BUILD_ROOT", out_dir)
+    } else {
+        shown = path_join(out_dir, name)
     }
     say_color(BLUE, str_cat3("Building ", name, "..."))
     let argv: i32 = args1(pm, path_join(pm[0].repo_root, "flow"))
@@ -2070,7 +2083,12 @@ export function pm_build(pm: ptr<Pm>) -> bool {
     if run_or_report(pm, argv, "Build failed:") == false {
         return false
     }
-    say_color(GREEN, str_cat3(CHECK, " Built ", name))
+    # The program takes the name of the package.
+    let made: string = path_join(out_dir, path_stem(entry))
+    if str_eq(path_stem(entry), name) == false and path_exists(made) {
+        let _r: i32 = flowc_io_replace(made, path_join(out_dir, name))
+    }
+    say_color(GREEN, str_cat3(CHECK, " Built ", shown))
     return true
 }
 
