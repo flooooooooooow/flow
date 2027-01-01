@@ -688,6 +688,61 @@ function fl_trait_body(src: ptr<u8>, n: i32, ws: i32, we: i32) -> i32 {
     return 0 - 1
 }
 
+# The same for a trait in another text, by the name src[ws, we).
+function fl_trait_body_at(ext: ptr<u8>, extn: i32, src: ptr<u8>, ws: i32, we: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < extn {
+        let past: i32 = fl_opaque_end(ext, i, extn)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_ident(ext[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        let e: i32 = fl_ident_end(ext, i, extn)
+        if fl_word_is(ext, i, extn, "trait") {
+            let name: i32 = fl_skip(ext, e, extn)
+            let name_e: i32 = fl_ident_end(ext, name, extn)
+            let b: i32 = fl_skip(ext, name_e, extn)
+            let mut same: bool = name_e - name == we - ws and b < extn and ext[b] == 123
+            let mut k: i32 = 0
+            while same and k < we - ws {
+                same = ext[name + k] == src[ws + k]
+                k = k + 1
+            }
+            if same {
+                return b
+            }
+        }
+        i = e
+    }
+    return 0 - 1
+}
+
+# 1 when this file has `export trait Name`.
+function fl_is_exported(src: ptr<u8>, n: i32, ws: i32, we: i32) -> bool {
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        let name: i32 = fl_export_trait(src, i, n)
+        if name >= 0 and fl_same_word(src, name, n, ws, we) {
+            return true
+        }
+        i = fl_ident_end(src, i, n)
+    }
+    return false
+}
+
 # The types with `impl Name for T`, as pairs of offsets. Returns how many.
 function fl_impls(src: ptr<u8>, n: i32, ws: i32, we: i32, out: ptr<i32>, cap: i32) -> i32 {
     let mut count: i32 = 0
@@ -942,6 +997,468 @@ function fl_dyn(src: ptr<u8>, n: i32, cap: i32) -> i32 {
         i = i + 1
     }
     src[len] = 0
+    bb_free(out)
+    return len
+}
+
+# --- `dyn Trait` of an exported trait -----------------------------------------
+# The types that implement an exported trait can be in any file, so they have no
+# numbers. The file of `export trait Name` gets a struct of a pointer to the
+# value and one function pointer for each method. A file with
+# `&x as dyn Name` gets the functions for the type of its own `x`.
+
+# One method of a trait: its name, the bracket of its parameters, past their
+# end, where its `->` is or -1, and where its line ends.
+struct DynMethod {
+    name: i32,
+    name_e: i32,
+    lp: i32,
+    rp: i32,
+    arrow: i32,
+    line: i32
+}
+
+# Read the next method from `i` on, before `end`. Returns where to go on, 0
+# when there is none, or -1 after a message.
+function fl_next_method(src: ptr<u8>, at: i32, end: i32, n: i32, m: ptr<DynMethod>) -> i32 {
+    let mut i: i32 = at
+    while i < end {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        if fl_word_is(src, i, n, "function") == false {
+            i = fl_ident_end(src, i, n)
+            continue
+        }
+        m[0].name = fl_skip(src, i + 8, n)
+        m[0].name_e = fl_ident_end(src, m[0].name, n)
+        m[0].lp = fl_skip(src, m[0].name_e, n)
+        m[0].rp = fl_close(src, m[0].lp, n)
+        if m[0].rp < 0 or fl_word_is(src, fl_skip(src, m[0].lp + 1, n), n, "self") == false {
+            fl_report(src, i, "every method of an exported trait takes `self`")
+            return 0 - 1
+        }
+        let mut line: i32 = m[0].rp
+        while line < end and src[line] != 10 and src[line] != 35 and src[line] != 59 {
+            line = line + 1
+        }
+        m[0].line = line
+        let arrow: i32 = fl_skip(src, m[0].rp, n)
+        m[0].arrow = if arrow + 1 < line and src[arrow] == 45 and src[arrow + 1] == 62 { arrow } else { 0 - 1 }
+        return line
+    }
+    return 0
+}
+
+# Append the parameters after `self`, each with a `, ` before it: 0 the names
+# and types, 1 the types, 2 the names.
+function fl_put_params(out: ptr<ByteBuf>, src: ptr<u8>, n: i32, m: DynMethod, what: i32) {
+    let mut k: i32 = fl_skip(src, m.lp + 1, n) + 4
+    while k < m.rp - 1 {
+        k = fl_skip(src, k, n)
+        if src[k] != 44 {
+            break
+        }
+        let a: i32 = fl_skip(src, k + 1, n)
+        let a_e: i32 = fl_ident_end(src, a, n)
+        if a_e == a {
+            break
+        }
+        let ty: i32 = fl_skip(src, fl_skip(src, a_e, n) + 1, n)
+        let ty_e: i32 = fl_type_end(src, ty, n)
+        bb_puts(out, ", ")
+        if what != 1 {
+            bb_put_span(out, src, a, a_e)
+        }
+        if what == 0 {
+            bb_puts(out, ": ")
+        }
+        if what != 2 {
+            bb_put_span(out, src, ty, ty_e)
+        }
+        k = ty_e
+    }
+}
+
+function fl_put_result(out: ptr<ByteBuf>, src: ptr<u8>, m: DynMethod) {
+    if m.arrow >= 0 {
+        bb_putc(out, 32)
+        bb_put_span(out, src, m.arrow, m.line)
+    }
+}
+
+# Append the struct of an exported trait and its methods.
+function fl_put_table(out: ptr<ByteBuf>, src: ptr<u8>, n: i32, ws: i32, we: i32, body: i32) -> bool {
+    let end: i32 = fl_close(src, body, n) - 1
+    let mut m: DynMethod = DynMethod { name: 0, name_e: 0, lp: 0, rp: 0, arrow: 0, line: 0 }
+    bb_puts(out, "\nexport struct __dyn_")
+    bb_put_span(out, src, ws, we)
+    bb_puts(out, " { data: ptr<u8>")
+    let mut i: i32 = fl_next_method(src, body + 1, end, n, &m)
+    while i > 0 {
+        bb_puts(out, ", f_")
+        bb_put_span(out, src, m.name, m.name_e)
+        bb_puts(out, ": cfn(ptr<u8>")
+        fl_put_params(out, src, n, m, 1)
+        bb_putc(out, 41)
+        if m.arrow >= 0 {
+            fl_put_result(out, src, m)
+        } else {
+            bb_puts(out, " -> void")
+        }
+        i = fl_next_method(src, i, end, n, &m)
+    }
+    if i < 0 {
+        return false
+    }
+    bb_puts(out, " }\nimpl __dyn_")
+    bb_put_span(out, src, ws, we)
+    bb_puts(out, " {\n")
+    i = fl_next_method(src, body + 1, end, n, &m)
+    while i > 0 {
+        bb_puts(out, "function ")
+        bb_put_span(out, src, m.name, m.name_e)
+        bb_puts(out, "(self")
+        fl_put_params(out, src, n, m, 0)
+        bb_putc(out, 41)
+        fl_put_result(out, src, m)
+        bb_puts(out, " {\nlet __f: cfn(ptr<u8>")
+        fl_put_params(out, src, n, m, 1)
+        bb_putc(out, 41)
+        if m.arrow >= 0 {
+            fl_put_result(out, src, m)
+        } else {
+            bb_puts(out, " -> void")
+        }
+        bb_puts(out, " = self.f_")
+        bb_put_span(out, src, m.name, m.name_e)
+        bb_puts(out, if m.arrow >= 0 { "\nreturn __f(self.data" } else { "\n__f(self.data" })
+        fl_put_params(out, src, n, m, 2)
+        bb_puts(out, ")\n}\n")
+        i = fl_next_method(src, i, end, n, &m)
+    }
+    bb_puts(out, "}\n")
+    return true
+}
+
+# `__dyn_Name_Type_tag`: the function that makes a `dyn Name` of a `Type`. The
+# tag is this file's own, so two files can each have one.
+function fl_put_maker(out: ptr<ByteBuf>, src: ptr<u8>, ws: i32, we: i32, ts: i32, te: i32, tag: i32) {
+    bb_puts(out, "__dyn_")
+    bb_put_span(out, src, ws, we)
+    bb_putc(out, 95)
+    bb_put_span(out, src, ts, te)
+    bb_putc(out, 95)
+    bb_put_i32(out, tag)
+}
+
+# Append that function and one for each method of the trait, whose text is
+# tsrc[0..tn] with its `{` at `body`.
+function fl_put_makers(out: ptr<ByteBuf>, src: ptr<u8>, ws: i32, we: i32, ts: i32, te: i32, tag: i32, tsrc: ptr<u8>, tn: i32, body: i32) {
+    let end: i32 = fl_close(tsrc, body, tn) - 1
+    let mut m: DynMethod = DynMethod { name: 0, name_e: 0, lp: 0, rp: 0, arrow: 0, line: 0 }
+    let fields: ptr<ByteBuf> = bb_new(1024)
+    let mut i: i32 = fl_next_method(tsrc, body + 1, end, tn, &m)
+    while i > 0 {
+        bb_puts(out, "\nfunction ")
+        fl_put_maker(out, src, ws, we, ts, te, tag)
+        bb_putc(out, 95)
+        bb_put_span(out, tsrc, m.name, m.name_e)
+        bb_puts(out, "(__p: ptr<u8>")
+        fl_put_params(out, tsrc, tn, m, 0)
+        bb_putc(out, 41)
+        fl_put_result(out, tsrc, m)
+        bb_puts(out, " {\nlet __q: ptr<")
+        bb_put_span(out, src, ts, te)
+        bb_puts(out, "> = __p as ptr<")
+        bb_put_span(out, src, ts, te)
+        bb_puts(out, if m.arrow >= 0 { ">\nreturn __q[0]." } else { ">\n__q[0]." })
+        bb_put_span(out, tsrc, m.name, m.name_e)
+        bb_putc(out, 40)
+        # The names after `self`, without the first comma.
+        let names: ptr<ByteBuf> = bb_new(256)
+        fl_put_params(names, tsrc, tn, m, 2)
+        if names.len > 2 {
+            bb_put_span(out, names.p, 2, names.len)
+        }
+        bb_free(names)
+        bb_puts(out, ")\n}\n")
+        bb_puts(fields, ", f_")
+        bb_put_span(fields, tsrc, m.name, m.name_e)
+        bb_puts(fields, ": ")
+        fl_put_maker(fields, src, ws, we, ts, te, tag)
+        bb_putc(fields, 95)
+        bb_put_span(fields, tsrc, m.name, m.name_e)
+        i = fl_next_method(tsrc, i, end, tn, &m)
+    }
+    bb_puts(out, "\nfunction ")
+    fl_put_maker(out, src, ws, we, ts, te, tag)
+    bb_puts(out, "(__p: ptr<")
+    bb_put_span(out, src, ts, te)
+    bb_puts(out, ">) -> __dyn_")
+    bb_put_span(out, src, ws, we)
+    bb_puts(out, " {\nreturn __dyn_")
+    bb_put_span(out, src, ws, we)
+    bb_puts(out, " { data: __p as ptr<u8>")
+    bb_put_span(out, fields.p, 0, fields.len)
+    bb_puts(out, " }\n}\n")
+    bb_free(fields)
+}
+
+# Where `export trait` names its trait, when the word at i is that `export`.
+function fl_export_trait(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    if fl_word_is(src, i, n, "export") == false {
+        return 0 - 1
+    }
+    let t: i32 = fl_skip(src, i + 6, n)
+    return if fl_word_is(src, t, n, "trait") { fl_skip(src, t + 5, n) } else { 0 - 1 }
+}
+
+# Copy each `export trait Name { ... }` of src to out as `trait Name { ... }`.
+# Returns the length.
+export function flowc_exported_traits(src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32) -> i32 {
+    let mut o: i32 = 0
+    if not bb_has_text(src, n, "trait") {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        let name: i32 = fl_export_trait(src, i, n)
+        if name >= 0 {
+            let b: i32 = fl_skip(src, fl_ident_end(src, name, n), n)
+            let e: i32 = if b < n and src[b] == 123 { fl_close(src, b, n) } else { 0 - 1 }
+            let from: i32 = fl_skip(src, i + 6, n)
+            if e > 0 and o + (e - from) + 2 < cap {
+                for k in from..e {
+                    out[o] = src[k]
+                    o = o + 1
+                }
+                out[o] = 10
+                o = o + 1
+                i = e
+                continue
+            }
+        }
+        i = fl_ident_end(src, i, n)
+    }
+    return o
+}
+
+# 1 when this file declares the struct src[ws, we).
+function fl_has_struct(src: ptr<u8>, n: i32, ws: i32, we: i32) -> bool {
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        if fl_word_is(src, i, n, "struct") and fl_same_word(src, fl_skip(src, i + 6, n), n, ws, we) {
+            return true
+        }
+        i = fl_ident_end(src, i, n)
+    }
+    return false
+}
+
+# 1 when this file gives the trait src[ws, we) to the type named at ty.
+function fl_has_impl(src: ptr<u8>, n: i32, ws: i32, we: i32, ty: i32) -> bool {
+    let mut impls: array<i32, 128> = []
+    let count: i32 = fl_impls(src, n, ws, we, &impls[0], 64)
+    for k in 0..count {
+        if fl_same_word(src, ty, n, impls[k * 2], impls[k * 2 + 1]) {
+            return true
+        }
+    }
+    return false
+}
+
+# 1 when the text may use an exported trait of another file: it has
+# `dyn Name`, or an `impl` and an import with a list.
+export function flowc_dyn_needs_imports(src: ptr<u8>, n: i32) -> bool {
+    return bb_has_text(src, n, "dyn ") or (bb_has_text(src, n, "impl ") and bb_has_text(src, n, "import "))
+}
+
+# 1 when i is inside the `{ }` of an import.
+function fl_in_import(src: ptr<u8>, i: i32) -> bool {
+    let mut k: i32 = i - 1
+    while k >= 0 and src[k] != 123 {
+        if src[k] == 125 or src[k] == 40 or src[k] == 58 {
+            return false
+        }
+        k = k - 1
+    }
+    if k < 0 {
+        return false
+    }
+    while k > 0 and src[k - 1] != 10 {
+        k = k - 1
+    }
+    return fl_word_is(src, k, i, "import")
+}
+
+# Rewrite `export trait`, and `dyn Name` of an exported trait. ext[0..extn]
+# has the exported traits of the files this one imports. `alone` says that the
+# imports were not read, so a name is taken on trust. Returns the new length,
+# or -1 after a message.
+export function flowc_dyn_expand_in_place(src: ptr<u8>, n: i32, cap: i32, ext: ptr<u8>, extn: i32, tag: i32, alone: bool) -> i32 {
+    if not (bb_has_text(src, n, "trait") or bb_has_text(src, n, "dyn ") or extn > 0) {
+        return n
+    }
+    let out: ptr<ByteBuf> = bb_new(n + 8192)
+    let tail: ptr<ByteBuf> = bb_new(4096)
+    # The pairs of trait and type that need a maker: four offsets each.
+    let mut made: array<i32, 256> = []
+    let mut count: i32 = 0
+    let mut done: i32 = 0
+    let mut ok: bool = true
+    let mut i: i32 = 0
+    while i < n and ok {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        let e: i32 = fl_ident_end(src, i, n)
+        let named: i32 = fl_export_trait(src, i, n)
+        if named >= 0 {
+            let named_e: i32 = fl_ident_end(src, named, n)
+            let b: i32 = fl_skip(src, named_e, n)
+            if b < n and src[b] == 123 and fl_close(src, b, n) > 0 {
+                bb_put_span(out, src, done, i)
+                bb_puts(out, "      ")
+                done = i + 6
+                ok = fl_put_table(tail, src, n, named, named_e, b)
+                i = b
+                continue
+            }
+        }
+        if extn > 0 and fl_trait_body_at(ext, extn, src, i, e) >= 0 and fl_in_import(src, i) {
+            bb_put_span(out, src, done, i)
+            bb_puts(out, "__dyn_")
+            done = i
+            i = e
+            continue
+        }
+        if fl_word_is(src, i, n, "dyn") == false {
+            i = e
+            continue
+        }
+        let name: i32 = fl_skip(src, e, n)
+        let name_e: i32 = fl_ident_end(src, name, n)
+        if name_e == name or name == e or src[name] < 65 or src[name] > 90 {
+            i = e
+            continue
+        }
+        let mut tsrc: ptr<u8> = src
+        let mut tn: i32 = n
+        let mut body: i32 = fl_trait_body(src, n, name, name_e)
+        if body >= 0 and not fl_is_exported(src, n, name, name_e) {
+            # A trait of this file alone: fl_dyn numbers its types.
+            i = name_e
+            continue
+        }
+        if body < 0 {
+            body = if extn > 0 { fl_trait_body_at(ext, extn, src, name, name_e) } else { 0 - 1 }
+            tsrc = ext
+            tn = extn
+        }
+        if body < 0 and not alone {
+            fl_report(src, i, "no `trait` of this name here, and no imported file has an `export trait` of it")
+            ok = false
+            continue
+        }
+        let as_at: i32 = fl_before(src, i)
+        let is_cast: bool = as_at > 1 and src[as_at] == 115 and src[as_at - 1] == 97 and fl_ident(src[as_at - 2] as i32) == false
+        if is_cast and body >= 0 {
+            let x_e: i32 = fl_before(src, as_at - 1) + 1
+            let mut x: i32 = x_e
+            while x > 0 and fl_ident(src[x - 1] as i32) {
+                x = x - 1
+            }
+            let ty: i32 = if x > done and src[x - 1] == 38 { fl_declared_type(src, x - 1, n, x, x_e, true) } else { 0 - 1 }
+            let ty_e: i32 = if ty >= 0 { fl_ident_end(src, ty, n) } else { 0 }
+            if ty < 0 or ty_e == ty or src[ty_e] == 60 or src[ty_e] == 46 {
+                fl_report(src, i, "write `&x as dyn Trait` with x a variable whose struct type is written")
+                ok = false
+                continue
+            }
+            # A struct of this file with no `impl` here. One of another file is
+            # left to the checker, which knows that file's methods.
+            if fl_has_struct(src, n, ty, ty_e) and not fl_has_impl(src, n, name, name_e, ty) {
+                fl_report(src, i, "this type has no `impl` of the trait it is given as")
+                ok = false
+                continue
+            }
+            bb_put_span(out, src, done, x - 1)
+            fl_put_maker(out, src, name, name_e, ty, ty_e, tag)
+            bb_puts(out, "(&")
+            bb_put_span(out, src, x, x_e)
+            bb_putc(out, 41)
+            let mut k: i32 = 0
+            while k < count and not (fl_same_word(src, made[k * 4], n, name, name_e) and fl_same_word(src, made[k * 4 + 2], n, ty, ty_e)) {
+                k = k + 1
+            }
+            if k == count and count < 64 {
+                made[count * 4] = name
+                made[count * 4 + 1] = name_e
+                made[count * 4 + 2] = ty
+                made[count * 4 + 3] = ty_e
+                count = count + 1
+                fl_put_makers(tail, src, name, name_e, ty, ty_e, tag, tsrc, tn, body)
+            } elif k == count {
+                fl_report(src, i, "more than 64 types given as `dyn` in one file")
+                ok = false
+            }
+        } else {
+            bb_put_span(out, src, done, i)
+            bb_puts(out, "__dyn_")
+            bb_put_span(out, src, name, name_e)
+        }
+        done = name_e
+        i = name_e
+    }
+    let mut len: i32 = n
+    if not ok {
+        len = 0 - 1
+    } elif done > 0 or tail.len > 0 {
+        bb_put_span(out, src, done, n)
+        bb_put_span(out, tail.p, 0, tail.len)
+        len = out.len
+        if len + 1 > cap {
+            puts("flowc: `dyn` expansion overflowed the source buffer")
+            len = 0 - 1
+        } else {
+            for k in 0..len {
+                src[k] = out.p[k]
+            }
+            src[len] = 0
+        }
+    }
+    bb_free(tail)
     bb_free(out)
     return len
 }

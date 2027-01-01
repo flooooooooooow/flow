@@ -38,7 +38,7 @@ import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place
 import .refine { flowc_refine_expand_with_in_place, flowc_refine_exports, flowc_refine_pick }
 import .array_size { flowc_array_size_any, flowc_array_size_exports, flowc_array_size_expand_in_place }
 import .embed { flowc_embed_expand_in_place }
-import .forms_lower { flowc_forms_expand_in_place }
+import .forms_lower { flowc_forms_expand_in_place, flowc_dyn_expand_in_place, flowc_dyn_needs_imports, flowc_exported_traits }
 import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place, flowc_task_blocks_reset }
@@ -402,7 +402,11 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
         return m1
     }
     # Short forms (#2517), once the DSLs have written their Flow.
-    let m0: i32 = flowc_forms_expand_in_place(src, m1, cap)
+    let md: i32 = flowc_dyn_expand_at(path, src, m1, cap)
+    if md < 0 {
+        return md
+    }
+    let m0: i32 = flowc_forms_expand_in_place(src, md, cap)
     if m0 < 0 {
         return m0
     }
@@ -514,6 +518,50 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
     return flowc_mono_lit_expand_in_place(src, m4, cap)
 }
 
+# `dyn Trait` of an exported trait. The files this one imports are read for
+# their exported traits only when the text may use one.
+function flowc_dyn_expand_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut len: i32 = 0
+    let mut traits: ptr<u8> = null
+    let known: bool = flowc_xenum_on == 1 and strlen(path) > 0
+    if known and flowc_dyn_needs_imports(src, n) {
+        traits = malloc(FLOWC_XENUM_IMPORT_CAP as i64)
+        if traits != null {
+            len = flowc_xenum_imported(path, src, n, traits, FLOWC_XENUM_IMPORT_CAP, 4)
+        }
+    }
+    # A number of this file's own for the names it adds.
+    let mut tag: i32 = 0
+    let p: ptr<u8> = path as ptr<u8>
+    let mut i: i32 = 0
+    while p[i] != 0 {
+        tag = (tag * 31 + (p[i] as i32)) % 1000003
+        i = i + 1
+    }
+    let m: i32 = flowc_dyn_expand_in_place(src, n, cap, traits, len, tag, not known or len < 0)
+    if traits != null {
+        free(traits)
+    }
+    return m
+}
+
+# The exported traits of the file at `path`, into out. Returns the length.
+function flowc_xenum_traits(path: string, out: ptr<u8>, room: i32) -> i32 {
+    let cap: i32 = flowc_src_cap(path, 65536)
+    let buf: ptr<u8> = malloc(cap as i64)
+    if buf == null or room <= 16 {
+        return 0
+    }
+    let mut w: i32 = 0
+    let n: i32 = flowc_read_file(flowc_source_file(path), buf, cap - 1)
+    if n > 0 {
+        buf[n] = 0
+        w = flowc_exported_traits(buf, n, out, room)
+    }
+    free(buf)
+    return w
+}
+
 # `array<T, NAME>`: the constant's value takes the place of its name. The
 # files this one imports are read only when a type names a size.
 function flowc_named_sizes_in_place(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
@@ -571,7 +619,8 @@ export function flowc_expand_for_mlir_at(path: string, src: ptr<u8>, n: i32, cap
 # The short forms alone (#2517), for parse-only mode, which runs no other
 # expansion.
 export function flowc_expand_short_forms(src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    return flowc_forms_expand_in_place(src, n, cap)
+    let m: i32 = flowc_dyn_expand_in_place(src, n, cap, null, 0, 0, true)
+    return if m < 0 { m } else { flowc_forms_expand_in_place(src, m, cap) }
 }
 
 # The expansions of the module at `path` as a compile of it runs them, for
@@ -828,8 +877,9 @@ function flowc_xenum_import_lines(src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32) 
 # `mpath` imports, into out. src[0, n) is the module's text. Returns the
 # length, 0 when it imports no enum. With `templates` 1 it gives the
 # exported derive templates in place of the enums, with 2 the refinement
-# types and the function headers that use them, and with 3 the integer
-# constants.
+# types and the function headers that use them, with 3 the integer
+# constants, and with 4 the exported traits. That last one returns -1
+# when the imports do not parse.
 function flowc_xenum_imported(mpath: string, src: ptr<u8>, n: i32, out: ptr<u8>, cap: i32, templates: i32) -> i32 {
     if flowc_xenum_on == 0 or n <= 0 {
         return 0
@@ -887,6 +937,10 @@ function flowc_xenum_imported(mpath: string, src: ptr<u8>, n: i32, out: ptr<u8>,
                         doff = flowc_xenum_coff[d]
                         dlen = flowc_xenum_clen[d]
                     }
+                    if templates == 4 {
+                        dlen = 0
+                        o = o + flowc_xenum_traits(imp_path as string, out + o, cap - o - 2)
+                    }
                     if d >= 0 and templates == 2 {
                         # `import m { a, b }` brings in the functions it names.
                         dlen = 0
@@ -918,12 +972,14 @@ function flowc_xenum_imported(mpath: string, src: ptr<u8>, n: i32, out: ptr<u8>,
             i = i + 1
         }
     }
+    # An import that does not parse is reported by the parser, later on.
+    let bad: bool = root_node < 0 or p.err != 0
     flowc_parser_free(p)
     free(mod_dir)
     free(imp_path)
     free(lines)
     out[o] = 0
-    return o
+    return if bad and templates == 4 { 0 - 1 } else { o }
 }
 
 # The range-sum helpers of src/flow/range_sums.py (HELPER_SOURCE, then
@@ -6425,7 +6481,20 @@ function flowc_resolve_list_fns(path: string, mi: i32, buf: ptr<u8>, cap: i32, l
     }
     src[nsrc] = 0
     let mut p: Parser = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP))
-    let root: i32 = flowc_parse_cached(&p, src, nsrc)
+    let mut root: i32 = flowc_parse_cached(&p, src, nsrc)
+    if root < 0 or p.err != 0 {
+        # A form that is rewritten before parsing, such as `dyn Trait`. Read
+        # the module the way the emitter does (#2517).
+        flowc_parser_free(p)
+        let full: i32 = flowc_resolve_read_source(path, src, flowc_resolve_src_cap - 1)
+        if full <= 0 {
+            free(src)
+            return 0 - 1
+        }
+        src[full] = 0
+        p = flowc_parser_new(src, full, flowc_ast_cap(full, FLOWC_RESOLVE_AST_CAP))
+        root = flowc_parse_cached(&p, src, full)
+    }
     if root < 0 or p.err != 0 {
         flowc_parser_free(p)
         free(src)
