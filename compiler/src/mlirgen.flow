@@ -15025,8 +15025,13 @@ function mlg_emit_match(m: ptr<Mlg>, st: i32) {
         return
     }
     let dflt: i32 = mlg_match_default(m, st)
-    let val: i32 = mlg_emit_expr(m, scrut)
-    let val_t: i32 = mlg_expr_mt(m, scrut)
+    let mut val: i32 = mlg_emit_expr(m, scrut)
+    let mut val_t: i32 = mlg_expr_mt(m, scrut)
+    # A `for` counter is an index here, and the patterns are i32.
+    if val_t == MT_INDEX {
+        val = mlg_cast(m, val, MT_INDEX, MT_I32)
+        val_t = MT_I32
+    }
     let case_l: ptr<i32> = mlg_alloc_i32(nc)
     let next_l: ptr<i32> = mlg_alloc_i32(nc)
     let mut i: i32 = 0

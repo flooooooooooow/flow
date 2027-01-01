@@ -7441,7 +7441,12 @@ function flowc_cgen_binding_is_span(arena: AstArena, src: ptr<u8>, i: i32) -> i3
 function flowc_cgen_is_span_var(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
     if decl != AST_NONE {
-        return flowc_cgen_type_is_span(arena, src, flowc_cgen_var_decl_ty(arena, decl))
+        let mut ty: i32 = flowc_cgen_var_decl_ty(arena, decl)
+        # `let s = f()` has the type `f` returns.
+        if ty == AST_NONE and arena.nodes[decl].kind == AST_LET {
+            ty = flowc_cgen_infer_type_node(w, arena, src, arena.nodes[decl].b)
+        }
+        return flowc_cgen_type_is_span(arena, src, ty)
     }
     let ns: i32 = arena.nodes[id].name_start
     let ne: i32 = arena.nodes[id].name_end

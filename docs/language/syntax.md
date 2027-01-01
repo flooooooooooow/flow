@@ -170,3 +170,48 @@ the result is an ordinary value that flows on to later stages. The source is
 evaluated once, like a fork. `choose` is contextual: `x |> choose(a, b)` and a
 bare `x |> choose` stay ordinary calls. Only `choose selector { … }` is the
 stage form.
+
+## Short forms
+
+```flow
+let mask: u32 = 0xFFFF_FFFF
+let bits: i32 = 0b1010
+let letter: i32 = 'a'
+let mut flags: u32 = 12
+flags &= 10          # also |=  ^=  <<=  >>=
+
+let xs: array<i32, 4> = [1, 2, 3, 4]
+for x in xs { println(x) }
+for i, x in xs[..2] { println(i, x) }
+```
+
+A character is its code, an `i32`. `xs[..b]` starts at zero. `for x in xs`
+walks an array, a span or a string.
+
+## `match` as a value
+
+```flow
+function doubled(k: i32) -> i32 {
+    let v: i32 = match k { 1 => 10, _ => 20 }
+    return match v { 10 => 20, _ => 40 }
+}
+```
+
+A `match` gives the value of a `return`, of a `let` with a type and of an
+assignment to a name. The last value of each arm is the value. Every case needs
+an arm.
+
+## Methods of `impl Type`
+
+```flow
+struct Counter { n: i32 }
+
+impl Counter {
+    function bump(&self) { self.n = self.n + 1 }
+    function get(self) -> i32 { return self.n }
+}
+```
+
+`c.bump()` calls `Counter_bump` with the address of `c`. `&self` is a pointer,
+`self` is the value and `Self` is the type. A function named `bump` wins over
+the method.
