@@ -149,7 +149,7 @@ jobs:
           FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tools/flow_cli/main.flow FLOWC_OUT=build/windows-cli.c ./build/flowc-windows.exe
           /usr/bin/gcc -O1 -D_GNU_SOURCE build/windows-cli.c -o "build/native cli/flow.exe" -lm
           FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tests/lang/test_windows_runtime_link.flow FLOWC_OUT=build/windows-runtime-link.c ./build/flowc-windows.exe
-          clang -O1 build/windows-runtime-link.c -o 'build/native cli/link-probe.exe' -lm
+          /usr/bin/gcc -O1 -D_GNU_SOURCE build/windows-runtime-link.c -o "build/native cli/link-probe.exe" -lm
           cygpath -w /usr/bin >> "$GITHUB_PATH"
           cygpath -w "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
       - name: Execute the runtime kernels natively
