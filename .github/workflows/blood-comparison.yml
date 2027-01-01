@@ -21,6 +21,8 @@ env:
   BLOOD_SHA256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
   BLOOD_COMMIT: c3b7430d145ebedb7248e0b92a86780d14c8c211
   BENCH_COMMIT: 063b003
+  # The image driver of BENCH_COMMIT does not build with this Blood.
+  IMAGE_BENCH_COMMIT: 3834e197aa3d716287d1f4e27a5f9e0a0bc3dbf5
   BLOOD_CPU: x86-64-v3
   CFLAGS: -O2 -march=x86-64-v3
 
@@ -35,7 +37,7 @@ jobs:
         with:
           mlir: "true"
       - name: Install the instruction counter
-        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind imagemagick
       - name: Record the machine
         run: |
           mkdir -p "$RUNNER_TEMP/b/out"
@@ -75,6 +77,29 @@ jobs:
           printf 'Package {\n    name: "jsonbench"\n    src: "."\n}\n' > ws/jsonbench/package.blood
           printf 'Workspace {\n    members: ["std", "jsonbench", "bench_json"]\n}\n' > ws/workspace.blood
           (cd ws && blood --db ../db2 load . && blood --db ../db2 build bench_json.main --release -o ../blood_json)
+      - name: Build the compression and image drivers
+        run: |
+          cd "$RUNNER_TEMP/b"
+          export BLOOD_CPU
+          for k in zlib image; do
+            mkdir -p "$k/bench" "$k/pkg"
+            cp -a src/std "$k/std"
+            from=$BENCH_COMMIT
+            members='"std", "bench"'
+            target=zdriver.main
+            if [ "$k" = image ]; then
+              from=$IMAGE_BENCH_COMMIT
+              for d in image color abi verify; do
+                if [ -d "src/pkg/$d" ]; then cp -a "src/pkg/$d" image/pkg/; fi
+              done
+              members='"std", "pkg/**", "bench"'
+              target=imgbench.main
+            fi
+            git -C bench show "$from:benches/$k/blood/main.blood" > "$k/bench/main.blood"
+            git -C bench show "$from:benches/$k/blood/package.blood" > "$k/bench/package.blood"
+            printf 'Workspace {\n    members: [%s]\n}\n' "$members" > "$k/workspace.blood"
+            (cd "$k" && blood --db "../db-$k" load --stage-only . && blood --db "../db-$k" build --release "$target" -o "../b-$k")
+          done
       - name: Make the inputs
         run: |
           cd "$RUNNER_TEMP/b"
@@ -90,13 +115,16 @@ jobs:
           72f1ef4898d88049da856c2ab8f4ec3e2c968ce209b2bbfd16cef842eb2e185f  gsoc-2018.json
           EOF
           )
+          convert -size 3840x2160 -seed 7 plasma:fractal -quality 85 -sampling-factor 4:2:0 data/photo.jpg
+          tar c -C "$GITHUB_WORKSPACE" lib compiler docs tests examples | head -c 50000000 > data/tree.bin
+          sha256sum data/photo.jpg data/tree.bin | tee -a out/machine.txt
       - name: Build Flow's programs with this commit's compiler
         run: |
           flowc=$(./flow tool compiler/scripts/flowc_host.flow | tail -1)
           # Each program through both backends: the C with this machine's cc,
           # and MLIR with LLVM 22.
           mkdir -p build/by-c build/by-mlir
-          for p in grep_log_dfa jq_filter float_parse json_walk; do
+          for p in grep_log_dfa jq_filter float_parse json_walk zdriver imgbench; do
             FLOWC_BIN=$flowc ./flow compile benchmarks/blood/$p.flow
             mv build/$p build/by-c/$p
             FLOWC_BIN=$flowc ./flow compile benchmarks/blood/$p.flow --backend=mlir
@@ -126,6 +154,11 @@ jobs:
             # of the time, so this row compares the parsers.
             pair floats-20-$by $f/float_parse "$b/float_bench" "$d/floats.txt" --iters 20
             pair json-walk-$by $f/json_walk "$b/blood_json" "$d/gsoc-2018.json" --json-walk
+            mkdir -p "$d/dump"
+            "$b/b-zlib" rc 1 6 "$d/dump" "$d/tree.bin" && cp "$d/dump/b0.def" "$d/dump/in0.def"
+            pair deflate-$by $f/zdriver "$b/b-zlib" "$d/tree.bin" rc 1 6 -
+            pair inflate-$by $f/zdriver "$b/b-zlib" "$d/tree.bin" rd 1 6 "$d/dump"
+            pair jpeg-$by $f/imgbench "$b/b-image" "$d/photo.jpg" dec_lossy 10 -
           done
           { cat "$b/out/machine.txt"; for f in "$b"/out/*.csv; do echo "$(basename "$f" .csv) $(tail -1 "$f")"; done; } >> "$GITHUB_STEP_SUMMARY"
           if grep -l FAILED "$b"/out/*.csv; then exit 1; fi
