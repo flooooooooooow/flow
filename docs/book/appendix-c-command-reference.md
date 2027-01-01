@@ -10,6 +10,7 @@ source checkout puts it there with `./flow install --path`.
 | `flow run FILE` | compile and run through C by default |
 | `flow run FILE --backend=mlir` | compile and run through MLIR |
 | `flow compile FILE` | build an executable without running it |
+| `flow build [--release]` | build the project here to `build/<name>` |
 | `flow transpile FILE ARGS...` | invoke advanced transpiler options |
 | `flow mlir FILE` | emit MLIR; accepts `--affine`, `--tile-size N`, `--tile-l2-size N`, and optimisation flags |
 | `flow mlir-run FILE` | compile and run through MLIR |
@@ -92,6 +93,7 @@ Historical Vulkan and UI command aliases remain accepted.
 | Command | Purpose |
 |---|---|
 | `flow fmt FILES...` | format source |
+| `flow lint [FILE or DIR]` | type-check and report dead code |
 | `flow repl` | interactive core-language session |
 | `flow lsp` | language server on stdio, for editors |
 | `flow debug FILE` | debug build and LLDB/GDB launch |

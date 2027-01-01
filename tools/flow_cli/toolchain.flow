@@ -1351,7 +1351,9 @@ function link_trimmed(probe: ptr<ProcStrs>, exe_file: string) -> bool {
     let pc: ptr<ProcCmd> = cmd(probe)
     cmd_quiet(pc)
     cmd_no_stdin(pc)
-    return run_err_to_file(pc, exe_file + ".link_trim.err") == 0
+    let ok: bool = run_err_to_file(pc, exe_file + ".link_trim.err") == 0
+    rm_f(exe_file + ".link_trim.err")
+    return ok
 }
 
 # Link generated C with the runtime archive. Status.
