@@ -24,6 +24,7 @@
 #              state and coefficients stay in registers. Needs x and y to be
 #              the same or apart, checked when it runs.
 
+import .fir_node { BiquadNode, biquad_node_verify, biquad_node_print }
 import .fir_lower {
     FirGen, fir_put, fir_puts, fir_span, fir_int, fir_num, fir_param, fir_x, fir_y, fir_z, fir_n,
     fir_elem, fir_skip, fir_word_end, fir_word_is, fir_is_literal, fir_number, fir_param_named,
@@ -557,6 +558,36 @@ function bq_bank_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     return bq_expand(g, at, 1)
 }
 
+# The parsed declaration as a node, verified, and printed when asked for.
+function bq_check_node(g: ptr<FirGen>, order: i32, bank: i32) -> string {
+    let n: ptr<BiquadNode> = malloc(sizeof<BiquadNode>()) as ptr<BiquadNode>
+    n.sections = g.taps
+    n.form = g.form
+    n.order = order
+    n.channels = if bank == 1 { g.channels } else { 0 }
+    n.element_bits = if g.is_f64 == 1 { 64 } else { 32 }
+    n.spans = g.spans
+    n.constant = g.constant
+    n.hz = g.hz
+    n.state_cells = g.taps * bq_cells(g) * (if bank == 1 { g.channels } else { 1 })
+    let invalid: string = biquad_node_verify(n)
+    let dump: string = getenv("FLOW_DSP_DUMP")
+    if dump as ptr<u8> != null and strcmp(dump, "node") == 0 {
+        let len: i32 = g.nm_e - g.nm_s
+        let name: ptr<u8> = malloc((len + 1) as i64)
+        let mut j: i32 = 0
+        while j < len {
+            name[j] = g.src[g.nm_s + j]
+            j = j + 1
+        }
+        name[len] = 0
+        biquad_node_print(n, name as string)
+        free(name)
+    }
+    free(n as ptr<u8>)
+    return invalid
+}
+
 function bq_expand(g: ptr<FirGen>, at: i32, bank: i32) -> i32 {
     let name: string = if bank == 1 { "biquad_bank" } else { "biquad" }
     g.channels = 0
@@ -609,6 +640,11 @@ function bq_expand(g: ptr<FirGen>, at: i32, bank: i32) -> i32 {
     let mut order: i32 = g.sums
     if order == BQ_AUTO {
         order = if g.taps <= BQ_SAMPLE_SECTIONS { BQ_SAMPLE } else { BQ_SECTION }
+    }
+    let invalid: string = bq_check_node(g, order, bank)
+    if strlen(invalid) > 0 {
+        fir_fail(g, at, name, invalid)
+        return 0 - 1
     }
     if fir_remarks_on() == 1 {
         fir_note("flowc: biquad ")
