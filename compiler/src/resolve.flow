@@ -5047,9 +5047,11 @@ export function flowc_resolve_unlink_from(arena: AstArena, root: i32, from: i32)
 # given (the module, the templates and structs of earlier modules), the
 # signature table of earlier modules, the flags, the settings below and the
 # compiler. FLOWC_EMIT_REUSE=1 keeps that C under a hash of all of them and
-# reads it back on the next run. FLOWC_EMIT_REUSE=verify emits every module
-# and compares it with the stored C; a difference fails the compile. It
-# needs FLOWC_BUILD_ID, which names the compiler build. The unit is a
+# reads it back on the next run. FLOWC_BUILD_ID names the compiler build, and
+# reuse is on when it is set, as the `flow` command sets it;
+# FLOWC_EMIT_REUSE=0 turns it off. FLOWC_EMIT_REUSE=verify emits every module
+# and compares it with the stored C; a difference fails the compile. The
+# unit is a
 # module: one edited function emits its whole module again.
 
 let mut flowc_eru_hits: i32 = 0
@@ -5061,11 +5063,14 @@ let mut flowc_eru_stale: i32 = 0
 function flowc_eru_mode() -> i32 {
     let v: string = getenv("FLOWC_EMIT_REUSE")
     let id: string = getenv("FLOWC_BUILD_ID")
-    if v as ptr<u8> == null or id as ptr<u8> == null or (id as ptr<u8>)[0] == 0 {
+    if id as ptr<u8> == null or (id as ptr<u8>)[0] == 0 {
         return 0
     }
     if getenv("FLOWC_EXPLAIN") as ptr<u8> != null or getenv("FLOWC_EXPLAIN_SITES") as ptr<u8> != null or getenv("FLOWC_PERF_REPORT") as ptr<u8> != null {
         return 0
+    }
+    if v as ptr<u8> == null {
+        return 1
     }
     let p: ptr<u8> = v as ptr<u8>
     if p[0] == 49 and p[1] == 0 {

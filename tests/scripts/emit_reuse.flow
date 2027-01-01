@@ -23,7 +23,8 @@ function main_text() -> string {
     return "import .lib { bump }\n\nfunction main() -> i32 {\n    println(bump(1))\n    return 0\n}\n"
 }
 
-# Compile the program in `dir` to `out`, with FLOWC_EMIT_REUSE set to `mode`.
+# Compile the program in `dir` to `out`, with FLOWC_EMIT_REUSE set to `mode`,
+# or left unset when `mode` is "". A build id alone turns reuse on.
 function compile(host: string, dir: string, out: string, mode: string) -> i32 {
     let c: ptr<ProcCmd> = t_cmd(sl_of1(host))
     proc_env(c, "FLOWC_IN", dir + "/main.flow")
@@ -33,7 +34,9 @@ function compile(host: string, dir: string, out: string, mode: string) -> i32 {
     proc_env(c, "XDG_CACHE_HOME", dir + "/cache")
     proc_env(c, "FLOWC_BUILD_ID", "emit-reuse-test")
     proc_env(c, "FLOWC_EMIT_REUSE_STATS", "1")
-    proc_env(c, "FLOWC_EMIT_REUSE", mode)
+    if s_len(mode) > 0 {
+        proc_env(c, "FLOWC_EMIT_REUSE", mode)
+    }
     return t_run(c)
 }
 
@@ -69,7 +72,7 @@ function emit_reuse() -> i32 {
     let _a: bool = write_text(dir + "/lib.flow", lib_text("1", "x"))
     let _b: bool = write_text(dir + "/main.flow", main_text())
 
-    if not same_as_fresh(host, dir, "1", "emit reuse: reused=0 emitted=2 stale=0") { return T_FAIL }
+    if not same_as_fresh(host, dir, "", "emit reuse: reused=0 emitted=2 stale=0") { return T_FAIL }
     if not same_as_fresh(host, dir, "1", "emit reuse: reused=2 emitted=0 stale=0") { return T_FAIL }
     if not same_as_fresh(host, dir, "verify", "emit reuse: reused=0 emitted=2 stale=0") { return T_FAIL }
 
