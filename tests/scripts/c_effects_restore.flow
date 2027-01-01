@@ -4,6 +4,13 @@ import "tools/doc_examples/sha256.flow"
 import "tests/scripts/harness.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_stderr, proc_timeout_ms, proc_wait, PROC_CAPTURE }
 
+||||||| 93ccb0350
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_timeout_ms, proc_wait }
+
+extern {
+    function creat(path: string, mode: u32) -> i32
+}
+
 const FIXTURES: string = "tests/scripts/fixtures/c_effects_restore/"
 const SOURCE: string = "tests/cgen/cov_effects_multi.flow"
 const GOLDEN: string = "tests/cgen/cov_effects_multi.expect"

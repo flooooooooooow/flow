@@ -6,6 +6,13 @@ import "tools/doc_examples/sha256.flow"
 import "tests/scripts/harness.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_stderr, proc_timeout_ms, proc_wait, PROC_CAPTURE }
 
+||||||| 93ccb0350
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_timeout_ms, proc_wait }
+
+extern {
+    function creat(path: string, mode: u32) -> i32
+}
+
 const SOURCE: string = "tests/cgen/float_reduction_order.flow"
 const GOLDEN: string = "tests/cgen/float_reduction_order.expect"
 const FIXTURES: string = "tests/scripts/fixtures/float_reduction_order/"

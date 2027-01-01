@@ -3,6 +3,13 @@ import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_stderr, proc_timeout_ms, proc_wait, PROC_CAPTURE }
 
+||||||| 93ccb0350
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_timeout_ms, proc_wait }
+
+extern {
+    function creat(path: string, mode: u32) -> i32
+}
+
 const SOURCE: string = "tests/scripts/fixtures/c_effect_public_trace/subject.flow"
 const FRAME_SIZE: i32 = 28
 const FRAME_COUNT: i32 = 4096
