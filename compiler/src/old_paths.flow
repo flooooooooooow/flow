@@ -1,19 +1,19 @@
 # @module flowc.old_paths
-# @means  Warnings for the underscore path spellings (#2184, #2395).
+# @means  Errors for the underscore path spellings (#2184, #2395).
 #
-# `.` is the path operator: `Door.Open` names a variant and `Latch.new(2)`
-# calls a function of a type. flowc still reads `Door_Open` and
-# `Latch_new(2)`. This module finds those in a program and reports each one:
+# `.` is the only path operator: `Door.Open` names a variant and
+# `Latch.new(2)` calls a function of a type. `_` is an ordinary letter.
+# This module finds `Door_Open` and `Latch_new(2)` in a program and refuses
+# each one:
 #
-#   doors.flow:14:12: warning: `Door_Open` is the old spelling of `Door.Open`
-#   doors.flow:20:9: warning: `Latch_new(...)` is the old spelling of `Latch.new(...)`
-#   doors.flow:31:5: warning: `first_i32(...)` is the old spelling of `first<i32>(...)`
-#   doors.flow:40:9: warning: `Sq_Shape_area(...)` is the old spelling of `Shape.area(...)`
+#   doors.flow:14:12: error: `Door_Open` is the old spelling of `Door.Open`
+#   doors.flow:20:9: error: `Latch_new(...)` is the old spelling of `Latch.new(...)`
+#   doors.flow:31:5: error: `first_i32(...)` is the old spelling of `first<i32>(...)`
+#   doors.flow:40:9: error: `Sq_Shape_area(...)` is the old spelling of `Shape.area(...)`
 #
-# It is on from compiler 0.12.0 (Flow v2.1.0). The owner set the window on
-# 2026-12-29 and named this release on 2026-12-30: the old spellings warn
-# starting with it and fail in the release after it. FLOWC_OLD_PATHS=off
-# turns the report off.
+# The owner set the window on 2026-12-29 and named the releases on
+# 2026-12-30: compiler 0.12.0 (Flow v2.1.0) warns and the release after it,
+# this one, rejects. No setting turns the errors off.
 #
 # The parser writes the new spelling as the old one in the source buffer,
 # so no pass after it can tell which one the author wrote. This module
@@ -21,14 +21,18 @@
 # with a tokenizer of its own. flowc_old_paths_scan runs once per module of
 # the program and flowc_old_paths_report once after the last.
 #
-# The rules are those of `./flow tool path_migrate`, so a warning names an
+# The rules are those of `./flow tool path_migrate`, so an error names an
 # edit that tool makes:
 #
-#   variant   an identifier `Name_A`, where some module declares
-#             `enum Name { A, ... }` and no variant of it carries values
+#   variant   an identifier or a call `Name_A`, where some module declares
+#             `enum Name { A, ... }`, with or without values or type
+#             parameters
 #   call      `Name_fn(` where some module declares a struct or an enum
-#             `Name` without type parameters and a `function Name_fn`.
-#             With several types that fit, the longest name is the type.
+#             `Name` without type parameters and a `function Name_fn`, or a
+#             `function fn` in `impl Name { }`. With several types that fit,
+#             the longest name is the type. A function declared in `extern`
+#             or marked `@flow_api` has a C name and is left alone. The
+#             code a `flow` block expands to marks its functions so.
 #
 # One more spelling has no edit in that tool. A call of a generic function
 # used to be written with its type arguments in the name, and that form
@@ -48,17 +52,16 @@
 #             method whose header holds a comment or a string is passed over.
 #
 # An identifier is left alone when it follows a dot, sits in an import
-# list, is itself declared in the module (`let`, `const`, `for`, a
-# parameter, a field, `function`), or when the module binds a value called `Name`.
-# A call after `|>` is left alone. Comments and strings are not read.
+# list, or is itself declared in the module (`let`, `const`, `for`, a
+# parameter, a field, `function`): that name is the program's own. A module
+# that binds a value called `Name` cannot write `Name.A` where the value is
+# in scope, so the error asks for the variable to be renamed. A trait method
+# after `|>` is left alone. Comments and strings are not read.
 #
 # Declarations are matched across the whole program and not along imports,
-# so a module that could not see the enum is warned too. Such a module does
-# not compile.
-#
-# FLOWC_WARNINGS=0 silences the warnings and FLOWC_WERROR=1 makes each one
-# an error, as for the checker's warnings. A module under lib/stdlib or
-# lib/runtime is reported only with FLOWC_WARNINGS=all.
+# so a module that could not see the enum is reported too. A module under
+# lib/stdlib or lib/runtime is reported only with FLOWC_WARNINGS=all: a type
+# declared by a program must not change what the library means.
 
 extern {
     function realloc(p: ptr<void>, size: i64) -> ptr<void>
@@ -160,14 +163,6 @@ function oldp_env_is(name: string, value: string) -> bool {
         i = i + 1
     }
     return a[i] == 0 and b[i] == 0
-}
-
-# 1 unless FLOWC_OLD_PATHS=off.
-export function flowc_old_paths_enabled() -> i32 {
-    if oldp_env_is("FLOWC_OLD_PATHS", "off") {
-        return 0
-    }
-    return 1
 }
 
 # Room for `need` more i32 values in a table. Returns the table, or null.
@@ -400,6 +395,25 @@ function oldp_add_fn(src: ptr<u8>, s: i32, e: i32) -> void {
     oldp_fn_n = oldp_fn_n + 1
 }
 
+# Declare `Type_f` for the `function f` of `impl Type`.
+function oldp_add_impl_fn(src: ptr<u8>, ts: i32, te: i32, fs: i32, fe: i32) -> void {
+    let cap: array<i32, 1> = [oldp_fn_cap]
+    let v: ptr<i32> = oldp_grow(oldp_fn, oldp_fn_n, &cap[0] as ptr<i32>, 1)
+    if v == null {
+        return
+    }
+    oldp_fn = v
+    oldp_fn_cap = cap[0]
+    let off: i32 = oldp_keep(src, ts, te)
+    if off < 0 or oldp_keep(src, fs, fe) < 0 {
+        return
+    }
+    # The NUL that ends the type's name becomes the `_` that joins them.
+    oldp_pool[off + te - ts] = 95
+    oldp_fn[oldp_fn_n] = off
+    oldp_fn_n = oldp_fn_n + 1
+}
+
 function oldp_add_generic(src: ptr<u8>, s: i32, e: i32) -> void {
     let off: i32 = oldp_keep(src, s, e)
     let cap: array<i32, 1> = [oldp_gen_cap]
@@ -496,8 +510,8 @@ function oldp_add_variant(src: ptr<u8>, es: i32, ee: i32, vs: i32, ve: i32) -> v
     oldp_var_n = oldp_var_n + 1
 }
 
-# The tokenizer stands after `enum`. Read the declaration: its name is a
-# type, and when no variant carries values each `Name_A` is a variant.
+# The tokenizer stands after `enum`. Read the declaration: each `Name_A`
+# is a variant. The name of an enum without type parameters is a type too.
 function oldp_read_enum(src: ptr<u8>, n: i32) -> void {
     oldp_next(src, n)
     if oldp_t_kind != OLDP_K_IDENT {
@@ -506,13 +520,16 @@ function oldp_read_enum(src: ptr<u8>, n: i32) -> void {
     let es: i32 = oldp_t_start
     let ee: i32 = oldp_t_end
     oldp_next(src, n)
+    let mut generic: i32 = 0
+    if oldp_t_kind == OLDP_K_LT {
+        generic = 1
+        while oldp_t_kind != OLDP_K_LBRACE and oldp_t_kind != OLDP_K_EOF {
+            oldp_next(src, n)
+        }
+    }
     if oldp_t_kind != OLDP_K_LBRACE {
-        # `enum Option<T>`: a generic enum has no plain path.
         return
     }
-    let first: i32 = oldp_var_n
-    let pool_mark: i32 = oldp_pool_len
-    let mut payload: i32 = 0
     let mut depth: i32 = 1
     let mut after_sep: i32 = 1
     while depth > 0 {
@@ -530,22 +547,18 @@ function oldp_read_enum(src: ptr<u8>, n: i32) -> void {
                 after_sep = 0
             } elif oldp_t_kind == OLDP_K_COMMA {
                 after_sep = 1
-            } elif oldp_t_kind == OLDP_K_LPAREN {
-                payload = 1
             }
         }
     }
-    if payload == 1 {
-        oldp_var_n = first
-        oldp_pool_len = pool_mark
+    if generic == 0 {
+        oldp_add_type(src, es, ee)
     }
-    oldp_add_type(src, es, ee)
 }
 
 # Read one module of the program as it is on disk. `path` is the name its
-# warnings carry. Does nothing when the report is off.
+# errors carry.
 export function flowc_old_paths_scan(path: string, src: ptr<u8>, n: i32) -> void {
-    if flowc_old_paths_enabled() == 0 or src == null or n <= 0 {
+    if src == null or n <= 0 {
         return
     }
     let pb: ptr<u8> = path as ptr<u8>
@@ -603,6 +616,10 @@ export function flowc_old_paths_scan(path: string, src: ptr<u8>, n: i32) -> void
     let mut me_e: i32 = 0
     # 1 while the current token is the type of an impl header.
     let mut im_type_tok: i32 = 0
+    # 1 after `extern`, 2 inside its braces.
+    let mut ex_state: i32 = 0
+    # 1 from `@flow_api` to the name of the function it marks.
+    let mut api: i32 = 0
     oldp_next(src, n)
     while true {
         # Settle the waiting identifier now that the next token is known.
@@ -648,7 +665,32 @@ export function flowc_old_paths_scan(path: string, src: ptr<u8>, n: i32) -> void
             import_line = 0
         }
         im_type_tok = 0
-        if im_state == 5 {
+        if oldp_t_kind == OLDP_K_IDENT and oldp_word_is(src, oldp_t_start, oldp_t_end, "extern") == 1 {
+            ex_state = 1
+        } elif ex_state == 1 and oldp_t_kind == OLDP_K_LBRACE {
+            ex_state = 2
+        } elif ex_state == 2 and oldp_t_kind == OLDP_K_RBRACE {
+            ex_state = 0
+        }
+        if oldp_t_kind == OLDP_K_IDENT and oldp_word_is(src, oldp_t_start, oldp_t_end, "flow_api") == 1 {
+            api = 1
+        }
+        # `impl Type {`: 6 inside the braces. `function f` there is `Type_f`.
+        if im_state == 6 {
+            if oldp_t_kind == OLDP_K_LBRACE {
+                im_depth = im_depth + 1
+            } elif oldp_t_kind == OLDP_K_RBRACE {
+                im_depth = im_depth - 1
+                if im_depth == 0 {
+                    im_state = 0
+                }
+            } elif im_depth == 1 and oldp_t_kind == OLDP_K_IDENT and p_kind == OLDP_K_IDENT and p_word == OLDP_W_FUNCTION {
+                oldp_add_impl_fn(src, im_ts, im_te, oldp_t_start, oldp_t_end)
+            }
+        } elif im_state == 2 and oldp_t_kind == OLDP_K_LBRACE {
+            im_state = 6
+            im_depth = 1
+        } elif im_state == 5 {
             if oldp_t_kind == OLDP_K_LBRACE {
                 im_depth = im_depth + 1
                 me_state = 0
@@ -721,7 +763,12 @@ export function flowc_old_paths_scan(path: string, src: ptr<u8>, n: i32) -> void
             oldp_add_generic(src, p_start, p_end)
         } elif oldp_t_kind == OLDP_K_IDENT and oldp_t_word == OLDP_W_NONE and import_line == 0 {
             if p_kind == OLDP_K_IDENT and p_word == OLDP_W_FUNCTION {
-                oldp_add_fn(src, oldp_t_start, oldp_t_end)
+                if ex_state == 0 and api == 0 {
+                    oldp_add_fn(src, oldp_t_start, oldp_t_end)
+                } elif ex_state == 1 {
+                    ex_state = 0
+                }
+                api = 0
             } elif im_type_tok == 0 and p_kind == OLDP_K_IDENT and (p_word == OLDP_W_LET or p_word == OLDP_W_MUT or p_word == OLDP_W_CONST or p_word == OLDP_W_FOR) {
                 oldp_add_bound(m, src, oldp_t_start, oldp_t_end)
             } elif p_kind != OLDP_K_DOT and (p_kind != OLDP_K_IDENT or p_word != OLDP_W_STRUCT) {
@@ -951,21 +998,13 @@ export function flowc_old_paths_reset() -> void {
 }
 
 # Print one line per old spelling found by the scans, then forget them.
-# Returns how many were printed as errors (FLOWC_WERROR=1), else 0.
+# Returns how many there were: each one is an error.
 export function flowc_old_paths_report() -> i32 {
-    if flowc_old_paths_enabled() == 0 {
-        return 0
-    }
-    let werror: bool = oldp_env_is("FLOWC_WERROR", "1")
-    let quiet: bool = werror == false and oldp_env_is("FLOWC_WARNINGS", "0")
     let all: bool = oldp_env_is("FLOWC_WARNINGS", "all")
-    let mut what: string = "warning"
-    if werror {
-        what = "error"
-    }
+    let what: string = "error"
     let mut shown: i32 = 0
     let mut i: i32 = 0
-    while i < oldp_cand_n and quiet == false {
+    while i < oldp_cand_n {
         let r: i32 = i * OLDP_ROW
         let m: i32 = oldp_cand[r]
         let off: i32 = oldp_cand[r + 1]
@@ -980,12 +1019,12 @@ export function flowc_old_paths_report() -> i32 {
         let mut call: i32 = 0
         if oldp_cand[r + 4] == 0 {
             split = oldp_variant_split(off)
-        } elif oldp_cand[r + 5] == 0 {
+        } else {
             let row: i32 = oldp_method_row(off)
             if row >= 0 {
                 let tl: i32 = oldp_meth[row * 3 + 1]
                 let rl: i32 = oldp_meth[row * 3 + 2]
-                if oldp_is_bound(m, off, tl) == 0 {
+                if oldp_cand[r + 5] == 0 {
                     printf("%s:%d:%d: %s: `%s(...)` is the old spelling of `%.*s.%s(...)`\n", (oldp_pool + oldp_mod[m]) as string, oldp_cand[r + 2], oldp_cand[r + 3], what, (oldp_pool + off) as string, rl, (oldp_pool + off + tl + 1) as string, (oldp_pool + off + tl + rl + 2) as string)
                     shown = shown + 1
                 }
@@ -997,8 +1036,13 @@ export function flowc_old_paths_report() -> i32 {
                 split = oldp_generic_split(off)
                 call = 2
             }
+            if split <= 0 {
+                # The constructor of a variant that carries values.
+                split = oldp_variant_split(off)
+                call = 1
+            }
         }
-        if split <= 0 or oldp_is_bound(m, off, split) == 1 {
+        if split <= 0 {
             continue
         }
         let name: string = (oldp_pool + off) as string
@@ -1018,16 +1062,19 @@ export function flowc_old_paths_report() -> i32 {
                 at = at + 1
             }
             printf(">(...)`\n")
-        } elif call == 1 {
-            printf("%s:%d:%d: %s: `%s(...)` is the old spelling of `%.*s.%s(...)`\n", path, oldp_cand[r + 2], oldp_cand[r + 3], what, name, split, name, rest)
         } else {
-            printf("%s:%d:%d: %s: `%s` is the old spelling of `%.*s.%s`\n", path, oldp_cand[r + 2], oldp_cand[r + 3], what, name, split, name, rest)
+            if call == 1 {
+                printf("%s:%d:%d: %s: `%s(...)` is the old spelling of `%.*s.%s(...)`", path, oldp_cand[r + 2], oldp_cand[r + 3], what, name, split, name, rest)
+            } else {
+                printf("%s:%d:%d: %s: `%s` is the old spelling of `%.*s.%s`", path, oldp_cand[r + 2], oldp_cand[r + 3], what, name, split, name, rest)
+            }
+            if oldp_is_bound(m, off, split) == 1 {
+                printf("; rename the variable `%.*s` to write it", split, name)
+            }
+            printf("\n")
         }
         shown = shown + 1
     }
     flowc_old_paths_reset()
-    if werror {
-        return shown
-    }
-    return 0
+    return shown
 }

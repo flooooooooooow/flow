@@ -1,0 +1,1 @@
+- A bundle emits its modules in parallel by default, up to 8 jobs, never more than the cores or one per 256 MB free. `FLOWC_EMIT_JOBS=1` keeps one job (#2593).

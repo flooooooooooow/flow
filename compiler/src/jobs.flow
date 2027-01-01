@@ -1,0 +1,256 @@
+# @module flowc.jobs
+# @means  How many jobs a build may run at once (#2593). flowc and the `flow`
+#         command ask here.
+#
+# The answer is never more than the cores this process may use, which counts
+# the affinity list and, on Linux, the CPU quota of its cgroup. It is one job
+# for each 256 MB that is free, within the cgroup's memory limit. Under make it
+# follows MAKEFLAGS: a jobserver gives one token for each job past the first,
+# and -jN caps the count. Linux and macOS; other hosts get one job.
+
+@cEmbed("#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if defined(__linux__) || defined(__APPLE__)
+/* Programs built with this module declare open and poll themselves, so the
+   two are bound here under names of their own, without their headers. */
+#ifdef __APPLE__
+extern int flowc_jobs_open(const char *, int, ...) __asm__(\"_open\");
+extern int flowc_jobs_poll(void *, unsigned int, int) __asm__(\"_poll\");
+#define FLOWC_JOBS_NONBLOCK 0x4
+#else
+extern int flowc_jobs_open(const char *, int, ...) __asm__(\"open\");
+extern int flowc_jobs_poll(void *, unsigned long, int) __asm__(\"poll\");
+#define FLOWC_JOBS_NONBLOCK 04000
+#endif
+struct flowc_jobs_pollfd { int fd; short events; short revents; };
+extern int dup(int);
+#ifdef __APPLE__
+extern int sysctlbyname(const char *, void *, size_t *, void *, size_t);
+#endif
+/* The first number of a file in the cgroup folder, or -1 for none or max.
+   second, when asked, is the number after it. */
+static long long flowc_jobs_read(const char *path, long long *second) {
+  char text[128];
+  long long a = -1;
+  FILE *f = fopen(path, \"r\");
+  if (!f) { return -1; }
+  if (fgets(text, sizeof text, f) && text[0] != 'm') {
+    char *q;
+    a = strtoll(text, &q, 10);
+    if (q == text) { a = -1; }
+    if (second) { *second = strtoll(q, 0, 10); }
+  }
+  fclose(f);
+  return a;
+}
+/* Walk this process's cgroup and its parents, keeping the tightest CPU quota
+   and the least memory left. -1 means no limit. */
+static void flowc_jobs_cgroup(int32_t *cpus, long long *free_mb) {
+  *cpus = -1;
+  *free_mb = -1;
+#ifdef __linux__
+  char group[512] = \"\";
+  char line[512];
+  FILE *f = fopen(\"/proc/self/cgroup\", \"r\");
+  if (!f) { return; }
+  while (fgets(line, sizeof line, f)) {
+    if (strncmp(line, \"0::/\", 4) == 0) {
+      line[strcspn(line, \"\\n\")] = 0;
+      snprintf(group, sizeof group, \"%s\", line + 3);
+    }
+  }
+  fclose(f);
+  if (!group[0]) { return; }
+  for (;;) {
+    char path[640];
+    long long period = 0;
+    snprintf(path, sizeof path, \"/sys/fs/cgroup%s/cpu.max\", group);
+    long long quota = flowc_jobs_read(path, &period);
+    if (quota > 0 && period > 0) {
+      int32_t n = (int32_t)((quota + period - 1) / period);
+      if (*cpus < 0 || n < *cpus) { *cpus = n; }
+    }
+    snprintf(path, sizeof path, \"/sys/fs/cgroup%s/memory.max\", group);
+    long long max = flowc_jobs_read(path, 0);
+    if (max > 0) {
+      snprintf(path, sizeof path, \"/sys/fs/cgroup%s/memory.current\", group);
+      long long used = flowc_jobs_read(path, 0);
+      long long left = used >= 0 && used < max ? (max - used) / 1048576 : 0;
+      if (*free_mb < 0 || left < *free_mb) { *free_mb = left; }
+    }
+    char *slash = strrchr(group, '/');
+    if (!slash || slash == group) { break; }
+    *slash = 0;
+  }
+#endif
+}
+int32_t flowc_jobs_cores(void) {
+  int32_t n = 0;
+#ifdef __APPLE__
+  int have = 0;
+  size_t len = sizeof have;
+  if (sysctlbyname(\"hw.ncpu\", &have, &len, 0, 0) == 0) { n = have; }
+#else
+  char line[512];
+  FILE *f = fopen(\"/proc/self/status\", \"r\");
+  if (f) {
+    while (fgets(line, sizeof line, f)) {
+      if (strncmp(line, \"Cpus_allowed_list:\", 18) != 0) { continue; }
+      char *p = line + 18;
+      while (*p) {
+        char *q;
+        long a = strtol(p, &q, 10);
+        if (q == p) { break; }
+        long b = a;
+        if (*q == '-') { b = strtol(q + 1, &q, 10); }
+        n += (int32_t)(b - a + 1);
+        p = *q == ',' ? q + 1 : q;
+      }
+    }
+    fclose(f);
+  }
+#endif
+  int32_t quota = -1;
+  long long left = -1;
+  flowc_jobs_cgroup(&quota, &left);
+  if (quota > 0 && quota < n) { n = quota; }
+  return n > 0 ? n : 1;
+}
+int64_t flowc_jobs_free_mb(void) {
+  long long free_mb = -1;
+#ifdef __APPLE__
+  int64_t total = 0;
+  int level = 0;
+  size_t a = sizeof total, b = sizeof level;
+  if (sysctlbyname(\"hw.memsize\", &total, &a, 0, 0) == 0 && sysctlbyname(\"kern.memorystatus_level\", &level, &b, 0, 0) == 0) {
+    free_mb = total / 1048576 / 100 * level;
+  }
+#else
+  char line[256];
+  long long kb = -1;
+  FILE *f = fopen(\"/proc/meminfo\", \"r\");
+  if (f) {
+    while (fgets(line, sizeof line, f)) {
+      if (sscanf(line, \"MemAvailable: %lld\", &kb) == 1) { break; }
+    }
+    fclose(f);
+  }
+  if (kb >= 0) { free_mb = kb / 1024; }
+#endif
+  int32_t quota = -1;
+  long long left = -1;
+  flowc_jobs_cgroup(&quota, &left);
+  if (left >= 0 && (free_mb < 0 || left < free_mb)) { free_mb = left; }
+  return free_mb;
+}
+/* Tokens taken from make's jobserver, given back by flowc_jobs_give. */
+static char flowc_jobs_held[64];
+static int flowc_jobs_n_held = 0;
+static FILE *flowc_jobs_back = 0;
+void flowc_jobs_give(void) {
+  while (flowc_jobs_n_held > 0 && flowc_jobs_back) {
+    flowc_jobs_n_held--;
+    fputc(flowc_jobs_held[flowc_jobs_n_held], flowc_jobs_back);
+  }
+  if (flowc_jobs_back) { fclose(flowc_jobs_back); flowc_jobs_back = 0; }
+}
+/* How many of want jobs make allows. */
+int32_t flowc_jobs_take(int32_t want) {
+  static int registered = 0;
+  const char *flags = getenv(\"MAKEFLAGS\");
+  if (!flags || want < 2) { return want < 1 ? 1 : want; }
+  const char *auth = strstr(flags, \"--jobserver-auth=\");
+  if (!auth) { auth = strstr(flags, \"--jobserver-fds=\"); }
+  if (auth) {
+    char value[512];
+    int rfd = -1, wfd = -1, r = -1, w = -1;
+    snprintf(value, sizeof value, \"%s\", strchr(auth, '=') + 1);
+    value[strcspn(value, \" \")] = 0;
+    flowc_jobs_give();
+    if (strncmp(value, \"fifo:\", 5) == 0) {
+      rfd = flowc_jobs_open(value + 5, 0 | FLOWC_JOBS_NONBLOCK);
+      if (rfd >= 0) { wfd = flowc_jobs_open(value + 5, 1 | FLOWC_JOBS_NONBLOCK); }
+    } else if (sscanf(value, \"%d,%d\", &r, &w) == 2 && r >= 0 && w >= 0) {
+#ifdef __APPLE__
+      /* A copy of each end. A token is read only when one is waiting. */
+      rfd = dup(r);
+      if (rfd >= 0) { wfd = dup(w); }
+#else
+      /* A second open of the pipe, so O_NONBLOCK is ours and not make's. */
+      char path[64];
+      snprintf(path, sizeof path, \"/proc/self/fd/%d\", r);
+      rfd = flowc_jobs_open(path, 0 | FLOWC_JOBS_NONBLOCK);
+      snprintf(path, sizeof path, \"/proc/self/fd/%d\", w);
+      if (rfd >= 0) { wfd = flowc_jobs_open(path, 1 | FLOWC_JOBS_NONBLOCK); }
+#endif
+    }
+    FILE *in = rfd >= 0 ? fdopen(rfd, \"r\") : 0;
+    flowc_jobs_back = wfd >= 0 ? fdopen(wfd, \"w\") : 0;
+    if (!in || !flowc_jobs_back) { if (in) { fclose(in); } return 1; }
+    setvbuf(in, 0, _IONBF, 0);
+    setvbuf(flowc_jobs_back, 0, _IONBF, 0);
+    if (!registered) { registered = 1; atexit(flowc_jobs_give); }
+    while (flowc_jobs_n_held < 64 && flowc_jobs_n_held + 1 < want) {
+      struct flowc_jobs_pollfd ready = { rfd, 1, 0 };
+      if (flowc_jobs_poll(&ready, 1, 0) != 1) { break; }
+      int c = fgetc(in);
+      if (c == EOF) { break; }
+      flowc_jobs_held[flowc_jobs_n_held++] = (char)c;
+    }
+    fclose(in);
+    return flowc_jobs_n_held + 1;
+  }
+  for (const char *p = flags; *p; p++) {
+    if (p != flags && p[-1] != ' ') { continue; }
+    const char *v = 0;
+    if (strncmp(p, \"-j\", 2) == 0) { v = p + 2; }
+    else if (strncmp(p, \"--jobs=\", 7) == 0) { v = p + 7; }
+    if (v) {
+      int n = atoi(v);
+      if (n > 0 && n < want) { want = n; }
+    }
+  }
+  return want;
+}
+#else
+int32_t flowc_jobs_cores(void) { return 1; }
+int64_t flowc_jobs_free_mb(void) { return -1; }
+int32_t flowc_jobs_take(int32_t want) { (void)want; return 1; }
+void flowc_jobs_give(void) {}
+#endif
+")
+
+extern {
+    function flowc_jobs_cores() -> i32
+    function flowc_jobs_free_mb() -> i64
+    function flowc_jobs_take(want: i32) -> i32
+    function flowc_jobs_give()
+}
+
+# `want` jobs, never more than `cores`, and one for each 256 MB that is free.
+# At least one. `free_mb` below zero means unknown.
+export function flowc_jobs_limit(want: i32, cores: i32, free_mb: i64) -> i32 {
+    let mut n: i32 = want
+    if n > cores {
+        n = cores
+    }
+    if free_mb >= 0 and (n as i64) > free_mb / (256 as i64) {
+        n = (free_mb / (256 as i64)) as i32
+    }
+    if n < 1 {
+        n = 1
+    }
+    return n
+}
+
+# The jobs to run of `want`. Tokens taken from make are held until
+# flowc_jobs_done or the end of the process.
+export function flowc_jobs_budget(want: i32) -> i32 {
+    return flowc_jobs_take(flowc_jobs_limit(want, flowc_jobs_cores(), flowc_jobs_free_mb()))
+}
+
+export function flowc_jobs_done() {
+    flowc_jobs_give()
+}

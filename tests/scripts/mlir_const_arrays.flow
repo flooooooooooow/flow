@@ -327,6 +327,38 @@ function check_static_repeat() -> i32 {
     return T_PASS
 }
 
+# A callee that only reads a const array is given the constant (#2729).
+function check_read_identity() -> i32 {
+    let source: string = t_root() + "/tests/scripts/fixtures/mlir_const_arrays/read_identity.flow"
+    let output: string = t_tmp() + "/const_arrays_read_identity.mlir"
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(c, source)
+    proc_arg(c, output)
+    cmd_cwd(c, t_root())
+    if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+    if a_true("a reader takes no copy", s_contains(read_text(output), "@flow_kept_") == false) == false { return T_FAIL }
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let r: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(r, source)
+    cmd_cwd(r, t_root())
+    if t_run(r) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
+# A named row takes the type of the array it goes into (#2517).
+function check_row_convert() -> i32 {
+    if t_run_argv(sl_of3("./flow", "mlir-lower", "--tools")) != 0 {
+        return t_skip("MLIR execution requires mlir-opt and mlir-translate")
+    }
+    let r: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", "--backend=mlir"))
+    proc_arg(r, t_root() + "/tests/lang/test_array_row_convert.flow")
+    cmd_cwd(r, t_root())
+    if t_run(r) != 0 { t_cat(t_err()) return T_FAIL }
+    return T_PASS
+}
+
 # A whole const array as an argument (#2126).
 function check_argument_mlir() -> i32 {
     let source: string = t_root() + "/tests/lang/test_const_array_argument.flow"
@@ -339,7 +371,14 @@ function check_argument_mlir() -> i32 {
     let mlir: string = read_text(output)
     if a_true("argument is copied from the global", s_contains(mlir, "llvm.mlir.addressof @TABLE")) == false { return T_FAIL }
     if a_true("argument copies take no memref stack slot", s_contains(mlir, "memref.alloca() : memref<4096xi32>") == false) == false { return T_FAIL }
-    if a_true("large argument copy is freed", s_contains(mlir, "func.call @flow_mem_free(")) == false { return T_FAIL }
+    let large: string = t_root() + "/tests/scripts/fixtures/mlir_const_arrays/large_writes.flow"
+    let large_out: string = t_tmp() + "/const_arrays_large.mlir"
+    let w: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
+    proc_arg(w, large)
+    proc_arg(w, large_out)
+    cmd_cwd(w, t_root())
+    if t_run(w) != 0 { t_cat(t_err()) return T_FAIL }
+    if a_true("large argument copy is freed", s_contains(read_text(large_out), "func.call @flow_mem_free(")) == false { return T_FAIL }
     let kept: string = t_root() + "/tests/scripts/fixtures/mlir_const_arrays/argument_escapes.flow"
     let kept_out: string = t_tmp() + "/const_arrays_escapes.mlir"
     let k: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "flow-to-mlir", "--lenient"))
@@ -404,6 +443,8 @@ function main() -> i32 {
     t_end("constant_arrays_use_declared_global_storage", check_arrays())
     t_end("constant_array_program_runs", check_execution())
     t_end("local_array_copy_remains_writable", check_copy())
+    t_end("a_reader_is_given_the_constant", check_read_identity())
+    t_end("named_array_rows_are_converted", check_row_convert())
     t_end("float_array_expression_uses_declared_element_type", check_expression())
     t_end("constant_expression_arrays_use_globals_without_allocations", check_expression_mlir())
     t_end("constant_expression_array_limits_fall_back", check_limits_mlir())

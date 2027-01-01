@@ -1,0 +1,61 @@
+# Methods of `impl Type`: `self`, `&self`, `Self`, a block on one line and a
+# function of the same name, which wins (#2517). Exit 0 on success.
+
+struct Counter {
+    n: i32
+}
+
+impl Counter {
+    function new(start: i32) -> Self {
+        return Self { n: start }
+    }
+    function bump(&self) {
+        self.n = self.n + 1
+    }
+    function add(&self, k: i32) {
+        self.bump()
+        self.n = self.n + k - 1
+    }
+    function get(self) -> i32 {
+        return self.n
+    }
+    function plus(self, other: Self) -> i32 {
+        return self.n + other.n
+    }
+    function twice(self) -> i32 {
+        return self.n * 2
+    }
+}
+
+struct Sq { s: i32 }
+impl Sq { function side(self) -> i32 { return self.s } }
+
+trait Area {
+    function area(self) -> i32
+}
+
+impl Area for Sq { function area(self) -> i32 { return self.s * self.s } }
+
+function twice(c: Counter) -> i32 {
+    return 1000 + c.n
+}
+
+function through(p: ptr<Counter>) -> i32 {
+    p.bump()
+    return p.n
+}
+
+function main() -> i32 {
+    let mut c: Counter = Counter.new(1)
+    c.bump()
+    if c.get() != 2 { return 1 }
+    c.add(3)
+    if c.n != 5 { return 2 }
+    if c.plus(Counter.new(4)) != 9 { return 3 }
+    if Counter.get(c) != 5 { return 4 }
+    if c.twice() != 1005 { return 5 }
+    if through(&c) != 6 { return 6 }
+    let q: Sq = Sq { s: 3 }
+    if q.side() != 3 or q.area() != 9 { return 7 }
+    return 0
+}

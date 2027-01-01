@@ -39,6 +39,7 @@ jobs:
       # held every entry behind it. Enqueueing needs QUEUE_KEEPER_TOKEN below.
       contents: read
       pull-requests: write
+      # For `gh label create` in the keeper.
       issues: write
     steps:
       - uses: actions/checkout@v7
@@ -55,7 +56,7 @@ jobs:
           set -euo pipefail
           chmod +x ./flow
           if [[ "$KEEPER_MODE" == 'on' ]]; then
-            ./flow tool queue_keeper --repo "$GITHUB_REPOSITORY" --status-issue
+            ./flow tool queue_keeper --repo "$GITHUB_REPOSITORY"
           else
             ./flow tool queue_keeper --repo "$GITHUB_REPOSITORY" --dry-run
           fi

@@ -41,6 +41,7 @@ static int32_t fcb_strcoll(const char *a, const char *b) {
 }
 ")
 
+import "tools/flow_cli/cache_sweep.flow"
 import "tools/flow_cli/sys.flow"
 import std.process { ProcCmd, ProcStrs, proc_arg, proc_env_clear, proc_environ }
 
@@ -315,6 +316,33 @@ export function flowc_ensure(root: string, cc_only: bool) -> string {
 # host
 # ---------------------------------------------------------------------------
 
+# Every change to compiler/src makes one more compiler of 4 MB. Of those in
+# dir, the KEEP_HOSTS newest stay, and what was built in the two hours before
+# `made`, which another run may be using.
+const KEEP_HOSTS: i32 = 16
+
+function flowc_host_prune(dir: string, made: string) {
+    let all: ptr<ProcStrs> = list_dir(dir)
+    let now: i64 = mtime(made)
+    let recent: i64 = 7200 as i64 * 1000000000 as i64
+    let mut i: i32 = 0
+    while i < sl_len(all) {
+        let one: string = dir + "/" + sl_get(all, i) + "/flowc"
+        let mut after: i32 = 0
+        let mut j: i32 = 0
+        while j < sl_len(all) {
+            if newer(dir + "/" + sl_get(all, j) + "/flowc", one) {
+                after = after + 1
+            }
+            j = j + 1
+        }
+        if is_exec(one) and after >= KEEP_HOSTS and now - mtime(one) > recent {
+            rm_rf(dir + "/" + sl_get(all, i))
+        }
+        i = i + 1
+    }
+}
+
 # A flowc built from the current compiler/src; "" after printing why not.
 # $FLOWC_HOST_BIN when set (returned as is).
 export function flowc_host(root: string) -> string {
@@ -381,6 +409,7 @@ export function flowc_host(root: string) -> string {
     if not move_file(tmp, root + "/" + bin) {
         return ""
     }
+    flowc_host_prune(root + "/compiler/build/flowc_host", root + "/" + bin)
     return root + "/" + bin
 }
 
@@ -526,6 +555,7 @@ export function effects_permissive(program: string) -> bool {
 # ensure when FLOWC_BIN does not name an executable. `cwd` is the caller's
 # working directory (relative paths are resolved against it).
 export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) -> ptr<EmitPlan> {
+    cache_sweep()
     let mut lenient: string = ""
     let mut checks: string = env_or("FLOWC_CHECKS", "1")
     let mut library: string = env_or("FLOWC_LIBRARY", "0")
@@ -633,6 +663,14 @@ export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) 
     }
     let p: ptr<EmitPlan> = plan_fail(0)
     p.driver = driver
+    # A bundle runs from the repository root, so the opaque-name paths
+    # (#1980) are made absolute against the caller's directory.
+    if s_len(env("FLOWC_SYMBOL_KEY")) > 0 {
+        sl_push(p.sets, "FLOWC_SYMBOL_KEY=" + abs_from(cwd, env("FLOWC_SYMBOL_KEY")))
+    }
+    if s_len(env("FLOWC_SYMBOL_MAP")) > 0 {
+        sl_push(p.sets, "FLOWC_SYMBOL_MAP=" + abs_from(cwd, env("FLOWC_SYMBOL_MAP")))
+    }
     if permissive {
         sl_push(p.sets, "FLOWC_PERMISSIVE_EFFECTS=1")
     }

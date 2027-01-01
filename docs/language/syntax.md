@@ -170,3 +170,120 @@ the result is an ordinary value that flows on to later stages. The source is
 evaluated once, like a fork. `choose` is contextual: `x |> choose(a, b)` and a
 bare `x |> choose` stay ordinary calls. Only `choose selector { … }` is the
 stage form.
+
+## Short forms
+
+```flow
+function main() -> i32 {
+    let mask: u32 = 0xFFFF_FFFF
+    let bits: i32 = 0b1010
+    let letter: i32 = 'a'
+    let mut flags: u32 = 12
+    flags &= 10          # also |=  ^=  <<=  >>=
+
+    let xs: array<i32, 4> = [1, 2, 3, 4]
+    for x in xs { println(x) }
+    let head: &[i32] = xs[..2]
+    for i, x in head { println(i, x) }
+    return 0
+}
+```
+
+A character is its code, an `i32`. `xs[..b]` starts at zero. `for x in xs`
+walks an array, a span or a string.
+
+## `match` as a value
+
+```flow
+function doubled(k: i32) -> i32 {
+    let v: i32 = match k { 1 => 10, _ => 20 }
+    return match v { 10 => 20, _ => 40 }
+}
+```
+
+A `match` gives the value of a `return`, of a `let` with a type and of an
+assignment to a name. The last value of each arm is the value. Every case needs
+an arm.
+
+## Methods of `impl Type`
+
+```flow
+struct Counter { n: i32 }
+
+impl Counter {
+    function bump(&self) { self.n = self.n + 1 }
+    function get(self) -> i32 { return self.n }
+}
+```
+
+`c.bump()` calls `Counter_bump` with the address of `c`. `&self` is a pointer,
+`self` is the value and `Self` is the type. A function named `bump` wins over
+the method.
+
+### Methods of a generic type
+
+```flow
+struct Cell<T> { v: T }
+
+impl<T> Cell<T> {
+    function get(self) -> T { return self.v }
+    function put(&self, v: T) { self.v = v }
+}
+
+function main() -> i32 {
+    let mut c: Cell<i32> = Cell<i32> { v: 1 }
+    c.put(5)
+    return c.get() - 5
+}
+```
+
+`c.put(5)` on a `Cell<i32>` is written as `Cell_put<i32>(&c, 5)` before the
+program is parsed. The receiver must be a name, a field or an element whose
+type is written, such as `let mut c: Cell<i32> = ...`. A chain like
+`a.b().c()` and a method with type parameters of its own are not resolved.
+
+### Trait calls on a bounded parameter
+
+```flow
+struct Sq { s: i32 }
+
+trait Area {
+    function area(self) -> i32
+}
+
+impl Area for Sq {
+    function area(self) -> i32 { return self.s * self.s }
+}
+
+function doubled<T: Area>(x: T) -> i32 { return x.area() * 2 }
+
+function main() -> i32 {
+    return doubled(Sq { s: 3 }) - 18
+}
+```
+
+Each instance of `doubled` calls the `area` of its own type. A struct with no
+such method is refused where the call writes the type argument.
+
+## `dyn Trait`
+
+```flow
+trait Shape {
+    function area(self) -> i32
+}
+
+struct Sq { s: i32 }
+
+impl Shape for Sq {
+    function area(self) -> i32 { return self.s * self.s }
+}
+
+function main() -> i32 {
+    let s: Sq = Sq { s: 3 }
+    let d: dyn Shape = &s as dyn Shape
+    return d.area() - 9
+}
+```
+
+`d` holds a pointer to `s` and which type it is. The trait, its impls and the
+`dyn` are in one file.

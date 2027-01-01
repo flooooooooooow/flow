@@ -1,0 +1,38 @@
+# The Flow side of benches/image/blood/main.blood in blood-benchmarks, for the
+# `dec_lossy` mode on a JPEG, with the same arguments and the same line.
+#
+#   imgbench dec_lossy ITERS DUMP_PATH FILE
+#
+# DUMP_PATH other than "-" gets the RGBA bytes.
+import registry.packages.image.src.jpeg { img_jpeg_probe, img_jpeg_decode }
+import std.io { FileRead, io_read_file, io_write_bytes }
+import std.string { str_parse_i64 }
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function malloc(n: i64) -> ptr<u8>
+    function printf(fmt: string, ...) -> i32
+    function strcmp(a: string, b: string) -> i32
+}
+
+function main() -> i32 {
+    if proc_argc() < 5 { return 1 }
+    let iters: i64 = str_parse_i64(proc_argv(2)).value
+    let dump: string = proc_argv(3)
+    let f: FileRead = io_read_file(proc_argv(4))
+    if f.ok == false { return 2 }
+    let buf: ptr<u8> = f.data as ptr<u8>
+    let mut w: i32 = 0
+    let mut h: i32 = 0
+    if img_jpeg_probe(buf, f.len, &w, &h) != 0 { return 3 }
+    let cap: i64 = (w as i64) * (h as i64) * 4
+    let out: ptr<u8> = malloc(cap)
+    for it in 0 to iters {
+        if img_jpeg_decode(buf, f.len, &w, &h, out, cap) != 0 { return 3 }
+        if it == 0 and strcmp(dump, "-") != 0 {
+            if not io_write_bytes(dump, out, cap) { return 5 }
+        }
+    }
+    printf("ok w=%d h=%d bytes=%lld\n", w, h, cap)
+    return 0
+}

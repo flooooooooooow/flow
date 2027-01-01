@@ -35,9 +35,12 @@ Compiler source changes follow this sequence:
    opened with the workflow token until someone with write access approves
    them, so the same job approves the runs of the pull request it has just
    opened. The queue keeper requests a place in the queue when checks are
-   green, after checking that it was opened by the workflow from a snapshot
-   branch and holds only those files. No review is requested (#1854).
-   If GitHub refuses the request, a maintainer can
+   green. That request needs the
+   [`QUEUE_KEEPER_TOKEN` secret](queue-keeper.md#the-token), which only the
+   owner can create. Until it exists, a person queues the snapshot. The keeper
+   only asks for a pull request that the workflow opened from a snapshot
+   branch and that holds only those files. No review is requested (#1854).
+   If GitHub refuses it, a maintainer can
    [queue the snapshot manually](queue-keeper.md#manual-snapshot-recovery).
 4. CI fails any other pull request that changes the snapshot or its stamp.
    The label `changes-snapshot`, set by the owner, lifts that check for a

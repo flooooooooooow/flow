@@ -1,4 +1,4 @@
-# expect: no return on every path of an @gpu function
+# expect: can end without a `return`
 import std.gpu_cpu
 @gpu
 function half_when_positive(v: f32) -> f32 {

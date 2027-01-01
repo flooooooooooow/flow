@@ -1,0 +1,91 @@
+# SHA-256 at the lengths around a block, a padded block, and 1024, 4096 and
+# 8192 bytes, against digests from another implementation.
+import "lib/runtime/crypto.flow"
+
+# The SHA-256 module also declares the runtime's random bytes. A language
+# test links no runtime, and nothing here asks for random bytes.
+@cEmbed("#include <stdint.h>
+int32_t flow_rt_random_bytes(void *buf, int64_t len) { (void)buf; (void)len; return -1; }
+")
+
+const LENGTHS: [i32; 46] = [0, 1, 3, 55, 56, 57, 63, 64, 65, 111, 112, 119, 120, 127, 128, 129, 959, 960, 1015, 1016, 1023, 1024, 1025, 1079, 1080, 1088, 4031, 4032, 4087, 4088, 4095, 4096, 4097, 4151, 4152, 4160, 8127, 8128, 8183, 8184, 8191, 8192, 8193, 8247, 8248, 8256]
+const HASHES: [string; 46] = [
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+    "b361d0f9a938a2bb4fbdc9c21dc5a859788041b0040919d8a811c1888184f4df",
+    "576a1bf8d4478657e6dc4af9398544765c2a92cde28478b019235cfed315fc09",
+    "9b20501dfd1d99161c257950f3444f3e49230c351c5c8e0943ef369f85f5205d",
+    "a5534a9d0694341dfde5b1bb3d8addcb38bd46f44a629dc97b3f8fb2721b0720",
+    "30b345906b493f06f69444b6521113511c242f30e29840462950035043682f1e",
+    "d8bc63b4fc1156e5e7d95a418b9bf54cd3174bedbc2db40f74895349b229b3c0",
+    "1ee23b0fbcaecc1aff4a9e8f1645f35ab2c8e13609cd73b68df8b5e3f63ce073",
+    "d80a22461ae74d8e6944001e255f9e47eca17702b1dc987238d78e6e1ea3e342",
+    "a4ecd1e6c38e9d976d0cef32d899be35eb83c98d46b4dbfd68a1560f83b786a2",
+    "7a6589821178918ca8d9edaba5abfc1e9b2669564f4469b66885379c1530b2c8",
+    "655250427d56b1b0eeb8497d21428704273458a01772d6881b65c0abac0f8a98",
+    "67d79933e3c9aa8e89f481e071cfca1e9a16c09d7263b5efa3bb01f1a9f8d065",
+    "54c9eb041badfd7064645067b107661fed6113197ce2dd066ba69618abd3732f",
+    "5b55715b51c54661ed0cbd75ba5b00cf1ffee3b7c113a636eca613d9425116a6",
+    "6e98fa35bc88edd862d8898671e7b960a76554e3b0d201a6244d8056190e5d64",
+    "9b1bc4506b81dc769c0d20dad35e0aaf7020bedb0d2269fa8df87908a5c94979",
+    "bf97d1fb463099f49f37bf8644b6dd26b9795ddf1e6b44643f34533645872536",
+    "96b610687115b20a21a9cce8f06bb6a85db3bda6f27bc3abafb46feea062ba6c",
+    "b6de269862de52c150603591bd7084514a34f190d95a657b652de54193038708",
+    "02fb5322ef73ac36022788d2fd5e36e5f9c9ab03311d5c83dab1d877cc6d09d2",
+    "0c1d9a9a54273e71d7a559e37115f4aa8951f16f5c482f1e9c9d108441c13565",
+    "52c1f5e7ac3e19da66285935456aff8c9fedd81b7c5546bcaedcb7e40b70a99a",
+    "d3f7a5fe334618a16a7d7519dd0bc5b1dd2c9cfc1823bd0a5a1c5c1c5787caf4",
+    "f6dd2221297c150cf32a727ce5df63b8a3c7a2108788b03ccbb01e866d94a6e7",
+    "26d09ba5759563c923761f8d3326b9e6791f07c939456bd741e1bddc89a63d28",
+    "0a270fad3e9c8264f24676d81d166df714c4b8a8f734a79710371133a953232c",
+    "ad0239be78059521a33b551848240de359e5931a8f95033944c38db0091a0394",
+    "ba0de2941c53394148a7dd7a318cd76a00a7c2414dfd4867d5e3ae386b1a7ba6",
+    "79af48a39b35d88cd47a5943c4d072e96ccee2fa03c72f25eda81d28fe1d7fa2",
+    "f9e18c560be5697b5376f69c47a1e30923a7ae047c9a6f747fcba904c0657628",
+    "675301e8092030088fa914a0aecc8934a3dd312ed9e9b9e65b4cb2b3d2415ad3",
+    "bf88099ddfef6943408c284609b6acdf59b4d5e88f2db6a88e7e93c440401da4",
+    "4a03176309bbd128612a834896cdc7dc6c7390890d615a1f859dc41917da05ca",
+    "c75aa443366cac4a1bde9f2b2ef9a2bba3fd424091442aefb357a7f16f53ea4e",
+    "84791b224305979197c80574cab6bee89c00ddebe2a207d93a25b77f5cb39bf2",
+    "9e4534de7a74e95af62a2158839167b60cec1e2ccc72fc18edb9bed30a96c0f0",
+    "c9c339d878abd68ad43b53431644434d30a4583262dd30f4140902062d677d95",
+    "9b82796f3628ed4b7296a65c737cd7c98450352115dea25ccfcf9ba618bea420",
+    "36f82927578db57c0daad51f1b6361a323d5c8a41142170880340f2c3494922d",
+    "65d841f491184997feeb18a409ab4bb51076d0bd42573110bfe1bc4394cb7a89",
+    "64faca038ea232085c480d9a000043761ad51bf18cb3c8d391fad2e79b48b4a8",
+    "658fee14118d9af8a862ceb63c8befd0062eff7f21b2b46760415b26cfd85212",
+    "5b0c51fa2c6b20ed7dd1092af136de267f0413b9afc8d83be031a9fde8910486",
+    "6e97f64ec5c548d1f59797d7851713183a62d1d95c160990a516ceafa7a03590"
+]
+
+function nibble(c: u8) -> u8 {
+    return if c < 58 { c - 48 } else { c - 87 }
+}
+
+function same(d: ptr<u8>, hex: string) -> bool {
+    let h: ptr<u8> = hex as ptr<u8>
+    for i in 0 to 32 {
+        if d[i] != (nibble(h[i * 2]) << 4) + nibble(h[i * 2 + 1]) { return false }
+    }
+    return true
+}
+
+function main() -> i32 {
+    let mut input: [u8; 8400]
+    for i in 0 to 8400 {
+        input[i] = ((i * 7 + i / 251) % 256) as u8
+    }
+    let mut out: [u8; 32]
+    for c in 0 to 46 {
+        flow_sha256((&input[0]) as ptr<void>, LENGTHS[c] as i64, (&out[0]) as ptr<void>)
+        if not same(&out[0], HASHES[c]) { return c + 1 }
+    }
+    # Every length from 0 to 200, the digests hashed together.
+    let mut all: [u8; 6432]
+    for n in 0 to 201 {
+        flow_sha256((&input[0]) as ptr<void>, n as i64, (&all[n * 32]) as ptr<void>)
+    }
+    flow_sha256((&all[0]) as ptr<void>, 6432, (&out[0]) as ptr<void>)
+    if not same(&out[0], "c43614ca86d050b81500ab839e2b7e83381ef396e722c27d3e537ab57268e893") { return 100 }
+    return 0
+}

@@ -784,9 +784,13 @@ function check_opaque(bin: string) -> i32 {
     if not a_true("the opaque Rust consumer compiles", t_run_argv(rav) == 0) { return T_FAIL }
     if not a_true("the opaque Rust consumer runs", t_run_argv(sl_of1(t_tmp() + "/opaque_rust_consumer")) == 0) { return T_FAIL }
     if not a_contains(read_text(t_out()), "opaque rust ok") { return T_FAIL }
-    let bad: string = "@flow_api\nfunction bad(h: Handle) -> i32 {\n    return 0\n}\n"
+    let bad: string = "extern type Handle\n@flow_api\nfunction bad(h: Handle) -> i32 {\n    return 0\n}\n"
     if not a_true("an opaque by-value parameter stops the emit", emit_text(bin, "opaquebad", bad, "", "", "rust-ffi") != 0) { return T_FAIL }
-    if not a_contains(said(), "flowc rust-ffi: line 2: unsupported boundary type in a @flow_api function") { return T_FAIL }
+    if not a_contains(said(), "flowc rust-ffi: line 3: unsupported boundary type in a @flow_api function") { return T_FAIL }
+    # Without the declaration the type checker stops the file first.
+    let unknown: string = "@flow_api\nfunction bad(h: Handle) -> i32 {\n    return 0\n}\n"
+    if not a_true("an undeclared type stops the emit", emit_text(bin, "opaqueunknown", unknown, "", "", "rust-ffi") != 0) { return T_FAIL }
+    if not a_contains(said(), "Parameter 'h' of function 'bad' has unknown type 'Handle'") { return T_FAIL }
     return T_PASS
 }
 

@@ -469,7 +469,7 @@ function flowc_tc_lookup_fn(ctx: TcCtx, start: i32, end: i32) -> i32 {
     if flowc_tc_span_is(ctx.src, start, end, "vec_load") == 1 or flowc_tc_span_is(ctx.src, start, end, "vec_store") == 1 {
         return 1
     }
-    if flowc_tc_span_is(ctx.src, start, end, "vec_any") == 1 or flowc_tc_span_is(ctx.src, start, end, "vec_all") == 1 or flowc_tc_span_is(ctx.src, start, end, "vec_mask") == 1 {
+    if flowc_tc_span_is(ctx.src, start, end, "vec_any") == 1 or flowc_tc_span_is(ctx.src, start, end, "vec_all") == 1 or flowc_tc_span_is(ctx.src, start, end, "vec_mask") == 1 or flowc_tc_span_is(ctx.src, start, end, "vec_shuffle") == 1 or flowc_tc_span_is(ctx.src, start, end, "vec_shuffle_fast") == 1 {
         return 1
     }
     # Stable type identity and target layout (#775).
@@ -1181,6 +1181,11 @@ function flowc_tc_is_method_call(ctx: ptr<TcCtx>, arena: AstArena, ns: i32, ne: 
     let n: i32 = ne - ns
     let mut i: i32 = 0
     while i < arena.len {
+        # The method may be an imported module's (#2517). The semantic
+        # checker names the call or refuses it.
+        if arena.nodes[i].kind == AST_IMPORT {
+            return 1
+        }
         if arena.nodes[i].kind == AST_FN {
             let fe: i32 = arena.nodes[i].name_end
             let at: i32 = fe - n
@@ -2002,6 +2007,11 @@ function flowc_tc_check_stmt(ctx: ptr<TcCtx>, arena: AstArena, id: i32) {
     }
     if kind == AST_BREAK or kind == AST_CONTINUE {
         if ctx[0].loop_depth <= 0 {
+            let mut what: string = "error: `break` is outside a loop"
+            if kind == AST_CONTINUE {
+                what = "error: `continue` is outside a loop"
+            }
+            flowc_tc_note(ctx, what, arena.nodes[id].start, arena.nodes[id].end)
             flowc_tc_err(ctx)
         }
         return

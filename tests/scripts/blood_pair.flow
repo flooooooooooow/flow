@@ -1,0 +1,39 @@
+# tools/blood_compare/pair.flow names both sides, the harness commit and the
+# time, and counts instructions. /bin/cat stands in for both drivers.
+import "tests/scripts/harness.flow"
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcStrs }
+
+function check_pair_names_both_sides() -> i32 {
+    let input: string = t_work() + "/in.txt"
+    write_text(input, "one line\n")
+    env_set("PAIR_FLOW", "flow-commit-x")
+    env_set("PAIR_BLOOD", "blood-commit-y")
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "tools/blood_compare/pair.flow")
+    sl_push2(args, "/bin/cat", "/bin/cat")
+    sl_push(args, input)
+    if not a_eq_int(t_run(t_cmd(args)), 0, "pair.flow with equal outputs") {
+        t_cat(t_err())
+        return 1
+    }
+    let out: string = read_text(t_out())
+    let mut ok: bool = a_contains(out, "# flow flow-commit-x\n")
+    ok = a_contains(out, "# blood blood-commit-y\n") and ok
+    ok = a_contains(out, "# harness ") and ok
+    ok = a_contains(out, "# at ") and ok
+    ok = a_contains(out, "# instructions flow ") and ok
+    # The workflow takes the last line as the summary.
+    let lines: ptr<ProcStrs> = s_lines(s_chomp_all(out))
+    let last: string = sl_get(lines, sl_len(lines) - 1)
+    ok = a_contains(last, "# flow ") and ok
+    ok = a_contains(last, "ratio") and ok
+    return if ok { 0 } else { 1 }
+}
+
+function main() -> i32 {
+    t_begin("blood_pair")
+    t_start()
+    t_end("pair_names_both_sides", check_pair_names_both_sides())
+    t_done()
+    return 0
+}

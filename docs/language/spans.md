@@ -35,7 +35,7 @@ should carry it as one thing and check it.
 Name the element type, and add an extent where the function depends on one:
 
 ```flow
-function sum(values: span<f64>) -> f64 { }         # immutable view
+function sum(values: span<f64>) { }                # immutable view
 function clear(values: span<mut i32>) { }          # mutable view
 function processBlock(samples: span<f32, 512>) { } # static extent
 ```

@@ -1,0 +1,601 @@
+# `@fir` with decimate and interpolate, the fft form and recognised loops
+# (#1993), each against the definition written out.
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+}
+
+# A repeatable pseudo random stream.
+let mut seed: i64 = 20269
+
+function roll(limit: i32) -> i32 {
+    seed = (seed * 48271) % 2147483647
+    return (seed % (limit as i64)) as i32
+}
+
+
+function same(a: f32, b: f32) -> bool {
+    if a != a {
+        return b != b
+    }
+    let one: f32 = 1.0
+    return a == b and (a != 0.0 or one / a == one / b)
+}
+
+# Ordinary, subnormal or huge samples, by `regime`.
+function sample(regime: i32) -> f32 {
+    let v: f32 = ((roll(2001) - 1000) as f32) / 997.0
+    let mut scale: f32 = 1.0
+    if regime == 1 {
+        for i in 0 to 13 {
+            scale = scale * 0.001
+        }
+    }
+    if regime == 2 {
+        for i in 0 to 37 {
+            scale = scale * 10.0
+        }
+    }
+    if roll(11) == 0 {
+        return v * 0.0
+    }
+    return v * scale
+}
+
+
+function same64(a: f64, b: f64) -> bool {
+    if a != a {
+        return b != b
+    }
+    let one: f64 = 1.0
+    return a == b and (a != 0.0 or one / a == one / b)
+}
+
+# Ordinary, subnormal or huge samples, by `regime`.
+function sample64(regime: i32) -> f64 {
+    let v: f64 = ((roll(2001) - 1000) as f64) / 997.0
+    let mut scale: f64 = 1.0
+    if regime == 1 {
+        for i in 0 to 103 {
+            scale = scale * 0.001
+        }
+    }
+    if regime == 2 {
+        for i in 0 to 307 {
+            scale = scale * 10.0
+        }
+    }
+    if roll(11) == 0 {
+        return v * 0.0
+    }
+    return v * scale
+}
+
+@fir(taps=h, count=1, decimate=2)
+function d0(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=1, decimate=2, form=plain)
+function dp0(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=8, decimate=2)
+function d1(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=8, decimate=2, form=plain)
+function dp1(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=23, decimate=3)
+function d2(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=23, decimate=3, form=plain)
+function dp2(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=80, decimate=2)
+function d3(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=80, decimate=2, form=plain)
+function dp3(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=7, decimate=5)
+function d4(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=7, decimate=5, form=plain)
+function dp4(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=2, interpolate=2)
+function u0(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=2, interpolate=2, form=plain)
+function up0(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=8, interpolate=2)
+function u1(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=8, interpolate=2, form=plain)
+function up1(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=23, interpolate=3)
+function u2(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=23, interpolate=3, form=plain)
+function up2(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=80, interpolate=2)
+function u3(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=80, interpolate=2, form=plain)
+function up3(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=30, interpolate=12)
+function u4(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=30, interpolate=12, form=plain)
+function up4(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=64, interpolate=4)
+function u5(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=64, interpolate=4, form=plain)
+function up5(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(0.5, 0.25, -0.125, 0.0625, 0.5, 0.25, decimate=2)
+function dc(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(0.5, 0.25, -0.125, 0.0625, 0.5, 0.25, interpolate=3)
+function uc(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+function run(kind: i32, which: i32, h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    if kind == 0 and which == 0 { d0(h, z, x, y, n) }
+    if kind == 1 and which == 0 { dp0(h, z, x, y, n) }
+    if kind == 0 and which == 1 { d1(h, z, x, y, n) }
+    if kind == 1 and which == 1 { dp1(h, z, x, y, n) }
+    if kind == 0 and which == 2 { d2(h, z, x, y, n) }
+    if kind == 1 and which == 2 { dp2(h, z, x, y, n) }
+    if kind == 0 and which == 3 { d3(h, z, x, y, n) }
+    if kind == 1 and which == 3 { dp3(h, z, x, y, n) }
+    if kind == 0 and which == 4 { d4(h, z, x, y, n) }
+    if kind == 1 and which == 4 { dp4(h, z, x, y, n) }
+    if kind == 2 and which == 0 { u0(h, z, x, y, n) }
+    if kind == 3 and which == 0 { up0(h, z, x, y, n) }
+    if kind == 2 and which == 1 { u1(h, z, x, y, n) }
+    if kind == 3 and which == 1 { up1(h, z, x, y, n) }
+    if kind == 2 and which == 2 { u2(h, z, x, y, n) }
+    if kind == 3 and which == 2 { up2(h, z, x, y, n) }
+    if kind == 2 and which == 3 { u3(h, z, x, y, n) }
+    if kind == 3 and which == 3 { up3(h, z, x, y, n) }
+    if kind == 2 and which == 4 { u4(h, z, x, y, n) }
+    if kind == 3 and which == 4 { up4(h, z, x, y, n) }
+    if kind == 2 and which == 5 { u5(h, z, x, y, n) }
+    if kind == 3 and which == 5 { up5(h, z, x, y, n) }
+    if kind == 4 { dc(z, x, y, n) }
+    if kind == 5 { uc(z, x, y, n) }
+}
+
+# y[j] is the filter at input j*m.
+function decimate_ref(h: ptr<f32>, t: i32, m: i32, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    for i in 0 to n * m {
+        let s: f32 = x[i]
+        if i % m == 0 {
+            let mut acc: f32 = h[0] * s
+            for k in 1 to t {
+                let pm5 = h[k] * z[k - 1]
+                acc = acc + pm5
+            }
+            y[i / m] = acc
+        }
+        let mut j: i32 = t - 2
+        while j > 0 {
+            z[j] = z[j - 1]
+            j = j - 1
+        }
+        if t > 1 {
+            z[0] = s
+        }
+    }
+}
+
+# y[j*l+p] sums h[p+k*l] * x[j-k].
+function interpolate_ref(h: ptr<f32>, t: i32, l: i32, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    let cells: i32 = (t + l - 1) / l - 1
+    for i in 0 to n {
+        let s: f32 = x[i]
+        for p in 0 to l {
+            let mut acc: f32 = h[p] * s
+            let mut k: i32 = 1
+            while p + k * l < t {
+                let pm6 = h[p + k * l] * z[k - 1]
+                acc = acc + pm6
+                k = k + 1
+            }
+            y[i * l + p] = acc
+        }
+        let mut j: i32 = cells - 1
+        while j > 0 {
+            z[j] = z[j - 1]
+            j = j - 1
+        }
+        if cells > 0 {
+            z[0] = s
+        }
+    }
+}
+
+# `kind` 0/1 decimates by m, 2/3 interpolates by m.
+function trial(kind: i32, which: i32, t: i32, m: i32, up: bool, inplace: bool) -> i32 {
+    let h: ptr<f32> = malloc(512) as ptr<f32>
+    let z: ptr<f32> = malloc(512) as ptr<f32>
+    let zr: ptr<f32> = malloc(512) as ptr<f32>
+    let x: ptr<f32> = malloc(16000) as ptr<f32>
+    let y: ptr<f32> = malloc(16000) as ptr<f32>
+    let yr: ptr<f32> = malloc(16000) as ptr<f32>
+    let regime: i32 = roll(3)
+    let total: i32 = 1 + roll(200)
+    let mut cells: i32 = t - 1
+    if up {
+        cells = (t + m - 1) / m - 1
+    }
+    let mut xr: i32 = m
+    let mut yw: i32 = 1
+    if up {
+        xr = 1
+        yw = m
+    }
+    for i in 0 to t {
+        h[i] = sample(0)
+    }
+    if kind >= 4 {
+        h[0] = 0.5
+        h[1] = 0.25
+        h[2] = -0.125
+        h[3] = 0.0625
+        h[4] = 0.5
+        h[5] = 0.25
+    }
+    for i in 0 to cells {
+        z[i] = sample(regime)
+        zr[i] = z[i]
+    }
+    for i in 0 to total * xr {
+        x[i] = sample(regime)
+        y[i] = x[i]
+    }
+    if up {
+        interpolate_ref(h, t, m, zr, x, yr, total)
+    } else {
+        decimate_ref(h, t, m, zr, x, yr, total)
+    }
+    let mut at: i32 = 0
+    while at < total {
+        let mut n: i32 = roll(40)
+        if n > total - at {
+            n = total - at
+        }
+        if inplace {
+            # Decimation writes behind what it has read.
+            let tmp: ptr<f32> = y + at * xr
+            run(kind, which, h, z, tmp, y + at * xr, n)
+            for i in 0 to n {
+                if not same(y[at * xr + i], yr[at + i]) {
+                    return 3
+                }
+            }
+        } else {
+            run(kind, which, h, z, x + at * xr, y + at * yw, n)
+        }
+        at = at + n
+    }
+    if not inplace {
+        for i in 0 to total * yw {
+            if not same(y[i], yr[i]) {
+                return 1
+            }
+        }
+    }
+    for i in 0 to cells {
+        if not same(z[i], zr[i]) {
+            return 2
+        }
+    }
+    return 0
+}
+
+@fir(taps=h, count=200, relaxed, form=fft)
+function long(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=16, relaxed, form=fft)
+function short(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+function fft_trial(t: i32, inplace: bool) -> i32 {
+    let h: ptr<f32> = malloc(1024) as ptr<f32>
+    let z: ptr<f32> = malloc(1024) as ptr<f32>
+    let zr: ptr<f32> = malloc(1024) as ptr<f32>
+    let x: ptr<f32> = malloc(24000) as ptr<f32>
+    let y: ptr<f32> = malloc(24000) as ptr<f32>
+    let yr: ptr<f32> = malloc(24000) as ptr<f32>
+    for i in 0 to t {
+        h[i] = sample(0) / (t as f32)
+        z[i] = sample(0)
+        zr[i] = z[i]
+    }
+    for i in 0 to 6000 {
+        x[i] = sample(0)
+        y[i] = x[i]
+    }
+    for i in 0 to 6000 {
+        let s: f32 = x[i]
+        let mut acc: f32 = h[0] * s
+        for k in 1 to t {
+            let pm7 = h[k] * zr[k - 1]
+            acc = acc + pm7
+        }
+        let mut j: i32 = t - 2
+        while j > 0 {
+            zr[j] = zr[j - 1]
+            j = j - 1
+        }
+        zr[0] = s
+        yr[i] = acc
+    }
+    let mut at: i32 = 0
+    while at < 6000 {
+        # Short calls take the direct form, long ones the transform.
+        let mut n: i32 = roll(1700)
+        if n > 6000 - at {
+            n = 6000 - at
+        }
+        let mut input: ptr<f32> = x + at
+        if inplace {
+            input = y + at
+        }
+        if t == 200 {
+            long(h, z, input, y + at, n)
+        } else {
+            short(h, z, input, y + at, n)
+        }
+        at = at + n
+    }
+    for i in 0 to 6000 {
+        let d: f32 = y[i] - yr[i]
+        if d > 0.002 or d < -0.002 {
+            return 1
+        }
+    }
+    for i in 0 to t - 1 {
+        if z[i] != zr[i] {
+            return 2
+        }
+    }
+    return 0
+}
+
+@fir(taps=h, count=200, relaxed, form=fft)
+function long64(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=16, relaxed, form=fft)
+function short64(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+function fft_trial64(t: i32, inplace: bool) -> i32 {
+    let h: ptr<f64> = malloc(2048) as ptr<f64>
+    let z: ptr<f64> = malloc(2048) as ptr<f64>
+    let zr: ptr<f64> = malloc(2048) as ptr<f64>
+    let x: ptr<f64> = malloc(48000) as ptr<f64>
+    let y: ptr<f64> = malloc(48000) as ptr<f64>
+    let yr: ptr<f64> = malloc(48000) as ptr<f64>
+    for i in 0 to t {
+        h[i] = sample64(0) / (t as f64)
+        z[i] = sample64(0)
+        zr[i] = z[i]
+    }
+    for i in 0 to 6000 {
+        x[i] = sample64(0)
+        y[i] = x[i]
+    }
+    for i in 0 to 6000 {
+        let s: f64 = x[i]
+        let mut acc: f64 = h[0] * s
+        for k in 1 to t {
+            let pm8 = h[k] * zr[k - 1]
+            acc = acc + pm8
+        }
+        let mut j: i32 = t - 2
+        while j > 0 {
+            zr[j] = zr[j - 1]
+            j = j - 1
+        }
+        zr[0] = s
+        yr[i] = acc
+    }
+    let mut at: i32 = 0
+    while at < 6000 {
+        # Short calls take the direct form, long ones the transform.
+        let mut n: i32 = roll(1700)
+        if n > 6000 - at {
+            n = 6000 - at
+        }
+        let mut input: ptr<f64> = x + at
+        if inplace {
+            input = y + at
+        }
+        if t == 200 {
+            long64(h, z, input, y + at, n)
+        } else {
+            short64(h, z, input, y + at, n)
+        }
+        at = at + n
+    }
+    for i in 0 to 6000 {
+        let d: f64 = y[i] - yr[i]
+        if d > 0.000001 or d < -0.000001 {
+            return 1
+        }
+    }
+    for i in 0 to t - 1 {
+        if z[i] != zr[i] {
+            return 2
+        }
+    }
+    return 0
+}
+
+@fir(auto)
+function seen12(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    for i in 0 to n {
+        let s: f32 = x[i]   # newest sample
+        let mut acc: f32 = h[0] * s
+        for k in 1 to 12 {
+            acc = acc + h[k] * z[k - 1]
+        }
+        let mut j: i32 = 10
+        while j > 0 {
+            z[j] = z[j - 1]
+            j = j - 1
+        }
+        z[0] = s
+        y[i] = acc
+    }
+}
+
+@fir(auto)
+function seen2(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    for i in 0 to n {
+        let s: f32 = x[i]   # newest sample
+        let mut acc: f32 = h[0] * s
+        for k in 1 to 2 {
+            acc = acc + h[k] * z[k - 1]
+        }
+        let mut j: i32 = 0
+        while j > 0 {
+            z[j] = z[j - 1]
+            j = j - 1
+        }
+        z[0] = s
+        y[i] = acc
+    }
+}
+
+
+function ref12(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    for i in 0 to n {
+        let s: f32 = x[i]   # newest sample
+        let mut acc: f32 = h[0] * s
+        for k in 1 to 12 {
+            acc = acc + h[k] * z[k - 1]
+        }
+        let mut j: i32 = 10
+        while j > 0 {
+            z[j] = z[j - 1]
+            j = j - 1
+        }
+        z[0] = s
+        y[i] = acc
+    }
+}
+
+
+function ref2(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    for i in 0 to n {
+        let s: f32 = x[i]   # newest sample
+        let mut acc: f32 = h[0] * s
+        for k in 1 to 2 {
+            acc = acc + h[k] * z[k - 1]
+        }
+        let mut j: i32 = 0
+        while j > 0 {
+            z[j] = z[j - 1]
+            j = j - 1
+        }
+        z[0] = s
+        y[i] = acc
+    }
+}
+
+@fir(auto)
+function other(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    for i in 0 to n {
+        y[i] = x[i] * 3.0
+    }
+}
+
+# A recognised loop keeps its bits, also when its buffers overlap.
+function recognised(t: i32, shift: i32) -> i32 {
+    let h: ptr<f32> = malloc(256) as ptr<f32>
+    let z: ptr<f32> = malloc(256) as ptr<f32>
+    let zr: ptr<f32> = malloc(256) as ptr<f32>
+    let a: ptr<f32> = malloc(4000) as ptr<f32>
+    let b: ptr<f32> = malloc(4000) as ptr<f32>
+    for i in 0 to t {
+        h[i] = sample(0)
+        z[i] = sample(0)
+        zr[i] = z[i]
+    }
+    for i in 0 to 1000 {
+        a[i] = sample(0)
+        b[i] = a[i]
+    }
+    if t == 12 {
+        seen12(h, z, a + 8, a + 8 + shift, 301)
+        ref12(h, zr, b + 8, b + 8 + shift, 301)
+    } else {
+        seen2(h, z, a + 8, a + 8 + shift, 301)
+        ref2(h, zr, b + 8, b + 8 + shift, 301)
+    }
+    for i in 0 to 1000 {
+        if not same(a[i], b[i]) {
+            return 1
+        }
+    }
+    for i in 0 to t - 1 {
+        if not same(z[i], zr[i]) {
+            return 2
+        }
+    }
+    return 0
+}
+
+function main() -> i32 {
+    for round in 0 to 8 {
+        if trial(0, 0, 1, 2, false, false) != 0 { return 10 }
+        if trial(1, 0, 1, 2, false, false) != 0 { return 20 }
+        if trial(0, 0, 1, 2, false, true) != 0 { return 30 }
+        if trial(0, 1, 8, 2, false, false) != 0 { return 11 }
+        if trial(1, 1, 8, 2, false, false) != 0 { return 21 }
+        if trial(0, 1, 8, 2, false, true) != 0 { return 31 }
+        if trial(0, 2, 23, 3, false, false) != 0 { return 12 }
+        if trial(1, 2, 23, 3, false, false) != 0 { return 22 }
+        if trial(0, 2, 23, 3, false, true) != 0 { return 32 }
+        if trial(0, 3, 80, 2, false, false) != 0 { return 13 }
+        if trial(1, 3, 80, 2, false, false) != 0 { return 23 }
+        if trial(0, 3, 80, 2, false, true) != 0 { return 33 }
+        if trial(0, 4, 7, 5, false, false) != 0 { return 14 }
+        if trial(1, 4, 7, 5, false, false) != 0 { return 24 }
+        if trial(0, 4, 7, 5, false, true) != 0 { return 34 }
+        if trial(2, 0, 2, 2, true, false) != 0 { return 40 }
+        if trial(3, 0, 2, 2, true, false) != 0 { return 50 }
+        if trial(2, 1, 8, 2, true, false) != 0 { return 41 }
+        if trial(3, 1, 8, 2, true, false) != 0 { return 51 }
+        if trial(2, 2, 23, 3, true, false) != 0 { return 42 }
+        if trial(3, 2, 23, 3, true, false) != 0 { return 52 }
+        if trial(2, 3, 80, 2, true, false) != 0 { return 43 }
+        if trial(3, 3, 80, 2, true, false) != 0 { return 53 }
+        if trial(2, 4, 30, 12, true, false) != 0 { return 44 }
+        if trial(3, 4, 30, 12, true, false) != 0 { return 54 }
+        if trial(2, 5, 64, 4, true, false) != 0 { return 45 }
+        if trial(3, 5, 64, 4, true, false) != 0 { return 55 }
+        if trial(4, 0, 6, 2, false, false) != 0 { return 60 }
+        if trial(5, 0, 6, 3, true, false) != 0 { return 61 }
+    }
+    if fft_trial(200, false) != 0 { return 70 }
+    if fft_trial(200, true) != 0 { return 71 }
+    if fft_trial(16, false) != 0 { return 72 }
+    if fft_trial64(200, false) != 0 { return 73 }
+    if fft_trial64(16, true) != 0 { return 74 }
+    let shifts: array<i32, 4> = [0, 1, -3, 400]
+    for s in 0 to 4 {
+        if recognised(12, shifts[s]) != 0 { return 80 + s }
+        if recognised(2, shifts[s]) != 0 { return 90 + s }
+    }
+    let x: ptr<f32> = malloc(64) as ptr<f32>
+    x[0] = 2.0
+    other(x, x, x, x, 1)
+    if x[0] != 6.0 { return 99 }
+    return 0
+}

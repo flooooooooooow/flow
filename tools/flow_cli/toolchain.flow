@@ -9,6 +9,7 @@
 
 import "tools/flow_cli/sys.flow"
 import "tools/flow_cli/flowc_build.flow"
+import "tools/flow_cli/split_build.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs }
 
 # ---------------------------------------------------------------------------
@@ -85,10 +86,27 @@ export function set_skip_audio_stub() {
     TC_SKIP_AUDIO = "1"
 }
 
+# The nearest directory at or above here that holds a flow.toml, or "".
+export function project_dir() -> string {
+    let mut dir: string = cwd_physical()
+    while not is_file(dir + "/flow.toml") {
+        if s_len(dir) <= 1 {
+            return ""
+        }
+        dir = path_dirname(dir)
+    }
+    return dir
+}
+
 export function toolchain_init(root_dir: string) {
     TC_RT_ARCHIVE = ""
     TC_ROOT = root_dir
-    TC_BUILD_ROOT = env_or("FLOW_BUILD_ROOT", TC_ROOT + "/build")
+    TC_BUILD_ROOT = env("FLOW_BUILD_ROOT")
+    if s_len(TC_BUILD_ROOT) == 0 {
+        # A project builds into its own build/.
+        let project: string = project_dir()
+        TC_BUILD_ROOT = (if s_len(project) > 0 { project } else { TC_ROOT }) + "/build"
+    }
     TC_LLVM = env("LLVM_PATH")
     TC_SAN_UB = env("FLOW_UBSAN")
     TC_SAN_A = env("FLOW_ASAN")
@@ -256,6 +274,8 @@ export function flow_build_flow_tool(name: string, entry: string, deps: ptr<Proc
     cmd_env(fc, "FLOWC_BUNDLE", "1")
     cmd_env(fc, "FLOWC_DIR", TC_ROOT)
     cmd_env(fc, "FLOWC_TYPECHECK", "1")
+    # A cached tool is never built with a program's opaque-name key.
+    cmd_env(fc, "FLOWC_SYMBOL_KEY", "")
     cmd_env(fc, "FLOWC_IN", src)
     cmd_env(fc, "FLOWC_OUT", tmp + ".c")
     cmd_quiet(fc)
@@ -436,7 +456,7 @@ export function flowc_emit_runtime_module(module: string, c_out: string) -> i32 
     cmd_env(c, "FLOWC_IN", module)
     let tmp: string = c_out + "." + s_itoa(pid()) + ".tmp"
     cmd_env(c, "FLOWC_OUT", tmp)
-    let rc: i32 = run_without_env(c, sl_of2("FLOWC_BUNDLE", "FLOWC_EXPORT"))
+    let rc: i32 = run_without_env(c, sl_of3("FLOWC_BUNDLE", "FLOWC_EXPORT", "FLOWC_SYMBOL_KEY"))
     if rc != 0 {
         rm_f(tmp)
         return rc
@@ -815,6 +835,20 @@ function find_openmp() {
 
 export function concurrency_flags() {
     let rt: string = TC_ROOT + "/runtime/"
+    if s_eq(uname_s(), "Windows") {
+        # The thread, fiber, netpoll and socket kernels, with the Win64
+        # context switch. TLS is not ported.
+        CONC_SOURCES = sl_new()
+        let ports: ptr<ProcStrs> = s_words("flow_concurrency.c flow_fiber.c flow_fctx_init.c flow_fctx_x86_64.S flow_netpoll.c flow_netpoll_fiber.c flow_http_bench.c flow_tcp.c flow_race.c flow_cont.c flow_rt_support.c flow_rt_task_store.c flow_rt_fiber_async.c flow_rt_parallel.c flow_rt_cchan.c")
+        let mut w: i32 = 0
+        while w < sl_len(ports) {
+            sl_push(CONC_SOURCES, rt + sl_get(ports, w))
+            w = w + 1
+        }
+        CONC_CFLAGS = sl_of1("-I" + TC_ROOT + "/runtime")
+        CONC_LDFLAGS = sl_of2("-pthread", "-lws2_32")
+        return
+    }
     CONC_SOURCES = sl_new()
     let names: ptr<ProcStrs> = s_words("flow_concurrency.c flow_fiber.c flow_fctx_init.c flow_netpoll.c flow_netpoll_fiber.c flow_http_bench.c flow_tcp.c flow_race.c flow_cont.c flow_rt_support.c flow_rt_task_store.c flow_rt_fiber_async.c flow_rt_parallel.c flow_rt_cchan.c flow_rt_sysinfo.c flow_rt_crypto.c flow_tls.c flow_tls_io.c")
     let mut i: i32 = 0
@@ -921,12 +955,142 @@ function u32_str(v: u64) -> string {
     return s
 }
 
+# The Flow runtime modules in the Windows archive.
+function windows_runtime_module(base: string) -> bool {
+    return s_contains(" time threads tcp http_routed http_bench concurrency_async concurrency_parallel concurrency_benches fiber_async fiber_benches fiber_netpoll netpoll_bench race cont sysinfo_probes sysinfo_print ", " " + base + " ")
+}
+
+# The caches of the runtime archive (#2593 phase 2): the C flowc wrote for
+# each Flow module, and the native object of each source. Beside an entry is
+# its checksum, so a torn or damaged one is made again. Each store keeps
+# under CACHE_LIMIT, the least recently used going first.
+export const CACHE_LIMIT: i64 = 536870912
+
+function fnv_start(h: u64) -> ptr<Fnv> {
+    let f: ptr<Fnv> = malloc(8) as ptr<Fnv>
+    f.h = h
+    return f
+}
+
+function fnv_text(f: ptr<Fnv>) -> string {
+    return u32_str(f.h >> 32) + "-" + u32_str(f.h)
+}
+
+# The C of a module follows from the module (runtime modules import nothing),
+# the compiler and these settings. `base` covers the compiler's bytes.
+function rt_c_key(base: u64, module: string) -> string {
+    let f: ptr<Fnv> = fnv_start(base)
+    fnv_str(f, module)
+    fnv_file(f, module)
+    return fnv_text(f)
+}
+
+# An object follows from its source (the C or assembly file, or the C that
+# flowc wrote for a Flow module) and `base`: the compiler, the flags and every
+# header of runtime/, which is where all their local includes live.
+function rt_obj_key(base: u64, source: string) -> string {
+    let f: ptr<Fnv> = fnv_start(base)
+    fnv_str(f, path_basename(source))
+    fnv_file(f, source)
+    return fnv_text(f)
+}
+
+function rt_sum(path: string) -> string {
+    let f: ptr<Fnv> = fnv_start(14695981039346656037)
+    fnv_file(f, path)
+    return fnv_text(f)
+}
+
+# Copy the cached entry `name` to `out`. False when there is none whole.
+function rt_take(store: string, name: string, out: string) -> bool {
+    let kept: string = store + "/" + name
+    if not is_file(kept) or not s_eq(read_text(kept + ".sum"), rt_sum(kept)) {
+        return false
+    }
+    touch(kept)
+    return copy_file(kept, out)
+}
+
+function rt_keep(store: string, name: string, made: string) {
+    let kept: string = store + "/" + name
+    let part: string = made + ".keep"
+    if copy_file(made, part) and move_file(part, kept) {
+        let _s: bool = write_text(kept + ".sum", rt_sum(kept))
+    }
+}
+
+# The compiler behind Apple's /usr/bin stub: the one of the selected developer
+# folder. "" when `path` is not that stub or the choice cannot be told.
+export function apple_cc_behind(path: string) -> string {
+    if not s_eq(uname_s(), "Darwin") or env_isset("TOOLCHAINS") {
+        return ""
+    }
+    if not s_eq(path, "/usr/bin/cc") and not s_eq(path, "/usr/bin/clang") {
+        return ""
+    }
+    let mut dir: string = env("DEVELOPER_DIR")
+    if s_len(dir) == 0 {
+        dir = abs_dir_physical("/var/db/xcode_select_link")
+    }
+    if s_len(dir) == 0 {
+        return ""
+    }
+    let xcode: string = dir + "/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang"
+    if is_file(xcode) {
+        return xcode
+    }
+    let tools: string = dir + "/usr/bin/clang"
+    return if is_file(tools) { tools } else { "" }
+}
+
+function file_stamp(path: string) -> string {
+    return path + " " + s_itoa(file_size(path) as i32) + " " + u32_str((mtime(path) as u64) >> 32) + "." + u32_str(mtime(path) as u64)
+}
+
+# What `cc --version` says. Through Apple's stub that call costs about 20 ms, so
+# the answer is kept with the size and time of the compiler behind the stub.
+# Any other compiler is asked each time, as it may be a wrapper.
+function cc_said(cc: string, path: string) -> string {
+    let behind: string = apple_cc_behind(path)
+    if s_len(behind) == 0 {
+        return capture(cmd(sl_of2(cc, "--version")))
+    }
+    let f: ptr<Fnv> = fnv_start(14695981039346656037)
+    fnv_str(f, file_stamp(path) + "\n" + file_stamp(behind))
+    let memo: string = cache_dir("flowc_cc") + "/said-" + fnv_text(f)
+    let mut said: string = read_text(memo)
+    if s_len(said) == 0 {
+        said = capture(cmd(sl_of2(cc, "--version")))
+        let _w: bool = write_text(memo, said)
+    }
+    return said
+}
+
+# The identity of the C compiler: what it says of itself and the bytes of its
+# binary. The bytes are hashed once and kept with the size and time they had.
+function cc_identity(cc: string) -> string {
+    let path: string = which(cc)
+    let said: string = cc_said(cc, path)
+    let stamp: string = path + " " + s_itoa(file_size(path) as i32) + " " + u32_str((mtime(path) as u64) >> 32) + "." + u32_str(mtime(path) as u64)
+    let f: ptr<Fnv> = fnv_start(14695981039346656037)
+    fnv_str(f, stamp)
+    let memo: string = cache_dir("flowc_cc") + "/" + fnv_text(f)
+    let mut bytes: string = read_text(memo)
+    if s_len(bytes) == 0 {
+        bytes = rt_sum(path)
+        let _w: bool = write_text(memo, bytes)
+    }
+    return said + "\n" + bytes
+}
+
 export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     concurrency_flags()
     gpu_link_flags()
-    let c_srcs: ptr<ProcStrs> = sl_of1(TC_ROOT + "/runtime/flow_python_embed.c")
+    let windows: bool = s_eq(uname_s(), "Windows")
+    let c_srcs: ptr<ProcStrs> = sl_new()
+    if not windows { sl_push(c_srcs, TC_ROOT + "/runtime/flow_python_embed.c") }
     sl_extend(c_srcs, CONC_SOURCES)
-    sl_extend(c_srcs, GPU_SOURCES)
+    if not windows { sl_extend(c_srcs, GPU_SOURCES) }
     let flow_srcs: ptr<ProcStrs> = sl_new()
     let all: ptr<ProcStrs> = glob_suffix(TC_ROOT + "/lib/runtime", ".flow")
     let darwin: bool = s_eq(uname_s(), "Darwin")
@@ -935,6 +1099,7 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         let f: string = sl_get(all, i)
         let base: string = path_stem(f, ".flow")
         let mut skip: bool = false
+        if windows and not windows_runtime_module(base) { skip = true }
         if s_eq(base, "gpu_memory_stub") and darwin {
             skip = true
         }
@@ -963,7 +1128,18 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     # Two compilers called clang make archives the other's linker may reject:
     # Apple's ld refuses the message stubs of LLVM's clang.
     fnv_str(fnv, "library\n" + cc_bin + "\n" + which(cc_bin) + "\n")
+    fnv_str(fnv, cc_identity(cc_bin))
     fnv_str(fnv, sl_join(COLLECTED_CFLAGS, "\n") + "\n" + sl_join(CONC_CFLAGS, "\n") + "\n")
+    # The local includes of every source are the headers of runtime/.
+    let headers: ptr<ProcStrs> = glob_suffix(TC_ROOT + "/runtime", ".h")
+    sl_extend(headers, glob_suffix(TC_ROOT + "/runtime", ".inc"))
+    let mut hi: i32 = 0
+    while hi < sl_len(headers) {
+        fnv_str(fnv, path_basename(sl_get(headers, hi)))
+        fnv_file(fnv, sl_get(headers, hi))
+        hi = hi + 1
+    }
+    let obj_base: u64 = fnv.h
     fnv_str(fnv, sl_join(c_srcs, "\n") + "\n" + sl_join(flow_srcs, "\n") + "\n")
     let mut k: i32 = 0
     while k < sl_len(c_srcs) {
@@ -994,6 +1170,15 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         return false
     }
     let objs: ptr<ProcStrs> = sl_new()
+    # Separate emission from native compilation. Only the job order below
+    # determines archive member order, independent of worker completion.
+    let mut jobs: i32 = s_atoi(env("FLOW_RUNTIME_JOBS"), 4)
+    jobs = job_budget(if jobs > 32 { 32 } else { jobs })
+    let count: i32 = sl_len(flow_srcs) + sl_len(c_srcs)
+    let emit: ptr<ptr<ProcCmd>> = malloc(((count + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let native: ptr<ptr<ProcCmd>> = malloc(((count + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let emit_logs: ptr<ProcStrs> = sl_new()
+    let cc_logs: ptr<ProcStrs> = sl_new()
     let mut j: i32 = 0
     while j < sl_len(flow_srcs) {
         let f: string = sl_get(flow_srcs, j)
@@ -1003,14 +1188,8 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         cmd_env(fc, "FLOWC_LENIENT", "1")
         cmd_env(fc, "FLOWC_IN", f)
         cmd_env(fc, "FLOWC_OUT", tmp + "/rt_" + base + ".c")
-        proc_stdout_capture_merged(fc)
-        let rc: i32 = run_without_env_capture(fc, sl_of2("FLOWC_BUNDLE", "FLOWC_EXPORT"), tmp + "/rt_" + base + ".log")
-        if rc != 0 {
-            error("flowc could not build runtime module " + base + ".flow")
-            errs(read_text(tmp + "/rt_" + base + ".log"))
-            rm_rf(tmp)
-            return false
-        }
+        emit[j] = fc
+        sl_push(emit_logs, tmp + "/rt_" + base + ".log")
         let a: ptr<ProcStrs> = sl_of1(cc_bin)
         sl_extend(a, COLLECTED_CFLAGS)
         sl_push2(a, "-w", "-O2")
@@ -1019,11 +1198,8 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         sl_push2(a, "-c", "-o")
         sl_push(a, tmp + "/rt_" + base + ".o")
         sl_push(a, tmp + "/rt_" + base + ".c")
-        if run_argv(a) != 0 {
-            error("C compilation failed for runtime module " + base + ".flow (flowc host)")
-            rm_rf(tmp)
-            return false
-        }
+        native[sl_len(objs)] = cmd(a)
+        sl_push(cc_logs, tmp + "/rt_" + base + ".o" + ".log")
         sl_push(objs, tmp + "/rt_" + base + ".o")
         j = j + 1
     }
@@ -1042,16 +1218,82 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         sl_push2(a, "-c", "-o")
         sl_push(a, tmp + "/c_" + base + ".o")
         sl_push(a, f)
-        if run_argv(a) != 0 {
-            error("C compilation failed for runtime source " + f + " (flowc host)")
-            rm_rf(tmp)
-            return false
-        }
+        native[sl_len(objs)] = cmd(a)
+        sl_push(cc_logs, tmp + "/c_" + base + ".o" + ".log")
         sl_push(objs, tmp + "/c_" + base + ".o")
         m = m + 1
     }
+    # Only the modules whose C the cache does not hold are emitted.
+    let cstore: string = rootdir + "/c"
+    let ckeep: bool = mkdir_p(cstore)
+    let dkey: ptr<Fnv> = fnv_start(14695981039346656037)
+    fnv_file(dkey, driver)
+    fnv_str(dkey, env("FLOW_PROFILE") + "\n" + env("FLOWC_SAFETY") + "\n" + env("FLOWC_CHECKS") + "\n" + env("FLOWC_DEBUG_INFO"))
+    fnv_str(dkey, "\n" + env("FLOWC_PERMISSIVE_EFFECTS") + "\n" + env("FLOWC_STRICT_EFFECTS") + "\n" + env("FLOWC_SYMBOL_KEY"))
+    let unemitted: ptr<ptr<ProcCmd>> = malloc(((count + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let unemitted_logs: ptr<ProcStrs> = sl_new()
+    let unemitted_keys: ptr<ProcStrs> = sl_new()
+    let unemitted_c: ptr<ProcStrs> = sl_new()
+    let mut e: i32 = 0
+    while e < sl_len(flow_srcs) {
+        let cfile: string = path_drop_ext(sl_get(objs, e)) + ".c"
+        let ckey: string = rt_c_key(dkey.h, sl_get(flow_srcs, e)) + ".c"
+        if not (ckeep and rt_take(cstore, ckey, cfile)) {
+            unemitted[sl_len(unemitted_c)] = emit[e]
+            sl_push(unemitted_logs, sl_get(emit_logs, e))
+            sl_push(unemitted_keys, ckey)
+            sl_push(unemitted_c, cfile)
+        }
+        e = e + 1
+    }
+    if not runtime_jobs(unemitted, unemitted_logs, jobs, sl_of3("FLOWC_BUNDLE", "FLOWC_EXPORT", "FLOWC_SYMBOL_KEY")) {
+        job_done()
+        rm_rf(tmp)
+        return false
+    }
+    # Only the objects the cache does not hold are compiled.
+    let store: string = rootdir + "/obj"
+    let keep: bool = mkdir_p(store)
+    let missed: ptr<ptr<ProcCmd>> = malloc(((count + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let missed_logs: ptr<ProcStrs> = sl_new()
+    let missed_keys: ptr<ProcStrs> = sl_new()
+    let missed_objs: ptr<ProcStrs> = sl_new()
+    let mut c: i32 = 0
+    while ckeep and c < sl_len(unemitted_c) {
+        rt_keep(cstore, sl_get(unemitted_keys, c), sl_get(unemitted_c, c))
+        c = c + 1
+    }
+    let nflow: i32 = sl_len(flow_srcs)
+    let mut o: i32 = 0
+    while o < count {
+        let obj: string = sl_get(objs, o)
+        let mut source: string = path_drop_ext(obj) + ".c"
+        if o >= nflow {
+            source = sl_get(c_srcs, o - nflow)
+        }
+        let ok_key: string = rt_obj_key(obj_base, source) + ".o"
+        if not (keep and rt_take(store, ok_key, obj)) {
+            missed[sl_len(missed_objs)] = native[o]
+            sl_push(missed_logs, sl_get(cc_logs, o))
+            sl_push(missed_keys, ok_key)
+            sl_push(missed_objs, obj)
+        }
+        o = o + 1
+    }
+    if not runtime_jobs(missed, missed_logs, jobs, sl_new()) {
+        job_done()
+        rm_rf(tmp)
+        return false
+    }
+    job_done()
+    let mut q: i32 = 0
+    while keep and q < sl_len(missed_objs) {
+        rt_keep(store, sl_get(missed_keys, q), sl_get(missed_objs, q))
+        q = q + 1
+    }
     rm_f(tmp + "/libflowrt.a")
-    let ar: ptr<ProcStrs> = sl_of3("ar", "rcs", tmp + "/libflowrt.a")
+    let archiver: string = if windows { "llvm-ar" } else { "ar" }
+    let ar: ptr<ProcStrs> = sl_of3(archiver, "rcs", tmp + "/libflowrt.a")
     sl_extend(ar, objs)
     if run_argv(ar) != 0 {
         rm_rf(tmp)
@@ -1061,12 +1303,14 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     if not move_file(tmp, dir) {
         rm_rf(tmp)
     }
+    let _po: i32 = prune_cache(store, ".o", CACHE_LIMIT, "")
+    let _pc: i32 = prune_cache(cstore, ".c", CACHE_LIMIT, "")
+    let _pa: i32 = prune_cache(rootdir, "", CACHE_LIMIT, dir)
     return is_file(TC_RT_ARCHIVE)
 }
 
-# Run with stdout and stderr (merged) written to `log`, and the named
-# variables unset (`env -u ... cmd > log 2>&1`).
-function run_without_env_capture(c: ptr<ProcCmd>, names: ptr<ProcStrs>, log: string) -> i32 {
+# Restore the parent environment after all workers have been reaped.
+function runtime_jobs(commands: ptr<ptr<ProcCmd>>, logs: ptr<ProcStrs>, jobs: i32, names: ptr<ProcStrs>) -> bool {
     let saved: ptr<ProcStrs> = sl_new()
     let mut i: i32 = 0
     while i < sl_len(names) {
@@ -1077,7 +1321,7 @@ function run_without_env_capture(c: ptr<ProcCmd>, names: ptr<ProcStrs>, log: str
         }
         i = i + 1
     }
-    let rc: i32 = run_to_file(c, log, true)
+    let status: ptr<i32> = run_pool(commands, logs, jobs)
     let mut j: i32 = 0
     while j < sl_len(saved) {
         let kv: string = sl_get(saved, j)
@@ -1085,12 +1329,20 @@ function run_without_env_capture(c: ptr<ProcCmd>, names: ptr<ProcStrs>, log: str
         env_set(s_slice(kv, 0, eq), s_from(kv, eq + 1))
         j = j + 1
     }
-    return rc
-}
-
-function proc_stdout_capture_merged(c: ptr<ProcCmd>) {
-    cmd_capture_out(c)
-    cmd_merge_err(c)
+    let mut k: i32 = 0
+    let mut ok: bool = true
+    while k < sl_len(logs) {
+        let log: string = sl_get(logs, k)
+        if status[k] != 0 {
+            error("Runtime compilation failed for " + path_stem(log, ".log"))
+            ok = false
+        }
+        if status[k] != 0 or s_ends(log, ".o.log") {
+            errs(read_text(log))
+        }
+        k = k + 1
+    }
+    return ok
 }
 
 # clang when there is one, else cc.
@@ -1323,21 +1575,164 @@ function link_trimmed(probe: ptr<ProcStrs>, exe_file: string) -> bool {
     let pc: ptr<ProcCmd> = cmd(probe)
     cmd_quiet(pc)
     cmd_no_stdin(pc)
-    return run_err_to_file(pc, exe_file + ".link_trim.err") == 0
+    let ok: bool = run_err_to_file(pc, exe_file + ".link_trim.err") == 0
+    rm_f(exe_file + ".link_trim.err")
+    return ok
 }
 
 # Link generated C with the runtime archive. Status.
+# Executable reuse in a split build (#2593 phase 5). The key covers the
+# compilers, the flags, the runtime archive and the preprocessed C, which
+# holds every header it includes. "" when a link input is not covered: native
+# objects of packages, FLOW_LDFLAGS or a sanitizer.
+function exe_key(cc: string, cflags: ptr<ProcStrs>, native: ptr<ProcStrs>, c_file: string, exe_file: string) -> string {
+    let sanitized: bool = s_eq(TC_SAN_UB, "1") or s_eq(TC_SAN_A, "1") or s_eq(TC_SAN_T, "1") or s_len(env("FLOW_SANITIZE")) > 0
+    if sl_len(native) > 0 or s_len(env("FLOW_LDFLAGS")) > 0 or sanitized {
+        return ""
+    }
+    let pre: string = exe_file + ".flowi"
+    let front: ptr<ProcStrs> = sl_of1(llvm_path() + "/clang")
+    sl_extend(front, cflags)
+    sl_push2(front, "-w", "-E")
+    sl_push2(front, c_file, "-o")
+    sl_push(front, pre)
+    if not is_exec(llvm_path() + "/clang") or run_argv(front) != 0 {
+        return ""
+    }
+    let f: ptr<Fnv> = fnv_start(14695981039346656037)
+    fnv_str(f, cc_identity(cc) + "\n" + cc_identity(llvm_path() + "/clang"))
+    fnv_str(f, sl_join(cflags, "\n") + "\n" + sl_join(GPU_LDFLAGS, "\n") + "\n" + sl_join(CONC_LDFLAGS, "\n") + "\n" + sl_join(COLLECTED_LDFLAGS, "\n"))
+    fnv_str(f, TC_RT_ARCHIVE + "\n" + env("FLOW_SPLIT_GROUPS"))
+    fnv_file(f, pre)
+    rm_f(pre)
+    return fnv_text(f)
+}
+
+function exe_stamp(key: string, exe_file: string) -> string {
+    return key + " " + rt_sum(exe_file) + "\n"
+}
+
+# The link of flowc_link_c with the program's C compiled in cached groups.
+# False when any step fails, and the caller links the C file whole.
+function link_split(cc: string, opt: string, inc: ptr<ProcStrs>, native: ptr<ProcStrs>, c_file: string, exe_file: string) -> bool {
+    let cflags: ptr<ProcStrs> = sl_new()
+    sl_extend(cflags, COLLECTED_CFLAGS)
+    sl_push(cflags, opt)
+    sl_extend(cflags, CONC_CFLAGS)
+    sl_push(cflags, "-I" + TC_ROOT + "/runtime")
+    sl_extend(cflags, inc)
+    resolve_llvm_path()
+    # An executable made from these very inputs and unchanged since is kept.
+    let stamp: string = exe_file + ".flowstamp"
+    let key: string = exe_key(cc, cflags, native, c_file, exe_file)
+    if s_len(key) > 0 and is_file(exe_file) and s_eq(read_text(stamp), exe_stamp(key, exe_file)) {
+        info("split build: unchanged, executable reused")
+        return true
+    }
+    rm_f(stamp)
+    let objects: ptr<ProcStrs> = split_compile(llvm_path(), cache_dir("flowc_split"), cflags, c_file)
+    if objects == null {
+        errln("flow: split build failed, building the file whole")
+        return false
+    }
+    let a: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(a, objects)
+    sl_extend(a, native)
+    sl_push(a, TC_RT_ARCHIVE)
+    sl_extend(a, GPU_LDFLAGS)
+    sl_extend(a, CONC_LDFLAGS)
+    sl_extend(a, COLLECTED_LDFLAGS)
+    sl_push2(a, "-o", exe_file)
+    sl_push(a, "-lm")
+    if run_argv(a) != 0 {
+        errln("flow: split link failed, building the file whole")
+        return false
+    }
+    if s_len(key) > 0 {
+        let _w: bool = write_text(stamp, exe_stamp(key, exe_file))
+    }
+    let _p: i32 = prune_cache(cache_dir("flowc_split"), ".o", CACHE_LIMIT, "")
+    return true
+}
+
 export function flowc_link_c(c_file: string, exe_file: string, program: string) -> i32 {
+    let native: ptr<ProcStrs> = flow_pkg_native_link_args(program, cc_bin())
+    if native == null {
+        error("C compilation/linking failed (flowc host)")
+        return 1
+    }
+    let host: ptr<ProcStrs> = called_backends(read_text(c_file), exe_file, native)
+    if host == null {
+        return 1
+    }
+    let rc: i32 = link_c_with(c_file, exe_file, program, native)
+    gpu_link_cleanup(host)
+    return rc
+}
+
+# The C names `prefix` somewhere outside the start of a string literal.
+function c_calls(text: string, prefix: string) -> bool {
+    let mut at: i32 = s_find(text, prefix, 0)
+    while at >= 0 {
+        if at == 0 or s_byte(text, at - 1) != 34 {
+            return true
+        }
+        at = s_find(text, prefix, at + 1)
+    }
+    return false
+}
+
+# Adds to `native` what the calls in the generated C need beyond the runtime:
+# the window backend, SDL2, GPU audio and BLAS. Returns the inputs compiled
+# for this link, for gpu_link_cleanup, or null when one does not compile.
+function called_backends(text: string, exe_file: string, native: ptr<ProcStrs>) -> ptr<ProcStrs> {
+    let darwin: bool = s_eq(uname_s(), "Darwin")
+    let sources: ptr<ProcStrs> = sl_new()
+    let flags: ptr<ProcStrs> = sl_new()
+    if c_calls(text, "flow_gfx_") {
+        sl_extend(sources, gfx_backend_sources())
+        sl_extend(flags, gfx_backend_ldflags())
+    }
+    if c_calls(text, "SDL_Init(") and have("pkg-config") {
+        let probe: ptr<ProcCmd> = cmd(sl_of3("pkg-config", "--exists", "sdl2"))
+        cmd_quiet(probe)
+        if run(probe) == 0 {
+            sl_extend(flags, s_words(capture(cmd(sl_of3("pkg-config", "--libs", "sdl2")))))
+        }
+    }
+    # A [native] list that names the file itself wins.
+    if c_calls(text, "flow_audio_metal_") and not s_contains(sl_join(native, " "), "audio_gpu_metal") {
+        if darwin {
+            sl_push(sources, TC_ROOT + "/runtime/audio_gpu_metal.m")
+            sl_extend(flags, s_words("-framework Metal -framework Foundation"))
+        } else {
+            # Off Darwin the file is plain C: every kernel reports no device.
+            sl_push2(flags, "-x", "c")
+            sl_push(flags, TC_ROOT + "/runtime/audio_gpu_metal.m")
+            sl_push2(flags, "-x", "none")
+        }
+    }
+    if c_calls(text, "cblas_") {
+        if darwin {
+            sl_push2(flags, "-framework", "Accelerate")
+        } else {
+            sl_push(flags, "-lopenblas")
+        }
+    }
+    let host: ptr<ProcStrs> = objc_inputs(sources, exe_file, null)
+    if host != null {
+        sl_extend(native, host)
+        sl_extend(native, flags)
+    }
+    return host
+}
+
+function link_c_with(c_file: string, exe_file: string, program: string, native: ptr<ProcStrs>) -> i32 {
     collect_cflags()
     let cc: string = cc_bin()
     let inc: ptr<ProcStrs> = sl_new()
     if s_len(program) > 0 {
         sl_push(inc, "-I" + path_dirname(program))
-    }
-    let native: ptr<ProcStrs> = flow_pkg_native_link_args(program, cc)
-    if native == null {
-        error("C compilation/linking failed (flowc host)")
-        return 1
     }
     let opt: string = "-O" + env_or("FLOW_OPT_LEVEL", "2")
     if s_eq(env("FLOWC_NO_RUNTIME"), "1") {
@@ -1365,22 +1760,26 @@ export function flowc_link_c(c_file: string, exe_file: string, program: string) 
         return 1
     }
 
+    if s_eq(uname_s(), "Windows") {
+        let a: ptr<ProcStrs> = link_cc_base(cc, opt, inc, native, c_file, exe_file)
+        sl_extend(a, CONC_LDFLAGS)
+        sl_extend(a, COLLECTED_LDFLAGS)
+        sl_push(a, "-lm")
+        return run_argv(a)
+    }
+
+    # FLOW_SPLIT_BUILD=1 compiles the C in cached groups (split_build.flow).
+    # Any failure there leaves the ordinary whole-file link below.
+    if s_eq(env("FLOW_SPLIT_BUILD"), "1") and link_split(cc, opt, inc, native, c_file, exe_file) {
+        return 0
+    }
+
     if link_trimmed(link_cc_base(cc, opt, inc, native, c_file, exe_file), exe_file) { return 0 }
 
     let a: ptr<ProcStrs> = link_cc_base(cc, opt, inc, native, c_file, exe_file)
     sl_extend(a, GPU_LDFLAGS)
     sl_extend(a, CONC_LDFLAGS)
     sl_extend(a, COLLECTED_LDFLAGS)
-
-    let is_linux: bool = s_contains(uname_s(), "Linux")
-    let src_text: string = read_text(program)
-    if s_contains(src_text, "stdlib/blas.flow") {
-        if is_linux {
-            sl_push(a, "-lopenblas")
-        } else {
-            sl_push2(a, "-framework", "Accelerate")
-        }
-    }
 
     sl_push(a, "-lm")
     if run_argv(a) != 0 {
@@ -1690,11 +2089,32 @@ function target_flags() -> ptr<ProcStrs> {
 # `ll` itself when that clang is missing or fails. LLVM's text is only sure to be
 # read by the same LLVM: Apple's clang refuses `float 3.333300e-03`, which LLVM 23
 # prints for an f32.
+# mlir_ll_object with the IR compiled in cached groups, joined into the one
+# object the link expects. False when any step fails.
+function split_object(clang: string, ll: string, object: string) -> bool {
+    let cflags: ptr<ProcStrs> = sl_of1("-O" + env_or("FLOW_OPT_LEVEL", "2"))
+    sl_extend(cflags, COLLECTED_CFLAGS)
+    sl_extend(cflags, target_flags())
+    sl_push2(cflags, "-fno-omit-frame-pointer", "-Wno-override-module")
+    let objects: ptr<ProcStrs> = split_compile(TC_LLVM, cache_dir("flowc_split"), cflags, ll)
+    if objects == null {
+        errln("flow: split build failed, compiling the IR whole")
+        return false
+    }
+    let join: ptr<ProcStrs> = sl_of3(clang, "-nostdlib", "-r")
+    sl_extend(join, objects)
+    sl_push2(join, "-o", object)
+    return run_argv(join) == 0
+}
+
 function mlir_ll_object(ll: string, object: string) -> string {
     resolve_llvm_path()
     let own: string = TC_LLVM + "/clang"
     if s_len(TC_LLVM) == 0 or not is_exec(own) {
         return ll
+    }
+    if s_eq(env("FLOW_SPLIT_BUILD"), "1") and split_object(own, ll, object) {
+        return object
     }
     let a: ptr<ProcStrs> = sl_of3(own, "-c", "-O" + env_or("FLOW_OPT_LEVEL", "2"))
     sl_extend(a, COLLECTED_CFLAGS)
@@ -1810,6 +2230,24 @@ export function flow_link_mlir_ll(ll: string, exe: string, embed: string, progra
         sl_push2(standalone, "-lm", "-o")
         sl_push(standalone, exe)
         return run_argv(standalone)
+    }
+    if s_eq(uname_s(), "Windows") {
+        collect_cflags()
+        let native: ptr<ProcStrs> = sl_new()
+        if embed as ptr<u8> != null and is_file(embed) { sl_push(native, embed) }
+        let package_inputs: ptr<ProcStrs> = flow_pkg_native_link_args(program, "clang")
+        if package_inputs == null { return 1 }
+        sl_extend(native, package_inputs)
+        let driver: string = flow_resolve_flowc()
+        if s_len(driver) == 0 or not flowc_runtime_archive(driver, "clang") { return 1 }
+        let inc: ptr<ProcStrs> = sl_new()
+        if s_len(program) > 0 { sl_push(inc, "-I" + path_dirname(program)) }
+        let a: ptr<ProcStrs> = link_cc_base("clang", "-O" + env_or("FLOW_OPT_LEVEL", "2"), inc, native, ll, exe)
+        sl_push2(a, "-fno-omit-frame-pointer", "-Wno-override-module")
+        sl_extend(a, CONC_LDFLAGS)
+        sl_extend(a, COLLECTED_LDFLAGS)
+        sl_push(a, "-lm")
+        return run_argv(a)
     }
     gpu_link_flags()
     concurrency_flags()

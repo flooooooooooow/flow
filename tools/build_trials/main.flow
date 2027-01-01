@@ -1,0 +1,508 @@
+# @module tools.build_trials
+# @means  Time a build on two trees in alternating trials, and keep every row (#2593).
+#
+#   ./flow tool tools/build_trials/main.flow --base DIR --new DIR --file REL
+#       [--mode flow|flowc] [--states install,compiler,cold,warm,leaf,signature,run]
+#       [--trials N] [--out CSV] [--label NAME] [--edit REL]
+#       [--base-env K=V]... [--new-env K=V]...
+#       [--base-bin FLOWC] [--new-bin FLOWC]
+#       [--base-commit SHA] [--new-commit SHA]
+#       [--cc-timer DIR] [--limit SECONDS] [--gate PERCENT]
+#
+# `flow` mode times `./flow compile REL` in each tree. `flowc` mode times the
+# given compiler writing REL and its imports to C, without the C compiler.
+# Each tree keeps its own cache in DIR/.trial-cache. Trials alternate base
+# and new.
+#
+# install    everything built in the tree is removed: the command, flowc, caches
+# compiler   one function is added to compiler/src/profile.flow
+# cold       the caches and the built runtime are removed first
+# warm       nothing changed
+# leaf       one function's body changed
+# signature  a function with a new name was added
+# run        the program built by each tree is run
+#
+# The CSV starts with the commits of both trees and of this harness, the
+# machine and the time. With --cc-timer DIR, which holds tools/cc_timer under
+# the name `clang`, cc_ms is the time a C compiler was running.
+# Each build also records the CPU time of all its processes, the largest peak
+# resident size of any one of them, the size of the generated C and of the
+# program, and what FLOWC_PROFILE and the reuse counters say. With --gate,
+# the exit status is 1 when new's 95th percentile of a build state is more
+# than PERCENT above base's, or new's median run time more than 2 percent
+# above.
+
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcStrs, ProcResult, proc_argc, proc_argv, proc_stdout, proc_stderr, PROC_CAPTURE, PROC_MERGE }
+
+@cEmbed("#include <stdio.h>
+#if defined(__linux__) || defined(__APPLE__)
+#include <sys/resource.h>
+void bt_usage(const char *path) {
+  struct rusage u;
+  FILE *f = fopen(path, \"w\");
+  if (!f || getrusage(RUSAGE_CHILDREN, &u) != 0) { return; }
+  long long ms = (long long)(u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1000 + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1000;
+#ifdef __APPLE__
+  long long mb = (long long)u.ru_maxrss / 1048576;
+#else
+  long long mb = (long long)u.ru_maxrss / 1024;
+#endif
+  fprintf(f, \"%lld %lld\\n\", ms, mb);
+  fclose(f);
+}
+#else
+void bt_usage(const char *path) { (void)path; }
+#endif
+")
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function bt_usage(path: string)
+}
+
+struct Side {
+    name: string,
+    dir: string,
+    bin: string,
+    commit: string,
+    env: ptr<ProcStrs>
+}
+
+struct Trial {
+    mode: string,
+    file: string,
+    edit: string,
+    timer: string,
+    real_cc: string,
+    meter: string
+}
+
+function exe_of(s: Side, t: Trial) -> string {
+    return s.dir + "/build/" + path_stem(path_basename(t.file), ".flow")
+}
+
+function side_env(c: ptr<ProcCmd>, s: Side) {
+    cmd_env(c, "XDG_CACHE_HOME", s.dir + "/.trial-cache")
+    let mut i: i32 = 0
+    while i < sl_len(s.env) {
+        let pair: string = sl_get(s.env, i)
+        let eq: i32 = s_find(pair, "=", 0)
+        if eq > 0 {
+            cmd_env(c, s_slice(pair, 0, eq), s_from(pair, eq + 1))
+        }
+        i = i + 1
+    }
+}
+
+function build_command(s: Side, t: Trial) -> ptr<ProcCmd> {
+    let mut c: ptr<ProcCmd> = null
+    let argv: ptr<ProcStrs> = sl_of3(t.meter, "--measure", s.dir + "/.trial-use")
+    if s_eq(t.mode, "flowc") {
+        sl_push(argv, s.bin)
+        c = cmd(argv)
+        cmd_env(c, "FLOWC_IN", t.file)
+        cmd_env(c, "FLOWC_OUT", s.dir + "/.trial.c")
+        cmd_env(c, "FLOWC_BUNDLE", "1")
+        cmd_env(c, "FLOWC_DIR", path_dirname(t.file))
+        cmd_env(c, "FLOWC_BUILD_ID", "trial-" + s.commit)
+    } else {
+        sl_push(argv, "./flow")
+        sl_push2(argv, "compile", t.file)
+        c = cmd(argv)
+    }
+    cmd_cwd(c, s.dir)
+    cmd_env(c, "FLOWC_PROFILE", "json")
+    cmd_env(c, "FLOWC_CHECK_REUSE_STATS", "1")
+    cmd_env(c, "FLOWC_EMIT_REUSE_STATS", "1")
+    cmd_env(c, "FLOWC_EMIT_JOBS_STATS", "1")
+    side_env(c, s)
+    if s_len(t.timer) > 0 {
+        cmd_env(c, "PATH", t.timer + ":" + env("PATH"))
+        cmd_env(c, "CC_TIMER_REAL", t.real_cc)
+        cmd_env(c, "CC_TIMER_LOG", s.dir + "/.trial-cc")
+    }
+    return c
+}
+
+function number(s: string) -> i64 {
+    let mut v: i64 = 0
+    let mut i: i32 = 0
+    while i < s_len(s) {
+        v = v * (10 as i64) + ((s_byte(s, i) - 48) as i64)
+        i = i + 1
+    }
+    return v
+}
+
+# The milliseconds covered by the intervals of `log`; compiles that ran side
+# by side count once.
+function covered_ms(log: string) -> i32 {
+    let lines: ptr<ProcStrs> = s_lines(read_text(log))
+    let n: i32 = sl_len(lines)
+    let from: ptr<i64> = malloc(((n + 1) * 8) as i64) as ptr<i64>
+    let to: ptr<i64> = malloc(((n + 1) * 8) as i64) as ptr<i64>
+    let mut m: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let w: ptr<ProcStrs> = s_words(sl_get(lines, i))
+        if sl_len(w) == 2 {
+            let a: i64 = number(sl_get(w, 0))
+            let mut j: i32 = m - 1
+            while j >= 0 and from[j] > a {
+                from[j + 1] = from[j]
+                to[j + 1] = to[j]
+                j = j - 1
+            }
+            from[j + 1] = a
+            to[j + 1] = number(sl_get(w, 1))
+            m = m + 1
+        }
+        i = i + 1
+    }
+    let mut total: i64 = 0
+    let mut end: i64 = 0
+    i = 0
+    while i < m {
+        let a: i64 = if from[i] > end { from[i] } else { end }
+        if to[i] > a {
+            total = total + (to[i] - a)
+            end = to[i]
+        }
+        i = i + 1
+    }
+    return (total / (1000 as i64)) as i32
+}
+
+# Nearest rank: percent 50 is the median, 95 the 95th percentile.
+function rank(values: ptr<i32>, n: i32, percent: i32) -> i32 {
+    let sorted: ptr<i32> = malloc((n * 4) as i64) as ptr<i32>
+    let mut i: i32 = 0
+    while i < n {
+        let x: i32 = values[i]
+        let mut j: i32 = i - 1
+        while j >= 0 and sorted[j] > x {
+            sorted[j + 1] = sorted[j]
+            j = j - 1
+        }
+        sorted[j + 1] = x
+        i = i + 1
+    }
+    let at: i32 = (n * percent + 99) / 100 - 1
+    return sorted[at]
+}
+
+function remove_built(s: Side, t: Trial) {
+    rm_rf(s.dir + "/.trial-cache")
+    rm_rf(s.dir + "/build/flowc_runtime")
+    rm_rf(s.dir + "/build/flowc_split")
+    rm_rf(s.dir + "/build/flowc_cc")
+    rm_f(exe_of(s, t))
+    rm_f(exe_of(s, t) + ".flowstamp")
+    rm_f(s.dir + "/.trial.c")
+}
+
+function decimal(v: i64) -> string {
+    if v < (1000000000 as i64) {
+        return s_itoa(v as i32)
+    }
+    let low: i32 = (v % (1000000000 as i64)) as i32
+    return decimal(v / (1000000000 as i64)) + s_from(s_itoa(1000000000 + low), 1)
+}
+
+# The number after the first `marker` at or past the last `after` in `text`,
+# or 0.
+function counted(text: string, after: string, marker: string) -> string {
+    let mut from: i32 = 0
+    if s_len(after) > 0 {
+        let mut at: i32 = s_find(text, after, 0)
+        if at < 0 {
+            return "0"
+        }
+        while at >= 0 {
+            from = at
+            at = s_find(text, after, at + 1)
+        }
+    }
+    let found: i32 = s_find(text, marker, from)
+    if found < 0 {
+        return "0"
+    }
+    let mut i: i32 = found + s_len(marker)
+    let mut v: i64 = 0
+    while i < s_len(text) and s_byte(text, i) >= 48 and s_byte(text, i) <= 57 {
+        v = v * (10 as i64) + ((s_byte(text, i) - 48) as i64)
+        i = i + 1
+    }
+    return decimal(v)
+}
+
+function size_of(path: string) -> string {
+    return if is_file(path) { decimal(file_size(path)) } else { "0" }
+}
+
+# The columns after the exit status, from the build just timed.
+function columns(s: Side, t: Trial, said: string) -> string {
+    let used: ptr<ProcStrs> = s_words(read_text(s.dir + "/.trial-use"))
+    let cpu: string = if sl_len(used) == 2 { sl_get(used, 0) } else { "0" }
+    let rss: string = if sl_len(used) == 2 { sl_get(used, 1) } else { "0" }
+    let c_file: string = if s_eq(t.mode, "flowc") { s.dir + "/.trial.c" } else { exe_of(s, t) + ".c" }
+    let profile: string = "[flow-profile] {"
+    let mut row: string = "," + cpu + "," + rss + "," + size_of(c_file) + "," + size_of(exe_of(s, t))
+    row = row + "," + counted(said, profile, "\"source_loc\": ") + "," + counted(said, profile, "\"ast_nodes\": ")
+    row = row + "," + counted(said, profile, "\"hits\": ") + "," + counted(said, profile, "\"misses\": ")
+    row = row + "," + counted(said, "check reuse: reused=", "checked=") + "," + counted(said, "check reuse: ", "reused=")
+    row = row + "," + counted(said, "emit reuse: reused=", "emitted=") + "," + counted(said, "emit reuse: ", "reused=")
+    row = row + "," + counted(said, "\"name\": \"lowering\"", "\"us\": ") + "," + counted(said, "\"name\": \"codegen\"", "\"us\": ")
+    return row + "," + counted(said, profile, "\"total_ms\": ") + "," + counted(said, "emit jobs: ", "children=")
+}
+
+function change(s: Side, t: Trial, original: string, state: string, n: i32) {
+    let mut text: string = original
+    if s_eq(state, "leaf") {
+        text = original + "\nfunction trial_leaf(x: i32) -> i32 {\n    return x + " + s_itoa(n) + "\n}\n"
+    } elif s_eq(state, "signature") {
+        text = original + "\nexport function trial_sig_" + s_itoa(n) + "(x: i32) -> i32 {\n    return x\n}\n"
+    }
+    let _w: bool = write_text(s.dir + "/" + t.edit, text)
+}
+
+# Time one build or run. Returns the milliseconds; `status` gets the exit code.
+function timed(s: Side, t: Trial, state: string, status: ptr<i32>, said: ptr<ProcStrs>) -> i32 {
+    let mut c: ptr<ProcCmd> = null
+    if s_eq(state, "run") {
+        c = cmd(sl_of1(exe_of(s, t)))
+        cmd_cwd(c, s.dir)
+    } else {
+        c = build_command(s, t)
+    }
+    proc_stdout(c, PROC_CAPTURE)
+    proc_stderr(c, PROC_MERGE)
+    rm_f(s.dir + "/.trial-cc")
+    rm_f(s.dir + "/.trial-use")
+    let start: i64 = now_ns()
+    let r: ptr<ProcResult> = run_result(c)
+    let ms: i32 = ((now_ns() - start) / (1000000 as i64)) as i32
+    status[0] = r.exit_code
+    sl_push(said, r.stdout)
+    return ms
+}
+
+function head_of(dir: string, path: string) -> string {
+    let argv: ptr<ProcStrs> = sl_of3("git", "-C", dir)
+    sl_push2(argv, "log", "-1")
+    sl_push(argv, "--format=%H")
+    if s_len(path) > 0 {
+        sl_push2(argv, "--", path)
+    }
+    return s_chomp_all(capture(cmd(argv)))
+}
+
+function machine() -> string {
+    let mut model: string = ""
+    if s_eq(uname_s(), "Darwin") {
+        model = s_chomp_all(capture(cmd(sl_of3("sysctl", "-n", "machdep.cpu.brand_string"))))
+    } else {
+        let lines: ptr<ProcStrs> = s_lines(read_text("/proc/cpuinfo"))
+        let mut i: i32 = 0
+        while i < sl_len(lines) and s_len(model) == 0 {
+            if s_starts(sl_get(lines, i), "model name") {
+                model = s_from(sl_get(lines, i), s_find(sl_get(lines, i), ": ", 0) + 2)
+            }
+            i = i + 1
+        }
+    }
+    let cc: ptr<ProcStrs> = s_lines(capture(cmd(sl_of2("cc", "--version"))))
+    let version: string = if sl_len(cc) > 0 { sl_get(cc, 0) } else { "unknown cc" }
+    return uname_s() + " " + uname_m() + ", " + s_itoa(flowc_jobs_cores()) + " cpus, " + model + ", " + version
+}
+
+function usage() -> i32 {
+    errln("usage: build_trials --base DIR --new DIR --file REL [options]; see tools/build_trials/main.flow")
+    return 2
+}
+
+function main() -> i32 {
+    let mut base: Side = Side { name: "base", dir: "", bin: "", commit: "", env: sl_new() }
+    let mut other: Side = Side { name: "new", dir: "", bin: "", commit: "", env: sl_new() }
+    let mut t: Trial = Trial { mode: "flow", file: "", edit: "", timer: "", real_cc: "", meter: "" }
+    let mut states: string = "cold,warm,leaf,signature"
+    let mut trials: i32 = 20
+    let mut out_file: string = "trials.csv"
+    let mut label: string = "trial"
+    let mut limit: i32 = 0
+    let mut gate: i32 = -1
+    if proc_argc() > 3 and s_eq(proc_argv(1), "--measure") {
+        let argv: ptr<ProcStrs> = sl_new()
+        for i in 3 to proc_argc() {
+            sl_push(argv, proc_argv(i))
+        }
+        let code: i32 = run_argv(argv)
+        bt_usage(proc_argv(2))
+        return code
+    }
+    let mut a: i32 = 1
+    while a + 1 < proc_argc() {
+        let k: string = proc_argv(a)
+        let v: string = proc_argv(a + 1)
+        if s_eq(k, "--base") {
+            base.dir = abs_dir(v)
+        } elif s_eq(k, "--new") {
+            other.dir = abs_dir(v)
+        } elif s_eq(k, "--file") {
+            t.file = v
+        } elif s_eq(k, "--edit") {
+            t.edit = v
+        } elif s_eq(k, "--mode") {
+            t.mode = v
+        } elif s_eq(k, "--states") {
+            states = v
+        } elif s_eq(k, "--trials") {
+            trials = s_atoi(v, 20)
+        } elif s_eq(k, "--out") {
+            out_file = v
+        } elif s_eq(k, "--label") {
+            label = v
+        } elif s_eq(k, "--base-env") {
+            sl_push(base.env, v)
+        } elif s_eq(k, "--new-env") {
+            sl_push(other.env, v)
+        } elif s_eq(k, "--base-bin") {
+            base.bin = v
+        } elif s_eq(k, "--new-bin") {
+            other.bin = v
+        } elif s_eq(k, "--base-commit") {
+            base.commit = v
+        } elif s_eq(k, "--new-commit") {
+            other.commit = v
+        } elif s_eq(k, "--cc-timer") {
+            t.timer = v
+        } elif s_eq(k, "--limit") {
+            limit = s_atoi(v, 0)
+        } elif s_eq(k, "--gate") {
+            gate = s_atoi(v, 5)
+        } else {
+            return usage()
+        }
+        a = a + 2
+    }
+    if a != proc_argc() or s_len(base.dir) == 0 or s_len(other.dir) == 0 or s_len(t.file) == 0 or trials < 1 {
+        return usage()
+    }
+    if s_len(t.edit) == 0 {
+        t.edit = t.file
+    }
+    if s_len(t.timer) > 0 {
+        t.real_cc = which("clang")
+    }
+    if s_len(base.commit) == 0 {
+        base.commit = head_of(base.dir, "")
+    }
+    if s_len(other.commit) == 0 {
+        other.commit = head_of(other.dir, "")
+    }
+    let original_base: string = read_text(base.dir + "/" + t.edit)
+    let original_new: string = read_text(other.dir + "/" + t.edit)
+
+    let mut header: string = "# " + label + " mode=" + t.mode + " file=" + t.file + "\n"
+    header = header + "# base=" + base.commit + " env=" + sl_join(base.env, " ") + "\n"
+    header = header + "# new=" + other.commit + " env=" + sl_join(other.env, " ") + "\n"
+    header = header + "# harness=" + head_of(".", "tools/build_trials") + "\n"
+    header = header + "# " + machine() + ", " + s_chomp_all(capture(cmd(sl_of3("date", "-u", "+%FT%TZ")))) + "\n"
+    if not write_text(out_file, header + "label,state,side,trial,ms,cc_ms,exit,cpu_ms,rss_mb,c_bytes,exe_bytes,loc,ast_nodes,parse_hits,parse_misses,checked,check_reused,emitted,emit_reused,lower_us,codegen_us,flowc_ms,emit_children\n") {
+        return usage()
+    }
+    out(header)
+    # A copy of this program measures each build, as `install` removes build/.
+    t.meter = abs_dir(path_dirname(out_file)) + "/" + path_basename(out_file) + ".meter"
+    if run_argv(sl_of3("cp", proc_argv(0), t.meter)) != 0 {
+        return usage()
+    }
+    let compiler_src: string = "compiler/src/profile.flow"
+    let compiler_base: string = read_text(base.dir + "/" + compiler_src)
+    let compiler_new: string = read_text(other.dir + "/" + compiler_src)
+
+    let status: ptr<i32> = malloc(4) as ptr<i32>
+    let began: i64 = now_ns()
+    let mut result: i32 = 0
+    let wanted: ptr<ProcStrs> = s_split(states, 44)
+    let values: ptr<i32> = malloc((trials * 8) as i64) as ptr<i32>
+    let mut w: i32 = 0
+    while w < sl_len(wanted) {
+        let state: string = sl_get(wanted, w)
+        w = w + 1
+        # Both trees start the state built, with the function a leaf edits.
+        let mut s: i32 = 0
+        while s < 2 {
+            let side: Side = if s == 0 { base } else { other }
+            let original: string = if s == 0 { original_base } else { original_new }
+            change(side, t, original, if s_eq(state, "leaf") { "leaf" } else { "" }, 0)
+            let _ms: i32 = timed(side, t, "warm", status, sl_new())
+            if status[0] != 0 {
+                errln("build_trials: the first build of " + side.name + " failed")
+                return 2
+            }
+            s = s + 1
+        }
+        let mut n: i32 = 0
+        while n < trials {
+            s = 0
+            while s < 2 {
+                let side: Side = if s == 0 { base } else { other }
+                let original: string = if s == 0 { original_base } else { original_new }
+                if s_eq(state, "cold") {
+                    remove_built(side, t)
+                } elif s_eq(state, "install") {
+                    remove_built(side, t)
+                    rm_rf(side.dir + "/build")
+                    rm_rf(side.dir + "/compiler/build")
+                } elif s_eq(state, "compiler") {
+                    let text: string = if s == 0 { compiler_base } else { compiler_new }
+                    let more: string = "\nfunction flowc_trial(x: i32) -> i32 {\n    return x + " + s_itoa(n + 1) + "\n}\n"
+                    let _w: bool = write_text(side.dir + "/" + compiler_src, text + more)
+                } elif s_eq(state, "leaf") or s_eq(state, "signature") {
+                    change(side, t, original, state, n + 1)
+                }
+                let said: ptr<ProcStrs> = sl_new()
+                let ms: i32 = timed(side, t, state, status, said)
+                values[s * trials + n] = ms
+                let cc: i32 = if s_len(t.timer) > 0 and not s_eq(state, "run") { covered_ms(side.dir + "/.trial-cc") } else { 0 }
+                let _a: bool = append_text(out_file, label + "," + state + "," + side.name + "," + s_itoa(n + 1) + "," + s_itoa(ms) + "," + s_itoa(cc) + "," + s_itoa(status[0]) + columns(side, t, sl_get(said, 0)) + "\n")
+                if status[0] != 0 {
+                    errln(sl_get(said, 0))
+                    result = 2
+                }
+                s = s + 1
+            }
+            n = n + 1
+            if limit > 0 and ((now_ns() - began) / (1000000000 as i64)) as i32 > limit {
+                break
+            }
+        }
+        let later: ptr<i32> = values + trials
+        let bm: i32 = rank(values, n, 50)
+        let bp: i32 = rank(values, n, 95)
+        let nm: i32 = rank(later, n, 50)
+        let np: i32 = rank(later, n, 95)
+        outln("summary " + label + " " + state + " n=" + s_itoa(n) + " base median=" + s_itoa(bm) + " p95=" + s_itoa(bp) + " new median=" + s_itoa(nm) + " p95=" + s_itoa(np))
+        if gate >= 0 {
+            let over: bool = if s_eq(state, "run") { nm * 100 > bm * 102 } else { np * 100 > bp * (100 + gate) }
+            if over {
+                outln("GATE " + label + " " + state + ": new is slower than the limit")
+                if result == 0 {
+                    result = 1
+                }
+            }
+        }
+        if limit > 0 and ((now_ns() - began) / (1000000000 as i64)) as i32 > limit {
+            outln("time limit reached")
+            break
+        }
+    }
+    rm_f(t.meter)
+    let _c: bool = write_text(base.dir + "/" + compiler_src, compiler_base)
+    let _d: bool = write_text(other.dir + "/" + compiler_src, compiler_new)
+    let _b: bool = write_text(base.dir + "/" + t.edit, original_base)
+    let _n: bool = write_text(other.dir + "/" + t.edit, original_new)
+    return result
+}

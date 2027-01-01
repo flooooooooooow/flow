@@ -1,0 +1,42 @@
+# Flow Standard Library: tuples
+#
+# `import std.tuple` lets a file write a tuple of 2 to 6 values:
+#
+#   import std.tuple
+#
+#   function divmod(a: u64, b: u64) -> (u64, u64) {
+#       return (a / b, a % b)
+#   }
+#
+#   let (q, r) = divmod(7, 2)
+#
+# `(A, B)` is short for `Tuple2<A, B>` and `(a, b)` for a call of `tuple2`.
+# The fields are `_0`, `_1` and so on. `of_2` is a field of `Tuple2` alone,
+# `of_3` of `Tuple3` and so on. `let (a, b) = t` reads `t.of_2`, which is how
+# the names and the values are checked to match in number.
+
+export struct Tuple2<A, B> { _0: A, _1: B, of_2: bool }
+export struct Tuple3<A, B, C> { _0: A, _1: B, _2: C, of_3: bool }
+export struct Tuple4<A, B, C, D> { _0: A, _1: B, _2: C, _3: D, of_4: bool }
+export struct Tuple5<A, B, C, D, E> { _0: A, _1: B, _2: C, _3: D, _4: E, of_5: bool }
+export struct Tuple6<A, B, C, D, E, F> { _0: A, _1: B, _2: C, _3: D, _4: E, _5: F, of_6: bool }
+
+export function tuple2<A, B>(a: A, b: B) -> Tuple2<A, B> {
+    return Tuple2<A, B> { _0: a, _1: b, of_2: true }
+}
+
+export function tuple3<A, B, C>(a: A, b: B, c: C) -> Tuple3<A, B, C> {
+    return Tuple3<A, B, C> { _0: a, _1: b, _2: c, of_3: true }
+}
+
+export function tuple4<A, B, C, D>(a: A, b: B, c: C, d: D) -> Tuple4<A, B, C, D> {
+    return Tuple4<A, B, C, D> { _0: a, _1: b, _2: c, _3: d, of_4: true }
+}
+
+export function tuple5<A, B, C, D, E>(a: A, b: B, c: C, d: D, e: E) -> Tuple5<A, B, C, D, E> {
+    return Tuple5<A, B, C, D, E> { _0: a, _1: b, _2: c, _3: d, _4: e, of_5: true }
+}
+
+export function tuple6<A, B, C, D, E, F>(a: A, b: B, c: C, d: D, e: E, f: F) -> Tuple6<A, B, C, D, E, F> {
+    return Tuple6<A, B, C, D, E, F> { _0: a, _1: b, _2: c, _3: d, _4: e, _5: f, of_6: true }
+}

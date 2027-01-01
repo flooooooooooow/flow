@@ -1,0 +1,49 @@
+# `x.m()` on a method of an `impl Type` that another module declares, on C
+# and on MLIR (#2517).
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function run_main(backend: string) -> i32 {
+    let argv: ptr<ProcStrs> = s_words("./flow run")
+    if s_len(backend) > 0 {
+        sl_push(argv, "--backend")
+        sl_push(argv, backend)
+    }
+    sl_push(argv, t_tmp() + "/impl_far_main.flow")
+    let rc: i32 = t_run_argv(argv)
+    if rc != 0 {
+        outln("impl_far_main failed with " + s_itoa(rc) + " " + backend)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function write_programs() -> bool {
+    let lib: string = "export struct Counter { n: i32 }\n\nimpl Counter {\n    function new(n: i32) -> Counter { return Counter { n: n } }\n    function bump(&self) { self.n = self.n + 1 }\n    function get(self) -> i32 { return self.n }\n    function plus(self, k: i32) -> Counter { return Counter { n: self.n + k } }\n}\n"
+    let main_src: string = "import .impl_far_lib { Counter }\n\nfunction main() -> i32 {\n    let mut c: Counter = Counter { n: 1 }\n    c.bump()\n    if c.get() != 2 { return 1 }\n    if c.plus(3).get() != 5 { return 2 }\n    let mut d = Counter.new(7)\n    d.bump()\n    if d.get() != 8 { return 3 }\n    let e = c.plus(1)\n    if e.get() != 3 { return 4 }\n    return 0\n}\n"
+    return write_text(t_tmp() + "/impl_far_lib.flow", lib) and write_text(t_tmp() + "/impl_far_main.flow", main_src)
+}
+
+function on(backend: string) -> i32 {
+    let need: i32 = if s_len(backend) > 0 { t_need("cc mlir-opt mlir-translate") } else { t_need_cc() }
+    if need != T_PASS {
+        return need
+    }
+    if not write_programs() {
+        return T_FAIL
+    }
+    return run_main(backend)
+}
+
+function main() -> i32 {
+    t_begin("impl_across_modules")
+    t_end("c", on(""))
+    t_end("mlir", on("mlir"))
+    t_done()
+    return 0
+}

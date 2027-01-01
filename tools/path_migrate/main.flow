@@ -32,9 +32,8 @@
 # each `function` whose name starts with `Name_`. A call `Name_fn(...)` is
 # rewritten when the file reaches the type and the function through its own
 # text or its imports. With several types that fit, the longest name wins.
-# The declaration `function Name_fn` keeps its spelling. A call is left as
-# written and not reported when it follows `|>`, because a pipeline passes
-# its left side as the first argument of the call on its right.
+# The declaration `function Name_fn` keeps its spelling. A call after `|>`
+# is rewritten like any other.
 #
 # Exit codes: 0 done, 1 a report was printed or --check found an old
 # spelling, 2 usage or input error.
@@ -724,9 +723,6 @@ function migrate_calls(file: i32, seen: ptr<i32>, write: bool) -> i32 {
     pa = 0
     pb = 0
     pk = 0
-    # The token before the previous one starts at qa: `|` of a `|>`.
-    let mut qa: i32 = 0
-    let mut qk: i32 = 0
     T_POS = 0
     while true {
         tok_next(d, n)
@@ -734,9 +730,8 @@ function migrate_calls(file: i32, seen: ptr<i32>, write: bool) -> i32 {
             break
         }
         let after_dot: bool = pk == 2 and bt(d, pa) == 46
-        let after_pipe: bool = pk == 2 and bt(d, pa) == 62 and qk == 2 and bt(d, qa) == 124 and qa + 1 == pa
         let declared: bool = pk == 1 and binds(d, pa, pb)
-        if T_KIND == 1 and not after_dot and not after_pipe and not declared and paren_follows(d, n) and function_named(d, T_A, T_B, seen) {
+        if T_KIND == 1 and not after_dot and not declared and paren_follows(d, n) and function_named(d, T_A, T_B, seen) {
             let cut: i32 = type_prefix(d, T_A, T_B, seen)
             if cut > 0 {
                 let tname: string = span(d, T_A, T_A + cut)
@@ -752,8 +747,6 @@ function migrate_calls(file: i32, seen: ptr<i32>, write: bool) -> i32 {
                 }
             }
         }
-        qa = pa
-        qk = pk
         pa = T_A
         pb = T_B
         pk = T_KIND

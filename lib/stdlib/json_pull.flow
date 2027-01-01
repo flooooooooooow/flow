@@ -244,6 +244,10 @@ function jp_string(p: ptr<JsonPull>) -> bool {
             }
             esc = true
             i = i + 2
+            # A run of escapes, such as "\n\n", takes no new scan.
+            while i + 1 < n and buf[i] == 0x5C {
+                i = i + 2
+            }
         } elif c < 0x20 {
             p.pos = i
             return false
@@ -649,13 +653,19 @@ export function json_pull_text(p: ptr<JsonPull>, out: span<mut u8>) -> i64 {
             # The scan already found the next escape or the end.
             if i == end { break }
         }
-        let mut next: i64 = 0
-        let w: i64 = jp_escape(buf, i, end, out[o..out.len], &next)
-        if w < 0 {
-            return 0 - 1
+        # The escapes of a run are decoded one after another, with no
+        # scan between them.
+        let mut more: bool = true
+        while more {
+            let mut next: i64 = 0
+            let w: i64 = jp_escape(buf, i, end, out[o..out.len], &next)
+            if w < 0 {
+                return 0 - 1
+            }
+            o = o + w
+            i = next
+            more = i < end and buf[i] == 0x5C
         }
-        o = o + w
-        i = next
     }
     return o
 }

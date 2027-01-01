@@ -1,0 +1,11 @@
+# A slice of a pointer, or of a pointer plus an offset, keeps the element type.
+function main() -> i32 {
+    let mut buf: array<u8, 8> = [1, 2, 3, 4, 5, 200, 7, 8]
+    let p: ptr<u8> = &buf[0]
+    let at: i32 = 3
+    let s = (p + at)[0..3]
+    println(s[0] as i32, s[2] as i32, s.len)
+    let t = p[1..3]
+    println(t[0] as i32, t.len)
+    return 0
+}

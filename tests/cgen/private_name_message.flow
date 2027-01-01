@@ -1,0 +1,9 @@
+# An error that names a private const two modules share shows it as written.
+import .lib.private_const { bump }
+
+const LIMIT: i32 = 500
+
+function main() -> i32 {
+    println(bump() + LIMIT)
+    return 0
+}

@@ -1,8 +1,8 @@
-# flowc warns about the underscore path spellings (#2184, #2395):
+# flowc refuses the underscore path spellings (#2184, #2395):
 # `Enum_Variant` where `Enum.Variant` is meant, `Type_fn(...)` where
 # `Type.fn(...)` is meant, `name_T(...)` where `name<T>(...)` is meant and
-# `Type_Trait_m(...)` where `Trait.m(...)` is meant. The warning is on from compiler 0.12.0 and
-# FLOWC_OLD_PATHS=off turns it off.
+# `Type_Trait_m(...)` where `Trait.m(...)` is meant. Compiler 0.12.0 warned;
+# the release after it fails, and no setting turns the errors off.
 #
 # The fixtures are listed in tools/path_migrate/keep.txt: they hold the old
 # spellings on purpose.
@@ -12,14 +12,10 @@ import "tests/scripts/harness.flow"
 
 const FIXTURES: string = "tests/scripts/fixtures/old_paths/"
 
-# Run `./flow run` on a fixture with FLOWC_OLD_PATHS=`setting` ("" leaves it
-# unset) and one more variable, `name`=`value` ("" for none). Returns the
-# exit status.
-function run_fixture(program: string, setting: string, name: string, value: string) -> i32 {
+# Run `./flow run` on a fixture with one more variable, `name`=`value` (""
+# for none). Returns the exit status.
+function run_fixture(program: string, name: string, value: string) -> i32 {
     let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "run", FIXTURES + program))
-    if not s_empty(setting) {
-        cmd_env(c, "FLOWC_OLD_PATHS", setting)
-    }
     if not s_empty(name) {
         cmd_env(c, name, value)
     }
@@ -41,17 +37,17 @@ function spelling_lines() -> string {
     return found
 }
 
-function check_off_reports_nothing() -> i32 {
+# The compile of `program` fails and prints the lines `want`.
+function check_refused(program: string, name: string, value: string, want: string) -> i32 {
     let need: i32 = t_need_cc()
     if need != T_PASS {
         return need
     }
-    if run_fixture("single.flow", "off", "", "") != 0 {
+    if not a_true("the compile fails", run_fixture(program, name, value) != 0) {
         t_cat(t_out())
-        t_cat(t_err())
         return T_FAIL
     }
-    if not a_eq(spelling_lines(), "", "the lines under FLOWC_OLD_PATHS=off") {
+    if not a_eq(spelling_lines(), want, "the lines for " + program) {
         return T_FAIL
     }
     return T_PASS
@@ -59,56 +55,38 @@ function check_off_reports_nothing() -> i32 {
 
 # A variant and a call are reported where they are written. A comment, a
 # string, the dotted forms and the declaration `function Latch_new` are not.
-function check_each_old_spelling_is_reported_with_its_place() -> i32 {
-    let need: i32 = t_need_cc()
-    if need != T_PASS {
-        return need
-    }
-    if run_fixture("single.flow", "", "", "") != 0 {
-        t_cat(t_out())
-        t_cat(t_err())
-        return T_FAIL
-    }
+function single_lines() -> string {
     let at: string = FIXTURES + "single.flow:"
-    let want: string = at + "12:13: warning: `Door_Open` is the old spelling of `Door.Open`\n" +
-        at + "15:12: warning: `Door_Open` is the old spelling of `Door.Open`\n" +
-        at + "19:20: warning: `Latch_new(...)` is the old spelling of `Latch.new(...)`\n" +
-        at + "22:32: warning: `Door_Open` is the old spelling of `Door.Open`\n"
-    if not a_eq(spelling_lines(), want, "the lines for single.flow") {
-        return T_FAIL
-    }
-    return T_PASS
+    return at + "12:13: error: `Door_Open` is the old spelling of `Door.Open`\n" +
+        at + "15:12: error: `Door_Open` is the old spelling of `Door.Open`\n" +
+        at + "19:20: error: `Latch_new(...)` is the old spelling of `Latch.new(...)`\n" +
+        at + "22:32: error: `Door_Open` is the old spelling of `Door.Open`\n"
 }
 
 # The enum, the struct and the function are declared in an imported module.
-# The call after `|>` and the declaration in types.flow are left alone.
-function check_declarations_of_an_imported_module_count() -> i32 {
-    let need: i32 = t_need_cc()
-    if need != T_PASS {
-        return need
-    }
-    if run_fixture("uses.flow", "", "", "") != 0 {
-        t_cat(t_out())
-        t_cat(t_err())
-        return T_FAIL
-    }
+# The declaration in types.flow is left alone.
+function uses_lines() -> string {
     let at: string = FIXTURES + "uses.flow:"
-    let want: string = at + "5:19: warning: `Dial_new(...)` is the old spelling of `Dial.new(...)`\n" +
-        at + "7:22: warning: `Lamp_On` is the old spelling of `Lamp.On`\n"
-    if not a_eq(spelling_lines(), want, "the lines for uses.flow") {
-        return T_FAIL
-    }
-    return T_PASS
+    return at + "5:19: error: `Dial_new(...)` is the old spelling of `Dial.new(...)`\n" +
+        at + "6:24: error: `Dial_new(...)` is the old spelling of `Dial.new(...)`\n" +
+        at + "7:22: error: `Lamp_On` is the old spelling of `Lamp.On`\n"
 }
 
-# A parameter or a `let` with the name of a variant, and a value with the
-# name of the enum, give the spelling another meaning.
+# A parameter or a `let` with the name of a variant and a function declared
+# in `extern` compile.
+function more_lines() -> string {
+    let at: string = FIXTURES + "more.flow:"
+    return at + "17:24: error: `Dial_new(...)` is the old spelling of `Dial.new(...)`\n" +
+        at + "18:20: error: `Shape_Disc(...)` is the old spelling of `Shape.Disc(...)`\n" +
+        at + "19:17: error: `Shape_Dot` is the old spelling of `Shape.Dot`\n" +
+        at + "19:40: error: `Kind_B` is the old spelling of `Kind.B`; rename the variable `Kind` to write it\n"
+}
 function check_a_name_the_module_binds_is_left_alone() -> i32 {
     let need: i32 = t_need_cc()
     if need != T_PASS {
         return need
     }
-    if run_fixture("shadows.flow", "", "", "") != 0 {
+    if run_fixture("shadows.flow", "", "") != 0 {
         t_cat(t_out())
         t_cat(t_err())
         return T_FAIL
@@ -122,72 +100,29 @@ function check_a_name_the_module_binds_is_left_alone() -> i32 {
 # A call of a generic function with its type arguments in the name is
 # reported with the type arguments it stands for. A function declared under
 # such a name, and a name whose tail is no type, are left alone.
-function check_a_generic_call_is_reported_with_its_type_arguments() -> i32 {
-    let need: i32 = t_need_cc()
-    if need != T_PASS {
-        return need
-    }
-    if run_fixture("generics.flow", "", "", "") != 0 {
-        t_cat(t_out())
-        t_cat(t_err())
-        return T_FAIL
-    }
+function generics_lines() -> string {
     let at: string = FIXTURES + "generics.flow:"
-    let want: string = at + "25:18: warning: `first_i32(...)` is the old spelling of `first<i32>(...)`\n" +
-        at + "26:18: warning: `left_i32_Dial(...)` is the old spelling of `left<i32, Dial>(...)`\n"
-    if not a_eq(spelling_lines(), want, "the lines for generics.flow") {
-        return T_FAIL
-    }
-    return T_PASS
+    return at + "25:18: error: `first_i32(...)` is the old spelling of `first<i32>(...)`\n" +
+        at + "26:18: error: `left_i32_Dial(...)` is the old spelling of `left<i32, Dial>(...)`\n"
 }
 
 # A method of `impl Trait for Type` with a `self` parameter is reported
 # with the trait path. A function of the impl without `self` has no such
-# path and is left alone. The type of the impl still counts as a type, so
-# `Type_fn(...)` is reported in the same module.
-function check_a_trait_method_is_reported_with_the_trait_path() -> i32 {
-    let need: i32 = t_need_cc()
-    if need != T_PASS {
-        return need
-    }
-    if run_fixture("traits.flow", "", "", "") != 0 {
-        t_cat(t_out())
-        t_cat(t_err())
-        return T_FAIL
-    }
+# path and is left alone. A function of `impl Type` is reported with the
+# type's path.
+function traits_lines() -> string {
     let at: string = FIXTURES + "traits.flow:"
-    let want: string = at + "32:17: warning: `Sq_make(...)` is the old spelling of `Sq.make(...)`\n" +
-        at + "33:18: warning: `Sq_Shape_area(...)` is the old spelling of `Shape.area(...)`\n" +
-        at + "34:18: warning: `Sq_Shape_scaled(...)` is the old spelling of `Shape.scaled(...)`\n"
-    if not a_eq(spelling_lines(), want, "the lines for traits.flow") {
-        return T_FAIL
-    }
-    return T_PASS
-}
-
-function check_werror_stops_the_compile() -> i32 {
-    let need: i32 = t_need_cc()
-    if need != T_PASS {
-        return need
-    }
-    if not a_true("the compile fails", run_fixture("uses.flow", "", "FLOWC_WERROR", "1") != 0) {
-        t_cat(t_out())
-        return T_FAIL
-    }
-    let at: string = FIXTURES + "uses.flow:"
-    let want: string = at + "5:19: error: `Dial_new(...)` is the old spelling of `Dial.new(...)`\n" +
-        at + "7:22: error: `Lamp_On` is the old spelling of `Lamp.On`\n"
-    if not a_eq(spelling_lines(), want, "the lines under FLOWC_WERROR=1") {
-        return T_FAIL
-    }
-    return T_PASS
+    return at + "32:17: error: `Sq_make(...)` is the old spelling of `Sq.make(...)`\n" +
+        at + "33:18: error: `Sq_Shape_area(...)` is the old spelling of `Shape.area(...)`\n" +
+        at + "34:18: error: `Sq_Shape_scaled(...)` is the old spelling of `Shape.scaled(...)`\n" +
+        at + "48:12: error: `Sq_unit(...)` is the old spelling of `Sq.unit(...)`\n"
 }
 
 # The MLIR backend loads and checks the modules of a program on its own
-# path, and reports the same lines. `flow mlir` shows what the compiler
+# path, and refuses the same lines. `flow mlir` shows what the compiler
 # printed only when it fails, so this runs the compiler built from
 # compiler/src directly.
-function check_the_mlir_backend_reports_them_too() -> i32 {
+function check_the_mlir_backend_refuses_them_too() -> i32 {
     let need: i32 = t_need_cc()
     if need != T_PASS {
         return need
@@ -203,34 +138,11 @@ function check_the_mlir_backend_reports_them_too() -> i32 {
     cmd_env(c, "FLOWC_ROOT", t_root())
     cmd_env(c, "FLOWC_IN", t_root() + "/" + FIXTURES + "uses.flow")
     cmd_env(c, "FLOWC_OUT", t_tmp() + "/uses.mlir")
-    if t_run(c) != 0 {
+    if not a_true("the MLIR emit fails", t_run(c) != 0) {
         t_cat(t_out())
-        t_cat(t_err())
         return T_FAIL
     }
-    let at: string = FIXTURES + "uses.flow:"
-    let want: string = at + "5:19: warning: `Dial_new(...)` is the old spelling of `Dial.new(...)`\n" +
-        at + "7:22: warning: `Lamp_On` is the old spelling of `Lamp.On`\n"
-    if not a_eq(spelling_lines(), want, "the lines from the MLIR emit") {
-        return T_FAIL
-    }
-    if not a_true("the MLIR was written", is_file(t_tmp() + "/uses.mlir")) {
-        return T_FAIL
-    }
-    return T_PASS
-}
-
-function check_warnings_off_silences_them() -> i32 {
-    let need: i32 = t_need_cc()
-    if need != T_PASS {
-        return need
-    }
-    if run_fixture("uses.flow", "", "FLOWC_WARNINGS", "0") != 0 {
-        t_cat(t_out())
-        t_cat(t_err())
-        return T_FAIL
-    }
-    if not a_eq(spelling_lines(), "", "the lines under FLOWC_WARNINGS=0") {
+    if not a_eq(spelling_lines(), uses_lines(), "the lines from the MLIR emit") {
         return T_FAIL
     }
     return T_PASS
@@ -239,23 +151,23 @@ function check_warnings_off_silences_them() -> i32 {
 function main() -> i32 {
     t_begin("old_path_warnings")
     t_start()
-    t_end("off_reports_nothing", check_off_reports_nothing())
+    t_end("each_old_spelling_is_refused_with_its_place", check_refused("single.flow", "", "", single_lines()))
     t_start()
-    t_end("each_old_spelling_is_reported_with_its_place", check_each_old_spelling_is_reported_with_its_place())
+    t_end("piped_payload_and_shadowed_are_refused", check_refused("more.flow", "", "", more_lines()))
     t_start()
-    t_end("declarations_of_an_imported_module_count", check_declarations_of_an_imported_module_count())
+    t_end("declarations_of_an_imported_module_count", check_refused("uses.flow", "", "", uses_lines()))
     t_start()
     t_end("a_name_the_module_binds_is_left_alone", check_a_name_the_module_binds_is_left_alone())
     t_start()
-    t_end("a_generic_call_is_reported_with_its_type_arguments", check_a_generic_call_is_reported_with_its_type_arguments())
+    t_end("a_generic_call_is_refused_with_its_type_arguments", check_refused("generics.flow", "", "", generics_lines()))
     t_start()
-    t_end("a_trait_method_is_reported_with_the_trait_path", check_a_trait_method_is_reported_with_the_trait_path())
+    t_end("a_trait_method_and_an_impl_function_are_refused", check_refused("traits.flow", "", "", traits_lines()))
     t_start()
-    t_end("werror_stops_the_compile", check_werror_stops_the_compile())
+    t_end("old_paths_off_changes_nothing", check_refused("uses.flow", "FLOWC_OLD_PATHS", "off", uses_lines()))
     t_start()
-    t_end("the_mlir_backend_reports_them_too", check_the_mlir_backend_reports_them_too())
+    t_end("warnings_off_changes_nothing", check_refused("uses.flow", "FLOWC_WARNINGS", "0", uses_lines()))
     t_start()
-    t_end("warnings_off_silences_them", check_warnings_off_silences_them())
+    t_end("the_mlir_backend_refuses_them_too", check_the_mlir_backend_refuses_them_too())
     t_done()
     return 0
 }

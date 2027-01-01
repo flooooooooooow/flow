@@ -1,0 +1,77 @@
+# A read through a pointer after `free`, or through a view of it, is refused
+# when straight line code makes it certain (#2660).
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const HEAD: string = "extern {\n    function malloc(n: i64) -> ptr<i32>\n    function free(p: ptr<i32>) -> void\n}\n\n"
+
+function compile_program(name: string, body: string) -> i32 {
+    let stem: string = "use_after_free_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, HEAD + "function main() -> i32 {\n    let mut p: ptr<i32> = malloc(16)\n" + body + "    return 0\n}\n") {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    return rc
+}
+
+function refused_as(name: string, body: string, said: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_program(name, body) == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), said) and not a_file_contains(t_err(), said) {
+        outln(name + ": the output does not say: " + said)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function refused(name: string, body: string) -> i32 {
+    return refused_as(name, body, "use after free")
+}
+
+function accepted(name: string, body: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_program(name, body) != 0 {
+        outln(name + ": the compiler refused the program")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("use_after_free")
+    t_end("write", refused("write", "    free(p)\n    p[0] = 1\n"))
+    t_end("read", refused("read", "    free(p)\n    let n: i32 = p[0]\n"))
+    t_end("copy", refused("copy", "    let q: ptr<i32> = p\n    free(p)\n    let n: i32 = q[1]\n"))
+    t_end("slice", refused("slice", "    let s: span<i32> = p[0..4]\n    free(p)\n    let n: i32 = s[1]\n"))
+    t_end("twice", refused_as("twice", "    free(p)\n    free(p)\n", "double free"))
+    t_end("twice_copy", refused_as("twice_copy", "    let q: ptr<i32> = p\n    free(p)\n    free(q)\n", "double free"))
+    t_end("freed_in_branch", accepted("freed_in_branch", "    if p[0] == 0 { free(p) }\n    free(p)\n"))
+    t_end("again_in_branch", accepted("again_in_branch", "    free(p)\n    if false { free(p) }\n"))
+    t_end("new_value", accepted("new_value", "    free(p)\n    p = malloc(16)\n    p[0] = 1\n    free(p)\n"))
+    t_end("branch", accepted("branch", "    free(p)\n    if false { p[0] = 1 }\n"))
+    t_end("length", accepted("length", "    let s: span<i32> = p[0..4]\n    free(p)\n    let n: i32 = s.len as i32\n"))
+    t_done()
+    return 0
+}

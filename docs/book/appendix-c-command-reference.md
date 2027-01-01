@@ -10,6 +10,7 @@ Commands are shown from the repository root, with `flow` on your PATH. See
 | `flow run FILE` | compile and run through C by default |
 | `flow run FILE --backend=mlir` | compile and run through MLIR |
 | `flow compile FILE` | build an executable without running it |
+| `flow build [--release]` | build the project here to `build/<name>` |
 | `flow transpile FILE ARGS...` | invoke advanced transpiler options |
 | `flow mlir FILE` | emit MLIR; accepts `--affine`, `--tile-size N`, `--tile-l2-size N`, and optimisation flags |
 | `flow mlir-run FILE` | compile and run through MLIR |
@@ -27,15 +28,19 @@ applicable.
 flow compile --tune program.flow -- input.txt
 ```
 
-This builds the program four ways, runs each with the arguments after `--`,
-and remembers the fastest. The candidates are `-O2` (the default), `-O3`,
-`-O3` for the native processor, and a `-O2` build guided by a profile of one
-run. The profile-guided build needs clang and `llvm-profdata`. The MLIR
-transform schedules are not tried, and `--tune` works with the C backend only.
+This builds the program up to six ways, runs each with the arguments after
+`--`, and remembers the fastest. The candidates are `-O2` (the default), `-O3`,
+`-O3` for the native processor, a `-O2` build guided by a profile of one run,
+and the MLIR backend without and with loop tiling (`mlir`, `mlir-tile`, tile
+size 32). The profile-guided build needs clang and `llvm-profdata`, and the
+MLIR builds need the MLIR tools. A candidate that does not build is skipped.
+`--tune` starts from the C backend.
 
 A candidate whose stdout or exit status differs from the default build's is
 refused. The candidates run in turn over five rounds. The default stays unless
-another is at least 3% and 3 ms faster by median and faster in four rounds.
+another is at least 3% faster by median and faster in four rounds, by at least
+3 ms or a million cycles. Cycles are counted with `/usr/bin/time -l` on macOS
+and `perf stat` on Linux; a host with neither is timed in milliseconds.
 The program runs many times, so it must be safe to run again.
 
 The choice is written to `build/tune`, keyed by the generated C and by the
@@ -88,6 +93,7 @@ Historical Vulkan and UI command aliases remain accepted.
 | Command | Purpose |
 |---|---|
 | `flow fmt FILES...` | format source |
+| `flow lint [FILE or DIR]` | type-check and report dead code |
 | `flow repl` | interactive core-language session |
 | `flow lsp` | language server on stdio, for editors |
 | `flow debug FILE` | debug build and LLDB/GDB launch |
@@ -176,8 +182,8 @@ a single step.
 
 | Command | Purpose |
 |---|---|
-| `flow flow-to-mlir [--gpu] [--wasm32] [--affine] [--tile-size N] [--tile-l2-size N] [--jit] [--lenient] IN.flow OUT.mlir` | emit MLIR with flowc (`FLOWC_EMIT=mlir`); @cEmbed C goes to `OUT.mlir.c` |
-| `flow flow-to-llvm [--wasm32] [--optimize OLEVEL] IN.flow OUT.ll` | `flow-to-mlir`, then `mlir-lower` |
+| `flow flow-to-mlir [--gpu] [--wasm32 [--simd128]] [--affine] [--tile-size N] [--tile-l2-size N] [--jit] [--lenient] IN.flow OUT.mlir` | emit MLIR with flowc (`FLOWC_EMIT=mlir`); @cEmbed C goes to `OUT.mlir.c` |
+| `flow flow-to-llvm [--wasm32 [--simd128]] [--optimize OLEVEL] IN.flow OUT.ll` | `flow-to-mlir`, then `mlir-lower` |
 | `flow mlir-lower IN.mlir OUT.ll` | lower to LLVM IR with mlir-opt and mlir-translate; `--tools` prints their paths |
 | `flow mlir-optimize [FLAGS] [--opt-report] IN.mlir OUT.mlir` | run the `--optimize` pass pipeline; `--print-pass-pipeline` prints it |
 | `flow mlir-spirv spirv\|msl\|metallib\|mlir-msl\|mlir-metallib IN OUT` | lower a GPU module to SPIR-V, Metal Shading Language or a .metallib |
@@ -236,3 +242,10 @@ flow wasm FILE \
 | `FLOW_REGISTRY_PATH=FILE` | local registry index override |
 | `FLOW_REGISTRY_URL=URL` | remote JSON registry override |
 | `FLOW_HOME=DIR` | Flow package/cache home override |
+| `FLOW_SPLIT_BUILD=1` | development builds: compile the generated C in cached groups, and keep an executable whose inputs did not change; needs `clang`, `llvm-split` and `opt`, and calls between groups are not inlined, so the program can run slower |
+| `FLOW_SPLIT_GROUPS=N` | groups of a split build, 32 by default |
+| `FLOW_SPLIT_JOBS=N` | groups compiled at a time, 8 by default, never more than the cores or one per 256 MB free |
+| `FLOW_RUNTIME_JOBS=N` | jobs that build the runtime archive, 4 by default, at most 32, with the same core and memory limit |
+| `FLOWC_EMIT_JOBS=N` | modules whose C is written at a time, up to 8 by default, never more than the cores or one per 256 MB free; 1 turns it off (Linux and macOS) |
+| `FLOWC_EMIT_REUSE=0` | write the C of every module again; `verify` compares the stored C with fresh C |
+| `FLOWC_CHECK_REUSE=0` | check every function again; `verify` runs both |

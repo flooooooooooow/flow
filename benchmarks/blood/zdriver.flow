@@ -1,0 +1,63 @@
+# The Flow side of benches/zlib/blood/main.blood in blood-benchmarks, for the
+# raw DEFLATE modes, with the same arguments and the same line on stdout.
+#
+#   zdriver MODE ITERS LEVEL DUMP_DIR FILE
+#
+# `rc` compresses FILE. With a DUMP_DIR other than "-" it writes b0.def there.
+# `rd` decompresses DUMP_DIR/in0.def, checks its length against FILE and
+# prints the FNV-1a hash of the bytes.
+import "stdlib/deflate.flow"
+import std.io { FileRead, io_read_file, io_write_bytes }
+import std.string { str_parse_i64 }
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function printf(fmt: string, ...) -> i32
+    function snprintf(out: ptr<u8>, n: i64, fmt: string, ...) -> i32
+    function strcmp(a: string, b: string) -> i32
+}
+
+function main() -> i32 {
+    if proc_argc() < 6 { return 1 }
+    let compress: bool = strcmp(proc_argv(1), "rc") == 0
+    let iters: i64 = str_parse_i64(proc_argv(2)).value
+    let level: i32 = str_parse_i64(proc_argv(3)).value as i32
+    let dump: string = proc_argv(4)
+    let raw: FileRead = io_read_file(proc_argv(5))
+    if raw.ok == false { return 2 }
+    let mut name: [u8; 1024]
+    if compress {
+        let cap: i64 = deflate_bound(raw.len)
+        let out: ptr<u8> = malloc(cap) as ptr<u8>
+        let mut n: i64 = 0
+        for it in 0 to iters {
+            n = deflate_raw(raw.data as ptr<u8>, raw.len, out, cap, level)
+            if n < 0 { return 6 }
+        }
+        if strcmp(dump, "-") != 0 {
+            let _l: i32 = snprintf(&name[0], 1024, "%s/b0.def", dump)
+            if not io_write_bytes((&name[0]) as string, out, n) { return 5 }
+        }
+        printf("ok in=%lld\n", raw.len)
+        return 0
+    }
+    let _l2: i32 = snprintf(&name[0], 1024, "%s/in0.def", dump)
+    let packed: FileRead = io_read_file((&name[0]) as string)
+    if packed.ok == false { return 2 }
+    let out: ptr<u8> = malloc(raw.len + 16) as ptr<u8>
+    let mut digest: u64 = 14695981039346656037
+    for it in 0 to iters {
+        let got: i64 = inflate_raw(packed.data as ptr<u8>, packed.len, out, raw.len)
+        if got != raw.len { return 7 }
+        if it == 0 {
+            let mut i: i64 = 0
+            while i < got {
+                digest = (digest ^ (out[i] as u64)) * 1099511628211
+                i = i + 1
+            }
+        }
+    }
+    printf("ok in=%lld out=%lld fnv=%016llx\n", raw.len, raw.len, digest)
+    return 0
+}

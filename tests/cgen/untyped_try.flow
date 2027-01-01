@@ -1,0 +1,32 @@
+# An untyped let of `e?` has the type of the field `value`. The C backend made
+# it an i32 whatever it was.
+struct Wide { is_ok: bool, value: i64 }
+struct Real { is_ok: bool, value: f64 }
+function wide() -> Wide { return Wide { is_ok: true, value: 5000000000 } }
+function real() -> Real { return Real { is_ok: true, value: 0.75 } }
+function use_try() -> Wide {
+    let v = wide()?
+    println("try", v)
+    let k = v + 1
+    println("sum", k)
+    return Wide { is_ok: true, value: v }
+}
+function use_real() -> Real {
+    let v = real()?
+    println("real", v, v * 2.0)
+    return Real { is_ok: true, value: v }
+}
+function main() -> i32 {
+    let w: Wide = wide()
+    let f = w.value
+    let m = w.value * 2
+    let xs: array<f64, 2> = [0.25, 0.5]
+    let x = xs[1]
+    let n = -f
+    let c = 7 as i64
+    let q = xs[0] * 3.0
+    let inc = |a: f64| -> f64 { return a + 0.5 }
+    println(f, m, x, n, c, q, inc(1.25))
+    println(use_try().value, use_real().value)
+    return 0
+}

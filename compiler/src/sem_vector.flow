@@ -17,6 +17,9 @@
 #   vec_store(data, i, v)  write the lanes from data[i], checked
 #   vec_any(m), vec_all(m) whether some lane, or every lane, is nonzero
 #   vec_mask(m)            bit i is the top bit of lane i, as a u64
+#   vec_shuffle(t, i)      16 bytes: lane k is t[i[k]] when i[k] is below 16,
+#                          and 0 otherwise. Every target follows this rule.
+#   vec_shuffle_fast()     true where vec_shuffle is one instruction or two
 #
 # Any other vecN<T> (a lane that is itself a vector, three lanes) stays
 # unchecked, as it was before this module.
@@ -143,7 +146,7 @@ export function sem_vector_cast(c: ptr<Sem>, actual: i32, target: i32) -> i32 {
 }
 
 export function sem_vector_builtin_name(name: string) -> bool {
-    return sem_s_eq(name, "vec_load") or sem_s_eq(name, "vec_store") or sem_s_eq(name, "vec_any") or sem_s_eq(name, "vec_all") or sem_s_eq(name, "vec_mask")
+    return sem_s_eq(name, "vec_load") or sem_s_eq(name, "vec_store") or sem_s_eq(name, "vec_any") or sem_s_eq(name, "vec_all") or sem_s_eq(name, "vec_mask") or sem_s_eq(name, "vec_shuffle") or sem_s_eq(name, "vec_shuffle_fast")
 }
 
 # Whether `p` can be the address of lanes of `v`: a pointer to the lane
@@ -179,6 +182,15 @@ function sem_vector_span_ok(c: ptr<Sem>, what: string, data: i32, at: i32, v: i3
     if at >= 0 and ak != TK_UNKNOWN and not sem_tk_is_int(ak) {
         sem_err(c, what + " takes an integer position, got " + sem_ty_str(t, at))
     }
+}
+
+# Whether `v` can be 16 bytes: a vector of sixteen 8-bit lanes, or not known.
+function sem_vector_is_bytes16(t: ptr<SemTys>, v: i32) -> bool {
+    let k: i32 = sem_ty_kind(t, v)
+    if v < 0 or k == TK_UNKNOWN {
+        return true
+    }
+    return k == TK_VECTOR and t.size[v] == 16 and sem_tk_lane_bits(t.kind[t.elem[v]]) == 8
 }
 
 # Whether `m` can be a mask: a vector of integer lanes, or not known.
@@ -230,6 +242,25 @@ export function sem_vector_builtin(c: ptr<Sem>, name: string, targ: i32, nargs: 
             sem_err(c, "vec_store of a " + sem_ty_str(t, a1) + " writes to a ptr<" + sem_ty_str(t, t.elem[a1]) + ">, got " + sem_ty_str(t, a0))
         }
         return sem_ty_mk(t, TK_VOID)
+    }
+    if sem_s_eq(name, "vec_shuffle_fast") {
+        if nargs != 0 or targ >= 0 {
+            sem_err(c, "vec_shuffle_fast takes nothing: vec_shuffle_fast()")
+        }
+        return sem_ty_mk(t, TK_BOOL)
+    }
+    if sem_s_eq(name, "vec_shuffle") {
+        if nargs != 2 or targ >= 0 {
+            sem_err(c, "vec_shuffle takes a table and an index: vec_shuffle(table, index)")
+            return a0
+        }
+        if sem_vector_is_bytes16(t, a0) == false {
+            sem_err(c, "vec_shuffle takes a vec16<u8> table, got " + sem_ty_str(t, a0))
+        }
+        if sem_vector_is_bytes16(t, a1) == false {
+            sem_err(c, "vec_shuffle takes a vec16<u8> index, got " + sem_ty_str(t, a1))
+        }
+        return a0
     }
     if nargs != 1 or targ >= 0 {
         sem_err(c, name + " takes one vector: " + name + "(a == b)")

@@ -1,0 +1,59 @@
+# std.widgets_window: a gfx window for std.widgets. It reads the pointer and
+# the keys of the window and paints the list of a frame.
+#
+#   let g: Gfx = gfx_open(480, 320, "Notes")
+#   let mut window: WidgetWindow = widgets_window_new()
+#   while gfx_frame_pump(g) {
+#       widgets_begin(&ui, widgets_window_input(g, &window))
+#       ...
+#       widgets_end(&ui)
+#       widgets_window_paint(g, &ui)
+#   }
+#
+# Text is what gfx_text_input gives: the characters of the keyboard layout,
+# backspace and paste. Input methods that compose a character over several
+# keys are not read. The recorder takes scripted text, see
+# runtime/gfx_record.c.
+
+import "stdlib/gfx.flow"
+import "stdlib/widgets.flow"
+
+# The text of one frame, and the wheel total of the last.
+export struct WidgetWindow {
+    text: [u8; 256],
+    wheel: i32,
+    started: bool
+}
+
+export function widgets_window_new() -> WidgetWindow {
+    let mut w: WidgetWindow
+    w.text[0] = 0
+    w.wheel = 0
+    w.started = false
+    return w
+}
+
+# The input of this frame. The text lasts until the next call.
+export function widgets_window_input(g: Gfx, w: ptr<WidgetWindow>) -> WidgetInput {
+    let n: i32 = gfx_text_input(g, &w.text[0], 255)
+    w.text[n] = 0
+    let m: Mouse = gfx_mouse(g)
+    # The wheel of gfx is a total that only grows and shrinks.
+    let turned: i32 = if w.started { m.wheel - w.wheel } else { 0 }
+    w.wheel = m.wheel
+    w.started = true
+    return WidgetInput { x: m.x, y: m.y, down: m.left != 0, wheel: turned, text: (&w.text[0]) as string }
+}
+
+export function widgets_window_paint(g: Gfx, ui: ptr<Widgets>) {
+    gfx_clear(g, 24, 24, 30)
+    for i in 0 to ui.count {
+        let d: WidgetDraw = ui.draws[i]
+        if d.kind == WIDGET_RECT {
+            gfx_fill_rect(g, d.x, d.y, d.w, d.h, (d.color >> 16) & 255, (d.color >> 8) & 255, d.color & 255)
+        } else {
+            let _width: i32 = gfx_text_ex(g, d.x, d.y, d.text, d.h, d.color, TEXT_REGULAR)
+        }
+    }
+    gfx_present(g)
+}

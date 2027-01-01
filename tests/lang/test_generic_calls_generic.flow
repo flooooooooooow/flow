@@ -1,0 +1,42 @@
+# A generic may call generics, with type arguments written or inferred (#2517).
+import .generic_bodies_module { four_of }
+
+function twice<T>(x: T) -> T { return x + x }
+function four<T>(x: T) -> T { return twice(twice(x)) }
+function eight<T>(x: T) -> T { return twice(four(x)) }
+function held<T>(x: T) -> T {
+    let y: T = twice<T>(x)
+    return y
+}
+function depth<T>(x: T, n: i32) -> T {
+    if n <= 0 { return x }
+    return depth(x + x, n - 1)
+}
+function second<A, B>(a: A, b: B) -> B { return b }
+function first_back<A, B>(a: A, b: B) -> A { return second(b, a) }
+function even<T>(x: T, n: i32) -> i32 {
+    if n == 0 { return 1 }
+    return odd(x, n - 1)
+}
+function odd<T>(x: T, n: i32) -> i32 {
+    if n == 0 { return 0 }
+    return even(x, n - 1)
+}
+
+function plain_pair(x: i32) -> i32 { return x * 2 }
+function uses_plain<T>(x: T) -> i32 { return plain_pair(3) }
+
+function main() -> i32 {
+    if four(3) != 12 { return 1 }
+    if four(1.5) != 6.0 { return 2 }
+    if held(4) != 8 { return 3 }
+    if eight<i32>(1) != 8 { return 4 }
+    if eight(0.5) != 4.0 { return 5 }
+    if depth(1, 4) != 16 { return 6 }
+    if first_back(7, 2.5) != 7 { return 7 }
+    if even(1, 4) != 1 or odd(1.5, 4) != 0 { return 8 }
+    if twice(twice(2)) != 8 { return 9 }
+    if four_of(5) != 20 or four_of(0.25) != 1.0 { return 10 }
+    if uses_plain(1.5) != 6 { return 11 }
+    return 0
+}

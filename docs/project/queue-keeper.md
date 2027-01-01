@@ -15,7 +15,6 @@ facts with `gh` and carries the decisions out.
 ```bash
 flow tool queue_keeper --dry-run          # print the decisions, change nothing
 flow tool queue_keeper                    # decide and act
-flow tool queue_keeper --status-issue     # also write the table to an issue
 flow tool queue_keeper --from-file rows.tsv --snapshot-stale true
 ```
 
@@ -23,7 +22,6 @@ flow tool queue_keeper --from-file rows.tsv --snapshot-stale true
 |------|--------|
 | `--repo OWNER/NAME` | The repository. Defaults to `$GITHUB_REPOSITORY`, then `flooooooooooow/flow`. |
 | `--dry-run` | Fetch and decide. Change nothing on GitHub. |
-| `--status-issue` | Replace the body of the open issue titled `Loop status` with the table and a UTC timestamp. The issue is created when it is missing. Skipped under `--dry-run`. |
 | `--from-file PATH` | Read the rows from a file and call no `gh`. Changes nothing on GitHub. |
 | `--snapshot-stale true\|false` | With `--from-file`: whether main's Stage-A snapshot is stale. |
 
@@ -38,10 +36,25 @@ queue times out and holds every entry behind it. This happened to #2714 on
 2027-01-01, for 38 minutes.
 
 So the workflow's own token has read access to the repository, and GitHub
-refuses its enqueue. To let the workflow enqueue, the owner creates a
-fine-grained token for this repository with read and write access to contents,
-pull requests and issues, and stores it as the secret `QUEUE_KEEPER_TOKEN`.
-Until then `gh pr merge --auto` under a person's login is what enqueues.
+refuses its enqueue with `Resource not accessible by integration` (#2420).
+
+Enabling auto-merge with the built-in token is no way round this. GitHub
+[lists the events that token can start](https://docs.github.com/en/actions/concepts/security/github_token):
+`workflow_dispatch`, `repository_dispatch`, and `pull_request` when a pull
+request is opened, updated or reopened. `merge_group` is absent from the
+list. Auto-merge would also need write access to contents.
+
+One step is left to the owner. Create a fine-grained token for this
+repository with read and write access to contents, pull requests and issues,
+and store it as the Actions secret `QUEUE_KEEPER_TOKEN`:
+
+```sh
+gh secret set QUEUE_KEEPER_TOKEN -R flooooooooooow/flow
+```
+
+Until then a person queues each pull request, with `gh pr merge --auto` under
+their own login. When the keeper is refused, its output and job summary say
+that the secret is missing.
 
 The output is a table of pull request number, decision, reason, branch and
 the steps taken, then one line of counts. When `GITHUB_STEP_SUMMARY` is set,
@@ -123,7 +136,7 @@ guarded paths.
 
 ### Manual snapshot recovery
 
-If the keeper reports `Resource not accessible by integration` (#2420),
+While `QUEUE_KEEPER_TOKEN` is unset,
 a maintainer with merge access can queue the latest snapshot from a local
 checkout. First check the author, branch and files against rule 7 above.
 Check that the branch names the latest compiler-source merge. If a newer
@@ -156,8 +169,9 @@ and four times an hour. It always runs the keeper from `main` and never
 checks out pull request code.
 
 The workflow only prints decisions until the repository variable
-`QUEUE_KEEPER` is `on`. With the variable set it acts and keeps the
-`Loop status` issue current.
+`QUEUE_KEEPER` is `on`. With the variable set it acts. In both modes the table
+is in the job summary of the latest run:
+[queue keeper runs](https://github.com/flooooooooooow/flow/actions/workflows/queue-keeper.yml).
 
 ```
 gh variable set QUEUE_KEEPER --body on -R flooooooooooow/flow
@@ -168,7 +182,7 @@ gh variable delete QUEUE_KEEPER -R flooooooooooow/flow
 
 `tests/scripts/queue_keeper.flow` has one check per rule. It runs the tool
 with `--from-file` on the rows in `tests/scripts/fixtures/queue_keeper/`.
-The checks for enqueueing, labels, `--dry-run` and `--status-issue` put a
+The checks for enqueueing, labels, `--dry-run` and the job summary put a
 fake `gh` first on `PATH` and read the calls it logged.
 
 ```bash

@@ -1,4 +1,6 @@
 # @module flowc.fir_analysis
+# @status Prototype. The compiler does not run this. FIR here means the Flow
+#         IR graph. `@fir` filters are lowered by compiler/src/fir_lower.flow.
 # @means  CPU reference analyses over FIR-G (Phase 1).
 #         Port of the core algorithms from src/flow/fir_analysis.py.
 #         The Python original operates on the FirG graph object; this

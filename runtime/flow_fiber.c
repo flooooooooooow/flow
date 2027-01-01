@@ -10,6 +10,10 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(_WIN32)
+#include <malloc.h>
+#include <windows.h>
+#endif
 
 #ifndef FLOW_FIBER_MAX
 #define FLOW_FIBER_MAX 4096
@@ -110,7 +114,11 @@ static int g_active_fibers = 0; /* spawned - done */
 void flow_fiber_asm_done(void);
 
 static int32_t detect_ncpu(void) {
+#if defined(_WIN32)
+    long n = (long)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+#else
     long n = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
     if (n < 1) n = 1;
     if (n > FLOW_FIBER_WORKERS_MAX) n = FLOW_FIBER_WORKERS_MAX;
     return (int32_t)n;
@@ -278,7 +286,11 @@ void flow_fiber_asm_done(void) {
         CUR_FIBER = -1;
         flow_fctx_swap(&g_fibers[id].ctx, SCHED_FCTX);
     }
+#if defined(_WIN32)
+    for (;;) Sleep(INFINITE);
+#else
     for (;;) pause();
+#endif
 }
 
 static void run_one(int32_t id) {
@@ -396,7 +408,11 @@ void flow_fiber_shutdown(void) {
     }
     g_workers_live = 0;
     for (int i = 0; i < FLOW_FIBER_MAX; i++) {
+#if defined(_WIN32)
+        _aligned_free(g_fibers[i].stack);
+#else
         free(g_fibers[i].stack);
+#endif
         g_fibers[i].stack = NULL;
         g_fibers[i].status = FIBER_FREE;
     }
@@ -432,7 +448,12 @@ int32_t flow_fiber_spawn(flow_fiber_fn fn, void *arg) {
     pthread_mutex_unlock(&g_slot_mu);
 
     if (!f->stack) {
+#if defined(_WIN32)
+        f->stack = _aligned_malloc(FLOW_FIBER_STACK, 16);
+        if (!f->stack) {
+#else
         if (posix_memalign(&f->stack, 16, FLOW_FIBER_STACK) != 0) {
+#endif
             f->stack = NULL;
             f->status = FIBER_FREE;
             return -1;

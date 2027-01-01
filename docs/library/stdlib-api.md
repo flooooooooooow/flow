@@ -1121,6 +1121,19 @@ std.bits: the bit operations a processor has an instruction for.  bits_ctz64(x),
 | `bits_bswap64` | `(x: u64) -> u64` | - |
 | `bits_bswap32` | `(x: u32) -> u32` | - |
 
+### `blake3.flow`
+
+std.blake3: the BLAKE3 hash, keyed hash and key derivation, each with a 32-byte digest. The algorithm is the one of the BLAKE3 paper and its reference implementation.
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `blake3` | `(data: span<u8>, out: span<mut u8>) -> void` | The digest of `data`, into the first 32 bytes of `out`. |
+| `blake3_one_lane` | `(data: span<u8>, out: span<mut u8>) -> void` | blake3 with one compression at a time: the plain form. |
+| `blake3_keyed` | `(key: span<u8>, data: span<u8>, out: span<mut u8>) -> void` | The keyed hash. `key` holds 32 bytes. |
+| `blake3_derive_key` | `(context: span<u8>, material: span<u8>, out: span<mut u8>) -> void` | A key of 32 bytes derived from `material` for the purpose named by `context`. |
+
 ### `blas.flow`
 
 BLAS/LAPACK bindings via Apple Accelerate (or OpenBLAS on Linux) Import: import "stdlib/blas.flow"
@@ -1157,7 +1170,7 @@ BLAS/LAPACK bindings via Apple Accelerate (or OpenBLAS on Linux) Import: import 
 
 std.byte_dfa: a regular expression compiled to a byte table, for searching lines in large inputs.
 
-**Structs:** `ByteDfa`, `LineHit`
+**Structs:** `ByteDfa`, `LineHit`, `ByteLits`, `ByteMatch`
 
 **Functions:**
 
@@ -1172,6 +1185,11 @@ std.byte_dfa: a regular expression compiled to a byte table, for searching lines
 | `bd_find` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> i64` | Offset of the byte that completes the first match at or after `from`, or -1. bd_next_line widens the offset to its line. |
 | `bd_next_line` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> LineHit` | The first line at or after `from` that has a match: `start` is its first byte and `end` is the offset of its newline, or n when the last line has none. Search again from `end + 1`. |
 | `bd_count_lines` | `(d: ptr<ByteDfa>, buf: ptr<u8>, n: i64) -> i64` | The number of lines in buf[0 .. n) that have a match. |
+| `bd_lits_new` | `() -> ByteLits` | - |
+| `bd_lits_add` | `(s: ptr<ByteLits>, lit: span<u8>) -> i32` | Add a string. Its number, or -1 for an empty one or a full set. A string added twice keeps its first number in matches. |
+| `bd_lits_find_pairs` | `(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch` | bd_lits_find by a test of two bytes in the table of pairs, one position at a time. |
+| `bd_lits_find_shuffle` | `(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch` | bd_lits_find by byte shuffles, 16 positions at a time. |
+| `bd_lits_find` | `(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch` | The leftmost match at or after `from`, the longest that starts there. For matches that do not overlap, search again from at + len. Where vec_shuffle is one instruction or two it is used, and elsewhere the table of pairs. |
 
 ### `bytebuf.flow`
 
@@ -1295,6 +1313,32 @@ FLOW Concurrency Standard Library Threads, mutexes, channels, atomics. Real pthr
 flow:lenient - cast arrays to ptrs Cryptographic primitives (FFI to platform or bundled implementations)
 
 *No `export` items found (internal / extern-only module).*
+
+### `csv.flow`
+
+std.csv: CSV text as RFC 4180 writes it, read where it lies.  csv_next reads one event at a time from a buffer and allocates nothing.
+
+**Structs:** `CsvReader`, `CsvCount`
+
+**Constants:**
+
+- `CSV_END: i32`
+- `CSV_ERROR: i32`
+- `CSV_FIELD: i32`
+- `CSV_ROW: i32`
+- `CSV_PLAIN: i32`
+- `CSV_QUOTED: i32`
+- `CSV_ESCAPED: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `csv_reader` | `(buf: span<u8>, sep: u8) -> CsvReader` | - |
+| `csv_next` | `(r: ptr<CsvReader>) -> i32` | - |
+| `csv_unescape` | `(r: ptr<CsvReader>, out: span<mut u8>) -> i32` | Write the last field with each doubled quote made one. The number of bytes, or -1 when `out` is too short. |
+| `csv_count` | `(buf: span<u8>, sep: u8) -> CsvCount` | The counts of `buf`, as reading it with csv_next gives them. |
+| `csv_count_events` | `(buf: span<u8>, sep: u8) -> CsvCount` | csv_count by reading one event at a time: the plain form. |
 
 ### `deflate.flow`
 
@@ -1804,6 +1848,7 @@ gfx: explicit native graphics API (macOS / Linux SDL2 / Windows)  Backend: runti
 | `gfx_blit_rgb` | `(g: Gfx, x: i32, y: i32, w: i32, h: i32, src: ptr<u8>) -> void` | Blit a packed RGB8 buffer (w*h*3 bytes, row-major) at (x, y). Per-pixel fields (particle sands, software rasterizers, image filters) should build a buffer and blit it once per frame. A fill_rect per pixel is tens of thousands of calls a frame and will not keep up. |
 | `gfx_blit_rgb_region` | `(g: Gfx, src: ptr<u8>, src_w: i32, x: i32, y: i32, w: i32, h: i32) -> void` | Copy only the rectangle (x, y, w, h) of src, a packed RGB8 canvas src_w pixels wide that covers the whole framebuffer. |
 | `gfx_present` | `(g: Gfx) -> void` | - |
+| `gfx_text_input` | `(g: Gfx, out: ptr<u8>, cap: i32) -> i32` | The text typed and pasted since the last call, as UTF-8, up to cap bytes into out. Byte 8 is a backspace. It follows the keyboard layout. Input methods that compose one character over several keys are not read. The number of bytes written. |
 | `gfx_frame_pump` | `(g: Gfx) -> bool` | Poll events; return false if the window should close or Esc is down. |
 | `gfx_run` | `(g: Gfx, max_frames: i32) -> i32` | Run up to max_frames, calling user-defined flow_gfx_frame(ctx, frame) each tick. Returns the number of frames completed. Requires linking the gfx runtime. |
 | `gfx_time_ms` | `(g: Gfx) -> f64` | Milliseconds since the window opened. The clock lives on the gfx ABI rather than in stdlib/time.flow because it has to mean the right thing in every build mode, and the backends disagree on purpose: |
@@ -2821,11 +2866,35 @@ Keyboard constants for gfx programs.  Every backend speaks macOS NSEvent virtual
 
 *No `export` items found (internal / extern-only module).*
 
+### `list.flow`
+
+@module stdlib.list @means  List<T>, a growable array of any type.
+
+**Structs:** `List`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `list_new` | `<T>() -> List<T>` | An empty list. It takes no memory until the first push. |
+
 ### `logpkg.flow`
 
 Minimal logging package for tests/examples.
 
 *No `export` items found (internal / extern-only module).*
+
+### `map.flow`
+
+@module stdlib.map @means  Map<V>, a hash map from strings to any type.
+
+**Structs:** `Map`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `map_new` | `<V>() -> Map<V>` | - |
 
 ### `math.flow`
 
@@ -3953,6 +4022,54 @@ Initial scalar KL research implementation (Yang et al., arXiv:2611.30835). Posit
 | `stable_kl_logits_f32` | `(p: span<f32>, q: span<f32>, scratch: span<mut f64>) -> StableKLCategorical` | - |
 | `stable_kl_logits_grad_f32` | `(p: span<f32>, q: span<f32>, grad_p: span<mut f32>, grad_q: span<mut f32>, scratch: span<mut f64>) -> StableKLCategorical` | - |
 
+### `str.flow`
+
+@module stdlib.str @means  Everyday work with text: slices, searches, case, padding and `Text`, a buffer that builds a string piece by piece.
+
+**Structs:** `Text`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `length` | `(s: string) -> i32` | - |
+| `byte_at` | `(s: string, i: i32) -> i32` | The byte at i. |
+| `text_of` | `(p: ptr<u8>, n: i32) -> string` | A new string of n bytes at p. |
+| `to_int` | `(s: string) -> Option<i64>` | The whole number that s spells, or None. Space around it is allowed. |
+| `to_float` | `(s: string) -> Option<f64>` | The number that s spells, or None: `2`, `-0.5`, `1e9`. |
+| `slice` | `(s: string, start: i32, end: i32) -> string` | The bytes from `start` up to `end`. Positions outside s mean its ends. |
+| `find_from` | `(s: string, part: string, start: i32) -> i32` | Where `part` first starts at or after `start`, or -1. |
+| `find` | `(s: string, part: string) -> i32` | - |
+| `contains` | `(s: string, part: string) -> bool` | - |
+| `starts_with` | `(s: string, part: string) -> bool` | - |
+| `ends_with` | `(s: string, part: string) -> bool` | - |
+| `is_space` | `(c: i32) -> bool` | - |
+| `is_digit` | `(c: i32) -> bool` | - |
+| `is_letter` | `(c: i32) -> bool` | - |
+| `trim` | `(s: string) -> string` | s without the spaces at its ends. |
+| `upper` | `(s: string) -> string` | - |
+| `lower` | `(s: string) -> string` | - |
+| `same_word` | `(a: string, b: string) -> bool` | True when a and b differ at most in the case of ASCII letters. |
+| `compare` | `(a: string, b: string) -> i32` | Below 0 when a sorts before b by bytes, 0 when equal, above 0 after. |
+| `split` | `(s: string, by: string) -> List<string>` | The parts of s between the separators, empty ones too. The list and its strings are the caller's. |
+| `lines` | `(s: string) -> List<string>` | The lines of s, without their ends. A last newline starts no line. |
+| `join` | `(parts: List<string>, by: string) -> string` | The parts with `by` between each pair. |
+| `repeat` | `(s: string, times: i32) -> string` | - |
+| `pad_right` | `(s: string, width: i32) -> string` | s with spaces after it, or before it, to fill `width` bytes. |
+| `pad_left` | `(s: string, width: i32) -> string` | - |
+| `text_new` | `() -> Text` | - |
+| `text_reserve` | `(self: ptr<Text>, more: i32) -> void` | - |
+| `text_add_bytes` | `(self: ptr<Text>, p: ptr<u8>, n: i32) -> void` | - |
+| `text_add` | `(self: ptr<Text>, s: string) -> void` | - |
+| `text_add_byte` | `(self: ptr<Text>, c: i32) -> void` | - |
+| `text_fill` | `(self: ptr<Text>, c: i32, n: i32) -> void` | n times the byte c. Nothing when n is not above 0. |
+| `text_add_int` | `(self: ptr<Text>, v: i64) -> void` | - |
+| `text_add_float` | `(self: ptr<Text>, v: f64, digits: i32) -> void` | v with `digits` significant digits at most, as C's %g. |
+| `text_clear` | `(self: ptr<Text>) -> void` | - |
+| `text_view` | `(self: Text) -> string` | The text so far. It is valid until the next change. |
+| `text_copy` | `(self: Text) -> string` | The text so far as a string of its own. |
+| `text_release` | `(self: ptr<Text>) -> void` | - |
+
 ### `string.flow`
 
 FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format and line walking
@@ -4115,6 +4232,22 @@ TLS as a layer over a socket: a SockLayer for std.socket's streams, for a progra
 | `tls_free` | `(layer: ptr<SockLayer>) -> void` | Every stream with this layer has to be closed first. |
 | `tls_self_signed` | `(cert_file: string, key_file: string, host: string) -> bool` | Write a key and a certificate for `host` that is signed by itself and good for 30 days, for development. Only its owner can read the key file. |
 
+### `tuple.flow`
+
+Flow Standard Library: tuples  `import std.tuple` lets a file write a tuple of 2 to 6 values:
+
+**Structs:** `Tuple2`, `Tuple3`, `Tuple4`, `Tuple5`, `Tuple6`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `tuple2` | `<A, B>(a: A, b: B) -> Tuple2<A, B>` | - |
+| `tuple3` | `<A, B, C>(a: A, b: B, c: C) -> Tuple3<A, B, C>` | - |
+| `tuple4` | `<A, B, C, D>(a: A, b: B, c: C, d: D) -> Tuple4<A, B, C, D>` | - |
+| `tuple5` | `<A, B, C, D, E>(a: A, b: B, c: C, d: D, e: E) -> Tuple5<A, B, C, D, E>` | - |
+| `tuple6` | `<A, B, C, D, E, F>(a: A, b: B, c: C, d: D, e: E, f: F) -> Tuple6<A, B, C, D, E, F>` | - |
+
 ### `ui.flow`
 
 FLOW Terminal UI Helpers  Minimal, dependency-free helpers for building text UIs.
@@ -4265,6 +4398,46 @@ Vulkan Flow wrapper (macOS + MoltenVK demo bridge)
 | `renderer_set_trace` | `(r: Renderer, trace_on: bool) -> Renderer` | - |
 | `renderer_set_validation` | `(r: Renderer, validation_on: bool) -> Renderer` | - |
 | `renderer_run` | `(r: Renderer) -> i32` | - |
+
+### `widgets.flow`
+
+std.widgets: labels, buttons, sliders, text fields and lists for a native window, on the rectangles of std.ui_layout.
+
+**Structs:** `WidgetInput`, `WidgetDraw`, `Widgets`
+
+**Constants:**
+
+- `WIDGET_RECT: i32`
+- `WIDGET_TEXT: i32`
+- `WIDGET_BACKSPACE: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `widgets_new` | `() -> Widgets` | - |
+| `widgets_begin` | `(ui: ptr<Widgets>, input: WidgetInput) -> void` | - |
+| `widgets_end` | `(ui: ptr<Widgets>) -> void` | - |
+| `widgets_inside` | `(r: UiRect, x: i32, y: i32) -> bool` | True when (x, y) is in the rectangle. |
+| `widgets_label` | `(ui: ptr<Widgets>, r: UiRect, text: string) -> void` | - |
+| `widgets_button` | `(ui: ptr<Widgets>, id: i32, r: UiRect, label: string) -> bool` | True in the frame the pointer is let go over the button it was pressed on. |
+| `widgets_slider` | `(ui: ptr<Widgets>, id: i32, r: UiRect, value: ptr<f32>) -> bool` | A value from 0 to 1, set by a press and a drag. True when it changed. |
+| `widgets_field` | `(ui: ptr<Widgets>, id: i32, r: UiRect, buf: span<mut u8>) -> bool` | A line of UTF-8 text in `buf`, which is kept ended by a zero byte. A press in the rectangle gives it the keys. True when the text changed. |
+| `widgets_list` | `(ui: ptr<Widgets>, id: i32, r: UiRect, items: span<string>, row: i32, top: ptr<i32>, selected: ptr<i32>) -> bool` | Rows of `row` pixels. `top` is the first item shown, which the wheel moves while the pointer is over the list. Rows that do not fit whole are not drawn. A press on a row selects it. True when the selection changed. |
+
+### `widgets_window.flow`
+
+std.widgets_window: a gfx window for std.widgets. It reads the pointer and the keys of the window and paints the list of a frame.
+
+**Structs:** `WidgetWindow`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `widgets_window_new` | `() -> WidgetWindow` | - |
+| `widgets_window_input` | `(g: Gfx, w: ptr<WidgetWindow>) -> WidgetInput` | The input of this frame. The text lasts until the next call. |
+| `widgets_window_paint` | `(g: Gfx, ui: ptr<Widgets>) -> void` | - |
 
 ### `wire.flow`
 

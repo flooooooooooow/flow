@@ -1,0 +1,65 @@
+# std.csv: fields, quoting, row ends and the texts it refuses.
+import "stdlib/csv.flow"
+
+function bytes(s: string) -> span<u8> {
+    let p: ptr<u8> = s as ptr<u8>
+    let mut n: i32 = 0
+    while p[n] != 0 {
+        n = n + 1
+    }
+    return p[0..n]
+}
+
+# The fields and rows of `s` written back as a[b]c, with ; for a row end and
+# ! for an error.
+function reads(s: string, want: string) -> bool {
+    let mut r: CsvReader = csv_reader(bytes(s), 44)
+    let w: span<u8> = bytes(want)
+    let mut got: [u8; 128]
+    let mut field: [u8; 64]
+    let mut n: i32 = 0
+    while true {
+        let ev: i32 = csv_next(&r)
+        if ev == CSV_END { break }
+        if ev == CSV_ERROR {
+            got[n] = 33
+            n = n + 1
+            break
+        }
+        if ev == CSV_ROW {
+            got[n] = 59
+            n = n + 1
+        } else {
+            let len: i32 = csv_unescape(&r, field[0..64])
+            got[n] = 91
+            n = n + 1
+            for i in 0 to len {
+                got[n] = field[i]
+                n = n + 1
+            }
+            got[n] = 93
+            n = n + 1
+        }
+    }
+    if n != w.len { return false }
+    for k in 0 to n {
+        if got[k] != w[k] { return false }
+    }
+    return true
+}
+
+function main() -> i32 {
+    if not reads("", "") { return 1 }
+    if not reads("a,b\r\nc,d\r\n", "[a][b];[c][d];") { return 2 }
+    if not reads("a,\n", "[a][];") { return 3 }
+    if not reads("a,", "[a][];") { return 4 }
+    if not reads("\"x, y\",\"say \"\"hi\"\"\"", "[x, y][say \"hi\"];") { return 5 }
+    if not reads("a\n\nb", "[a];[];[b];") { return 6 }
+    if not reads("a\rb", "[a\rb];") { return 7 }
+    if not reads("ab\"c", "!") { return 8 }
+    if not reads("\"open", "!") { return 9 }
+    if not reads("\"a\"b", "[a]!") { return 10 }
+    let c: CsvCount = csv_count(bytes("a,\"b\nc\"\nd,e\n"), 44)
+    if not c.ok or c.rows != 2 or c.fields != 4 { return 11 }
+    return 0
+}

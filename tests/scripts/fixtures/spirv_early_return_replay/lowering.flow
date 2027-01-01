@@ -205,7 +205,7 @@ function profile(dir: string) -> string {
     let error: string = early_kernel_error(kernel)
     if error != "" { return error }
     # The host's non-GPU code is outside this model and is bound completely.
-    if hash_at(dir + "/host.mlir") != "9e8a7079442a3a27cd085ea61c538fc23d678b95458a7c3cad4372ff9f75a46a" {
+    if hash_at(dir + "/host.mlir") != "05c991c4f21a060972dd30bae6598cd337e03722ca0b297be77f0e969c86af41" {
         return "unsupported host envelope"
     }
     let host_gpu: string = early_block(host, "gpu.module @flow_kernels")

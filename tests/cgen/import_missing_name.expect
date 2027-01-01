@@ -1,0 +1,2 @@
+# The error is at the import; an undefined call is no second one there.
+reject import_missing_name.flow:1:31: error: 'renamed' is not declared in .lib.names_lib

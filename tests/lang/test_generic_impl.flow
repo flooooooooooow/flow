@@ -1,0 +1,59 @@
+# Methods of `impl<T> Type<T>`, and trait calls on a bounded parameter (#2517).
+
+struct Cell<T> {
+    v: T,
+    n: i32
+}
+
+impl<T> Cell<T> {
+    function get(self) -> T { return self.v }
+    function put(&self, v: T) {
+        self.v = v
+        self.n = self.n + 1
+    }
+    function writes(self) -> i32 { return self.n }
+    function twice(&self, v: T) {
+        self.put(v)
+        self.put(v)
+    }
+}
+
+struct Sq { s: i32 }
+struct Rect { w: i32, h: i32 }
+
+trait Area {
+    function area(self) -> i32
+    function scaled(self, k: i32) -> i32
+}
+
+impl Area for Sq {
+    function area(self) -> i32 { return self.s * self.s }
+    function scaled(self, k: i32) -> i32 { return self.s * k }
+}
+
+impl Area for Rect {
+    function area(self) -> i32 { return self.w * self.h }
+    function scaled(self, k: i32) -> i32 { return self.w * k }
+}
+
+function doubled<T: Area>(x: T) -> i32 {
+    let a: i32 = x.area()
+    return a + x.scaled(a)
+}
+
+function main() -> i32 {
+    let mut c: Cell<i32> = Cell<i32> { v: 1, n: 0 }
+    c.put(5)
+    if c.get() != 5 { return 1 }
+    c.twice(9)
+    if c.get() != 9 { return 2 }
+    if c.writes() != 3 { return 3 }
+    let mut d: Cell<f64> = Cell<f64> { v: 0.5, n: 0 }
+    d.put(2.5)
+    if d.get() != 2.5 { return 4 }
+    let s: Sq = Sq { s: 3 }
+    let r: Rect = Rect { w: 2, h: 5 }
+    if doubled(s) != 36 { return 5 }
+    if doubled(r) != 30 { return 6 }
+    return 0
+}

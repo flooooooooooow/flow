@@ -103,6 +103,36 @@ function match_typedef(src: string, i: i32) -> i32 {
     return -1
 }
 
+# A guarded one line type at line start `i`, as flowc writes a closure or a span:
+#   #ifndef FLOWC_fn_X / #define FLOWC_fn_X / typedef struct { ... } fn_X; / #endif
+# The end offset, past `#endif`, or -1.
+function match_guarded_type(src: string, i: i32) -> i32 {
+    let p: ptr<u8> = src as ptr<u8>
+    if not ft_at(src, i, "#ifndef FLOWC_fn_") and not ft_at(src, i, "#ifndef FLOWC_SPAN_") {
+        return -1
+    }
+    let mut q: i32 = i
+    for k in 0 to 3 {
+        while p[q] != 0 and p[q] != 10 {
+            q = q + 1
+        }
+        if p[q] == 0 {
+            return -1
+        }
+        q = q + 1
+        if k == 0 and not ft_at(src, q, "#define FLOWC_") {
+            return -1
+        }
+        if k == 1 and not ft_at(src, q, "typedef struct { ") {
+            return -1
+        }
+    }
+    if not ft_at(src, q, "#endif") {
+        return -1
+    }
+    return q + 6
+}
+
 # ^(?:static )?const int32_t (\w+) = [^;]+;  at line start `i`: the name,
 # or null. The match end goes to end_out[0].
 function match_const(src: string, i: i32, end_out: ptr<i32>) -> string {
@@ -271,7 +301,10 @@ function main(argc: i32, argv: ptr<string>) -> i32 {
     ft_list_push(out, "")
     i = 0
     while i < n {
-        let e: i32 = match_typedef(src, i)
+        let mut e: i32 = match_typedef(src, i)
+        if e < 0 and (i == 0 or p[i - 1] == 10) {
+            e = match_guarded_type(src, i)
+        }
         if e > 0 {
             ft_list_push(out, ft_slice(src, i, e))
             ft_list_push(out, "")

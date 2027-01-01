@@ -1,0 +1,1 @@
+reject rewrite_columns.flow:5:35: error: Undefined variable 'zz'

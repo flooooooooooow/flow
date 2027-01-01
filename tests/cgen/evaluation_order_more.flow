@@ -1,0 +1,20 @@
+# The order holds inside nested calls, joins, structs returned by value and
+# the target of an assignment.
+let mut n: i32 = 0
+function next() -> i32 { n += 1 return n }
+function pair(a: i32, b: i32) -> i32 { return a * 10 + b }
+struct Big { a: i32, b: i32, rest: array<i64, 20> }
+function big(a: i32, b: i32) -> Big { return Big { a: a, b: b, rest: [0; 20] } }
+function name(s: string) -> string { n += 1 return s + n }
+function join(a: string, b: string) -> string { return a + "/" + b }
+function main() -> i32 {
+    println(pair(next(), pair(next(), next()))) n = 0
+    let mut c: Big = big(0, 0) c = big(next(), next()) println(c.a, c.b) n = 0
+    println(join(name("a"), name("b")), name("x") + name("y") + name("z")) n = 0
+    let mut g: array<array<i32, 4>, 4> = [[0; 4]; 4]
+    g[next()][next()] = next() println(g[1][2])
+    g[next() - 4][next() - 4] = 8 println(g[0][1]) n = 0
+    if pair(next(), next()) == 12 and pair(next(), next()) == 34 { println("in order") } n = 0
+    while pair(next(), next()) < 50 { } println(n)
+    return 0
+}

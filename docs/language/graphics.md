@@ -49,6 +49,17 @@ callback each tick, use `gfx_run(g, max_frames)` (runtime `flow_gfx_run`).
 Pixel format: RGBA8. Key codes are macOS `NSEvent.keyCode` values (constants in
 `gfx.flow`).
 
+## Text input
+
+`gfx_text_input(g, out, cap)` gives the UTF-8 text typed and pasted since the
+last call, with byte 8 for each backspace. It follows the keyboard layout.
+Paste is Command-V on macOS, Control-V on Linux and Windows, and the paste
+event of the page in a browser. The recorder takes `FLOW_GFX_RECORD_TEXT` and
+`FLOW_GFX_RECORD_PASTE`, each a `;` separated list of `frame:text`.
+
+Input methods that compose a character over several keys are not supported,
+so Chinese, Japanese and Korean cannot be typed. Their text can be pasted.
+
 ## Linux / Windows stub fallback
 
 Without SDL2 headers (or with `-DFLOW_GFX_STUB`), `gfx_linux.c` / `gfx_windows.c`

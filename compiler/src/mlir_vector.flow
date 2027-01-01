@@ -326,6 +326,128 @@ export function mlg_vector_mask(m: ptr<Mlg>, v: i32, t: i32) -> i32 {
     return r
 }
 
+function mlg_vector_dense(m: ptr<Mlg>, t: i32, value: i32) -> i32 {
+    let r: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = arith.constant dense<")
+    mlg_i(m, value)
+    mlg_s(m, "> : ")
+    mlg_vector_put_type(m, t)
+    mlg_nl(m)
+    return r
+}
+
+# `r = op a, b : vector`.
+function mlg_vector_op2(m: ptr<Mlg>, op: string, a: i32, b: i32, t: i32) -> i32 {
+    let r: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = ")
+    mlg_s(m, op)
+    mlg_s(m, " ")
+    mlg_v(m, a)
+    mlg_s(m, ", ")
+    mlg_v(m, b)
+    mlg_s(m, " : ")
+    mlg_vector_put_type(m, t)
+    mlg_nl(m)
+    return r
+}
+
+# `r = arith.constant value : i1`.
+export function mlg_vector_flag(m: ptr<Mlg>, value: i32) -> i32 {
+    let r: i32 = mlg_new_val(m, MT_I1)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = arith.constant ")
+    mlg_i(m, value)
+    mlg_s(m, " : i1")
+    mlg_nl(m)
+    return r
+}
+
+# vec_shuffle(table, index): lane k is table[index[k]] when index[k] is below
+# 16, else 0. wasm32 with SIMD has the instruction. Elsewhere each lane
+# is read with its index cut to four bits, and the lanes with a larger index are then cleared.
+export function mlg_vector_shuffle(m: ptr<Mlg>, table: i32, index: i32, t: i32, swizzle: i32) -> i32 {
+    if swizzle == 1 {
+        let s: i32 = mlg_new_val(m, t)
+        mlg_line(m)
+        mlg_v(m, s)
+        mlg_s(m, " = llvm.call_intrinsic \"llvm.wasm.swizzle\"(")
+        mlg_v(m, table)
+        mlg_s(m, ", ")
+        mlg_v(m, index)
+        mlg_s(m, ") : (")
+        mlg_vector_put_type(m, t)
+        mlg_s(m, ", ")
+        mlg_vector_put_type(m, t)
+        mlg_s(m, ") -> ")
+        mlg_vector_put_type(m, t)
+        mlg_nl(m)
+        return s
+    }
+    let low: i32 = mlg_vector_op2(m, "arith.andi", index, mlg_vector_dense(m, t, 15), t)
+    let bits: i32 = mlg_vector_bits(m, "arith.cmpi ult", index, mlg_vector_dense(m, t, 16), t)
+    let keep: i32 = mlg_new_val(m, t)
+    mlg_line(m)
+    mlg_v(m, keep)
+    mlg_s(m, " = arith.extsi ")
+    mlg_v(m, bits)
+    mlg_s(m, " : ")
+    mlg_vector_put_lanes(m, t, "i1")
+    mlg_s(m, " to ")
+    mlg_vector_put_type(m, t)
+    mlg_nl(m)
+    let mut r: i32 = mlg_vector_zero(m, t)
+    let mut k: i32 = 0
+    while k < 16 {
+        let at: i32 = mlg_new_val(m, MT_I32)
+        mlg_line(m)
+        mlg_v(m, at)
+        mlg_s(m, " = arith.constant ")
+        mlg_i(m, k)
+        mlg_s(m, " : i32")
+        mlg_nl(m)
+        let e: i32 = mlg_new_val(m, MT_I8)
+        mlg_line(m)
+        mlg_v(m, e)
+        mlg_s(m, " = llvm.extractelement ")
+        mlg_v(m, low)
+        mlg_s(m, "[")
+        mlg_v(m, at)
+        mlg_s(m, " : i32] : ")
+        mlg_vector_put_type(m, t)
+        mlg_nl(m)
+        let v: i32 = mlg_new_val(m, MT_I8)
+        mlg_line(m)
+        mlg_v(m, v)
+        mlg_s(m, " = llvm.extractelement ")
+        mlg_v(m, table)
+        mlg_s(m, "[")
+        mlg_v(m, e)
+        mlg_s(m, " : i8] : ")
+        mlg_vector_put_type(m, t)
+        mlg_nl(m)
+        let n: i32 = mlg_new_val(m, t)
+        mlg_line(m)
+        mlg_v(m, n)
+        mlg_s(m, " = llvm.insertelement ")
+        mlg_v(m, v)
+        mlg_s(m, ", ")
+        mlg_v(m, r)
+        mlg_s(m, "[")
+        mlg_v(m, at)
+        mlg_s(m, " : i32] : ")
+        mlg_vector_put_type(m, t)
+        mlg_nl(m)
+        r = n
+        k = k + 1
+    }
+    return mlg_vector_op2(m, "arith.andi", r, keep, t)
+}
+
 # A load and a store that need no aligned address.
 export function mlg_vector_load(m: ptr<Mlg>, p: i32, t: i32) -> i32 {
     let r: i32 = mlg_new_val(m, t)

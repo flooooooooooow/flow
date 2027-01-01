@@ -8,15 +8,11 @@
 #
 #   ./flow tool queue_keeper --dry-run                print the decisions only
 #   ./flow tool queue_keeper                          decide and act
-#   ./flow tool queue_keeper --status-issue           also update "Loop status"
 #   ./flow tool queue_keeper --from-file rows.tsv     decide from a saved file
 #
 #   --repo OWNER/NAME            default: $GITHUB_REPOSITORY, then
 #                                flooooooooooow/flow
 #   --dry-run                    fetch and decide, change nothing
-#   --status-issue               replace the body of the open issue titled
-#                                "Loop status" with the table (created when
-#                                missing); skipped under --dry-run
 #   --from-file PATH             read the rows from PATH and call no gh; this
 #                                changes nothing on GitHub
 #   --snapshot-stale true|false  with --from-file: whether main's Stage-A
@@ -25,7 +21,8 @@
 #
 # It needs gh, authenticated. All facts come from one `gh api graphql` call
 # whose --jq program prints one tab-separated row per pull request, so this
-# program splits text and parses no JSON.
+# program splits text and parses no JSON. The table goes to stdout and, when
+# GITHUB_STEP_SUMMARY is set, to the job summary.
 #
 # Exit codes: 0 done, 1 an action failed, 2 usage error, gh missing or the
 # facts could not be read.
@@ -35,7 +32,6 @@ import "tools/queue_keeper/decide.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_cmd, proc_arg, proc_args, proc_input, proc_stdin, proc_stdout, proc_stderr, proc_timeout_ms, proc_run, PROC_CAPTURE, PROC_NULL }
 
 const DEFAULT_REPO: string = "flooooooooooow/flow"
-const STATUS_TITLE: string = "Loop status"
 const GH_TIMEOUT_MS: i64 = 120000
 
 # One page of open pull requests. `gh api graphql --paginate` fills
@@ -51,15 +47,18 @@ const ENQUEUE: string = "mutation($id:ID!, $head:GitObjectID!, $jump:Boolean!) {
 
 const ACTION_ORDER: string = "ENQUEUE ENQUEUE_JUMP QUEUED WAIT NEEDS_AGENT NEEDS_OWNER STACKED SKIP"
 
+# GitHub's answer when the token may not enqueue, and what ends it (#2420).
+const REFUSAL: string = "Resource not accessible by integration"
+const OWNER_STEP: string = "The token may not enqueue. The owner has to add the QUEUE_KEEPER_TOKEN secret (docs/project/queue-keeper.md)."
+
 function usage() {
-    outln("Usage: ./flow tool queue_keeper [--repo OWNER/NAME] [--dry-run] [--status-issue]")
+    outln("Usage: ./flow tool queue_keeper [--repo OWNER/NAME] [--dry-run]")
     outln("       ./flow tool queue_keeper --from-file PATH [--snapshot-stale true|false]")
     outln("")
     outln("Decide what the merge queue should do with each open pull request, then do it.")
     outln("")
     outln("  --repo OWNER/NAME            default: $GITHUB_REPOSITORY, then " + DEFAULT_REPO)
     outln("  --dry-run                    fetch and decide, change nothing")
-    outln("  --status-issue               write the table to the open issue \"" + STATUS_TITLE + "\"")
     outln("  --from-file PATH             read the rows from PATH and call no gh")
     outln("  --snapshot-stale true|false  with --from-file: is main's Stage-A snapshot stale")
     outln("  --help                       this text")
@@ -187,7 +186,8 @@ function edit_labels(repo: string, number: string, add: string, drop: ptr<ProcSt
     return true
 }
 
-function enqueue(number: string, id: string, head: string, jump: bool) -> bool {
+# "" when GitHub took the pull request, otherwise why it refused.
+function enqueue(number: string, id: string, head: string, jump: bool) -> string {
     let args: ptr<ProcStrs> = sl_of2("api", "graphql")
     sl_push2(args, "-f", "query=" + ENQUEUE)
     sl_push2(args, "-f", "id=" + id)
@@ -204,9 +204,9 @@ function enqueue(number: string, id: string, head: string, jump: bool) -> bool {
             how = "enqueue with jump"
         }
         errln("queue_keeper: cannot " + how + " #" + number + ": " + gh_why(r))
-        return false
+        return gh_why(r)
     }
-    return true
+    return ""
 }
 
 function pad(s: string, width: i32) -> string {
@@ -263,55 +263,10 @@ function count_line(actions: ptr<ProcStrs>) -> string {
     return line
 }
 
-# Replace the body of the open issue titled STATUS_TITLE, creating the issue
-# when there is none.
-function write_status_issue(repo: string, body: string) -> bool {
-    let find: ptr<ProcStrs> = sl_of2("issue", "list")
-    sl_push2(find, "--repo", repo)
-    sl_push2(find, "--state", "open")
-    sl_push2(find, "--search", "\"" + STATUS_TITLE + "\" in:title")
-    sl_push2(find, "--limit", "50")
-    sl_push2(find, "--json", "number,title")
-    sl_push2(find, "--jq", "[.[] | select(.title == \"" + STATUS_TITLE + "\") | .number] | min // empty")
-    let found: ptr<ProcResult> = gh(find, "")
-    if not gh_ok(found) {
-        errln("queue_keeper: cannot look for the \"" + STATUS_TITLE + "\" issue: " + gh_why(found))
-        return false
-    }
-    let number: string = s_chomp_all(found.stdout)
-    let mut args: ptr<ProcStrs> = sl_of3("issue", "create", "--repo")
-    if s_len(number) > 0 {
-        args = sl_of3("issue", "edit", number)
-        sl_push(args, "--repo")
-        sl_push(args, repo)
-    } else {
-        sl_push(args, repo)
-        sl_push2(args, "--title", STATUS_TITLE)
-    }
-    sl_push2(args, "--body-file", "-")
-    let r: ptr<ProcResult> = gh(args, body)
-    if not gh_ok(r) {
-        errln("queue_keeper: cannot write the \"" + STATUS_TITLE + "\" issue: " + gh_why(r))
-        return false
-    }
-    return true
-}
-
-# The current time, UTC, as 2026-01-31T12:00:00Z.
-function utc_now() -> string {
-    let c: ptr<ProcCmd> = proc_cmd("date")
-    proc_arg(c, "-u")
-    proc_arg(c, "+%Y-%m-%dT%H:%M:%SZ")
-    proc_stdout(c, PROC_CAPTURE)
-    let r: ptr<ProcResult> = proc_run(c)
-    return s_chomp_all(r.stdout)
-}
-
 function main() -> i32 {
     let args: ptr<ProcStrs> = proc_args()
     let mut repo: string = env_or("GITHUB_REPOSITORY", DEFAULT_REPO)
     let mut dry_run: bool = false
-    let mut status_issue: bool = false
     let mut from_file: string = ""
     let mut stale_flag: string = ""
     let mut a: i32 = 0
@@ -327,8 +282,6 @@ function main() -> i32 {
             return 0
         } elif s_eq(arg, "--dry-run") {
             dry_run = true
-        } elif s_eq(arg, "--status-issue") {
-            status_issue = true
         } elif s_eq(arg, "--repo") {
             a = a + 1
             repo = sl_get(args, a)
@@ -416,6 +369,7 @@ function main() -> i32 {
     let steps: ptr<ProcStrs> = sl_new()
     let mut failures: i32 = 0
     let mut labels_ready: bool = false
+    let mut refused: bool = false
     i = 0
     while i < sl_len(rows) {
         let f: ptr<ProcStrs> = s_split(sl_get(rows, i), 9)
@@ -432,16 +386,19 @@ function main() -> i32 {
                 step = "enqueue-jump"
             }
             if acting {
-                let mut ok: bool = enqueue(number, sl_get(f, QK_ID), sl_get(f, QK_OID), jump)
-                if not ok and jump {
+                let mut why: string = enqueue(number, sl_get(f, QK_ID), sl_get(f, QK_OID), jump)
+                if s_len(why) > 0 and jump {
                     step = "enqueue (jump refused)"
-                    ok = enqueue(number, sl_get(f, QK_ID), sl_get(f, QK_OID), false)
+                    why = enqueue(number, sl_get(f, QK_ID), sl_get(f, QK_OID), false)
                 }
-                if ok {
+                if s_len(why) == 0 {
                     step = step + ": ok"
                 } else {
                     step = step + ": FAILED"
                     failures = failures + 1
+                    if s_contains(why, REFUSAL) {
+                        refused = true
+                    }
                 }
             }
             sl_push(done, step)
@@ -510,16 +467,15 @@ function main() -> i32 {
     let counts: string = count_line(actions) + "; Stage-A snapshot " + snapshot
     outln("queue_keeper: " + counts)
     md = md + "\n" + counts + "\n"
+    if refused {
+        outln("queue_keeper: " + OWNER_STEP)
+        md = md + "\n" + OWNER_STEP + "\n"
+    }
 
     let summary: string = env("GITHUB_STEP_SUMMARY")
     if s_len(summary) > 0 {
         if not append_text(summary, "### Queue keeper\n\n" + md) {
             errln("queue_keeper: cannot append to " + summary)
-        }
-    }
-    if status_issue and acting {
-        if not write_status_issue(repo, md + "\nUpdated " + utc_now() + " (UTC)\n") {
-            failures = failures + 1
         }
     }
     if failures > 0 {

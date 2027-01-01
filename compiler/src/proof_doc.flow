@@ -2781,11 +2781,11 @@ function pdg_json_str(s: string) -> string {
         if c >= 128 {
             let mut cp: i32 = 0
             if c >= 240 and i + 3 < n {
-                cp = ((c % 8) * 262144) + ((p[i + 1] % 64) * 4096) + ((p[i + 2] % 64) * 64) + (p[i + 3] % 64)
+                cp = ((c % 8) * 262144) + (((p[i + 1] % 64) as i32) * 4096) + (((p[i + 2] % 64) as i32) * 64) + (p[i + 3] % 64)
                 adv = 4
             } else {
                 if c >= 224 and i + 2 < n {
-                    cp = ((c % 16) * 4096) + ((p[i + 1] % 64) * 64) + (p[i + 2] % 64)
+                    cp = ((c % 16) * 4096) + (((p[i + 1] % 64) as i32) * 64) + (p[i + 2] % 64)
                     adv = 3
                 } else {
                     if i + 1 < n {

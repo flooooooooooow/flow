@@ -1,0 +1,6 @@
+# A name declared in a block ends with it.
+function main() -> i32 {
+    if true { let y = 1 println(y) }
+    println(y)
+    return 0
+}

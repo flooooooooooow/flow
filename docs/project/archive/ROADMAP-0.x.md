@@ -306,7 +306,7 @@ let x: i32 = "hello"  # Type mismatch: expected i32, got string
 
 Add type parameters to functions and structs.
 
-```flow
+```flow ignore="an old plan, and the body of map is left out"
 # Generic function
 function identity<T>(x: T) -> T {
     return x

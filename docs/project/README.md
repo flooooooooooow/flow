@@ -100,6 +100,7 @@ Check the issue against the [roadmap](../../ROADMAP.md). Reproduce the failure o
 - [FIR-G](fir-g.md)
 - [MLIR in Flow](../design/mlir-in-flow.md)
 - [Denotational MLIR](../design/denotational-mlir.md)
+- [Opaque symbol names](../design/symbol-obfuscation.md)
 - [GPU layout algebra (CuTe research)](../design/gpu-cute-layout.md)
 - [Representation Aware](../design/representation-aware.md)
 

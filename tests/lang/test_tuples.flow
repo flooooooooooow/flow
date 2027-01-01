@@ -1,0 +1,47 @@
+# Tuples and destructuring, with `import std.tuple` (#2199).
+#
+# Returns 0, or the number of the failing check.
+
+import std.tuple
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+function divmod(a: u64, b: u64) -> (u64, u64) {
+    return (a / b, a % b)
+}
+
+function named(n: i32) -> (i32, string, bool) {
+    return (n, "moon", n > 0)
+}
+
+function swap(t: (i32, i32)) -> (i32, i32) {
+    return (t._1, t._0)
+}
+
+function main() -> i32 {
+    let (q, r) = divmod(17, 5)
+    if q != 3 or r != 2 { return 1 }
+    let (count, name, some) = named(4)
+    if count != 4 or strcmp(name, "moon") != 0 or not some { return 2 }
+    let pair: (i32, i32) = (1, 2)
+    let (a, b) = swap(pair)
+    if a != 2 or b != 1 { return 3 }
+    let (x, _) = (7, 8)
+    if x != 7 { return 4 }
+    let mut (low, high) = (b, a)
+    low += 10
+    high += 10
+    if low != 11 or high != 12 { return 5 }
+    let (c,
+         d) = divmod(
+        100, 7)
+    if c != 14 or d != 2 { return 6 }
+    let both: (i32, i32) = (c as i32, d as i32)
+    let t: (i32, i32) = (a, b)
+    if both._0 != 14 or t._0 != 2 { return 7 }
+    let (wide: u64, _) = (5000000000, 1)
+    if wide != 5000000000 { return 8 }
+    return 0
+}

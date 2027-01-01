@@ -789,22 +789,227 @@ function ep_decl_at(t: ptr<EpTable>, i: i32) -> i32 {
     return 0 - 1
 }
 
-# When src[i] opens a pattern `(names)` or nothing, and `=>` follows, the
-# index of that `=>`. Otherwise -1.
-function ep_arrow_after(src: ptr<u8>, i: i32, n: i32) -> i32 {
+# The state of the payload arm being lowered: the extra tests its pattern
+# makes, the `let`s it binds, the names they bind and the path each name reads.
+struct EpArm {
+    conds: ptr<u8>,
+    nc: i32,
+    binds: ptr<u8>,
+    nb: i32,
+    paths: ptr<u8>,
+    np: i32,
+    # name start, name end, path offset, path length
+    names: ptr<i32>,
+    n_names: i32,
+}
+
+const EP_ARM_CAP: i32 = 8192
+const EP_ARM_NAMES: i32 = 32
+
+# The `=>` of the arm whose pattern starts at src[i], after the variant name:
+# `(args)` with any nesting, then an optional `if guard`. -1 when no `=>`
+# ends the pattern. guard[0] is the start of the guard text, or -1.
+function ep_arm_arrow(src: ptr<u8>, i: i32, n: i32, guard: ptr<i32>) -> i32 {
+    guard[0] = 0 - 1
     let mut p: i32 = i
+    let mut d: i32 = 0
     if p < n and src[p] == 40 {
-        while p < n and src[p] != 41 and src[p] != 10 {
+        while p < n and src[p] != 10 {
+            if src[p] == 34 {
+                p = ep_string_end(src, p, n)
+                continue
+            }
+            if src[p] == 40 { d = d + 1 }
+            if src[p] == 41 { d = d - 1 }
             p = p + 1
+            if d == 0 { break }
         }
-        if p >= n or src[p] != 41 {
-            return 0 - 1
-        }
-        p = p + 1
+        if d != 0 { return 0 - 1 }
     }
     p = ep_skip_ws(src, p, n)
     if p + 1 < n and src[p] == 61 and src[p + 1] == 62 {
         return p
+    }
+    if p + 2 >= n or ep_at_kw(src, p, n, "if") == 0 {
+        return 0 - 1
+    }
+    guard[0] = ep_skip_ws(src, p + 2, n)
+    p = guard[0]
+    while p + 1 < n and src[p] != 10 {
+        if src[p] == 34 {
+            p = ep_string_end(src, p, n)
+            continue
+        }
+        if src[p] == 40 or src[p] == 91 or src[p] == 123 { d = d + 1 }
+        if src[p] == 41 or src[p] == 93 or src[p] == 125 { d = d - 1 }
+        if d == 0 and src[p] == 61 and src[p + 1] == 62 {
+            return p
+        }
+        p = p + 1
+    }
+    return 0 - 1
+}
+
+# The end of the one-statement arm body that starts at src[i]: a line end, a
+# `,`, a comment or the brace that closes the match, outside any bracket.
+function ep_stmt_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut p: i32 = i
+    let mut d: i32 = 0
+    let mut angle: i32 = 0
+    while p < n {
+        let c: i32 = src[p] as i32
+        if c == 34 {
+            p = ep_string_end(src, p, n)
+            continue
+        }
+        if c == 39 and ep_char_len(src, p, n) > 0 {
+            p = p + ep_char_len(src, p, n)
+            continue
+        }
+        if c == 40 or c == 91 or c == 123 { d = d + 1 }
+        if c == 41 or c == 93 or c == 125 {
+            if d == 0 { return p }
+            d = d - 1
+        }
+        # `Res<i32, string>`: a comma inside type arguments ends nothing.
+        if c == 60 and p > i and ep_is_ident(src[p - 1] as i32) == 1 { angle = angle + 1 }
+        if c == 62 and angle > 0 and src[p - 1] != 45 { angle = angle - 1 }
+        if d == 0 and (c == 10 or c == 35 or c == 59 or (c == 44 and angle == 0)) {
+            return p
+        }
+        p = p + 1
+    }
+    return p
+}
+
+# The path `base.slot` of field f of variant v, added to the arm's paths.
+# Returns its offset; its length ends at a[0].np.
+function ep_arm_path(t: ptr<EpTable>, a: ptr<EpArm>, off: i32, len: i32, v: i32, f: i32) -> i32 {
+    let at: i32 = a[0].np
+    let mut o: i32 = ep_put_span(a[0].paths, at, EP_ARM_CAP, a[0].paths, off, off + len)
+    o = ep_put(a[0].paths, o, EP_ARM_CAP, 46)
+    o = ep_put_slot(t, a[0].paths, o, EP_ARM_CAP, v, f)
+    a[0].np = o
+    return at
+}
+
+function ep_arm_and(a: ptr<EpArm>) -> void {
+    if a[0].nc > 0 {
+        a[0].nc = ep_puts(a[0].conds, a[0].nc, EP_ARM_CAP, " and ")
+    }
+}
+
+# The arguments of `Enum.Variant(...)` for variant v of enum k, read from
+# src[open] up to `end`. The value is the arm path at (off, len). An argument
+# is `_`, a name, a literal or `Enum.Variant(...)`. Returns the index past the
+# closing paren, or -1.
+function ep_arm_args(t: ptr<EpTable>, a: ptr<EpArm>, src: ptr<u8>, open: i32, end: i32, k: i32, v: i32, off: i32, len: i32) -> i32 {
+    let nf: i32 = t[0].va[v * EP_VAR_W + 3]
+    if open >= end or src[open] != 40 {
+        if nf == 0 { return open }
+        return 0 - 1
+    }
+    let mut p: i32 = ep_skip_ws(src, open + 1, end)
+    let mut f: i32 = 0
+    while p < end and src[p] != 41 {
+        if f >= nf { return 0 - 1 }
+        let c: i32 = src[p] as i32
+        let mut be: i32 = ep_ident_end(src, p, end)
+        let mut lit: i32 = 0
+        if c == 34 {
+            be = ep_string_end(src, p, end)
+            lit = 1
+        } elif c == 39 and ep_char_len(src, p, end) > 0 {
+            be = p + ep_char_len(src, p, end)
+            lit = 1
+        } elif c == 45 or (c >= 48 and c <= 57) {
+            be = p + 1
+            while be < end and (ep_is_ident(src[be] as i32) == 1 or src[be] == 46) {
+                be = be + 1
+            }
+            lit = 1
+        } elif (be - p == 4 and ep_at_kw(src, p, end, "true") == 1) or (be - p == 5 and ep_at_kw(src, p, end, "false") == 1) {
+            lit = 1
+        }
+        if be == p { return 0 - 1 }
+        if lit == 1 {
+            let at: i32 = ep_arm_path(t, a, off, len, v, f)
+            ep_arm_and(a)
+            a[0].nc = ep_put_span(a[0].conds, a[0].nc, EP_ARM_CAP, a[0].paths, at, a[0].np)
+            a[0].nc = ep_puts(a[0].conds, a[0].nc, EP_ARM_CAP, " == ")
+            a[0].nc = ep_put_span(a[0].conds, a[0].nc, EP_ARM_CAP, src, p, be)
+            p = be
+        } elif be < end and src[be] == 46 {
+            let ik: i32 = ep_find_enum(t, src, p, be)
+            if ik < 0 { return 0 - 1 }
+            let ve: i32 = ep_ident_end(src, be + 1, end)
+            let iv: i32 = ep_find_variant(t, ik, src, be + 1, ve)
+            if iv < 0 { return 0 - 1 }
+            let at: i32 = ep_arm_path(t, a, off, len, v, f)
+            let alen: i32 = a[0].np - at
+            ep_arm_and(a)
+            let plain: i32 = t[0].en[ik * EP_ENUM_W + 8]
+            a[0].nc = ep_put_span(a[0].conds, a[0].nc, EP_ARM_CAP, a[0].paths, at, at + alen)
+            if plain == 1 {
+                a[0].nc = ep_puts(a[0].conds, a[0].nc, EP_ARM_CAP, ".tag == ")
+                a[0].nc = ep_put_enum_name(t, a[0].conds, a[0].nc, EP_ARM_CAP, ik)
+                a[0].nc = ep_put(a[0].conds, a[0].nc, EP_ARM_CAP, 95)
+            } else {
+                a[0].nc = ep_puts(a[0].conds, a[0].nc, EP_ARM_CAP, ".tag.tag == ")
+                a[0].nc = ep_put_enum_name(t, a[0].conds, a[0].nc, EP_ARM_CAP, ik)
+                a[0].nc = ep_puts(a[0].conds, a[0].nc, EP_ARM_CAP, "__Tag_")
+            }
+            a[0].nc = ep_put_var_name(t, a[0].conds, a[0].nc, EP_ARM_CAP, iv)
+            p = ep_arm_args(t, a, src, ve, end, ik, iv, at, alen)
+            if p < 0 { return 0 - 1 }
+        } else {
+            if (be - p == 1 and src[p] == 95) == false {
+                if a[0].n_names >= EP_ARM_NAMES { return 0 - 1 }
+                let at: i32 = ep_arm_path(t, a, off, len, v, f)
+                let r: i32 = a[0].n_names * 4
+                a[0].names[r] = p
+                a[0].names[r + 1] = be
+                a[0].names[r + 2] = at
+                a[0].names[r + 3] = a[0].np - at
+                a[0].n_names = a[0].n_names + 1
+                a[0].nb = ep_puts(a[0].binds, a[0].nb, EP_ARM_CAP, " let ")
+                a[0].nb = ep_put_span(a[0].binds, a[0].nb, EP_ARM_CAP, src, p, be)
+                # A generic enum's slot is typed by a parameter, so the
+                # `let` takes its type from the value.
+                if t[0].en[k * EP_ENUM_W + 10] == 0 {
+                    a[0].nb = ep_puts(a[0].binds, a[0].nb, EP_ARM_CAP, ": ")
+                    a[0].nb = ep_put_field_type(t, a[0].binds, a[0].nb, EP_ARM_CAP, t[0].va[v * EP_VAR_W + 2] + f)
+                }
+                a[0].nb = ep_puts(a[0].binds, a[0].nb, EP_ARM_CAP, " = ")
+                a[0].nb = ep_put_span(a[0].binds, a[0].nb, EP_ARM_CAP, a[0].paths, at, a[0].np)
+                a[0].nb = ep_put(a[0].binds, a[0].nb, EP_ARM_CAP, 59)
+            }
+            p = be
+        }
+        f = f + 1
+        p = ep_skip_ws(src, p, end)
+        if p < end and src[p] == 44 {
+            p = ep_skip_ws(src, p + 1, end)
+        }
+    }
+    if p >= end or f != nf { return 0 - 1 }
+    return p + 1
+}
+
+# The row of the arm name src[s..e) binds, or -1.
+function ep_arm_name(a: ptr<EpArm>, src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut k: i32 = 0
+    while k < a[0].n_names {
+        let bs: i32 = a[0].names[k * 4]
+        let be: i32 = a[0].names[k * 4 + 1]
+        if be - bs == e - s {
+            let mut j: i32 = 0
+            while j < e - s and src[bs + j] == src[s + j] {
+                j = j + 1
+            }
+            if j == e - s { return k }
+        }
+        k = k + 1
     }
     return 0 - 1
 }
@@ -949,7 +1154,69 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
     let mut pend_lb: i32 = 0
     let mut pend_mk: i32 = 0
     let mut pend_ss: i32 = 0
+    # Where the `.tag` of the right side of `Enum.Variant == x` goes, or -1.
+    let mut tag_at: i32 = 0 - 1
+    let mut tag_plain: i32 = 0
+    # The payload arm being lowered, and where its guard and its one
+    # statement end.
+    let arm_buf: ptr<u8> = malloc(3 * EP_ARM_CAP as i64)
+    let mut arm_names: [i32; 128]
+    let mut arm: EpArm
+    arm.conds = arm_buf
+    arm.binds = &arm_buf[EP_ARM_CAP]
+    arm.paths = &arm_buf[2 * EP_ARM_CAP]
+    arm.names = &arm_names[0]
+    arm.n_names = 0
+    arm.nc = 0
+    arm.nb = 0
+    arm.np = 0
+    let mut g_end: i32 = 0 - 1
+    let mut g_open: i32 = 0
+    let mut close_at: [i32; 16]
+    let mut n_close: i32 = 0
     while i < n and o >= 0 and bad == 0 {
+        if tag_at >= 0 and i >= tag_at {
+            if tag_plain == 1 {
+                o = ep_puts(out, o, cap, ".tag")
+            } else {
+                o = ep_puts(out, o, cap, ".tag.tag")
+            }
+            tag_at = 0 - 1
+        }
+        if n_close > 0 and i >= close_at[n_close - 1] {
+            n_close = n_close - 1
+            o = ep_puts(out, o, cap, " }")
+            depth = depth - 1
+            continue
+        }
+        # The pattern's tests are written and any guard is copied: open the
+        # body and bind the names.
+        if g_end >= 0 and i >= g_end {
+            if g_open == 1 {
+                o = ep_put(out, o, cap, 41)
+            }
+            o = ep_puts(out, o, cap, " => {")
+            o = ep_put_span(out, o, cap, arm.binds, 0, arm.nb)
+            depth = depth + 1
+            let body: i32 = ep_skip_blank(src, g_end + 2, n)
+            g_end = 0 - 1
+            arm.n_names = 0
+            if body < n and src[body] == 123 {
+                o = ep_put(out, o, cap, 32)
+                i = body + 1
+                continue
+            }
+            if n_close >= 16 {
+                puts("flowc: match arms of one statement are nested too deep")
+                bad = 1
+                continue
+            }
+            o = ep_put(out, o, cap, 32)
+            i = body
+            close_at[n_close] = ep_stmt_end(src, body, n)
+            n_close = n_close + 1
+            continue
+        }
         if pend_se >= 0 and i >= pend_se {
             o = ep_puts(out, o, cap, " match ep_m")
             o = ep_put_int(out, o, cap, m_hoist[sp])
@@ -1045,6 +1312,15 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
             continue
         }
         let e: i32 = ep_ident_end(src, i, n)
+        # A name the arm binds, read in its guard.
+        if g_end >= 0 and arm.n_names > 0 {
+            let r: i32 = ep_arm_name(&arm, src, i, e)
+            if r >= 0 {
+                o = ep_put_span(out, o, cap, arm.paths, arm.names[r * 4 + 2], arm.names[r * 4 + 2] + arm.names[r * 4 + 3])
+                i = e
+                continue
+            }
+        }
         # A declaration: write the lowered form and keep the line count.
         if c == 101 {
             let k: i32 = ep_decl_at(t, i)
@@ -1299,7 +1575,7 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
                         while bp > 0 and (out[bp - 1] == 32 or out[bp - 1] == 9) {
                             bp = bp - 1
                         }
-                        if bp == 0 or out[bp - 1] == 10 or out[bp - 1] == 123 or out[bp - 1] == 125 {
+                        if bp == 0 or out[bp - 1] == 10 or out[bp - 1] == 123 or out[bp - 1] == 125 or out[bp - 1] == 59 {
                             m_hoist[sp] = hoists
                             hoists = hoists + 1
                             o = ep_puts(out, o, cap, "let ep_m")
@@ -1370,13 +1646,23 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
             continue
         }
         let nf: i32 = t[0].va[v * EP_VAR_W + 3]
-        let arrow: i32 = ep_arrow_after(src, ve, n)
+        let mut guard: i32 = 0 - 1
+        let arrow: i32 = ep_arm_arrow(src, ve, n, &guard)
         if arrow >= 0 and sp > 0 and m_depth[sp - 1] == depth {
             # An arm: `Enum.Variant(a, b) => {` matches the tag and binds
-            # each name to its slot of the scrutinee.
-            let body: i32 = ep_skip_blank(src, arrow + 2, n)
-            if body >= n or src[body] != 123 {
-                puts("flowc: a match arm over an enum with payloads needs a block: Enum.Variant(x) => { ... }")
+            # each name to its slot of the scrutinee. A nested pattern, a
+            # literal and a guard become the guard of the tag arm.
+            arm.nc = 0
+            arm.nb = 0
+            arm.n_names = 0
+            if m_hoist[sp - 1] >= 0 {
+                arm.np = ep_puts(arm.paths, 0, EP_ARM_CAP, "ep_m")
+                arm.np = ep_put_int(arm.paths, arm.np, EP_ARM_CAP, m_hoist[sp - 1])
+            } else {
+                arm.np = ep_put_scrutinee(arm.paths, 0, EP_ARM_CAP, src, m_ss[sp - 1], m_se[sp - 1])
+            }
+            if ep_arm_args(t, &arm, src, ve, arrow, k, v, 0, arm.np) < 0 {
+                puts("flowc: a match arm must give one name, `_`, literal or Enum.Variant pattern for each payload of its variant")
                 bad = 1
                 continue
             }
@@ -1387,52 +1673,23 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
                 o = ep_puts(out, o, cap, "__Tag_")
             }
             o = ep_put_var_name(t, out, o, cap, v)
-            o = ep_puts(out, o, cap, " => {")
-            depth = depth + 1
-            let mut f: i32 = 0
-            if src[ve] == 40 {
-                let mut p: i32 = ve + 1
-                while p < arrow and src[p] != 41 {
-                    let bs: i32 = ep_skip_ws(src, p, arrow)
-                    let be: i32 = ep_ident_end(src, bs, arrow)
-                    if be == bs or f >= nf {
-                        f = nf + 1
-                        p = arrow
-                    } else {
-                        if (be - bs == 1 and src[bs] == 95) == false {
-                            o = ep_puts(out, o, cap, " let ")
-                            o = ep_put_span(out, o, cap, src, bs, be)
-                            # A generic enum's slot is typed by a parameter,
-                            # so the `let` takes its type from the value.
-                            if generic == 0 {
-                                o = ep_puts(out, o, cap, ": ")
-                                o = ep_put_field_type(t, out, o, cap, t[0].va[v * EP_VAR_W + 2] + f)
-                            }
-                            o = ep_puts(out, o, cap, " = ")
-                            if m_hoist[sp - 1] >= 0 {
-                                o = ep_puts(out, o, cap, "ep_m")
-                                o = ep_put_int(out, o, cap, m_hoist[sp - 1])
-                            } else {
-                                o = ep_put_scrutinee(out, o, cap, src, m_ss[sp - 1], m_se[sp - 1])
-                            }
-                            o = ep_put(out, o, cap, 46)
-                            o = ep_put_slot(t, out, o, cap, v, f)
-                        }
-                        f = f + 1
-                        p = ep_skip_ws(src, be, arrow)
-                        if p < arrow and src[p] == 44 {
-                            p = p + 1
-                        }
-                    }
+            g_end = arrow
+            g_open = 0
+            if arm.nc > 0 {
+                o = ep_puts(out, o, cap, " if (")
+                o = ep_put_span(out, o, cap, arm.conds, 0, arm.nc)
+                o = ep_put(out, o, cap, 41)
+            }
+            i = arrow
+            if guard >= 0 {
+                if arm.nc > 0 {
+                    o = ep_puts(out, o, cap, " and (")
+                } else {
+                    o = ep_puts(out, o, cap, " if (")
                 }
+                g_open = 1
+                i = guard
             }
-            if f != nf {
-                puts("flowc: a match arm must bind one name (or `_`) for each payload of its variant")
-                bad = 1
-                continue
-            }
-            o = ep_put(out, o, cap, 32)
-            i = body + 1
             continue
         }
         # `x == Enum.Variant` and `x != Enum.Variant` compare tags.
@@ -1453,6 +1710,45 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
                 o = ep_put_var_name(t, out, o, cap, v)
                 i = ve
                 continue
+            }
+        }
+        # `Enum.Variant == x`: compare the tag of x, read after it.
+        if nf == 0 and tag_at < 0 {
+            let q: i32 = ep_skip_ws(src, ve, n)
+            if q + 1 < n and (src[q] == 61 or src[q] == 33) and src[q + 1] == 61 {
+                let r: i32 = ep_skip_ws(src, q + 2, n)
+                let re: i32 = ep_ident_end(src, r, n)
+                if re > r and (src[r] < 48 or src[r] > 57) and ep_find_enum(t, src, r, re) < 0 {
+                    # The name and its fields, calls and indexes.
+                    let mut x: i32 = re
+                    let mut going: bool = true
+                    while going and x < n {
+                        if src[x] == 46 and x + 1 < n and ep_is_ident(src[x + 1] as i32) == 1 {
+                            x = ep_ident_end(src, x + 1, n)
+                        } elif src[x] == 40 or src[x] == 91 {
+                            let mut d: i32 = 1
+                            x = x + 1
+                            while x < n and d > 0 and src[x] != 10 {
+                                if src[x] == 40 or src[x] == 91 { d = d + 1 }
+                                if src[x] == 41 or src[x] == 93 { d = d - 1 }
+                                x = x + 1
+                            }
+                        } else {
+                            going = false
+                        }
+                    }
+                    tag_at = x
+                    tag_plain = plain
+                    o = ep_put_enum_name(t, out, o, cap, k)
+                    if plain == 1 {
+                        o = ep_put(out, o, cap, 95)
+                    } else {
+                        o = ep_puts(out, o, cap, "__Tag_")
+                    }
+                    o = ep_put_var_name(t, out, o, cap, v)
+                    i = ve
+                    continue
+                }
             }
         }
         # A plain enum's value is the struct with its tag.
@@ -1516,6 +1812,7 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
         }
         i = ve
     }
+    free(arm_buf)
     if bad == 1 {
         free(out)
         return 0 - 1

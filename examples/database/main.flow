@@ -1,0 +1,66 @@
+# A small table of people in memory: rows in a std.list, an index by name in
+# a std.map, and input read with std.str (#2517).
+#
+#   ./flow run examples/database/main.flow
+
+import std.list { List, list_new }
+import std.map { Map, map_new }
+import std.str { split, lines, to_int }
+import std.sum { Option, unwrap_or }
+
+struct Person {
+    name: string,
+    age: i32
+}
+
+struct Table {
+    rows: List<Person>,
+    by_name: Map<i32>
+}
+
+impl Table {
+    # Add a row, or replace the age of a name the table has.
+    function put(&self, p: Person) {
+        let mut rows: List<Person> = self.rows
+        let mut by_name: Map<i32> = self.by_name
+        let at: i32 = by_name.get(p.name, -1)
+        if at >= 0 {
+            rows.set(at, p)
+        } else {
+            by_name.set(p.name, rows.len)
+            rows.push(p)
+        }
+        self.rows = rows
+        self.by_name = by_name
+    }
+
+    function age_of(self, name: string) -> i32 {
+        let rows: List<Person> = self.rows
+        let by_name: Map<i32> = self.by_name
+        let at: i32 = by_name.get(name, -1)
+        if at < 0 { return -1 }
+        let p: Person = rows.get(at)
+        return p.age
+    }
+}
+
+function main() -> i32 {
+    let input: string = "ada,36\nalan,41\ngrace,45\nada,37\n"
+    let mut table: Table = Table { rows: list_new<Person>(), by_name: map_new<i32>() }
+    let mut text: List<string> = lines(input)
+    for i in 0..text.len {
+        let mut fields: List<string> = split(text.get(i), ",")
+        let age: i64 = unwrap_or(to_int(fields.get(1)), 0 as i64)
+        table.put(Person { name: fields.get(0), age: age as i32 })
+    }
+    let rows: List<Person> = table.rows
+    for i in 0..rows.len {
+        let p: Person = rows.get(i)
+        println("${p.name} ${p.age}")
+    }
+    let ada: i32 = table.age_of("ada")
+    let bob: i32 = table.age_of("bob")
+    println("ada is ${ada}")
+    println("bob is ${bob}")
+    return 0
+}

@@ -227,3 +227,20 @@ export function bb_span_eq(a: ptr<u8>, a_s: i32, a_e: i32, b: ptr<u8>, b_s: i32,
     }
     return true
 }
+
+# Whether src[0, n) has `word` anywhere. A pass asks this before it lexes.
+export function bb_has_text(src: ptr<u8>, n: i32, word: string) -> bool {
+    let w: ptr<u8> = word as ptr<u8>
+    for i in 0 to n {
+        if src[i] == w[0] {
+            let mut k: i32 = 1
+            while w[k] != 0 and i + k < n and src[i + k] == w[k] {
+                k = k + 1
+            }
+            if w[k] == 0 {
+                return true
+            }
+        }
+    }
+    return false
+}

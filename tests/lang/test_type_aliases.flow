@@ -1,0 +1,17 @@
+# Array and function types under a name (#2517).
+
+type Pair = array<i32, 2>
+type Step = (i32) -> i32
+
+function inc(x: i32) -> i32 { return x + 1 }
+function first(v: Pair) -> i32 { return v[0] }
+function run(f: Step, x: i32) -> i32 { return f(x) }
+
+function main() -> i32 {
+    let v: Pair = [4, 5]
+    if first(v) != 4 { return 1 }
+    let f: Step = inc
+    if f(1) != 2 { return 2 }
+    if run(f, 2) != 3 { return 3 }
+    return 0
+}

@@ -1,0 +1,238 @@
+# What `@fir` writes into the generated C (#1993), and what it refuses.
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function compile_program(name: string, source: string) -> i32 {
+    let stem: string = "fir_lower_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, source) {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    return t_run_argv(argv)
+}
+
+function forget(name: string) {
+    let stem: string = "fir_lower_probe_" + name
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+}
+
+function program(attr: string, body: string) -> string {
+    return attr + "\nfunction f(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {" + body + "}\n\nfunction main() -> i32 {\n    return 0\n}\n"
+}
+
+function refused(name: string, source: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let rc: i32 = compile_program(name, source)
+    forget(name)
+    if rc == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The choice follows the constants of the cost model: with FLOW_FIR_COSTS set
+# to `costs`, the C has `wanted` or does not, as `has` says.
+function choice(name: string, attr: string, costs: string, wanted: string, has: bool) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    env_set("FLOW_FIR_COSTS", costs)
+    let rc: i32 = compile_program(name, program(attr, ""))
+    env_set("FLOW_FIR_COSTS", "")
+    let found: bool = rc == 0 and a_file_contains("build/fir_lower_probe_" + name + ".c", wanted)
+    forget(name)
+    if rc != 0 or found != has {
+        outln(name + ": compile " + s_itoa(rc) + ", " + wanted + (if found { " found" } else { " not found" }))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# A span shorter than the call traps before any output.
+function traps(name: string, source: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let path: string = t_tmp() + "/fir_lower_probe_" + name + ".flow"
+    if not write_text(path, source) {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow run")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    forget(name)
+    if rc == 0 {
+        outln(name + ": a short span ran to the end")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The representation reaches the C the production compiler writes: the block
+# form has two vectors of sums, and split has no wrap test.
+function emitted(name: string, attr: string, wanted: string) -> i32 {
+    return emitted_source(name, program(attr, ""), wanted, true)
+}
+
+# The C of `source` holds `wanted`, or does not when `has` is false.
+function emitted_source(name: string, source: string, wanted: string, has: bool) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_program(name, source) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        forget(name)
+        return T_FAIL
+    }
+    let c: string = read_text("build/fir_lower_probe_" + name + ".c")
+    forget(name)
+    if a_contains(c, wanted) != has {
+        outln(name + ": the generated C and this text disagree: " + wanted)
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# Compile the C of a language test with the address and undefined behaviour
+# sanitizers and run it.
+function sanitized(name: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let stem: string = "fir_san_" + name
+    let source: string = read_text(t_root() + "/tests/lang/" + name + ".flow")
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, source) {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    if t_run_argv(argv) != 0 {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    let binary: string = t_tmp() + "/" + stem + ".san"
+    let build: ptr<ProcStrs> = s_words("cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Iruntime")
+    sl_push(build, "build/" + stem + ".c")
+    sl_push(build, "-o")
+    sl_push(build, binary)
+    sl_push(build, "-lm")
+    sl_push(build, "-lpthread")
+    let built: i32 = t_run_argv(build)
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    if built != 0 {
+        outln(name + ": the sanitizer build failed")
+        t_cat(t_err())
+        return T_FAIL
+    }
+    # The programs free nothing before they exit.
+    env_set("ASAN_OPTIONS", "detect_leaks=0")
+    if t_run_argv(s_words(binary)) != 0 {
+        outln(name + ": the sanitized program failed")
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# Packed multiplies in the assembly of the C that `@fir` writes: the block
+# form has them and the plain loop does not.
+function packed(name: string, attr: string) -> i32 {
+    let stem: string = "fir_lower_probe_" + name
+    let program_text: string = attr + "\nexport function f(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    return 0\n}\n"
+    if compile_program(name, program_text) != 0 {
+        t_cat(t_out())
+        forget(name)
+        return 0 - 1
+    }
+    let listing: string = t_tmp() + "/" + stem + ".s"
+    let build: ptr<ProcStrs> = s_words("cc -O2 -S -Iruntime")
+    sl_push(build, "build/" + stem + ".c")
+    sl_push(build, "-o")
+    sl_push(build, listing)
+    let rc: i32 = t_run_argv(build)
+    forget(name)
+    if rc != 0 {
+        t_cat(t_err())
+        return 0 - 1
+    }
+    let text: string = read_text(listing)
+    return count_of(text, "mulps") + count_of(text, "ps231ps") + count_of(text, "fmla.4s") + count_of(text, "fmul.4s") + count_of(text, ".4s, v")
+}
+
+function vectorizes() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let block: i32 = packed("asm_block", "@fir(taps=h, count=8)")
+    let plain: i32 = packed("asm_plain", "@fir(taps=h, count=8, form=plain)")
+    if block <= 0 or plain != 0 {
+        outln("packed multiplies: block " + s_itoa(block) + ", plain " + s_itoa(plain))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("fir_lower")
+    t_end("block_has_two_vectors", emitted("block", "@fir(0.25, 0.5, 0.25)", "__fir_a1"))
+    t_end("plain_has_one_sum", emitted("plain", "@fir(0.25, 0.5, 0.25, form=plain)", "__fir_a0"))
+    t_end("mirror_buffer", emitted("mirror", "@fir(0.25, 0.5, 0.25, form=mirror)", "__fb["))
+    t_end("body_not_empty", refused("body", program("@fir(0.5)", " return "), "the body is empty"))
+    t_end("not_a_float", refused("literal", program("@fir(half)", ""), "a tap is a float literal"))
+    t_end("unknown_form", refused("form", program("@fir(0.5, form=warp)", ""), "form= is plain, ring, split, mirror, block, reversed, fft, transposed, ola or mask"))
+    t_end("count_missing", refused("count", program("@fir(taps=x)", ""), "taps= with count="))
+    t_end("wrong_signature", refused("signature", "@fir(0.5)\nfunction f(x: ptr<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    return 0\n}\n", "the parameters end with the state, input, output and count"))
+    t_end("fft_needs_relaxed", refused("fft", program("@fir(0.5, 0.5, form=fft)", ""), "it needs relaxed"))
+    t_end("both_rates", refused("rates", program("@fir(0.5, 0.5, decimate=2, interpolate=2)", ""), "one of decimate= and interpolate="))
+    t_end("biquad_four_literals", refused("biquad", program("@biquad(0.5, 0.5, 0.5, 0.5)", ""), "five literals for each section"))
+    t_end("biquad_form", refused("biquad_form", program("@biquad(coeffs=x, sections=1, form=df3)", ""), "form= is df2t, df1 or df2"))
+    t_end("long_relaxed_is_fft", emitted("fft_c", "@fir(taps=x, count=1024, relaxed)", "__fir_fft_f"))
+    t_end("stated_long_calls_take_fft", emitted("fft_block", "@fir(taps=x, count=256, relaxed, block=8192)", "__fir_fft_f"))
+    t_end("unstated_calls_stay_direct", emitted("fft_none", "@fir(taps=x, count=256, relaxed)", "__fir_blk_f"))
+    t_end("transposed_needs_relaxed", refused("transposed", program("@fir(0.5, 0.5, form=transposed)", ""), "it needs relaxed"))
+    t_end("unstable_biquad", refused("unstable", program("@biquad(1.0, 0.0, 0.0, 0.0, 1.5)", ""), "write `unstable`"))
+    t_end("sanitized_forms", sanitized("test_dsp_forms"))
+    t_end("cost_takes_the_constant", choice("wide", "@fir(taps=x, count=256)", "wide_taps=512,narrow_call=0", "__fir_a3", false))
+    t_end("cost_default_is_wide", choice("wide_default", "@fir(taps=x, count=256)", "", "__fir_a3", true))
+    t_end("cost_narrow_call", choice("narrow", "@fir(taps=x, count=64)", "narrow_call=77", "< 77", true))
+    t_end("cost_fft_taps", choice("fft_taps", "@fir(taps=x, count=512, relaxed)", "fft_taps=512", "__fir_fft_f", true))
+    t_end("chain_rates_differ", refused("rates", "@biquad(0.2, 0.4, 0.2, -0.5, 0.25, hz=48000)\nfunction a(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\n@biquad(0.2, 0.4, 0.2, -0.5, 0.25, hz=44100)\nfunction b(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\n@chain(a, b)\nfunction c(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    return 0\n}\n", "different hz="))
+    t_end("chain_is_one_loop", emitted_source("fused_c", "@biquad(0.2, 0.4, 0.2, -0.5, 0.25)\nfunction a(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\n@chain(a, a)\nfunction f(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    return 0\n}\n", "__chain_f", true))
+    t_end("halfband_strict_keeps_taps", emitted_source("halfband_c", program("@fir(0.25, 0.0, 0.5, 0.0, 0.25, interpolate=2)", ""), "__fh[4]", true))
+    t_end("halfband_folds", emitted_source("folded_c", program("@fir(0.25, 0.0, 0.5, 0.0, 0.25, interpolate=2, relaxed)", ""), "__fh[4]", false))
+    t_end("short_span_traps", traps("span", "@fir(0.5, 0.5)\nfunction f(z: span<f32>, x: span<f32>, y: span<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    let mut z: array<f32, 1> = [0.0]\n    let mut x: array<f32, 4> = [0.0; 4]\n    let mut y: array<f32, 4> = [0.0; 4]\n    f(z, x, y, 5)\n    return 0\n}\n"))
+    t_end("long_strict_is_direct", emitted("direct_c", "@fir(taps=x, count=256)", "__fir_blk_f"))
+    t_end("block_pointers_restrict", emitted("restrict_c", "@fir(0.5, 0.5)", "restrict"))
+    t_end("block_vectorizes", vectorizes())
+    t_end("sanitized_property", sanitized("test_fir_property"))
+    t_end("sanitized_rates", sanitized("test_fir_rates"))
+    t_end("sanitized_biquad", sanitized("test_biquad"))
+    t_done()
+    return 0
+}

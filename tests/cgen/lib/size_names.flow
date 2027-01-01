@@ -1,0 +1,4 @@
+import .size_rows { ROWS }
+
+export const COLS: i32 = ROWS * 2
+export const KB: i64 = 1 << 10

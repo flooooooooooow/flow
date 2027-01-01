@@ -1,0 +1,29 @@
+# tests/lang programs of #2517 that must also run on the MLIR backend.
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function runs(name: string) -> i32 {
+    let need: i32 = t_need("cc mlir-opt mlir-translate")
+    if need != T_PASS { return need }
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "run", "--backend=mlir")
+    sl_push(argv, "tests/lang/" + name + ".flow")
+    if t_run_argv(argv) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("mlir_generics")
+    t_end("generic_calls_generic", runs("test_generic_calls_generic"))
+    t_end("try_other_success_type", runs("test_try_other_success_type"))
+    t_end("private_names", runs("test_private_names"))
+    t_end("generic_returns_variant", runs("test_generic_returns_variant"))
+    t_done()
+    return 0
+}

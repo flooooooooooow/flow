@@ -9,20 +9,20 @@ import tests.fixtures.modules.testlib.kinds { Kind }
 
 function pick(k: i32) -> i32 {
     match k {
-        Kind_A => { return 1 }
-        Kind_B => { return 2 }
+        Kind.A => { return 1 }
+        Kind.B => { return 2 }
         _ => { return 3 }
     }
 }
 
 function main() -> i32 {
-    if pick(Kind_A) != 1 {
+    if pick(Kind.A) != 1 {
         return 1
     }
-    if pick(Kind_B) != 2 {
+    if pick(Kind.B) != 2 {
         return 2
     }
-    if pick(Kind_C) != 3 {
+    if pick(Kind.C) != 3 {
         return 3
     }
     return 0

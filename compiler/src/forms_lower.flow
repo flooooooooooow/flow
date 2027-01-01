@@ -1,0 +1,1278 @@
+# @module compiler.forms_lower
+# @means  Rewrites four short forms before the program is parsed (#2517):
+#
+#   1_000_000  0b1010  'a'      become 1000000  0xa  97
+#   xs[..b]                     becomes xs[0..b]
+#   for x in xs {               becomes for i in 0..len(xs) { let x = xs[i]
+#   return match f() {          becomes let m = f() return match m {
+#
+# None of the four was accepted before, so a program that built keeps its
+# meaning. Every newline stays where it was.
+
+import .bytebuf { ByteBuf, bb_has_text, bb_new, bb_free, bb_putc, bb_puts, bb_put_i32, bb_put_span }
+
+extern {
+    function puts(s: string) -> i32
+}
+
+function fl_digit(c: i32) -> bool {
+    return c >= 48 and c <= 57
+}
+
+function fl_hex(c: i32) -> bool {
+    return fl_digit(c) or (c >= 97 and c <= 102) or (c >= 65 and c <= 70)
+}
+
+function fl_ident(c: i32) -> bool {
+    return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or fl_digit(c) or c == 95
+}
+
+function fl_space(c: i32) -> bool {
+    return c == 32 or c == 9 or c == 10 or c == 13
+}
+
+function fl_ident_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and fl_ident(src[k] as i32) {
+        k = k + 1
+    }
+    return k
+}
+
+function fl_skip(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    while k < n and fl_space(src[k] as i32) {
+        k = k + 1
+    }
+    return k
+}
+
+# Where the character literal at src[i] ends, or i when none is there. A `'`
+# after a name or another `'` is a prime, as in `x'`.
+function fl_char_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    if src[i] != 39 or i + 2 >= n {
+        return i
+    }
+    if i > 0 and (fl_ident(src[i - 1] as i32) or src[i - 1] == 39) {
+        return i
+    }
+    if src[i + 1] == 92 {
+        if i + 3 < n and src[i + 3] == 39 {
+            let e: i32 = src[i + 2] as i32
+            if e == 110 or e == 116 or e == 114 or e == 48 or e == 92 or e == 39 or e == 34 {
+                return i + 4
+            }
+        }
+        return i
+    }
+    if src[i + 1] != 39 and src[i + 1] >= 32 and src[i + 1] < 127 and src[i + 2] == 39 {
+        return i + 3
+    }
+    return i
+}
+
+# Past the comment or string at i, or i when none is there.
+function fl_opaque_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    if src[i] == 35 {
+        let mut k: i32 = i
+        while k < n and src[k] != 10 {
+            k = k + 1
+        }
+        return k
+    }
+    if src[i] == 34 {
+        let mut k: i32 = i + 1
+        while k < n and src[k] != 34 {
+            if src[k] == 92 {
+                k = k + 1
+            }
+            k = k + 1
+        }
+        return k + 1
+    }
+    return fl_char_end(src, i, n)
+}
+
+function fl_word_is(src: ptr<u8>, i: i32, n: i32, w: string) -> bool {
+    let b: ptr<u8> = w as ptr<u8>
+    let mut k: i32 = 0
+    while b[k] != 0 {
+        if i + k >= n or src[i + k] != b[k] {
+            return false
+        }
+        k = k + 1
+    }
+    return i + k >= n or fl_ident(src[i + k] as i32) == false
+}
+
+# The last byte before i that is no space, or -1.
+function fl_before(src: ptr<u8>, i: i32) -> i32 {
+    let mut k: i32 = i - 1
+    while k >= 0 and fl_space(src[k] as i32) {
+        k = k - 1
+    }
+    return k
+}
+
+# Write the character literal src[i..end) as its code, padded with spaces.
+function fl_put_char(src: ptr<u8>, i: i32, end: i32) {
+    let mut v: i32 = src[i + 1] as i32
+    if end - i == 4 {
+        v = src[i + 2] as i32
+        if v == 110 {
+            v = 10
+        } elif v == 116 {
+            v = 9
+        } elif v == 114 {
+            v = 13
+        } elif v == 48 {
+            v = 0
+        }
+    }
+    let digits: i32 = if v > 99 { 3 } else { if v > 9 { 2 } else { 1 } }
+    let mut k: i32 = end - 1
+    while k >= i {
+        if k >= i + digits {
+            src[k] = 32
+        } else {
+            src[k] = (48 + v % 10) as u8
+            v = v / 10
+        }
+        k = k - 1
+    }
+}
+
+# Rewrite the number at src[i]: drop each `_` between two digits, and write
+# `0b` digits as hexadecimal ones. Returns where the number ended.
+function fl_number(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut end: i32 = fl_ident_end(src, i, n)
+    if end + 1 < n and src[end] == 46 and fl_digit(src[end + 1] as i32) {
+        end = fl_ident_end(src, end + 1, n)
+    }
+    let hex: bool = i + 1 < end and src[i] == 48 and (src[i + 1] == 120 or src[i + 1] == 88)
+    let mut to: i32 = i
+    let mut k: i32 = i
+    while k < end {
+        let mut mark: bool = false
+        if src[k] == 95 and k > i and k + 1 < end {
+            let a: i32 = src[k - 1] as i32
+            let b: i32 = src[k + 1] as i32
+            mark = if hex { fl_hex(a) and fl_hex(b) } else { fl_digit(a) and fl_digit(b) }
+        }
+        if mark == false {
+            src[to] = src[k]
+            to = to + 1
+        }
+        k = k + 1
+    }
+    if to > i + 2 and src[i] == 48 and (src[i + 1] == 98 or src[i + 1] == 66) {
+        let mut all: bool = true
+        k = i + 2
+        while k < to {
+            all = all and (src[k] == 48 or src[k] == 49)
+            k = k + 1
+        }
+        if all {
+            src[i + 1] = 120
+            let mut w: i32 = i + 2
+            let mut v: i32 = 0
+            k = i + 2
+            while k < to {
+                v = v * 2 + (src[k] as i32 - 48)
+                k = k + 1
+                if (to - k) % 4 == 0 {
+                    src[w] = (if v < 10 { 48 + v } else { 87 + v }) as u8
+                    w = w + 1
+                    v = 0
+                }
+            }
+            to = w
+        }
+    }
+    while to < end {
+        src[to] = 32
+        to = to + 1
+    }
+    return end
+}
+
+# Numbers and characters. The text keeps its length.
+function fl_literals(src: ptr<u8>, n: i32) {
+    let mut i: i32 = 0
+    while i < n {
+        let ch: i32 = fl_char_end(src, i, n)
+        if ch > i {
+            fl_put_char(src, i, ch)
+            i = ch
+            continue
+        }
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_digit(src[i] as i32) {
+            i = fl_number(src, i, n)
+        } elif fl_ident(src[i] as i32) {
+            i = fl_ident_end(src, i, n)
+        } else {
+            i = i + 1
+        }
+    }
+}
+
+const FL_MAX_ALIASES: i32 = 32
+
+# The type of `type Name = ...` on the line at i, when it is an `array<...>`
+# or a function type with no `where`: its name and text, as four offsets.
+function fl_alias_at(src: ptr<u8>, i: i32, n: i32, at: ptr<i32>) -> bool {
+    if fl_word_is(src, i, n, "type") == false {
+        return false
+    }
+    let ns: i32 = fl_skip(src, i + 4, n)
+    let ne: i32 = fl_ident_end(src, ns, n)
+    let eq: i32 = fl_skip(src, ne, n)
+    if ne == ns or eq >= n or src[eq] != 61 {
+        return false
+    }
+    let ts: i32 = fl_skip(src, eq + 1, n)
+    let mut te: i32 = ts
+    let mut arrow: bool = false
+    while te < n and src[te] != 10 and src[te] != 35 {
+        if src[te] == 45 and te + 1 < n and src[te + 1] == 62 {
+            arrow = true
+        }
+        if fl_word_is(src, te, n, "where") {
+            return false
+        }
+        te = te + 1
+    }
+    while te > ts and fl_space(src[te - 1] as i32) {
+        te = te - 1
+    }
+    if te == ts or (fl_word_is(src, ts, n, "array") == false and (src[ts] != 40 or arrow == false)) {
+        return false
+    }
+    at[0] = ns
+    at[1] = ne
+    at[2] = ts
+    at[3] = te
+    return true
+}
+
+# A module's own array and function type aliases are written out where they
+# are used (#2517). An exported alias is left alone. Returns the new length,
+# n when there is none, or -1 when src has no room.
+function fl_aliases(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut found: array<i32, 128> = []
+    let mut lines: array<i32, 32> = []
+    let mut count: i32 = 0
+    let mut i: i32 = 0
+    while i < n and count < FL_MAX_ALIASES {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if (i == 0 or src[i - 1] == 10) and fl_alias_at(src, i, n, &found[count * 4]) {
+            lines[count] = i
+            count = count + 1
+            i = found[(count - 1) * 4 + 3]
+            continue
+        }
+        i = if fl_ident(src[i] as i32) { fl_ident_end(src, i, n) } else { i + 1 }
+    }
+    if count == 0 {
+        return n
+    }
+    let out: ptr<ByteBuf> = bb_new(n + 4096)
+    let mut done: i32 = 0
+    i = 0
+    while i < n {
+        let mut a: i32 = 0
+        while a < count and lines[a] != i {
+            a = a + 1
+        }
+        # The declaration line is left blank.
+        if a < count {
+            bb_put_span(out, src, done, i)
+            done = found[a * 4 + 3]
+            i = done
+            continue
+        }
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        let e: i32 = fl_ident_end(src, i, n)
+        a = 0
+        while a < count {
+            let ns: i32 = found[a * 4]
+            let mut same: bool = found[a * 4 + 1] - ns == e - i
+            let mut k: i32 = 0
+            while same and k < e - i {
+                same = src[ns + k] == src[i + k]
+                k = k + 1
+            }
+            if same and (i == 0 or src[i - 1] != 46) {
+                bb_put_span(out, src, done, i)
+                bb_put_span(out, src, found[a * 4 + 2], found[a * 4 + 3])
+                done = e
+                a = count
+            }
+            a = a + 1
+        }
+        i = e
+    }
+    bb_put_span(out, src, done, n)
+    let len: i32 = out.len
+    if len + 1 > cap {
+        puts("flowc: type alias expansion overflowed the source buffer")
+        bb_free(out)
+        return 0 - 1
+    }
+    i = 0
+    while i < len {
+        src[i] = out.p[i]
+        i = i + 1
+    }
+    src[len] = 0
+    bb_free(out)
+    return len
+}
+
+# 1 when src[s..e) slices with `[a..b]`.
+function fl_has_slice(src: ptr<u8>, s: i32, e: i32) -> bool {
+    let mut depth: i32 = 0
+    let mut k: i32 = s
+    while k + 1 < e {
+        let past: i32 = fl_opaque_end(src, k, e)
+        if past > k {
+            k = past
+            continue
+        }
+        if src[k] == 91 {
+            depth = depth + 1
+        } elif src[k] == 93 {
+            depth = depth - 1
+        } elif depth > 0 and src[k] == 46 and src[k + 1] == 46 {
+            return true
+        }
+        k = k + 1
+    }
+    return false
+}
+
+
+function fl_report(src: ptr<u8>, at: i32, msg: string) {
+    let mut line: i32 = 1
+    for k in 0..at {
+        if src[k] == 10 {
+            line = line + 1
+        }
+    }
+    let text: ptr<ByteBuf> = bb_new(256)
+    bb_puts(text, "flowc: line ")
+    bb_put_i32(text, line)
+    bb_puts(text, ": error: ")
+    bb_puts(text, msg)
+    bb_putc(text, 0)
+    puts(text.p as string)
+    bb_free(text)
+}
+
+# 1 when the word at src[i] spells src[ws, we).
+function fl_same_word(src: ptr<u8>, i: i32, n: i32, ws: i32, we: i32) -> bool {
+    if fl_ident_end(src, i, n) - i != we - ws {
+        return false
+    }
+    for k in 0..we - ws {
+        if src[i + k] != src[ws + k] {
+            return false
+        }
+    }
+    return true
+}
+
+# Past the bracket that closes the one at i, or -1.
+function fl_close(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    let mut depth: i32 = 0
+    while k < n {
+        let past: i32 = fl_opaque_end(src, k, n)
+        if past > k {
+            k = past
+            continue
+        }
+        let c: i32 = src[k] as i32
+        if c == 40 or c == 91 or c == 123 {
+            depth = depth + 1
+        } elif c == 41 or c == 93 or c == 125 {
+            depth = depth - 1
+            if depth == 0 {
+                return k + 1
+            }
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+# Where the type written at i ends: before a `,`, `)`, `=`, `{`, `]` or the
+# end of the line that no `<`, `[` or `(` holds.
+function fl_type_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let mut k: i32 = i
+    let mut depth: i32 = 0
+    while k < n and src[k] != 10 and src[k] != 35 {
+        let c: i32 = src[k] as i32
+        if c == 60 or c == 91 or c == 40 {
+            depth = depth + 1
+        } elif c == 62 or c == 93 or c == 41 {
+            if depth == 0 {
+                break
+            }
+            depth = depth - 1
+        } elif depth == 0 and (c == 44 or c == 61 or c == 123) {
+            break
+        }
+        k = k + 1
+    }
+    while k > i and fl_space(src[k - 1] as i32) {
+        k = k - 1
+    }
+    return k
+}
+
+# 1 when the name at i is bound there: after `let` or `mut`, or in the
+# parameter list of a `function` on its line.
+function fl_binds(src: ptr<u8>, i: i32, n: i32) -> bool {
+    let b: i32 = fl_before(src, i)
+    if b >= 2 and src[b] == 116 and fl_ident(src[b - 2] as i32) and (fl_word_is(src, b - 2, n, "let") or fl_word_is(src, b - 2, n, "mut")) {
+        return true
+    }
+    if b < 0 or (src[b] != 40 and src[b] != 44) {
+        return false
+    }
+    let mut k: i32 = i
+    while k > 0 and src[k - 1] != 10 {
+        k = k - 1
+    }
+    while k < i {
+        if fl_word_is(src, k, n, "function") {
+            return true
+        }
+        k = k + 1
+    }
+    return false
+}
+
+# Where the type written after the name src[ws, we) starts: its nearest
+# `name: T` before `at`, else -1. With `literal` set, `name = T {` counts.
+function fl_declared_type(src: ptr<u8>, at: i32, n: i32, ws: i32, we: i32, literal: bool) -> i32 {
+    let mut found: i32 = 0 - 1
+    let mut i: i32 = 0
+    while i < at {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        if fl_same_word(src, i, n, ws, we) and (i == 0 or src[i - 1] != 46) {
+            let k: i32 = fl_skip(src, i + (we - ws), n)
+            if k < n and fl_binds(src, i, n) == false {
+                i = i + (we - ws)
+                continue
+            }
+            if k < n and src[k] == 58 {
+                found = fl_skip(src, k + 1, n)
+            } elif literal and k < n and src[k] == 61 {
+                let t: i32 = fl_skip(src, k + 1, n)
+                let b: i32 = fl_skip(src, fl_ident_end(src, t, n), n)
+                if t < n and b < n and src[b] == 123 {
+                    found = t
+                }
+            }
+        }
+        i = fl_ident_end(src, i, n)
+    }
+    return found
+}
+
+# The element type of `name[a..b]`, where src[s, e) is that expression: its
+# start and end in out. False when no written type says it.
+function fl_slice_elem(src: ptr<u8>, at: i32, n: i32, s: i32, e: i32, out: ptr<i32>) -> bool {
+    let ne: i32 = fl_ident_end(src, s, e)
+    if ne == s or ne >= e or src[ne] != 91 {
+        return false
+    }
+    let t: i32 = fl_declared_type(src, at, n, s, ne, false)
+    if t < 0 {
+        return false
+    }
+    let mut k: i32 = 0 - 1
+    if src[t] == 38 {
+        k = fl_skip(src, t + 1, n)
+        if fl_word_is(src, k, n, "mut") {
+            k = fl_skip(src, k + 3, n)
+        }
+        if k >= n or src[k] != 91 {
+            return false
+        }
+        k = k + 1
+    } else {
+        let head: i32 = fl_ident_end(src, t, n)
+        if head >= n or src[head] != 60 or (fl_word_is(src, t, n, "array") == false and fl_word_is(src, t, n, "span") == false and fl_word_is(src, t, n, "ptr") == false) {
+            return false
+        }
+        k = head + 1
+    }
+    k = fl_skip(src, k, n)
+    out[0] = k
+    out[1] = fl_type_end(src, k, n)
+    return out[1] > k
+}
+
+# A `match` that is a part of a larger expression, where its type is written:
+# an operand of a `let` of a number type, or an argument of a function of
+# this text. Gives where the statement starts, the type, and where the
+# `match` ends. False when it is no such use.
+function fl_inner_match(src: ptr<u8>, i: i32, n: i32, out: ptr<i32>) -> bool {
+    let mut line: i32 = i
+    while line > 0 and src[line - 1] != 10 {
+        line = line - 1
+    }
+    let start: i32 = fl_skip(src, line, n)
+    if start >= i {
+        return false
+    }
+    # Nothing on the line before the match may open a block or hold text.
+    let mut k: i32 = start
+    let mut paren: i32 = 0 - 1
+    let mut parens: i32 = 0
+    while k < i {
+        let c: i32 = src[k] as i32
+        if c == 123 or c == 125 or c == 34 or c == 35 {
+            return false
+        }
+        if c == 40 {
+            paren = k
+            parens = parens + 1
+        }
+        k = k + 1
+    }
+    # The scrutinee is a name, and a block follows it.
+    let mut open: i32 = fl_skip(src, i + 5, n)
+    while open < n and (fl_ident(src[open] as i32) or src[open] == 46) {
+        open = open + 1
+    }
+    open = fl_skip(src, open, n)
+    if open >= n or src[open] != 123 {
+        return false
+    }
+    let end: i32 = fl_close(src, open, n)
+    if end < 0 {
+        return false
+    }
+    out[0] = start
+    out[3] = end
+    if parens == 1 and paren > start and fl_ident(src[paren - 1] as i32) {
+        # An argument: the parameter's type.
+        let mut f: i32 = paren
+        while f > start and fl_ident(src[f - 1] as i32) {
+            f = f - 1
+        }
+        if f > start and src[f - 1] == 46 {
+            return false
+        }
+        let mut index: i32 = 0
+        k = paren + 1
+        while k < i {
+            if src[k] == 44 {
+                index = index + 1
+            }
+            k = k + 1
+        }
+        let last: i32 = fl_before(src, i)
+        if src[last] != 40 and src[last] != 44 {
+            return false
+        }
+        k = 0
+        while k < n {
+            let past: i32 = fl_opaque_end(src, k, n)
+            if past > k {
+                k = past
+                continue
+            }
+            if fl_word_is(src, k, n, "function") and (k == 0 or fl_ident(src[k - 1] as i32) == false) {
+                let name: i32 = fl_skip(src, k + 8, n)
+                let lp: i32 = fl_skip(src, fl_ident_end(src, name, n), n)
+                if fl_same_word(src, name, n, f, paren) and lp < n and src[lp] == 40 {
+                    let mut p: i32 = lp + 1
+                    for skip in 0..index {
+                        let colon: i32 = fl_skip(src, fl_ident_end(src, fl_skip(src, p, n), n), n)
+                        p = fl_skip(src, fl_type_end(src, fl_skip(src, colon + 1, n), n), n) + 1
+                    }
+                    let colon2: i32 = fl_skip(src, fl_ident_end(src, fl_skip(src, p, n), n), n)
+                    if colon2 >= n or src[colon2] != 58 {
+                        return false
+                    }
+                    out[1] = fl_skip(src, colon2 + 1, n)
+                    out[2] = fl_type_end(src, out[1], n)
+                    return out[2] > out[1]
+                }
+            }
+            k = if fl_ident(src[k] as i32) { fl_ident_end(src, k, n) } else { k + 1 }
+        }
+        return false
+    }
+    # An operand: `let n: T = a + match`, with no call before it.
+    if parens > 0 or fl_word_is(src, start, n, "let") == false {
+        return false
+    }
+    k = fl_skip(src, start + 3, n)
+    if fl_word_is(src, k, n, "mut") {
+        k = fl_skip(src, k + 3, n)
+    }
+    k = fl_skip(src, fl_ident_end(src, k, n), n)
+    if k >= n or src[k] != 58 {
+        return false
+    }
+    out[1] = fl_skip(src, k + 1, n)
+    out[2] = fl_type_end(src, out[1], n)
+    let t: i32 = out[1]
+    if src[t] != 105 and src[t] != 117 and src[t] != 102 {
+        return false
+    }
+    let b: i32 = src[fl_before(src, i)] as i32
+    return b == 43 or b == 45 or b == 42 or b == 47
+}
+
+# --- `dyn Trait` -------------------------------------------------------------
+# A trait of this file, used as `dyn Name`, becomes a struct of a tag and a
+# pointer, with a method for each of the trait's that calls the one of the
+# type the tag stands for. `&x as dyn Name` builds it. The added
+# declarations go after the last line, so line numbers stay.
+
+# The name of the trait at `dyn Name`, when `trait Name {` is in the text:
+# where its `{` is, else -1.
+function fl_trait_body(src: ptr<u8>, n: i32, ws: i32, we: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        if fl_word_is(src, i, n, "trait") {
+            let name: i32 = fl_skip(src, i + 5, n)
+            let b: i32 = fl_skip(src, fl_ident_end(src, name, n), n)
+            if fl_same_word(src, name, n, ws, we) and b < n and src[b] == 123 {
+                return b
+            }
+        }
+        i = fl_ident_end(src, i, n)
+    }
+    return 0 - 1
+}
+
+# The types with `impl Name for T`, as pairs of offsets. Returns how many.
+function fl_impls(src: ptr<u8>, n: i32, ws: i32, we: i32, out: ptr<i32>, cap: i32) -> i32 {
+    let mut count: i32 = 0
+    let mut i: i32 = 0
+    while i < n and count < cap {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        if fl_word_is(src, i, n, "impl") {
+            let name: i32 = fl_skip(src, i + 4, n)
+            let f: i32 = fl_skip(src, fl_ident_end(src, name, n), n)
+            if fl_same_word(src, name, n, ws, we) and fl_word_is(src, f, n, "for") {
+                let t: i32 = fl_skip(src, f + 3, n)
+                out[count * 2] = t
+                out[count * 2 + 1] = fl_ident_end(src, t, n)
+                count = count + 1
+            }
+        }
+        i = fl_ident_end(src, i, n)
+    }
+    return count
+}
+
+# Append the struct and the methods that `dyn Name` stands for.
+function fl_put_dyn(out: ptr<ByteBuf>, src: ptr<u8>, n: i32, ws: i32, we: i32, body: i32) -> bool {
+    let mut impls: array<i32, 64> = []
+    let count: i32 = fl_impls(src, n, ws, we, &impls[0], 32)
+    if count == 0 {
+        fl_report(src, ws, "no `impl` of this trait for `dyn` to call")
+        return false
+    }
+    bb_puts(out, "\nstruct __dyn_")
+    bb_put_span(out, src, ws, we)
+    bb_puts(out, " { tag: i32, data: ptr<u8> }\nimpl __dyn_")
+    bb_put_span(out, src, ws, we)
+    bb_puts(out, " {\n")
+    let end: i32 = fl_close(src, body, n)
+    let mut i: i32 = body + 1
+    while i < end - 1 {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        if fl_word_is(src, i, n, "function") == false {
+            i = fl_ident_end(src, i, n)
+            continue
+        }
+        let name: i32 = fl_skip(src, i + 8, n)
+        let name_e: i32 = fl_ident_end(src, name, n)
+        let lp: i32 = fl_skip(src, name_e, n)
+        let rp: i32 = fl_close(src, lp, n)
+        if rp < 0 or fl_word_is(src, fl_skip(src, lp + 1, n), n, "self") == false {
+            fl_report(src, i, "every method of a trait used as `dyn` takes `self`")
+            return false
+        }
+        let mut line: i32 = rp
+        while line < end - 1 and src[line] != 10 and src[line] != 35 and src[line] != 59 {
+            line = line + 1
+        }
+        let mut arrow: i32 = fl_skip(src, rp, n)
+        let gives: bool = arrow + 1 < line and src[arrow] == 45 and src[arrow + 1] == 62
+        bb_puts(out, "function ")
+        bb_put_span(out, src, name, line)
+        bb_puts(out, " {\n")
+        for t in 0..count {
+            if t < count - 1 {
+                bb_puts(out, "if self.tag == ")
+                bb_put_i32(out, t)
+                bb_puts(out, " {\n")
+            } else {
+                bb_puts(out, "if true {\n")
+            }
+            bb_puts(out, "let p: ptr<")
+            bb_put_span(out, src, impls[t * 2], impls[t * 2 + 1])
+            bb_puts(out, "> = self.data as ptr<")
+            bb_put_span(out, src, impls[t * 2], impls[t * 2 + 1])
+            bb_puts(out, ">\n")
+            if gives {
+                bb_puts(out, "return ")
+            }
+            bb_puts(out, "p[0].")
+            bb_put_span(out, src, name, name_e)
+            bb_putc(out, 40)
+            # The names of the parameters after `self`.
+            let mut k: i32 = fl_skip(src, lp + 1, n) + 4
+            let mut first: bool = true
+            while k < rp - 1 {
+                k = fl_skip(src, k, n)
+                if src[k] != 44 {
+                    break
+                }
+                let a: i32 = fl_skip(src, k + 1, n)
+                let a_e: i32 = fl_ident_end(src, a, n)
+                if not first {
+                    bb_puts(out, ", ")
+                }
+                first = false
+                bb_put_span(out, src, a, a_e)
+                let colon: i32 = fl_skip(src, a_e, n)
+                k = fl_type_end(src, fl_skip(src, colon + 1, n), n)
+            }
+            bb_puts(out, ")\n}\n")
+        }
+        # Unreached, and it satisfies the checker.
+        if gives {
+            bb_puts(out, "let q: ptr<")
+            bb_put_span(out, src, impls[0], impls[1])
+            bb_puts(out, "> = self.data as ptr<")
+            bb_put_span(out, src, impls[0], impls[1])
+            bb_puts(out, ">\nreturn q[0].")
+            bb_put_span(out, src, name, name_e)
+            bb_putc(out, 40)
+            let mut k2: i32 = fl_skip(src, lp + 1, n) + 4
+            let mut first2: bool = true
+            while k2 < rp - 1 {
+                k2 = fl_skip(src, k2, n)
+                if src[k2] != 44 {
+                    break
+                }
+                let a2: i32 = fl_skip(src, k2 + 1, n)
+                let a2_e: i32 = fl_ident_end(src, a2, n)
+                if not first2 {
+                    bb_puts(out, ", ")
+                }
+                first2 = false
+                bb_put_span(out, src, a2, a2_e)
+                k2 = fl_type_end(src, fl_skip(src, fl_skip(src, a2_e, n) + 1, n), n)
+            }
+            bb_puts(out, ")\n")
+        }
+        bb_puts(out, "}\n")
+        i = line
+    }
+    bb_puts(out, "}\n")
+    return true
+}
+
+# Rewrite `dyn Name` and `&x as dyn Name`. Returns the new length, n when the
+# text uses no `dyn` of its own trait, or -1 after a message.
+function fl_dyn(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut traits: array<i32, 48> = []
+    let mut count: i32 = 0
+    let mut out: ptr<ByteBuf> = null
+    let mut done: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        let e: i32 = fl_ident_end(src, i, n)
+        if fl_word_is(src, i, n, "dyn") == false {
+            i = e
+            continue
+        }
+        let name: i32 = fl_skip(src, e, n)
+        let name_e: i32 = fl_ident_end(src, name, n)
+        let body: i32 = if name_e > name and name > e { fl_trait_body(src, n, name, name_e) } else { 0 - 1 }
+        if body < 0 {
+            i = e
+            continue
+        }
+        if out == null {
+            out = bb_new(n + 8192)
+        }
+        let mut t: i32 = 0
+        while t < count and fl_same_word(src, traits[t * 3], n, name, name_e) == false {
+            t = t + 1
+        }
+        if t == count and count < 16 {
+            traits[count * 3] = name
+            traits[count * 3 + 1] = name_e
+            traits[count * 3 + 2] = body
+            count = count + 1
+        }
+        # `&x as dyn Name`
+        let as_at: i32 = fl_before(src, i)
+        if as_at > 1 and src[as_at] == 115 and src[as_at - 1] == 97 and fl_ident(src[as_at - 2] as i32) == false {
+            let x_e: i32 = fl_before(src, as_at - 1) + 1
+            let mut x: i32 = x_e
+            while x > 0 and fl_ident(src[x - 1] as i32) {
+                x = x - 1
+            }
+            let ty: i32 = if x > done and src[x - 1] == 38 { fl_declared_type(src, x - 1, n, x, x_e, true) } else { 0 - 1 }
+            if ty < 0 {
+                fl_report(src, i, "write `&x as dyn Trait` with x a variable whose struct type is written")
+                bb_free(out)
+                return 0 - 1
+            }
+            let mut impls: array<i32, 64> = []
+            let ni: i32 = fl_impls(src, n, name, name_e, &impls[0], 32)
+            let mut tag: i32 = 0
+            while tag < ni and fl_same_word(src, ty, n, impls[tag * 2], impls[tag * 2 + 1]) == false {
+                tag = tag + 1
+            }
+            if tag == ni {
+                fl_report(src, i, "this type has no `impl` of the trait it is given as")
+                bb_free(out)
+                return 0 - 1
+            }
+            bb_put_span(out, src, done, x - 1)
+            bb_puts(out, "__dyn_")
+            bb_put_span(out, src, name, name_e)
+            bb_puts(out, " { tag: ")
+            bb_put_i32(out, tag)
+            bb_puts(out, ", data: (&")
+            bb_put_span(out, src, x, x_e)
+            bb_puts(out, ") as ptr<u8> }")
+        } else {
+            bb_put_span(out, src, done, i)
+            bb_puts(out, "__dyn_")
+            bb_put_span(out, src, name, name_e)
+        }
+        done = name_e
+        i = name_e
+    }
+    if out == null {
+        return n
+    }
+    bb_put_span(out, src, done, n)
+    for t in 0..count {
+        if not fl_put_dyn(out, src, n, traits[t * 3], traits[t * 3 + 1], traits[t * 3 + 2]) {
+            bb_free(out)
+            return 0 - 1
+        }
+    }
+    let len: i32 = out.len
+    if len + 1 > cap {
+        puts("flowc: `dyn` expansion overflowed the source buffer")
+        bb_free(out)
+        return 0 - 1
+    }
+    i = 0
+    while i < len {
+        src[i] = out.p[i]
+        i = i + 1
+    }
+    src[len] = 0
+    bb_free(out)
+    return len
+}
+
+# The parts of `for x in xs {` or `for i, x in xs {`.
+struct ForHead {
+    index_s: i32,
+    index_e: i32,
+    name_s: i32,
+    name_e: i32,
+    s: i32,
+    e: i32,
+    body: i32,
+    # The expression is a name or a field, which can be read many times.
+    place: bool
+}
+
+# Read the loop whose `for` is at src[i]. False when it counts over a range.
+function fl_for_head(src: ptr<u8>, i: i32, n: i32, h: ptr<ForHead>) -> bool {
+    h.name_s = fl_skip(src, i + 3, n)
+    h.name_e = fl_ident_end(src, h.name_s, n)
+    h.index_s = 0
+    h.index_e = 0
+    let mut k: i32 = fl_skip(src, h.name_e, n)
+    if k < n and src[k] == 44 {
+        h.index_s = h.name_s
+        h.index_e = h.name_e
+        h.name_s = fl_skip(src, k + 1, n)
+        h.name_e = fl_ident_end(src, h.name_s, n)
+        k = fl_skip(src, h.name_e, n)
+    }
+    if h.name_e == h.name_s or fl_word_is(src, k, n, "in") == false {
+        return false
+    }
+    h.s = fl_skip(src, k + 2, n)
+    h.place = true
+    let mut depth: i32 = 0
+    k = h.s
+    while k < n {
+        let past: i32 = fl_opaque_end(src, k, n)
+        if past > k {
+            h.place = false
+            k = past
+            continue
+        }
+        let c: i32 = src[k] as i32
+        if depth == 0 and c == 123 {
+            h.body = k
+            let mut e: i32 = k
+            while e > h.s and fl_space(src[e - 1] as i32) {
+                e = e - 1
+            }
+            h.e = e
+            return e > h.s
+        }
+        if c == 40 or c == 91 or c == 123 {
+            depth = depth + 1
+        } elif c == 41 or c == 93 or c == 125 {
+            depth = depth - 1
+            if depth < 0 {
+                return false
+            }
+        }
+        if depth == 0 and c == 46 and k + 1 < n and src[k + 1] == 46 {
+            return false
+        }
+        if fl_ident(c) {
+            if depth == 0 and fl_word_is(src, k, n, "to") {
+                return false
+            }
+            k = fl_ident_end(src, k, n)
+            continue
+        }
+        if c != 46 and fl_space(c) == false {
+            h.place = false
+        }
+        k = k + 1
+    }
+    return false
+}
+
+# The scrutinee of `match` at i, up to its `{`: [out_s, out_e). False when it
+# is a plain name or path, or no `{` follows.
+function fl_computed_scrutinee(src: ptr<u8>, i: i32, n: i32, out_s: ptr<i32>, out_e: ptr<i32>) -> bool {
+    let s: i32 = fl_skip(src, i + 5, n)
+    let mut k: i32 = s
+    let mut depth: i32 = 0
+    let mut plain: bool = true
+    while k < n and src[k] != 10 {
+        let past: i32 = fl_opaque_end(src, k, n)
+        if past > k {
+            plain = false
+            k = past
+            continue
+        }
+        let c: i32 = src[k] as i32
+        if c == 123 and depth == 0 {
+            let mut e: i32 = k
+            while e > s and fl_space(src[e - 1] as i32) {
+                e = e - 1
+            }
+            out_s[0] = s
+            out_e[0] = e
+            return plain == false and e > s
+        }
+        if c == 40 or c == 91 {
+            depth = depth + 1
+        } elif c == 41 or c == 93 {
+            depth = depth - 1
+        }
+        if fl_ident(c) == false and c != 46 and fl_space(c) == false {
+            plain = false
+        }
+        k = k + 1
+    }
+    return false
+}
+
+# Where the statement starts that gives the `match` at i its value: a
+# `return`, a `let`, or the name assigned. -1 when the match has no such use.
+function fl_value_start(src: ptr<u8>, i: i32, n: i32) -> i32 {
+    let b: i32 = fl_before(src, i)
+    if b < 5 {
+        return 0 - 1
+    }
+    if src[b] == 110 and fl_word_is(src, b - 5, n, "return") and fl_ident(src[b - 6] as i32) == false {
+        return b - 5
+    }
+    if src[b] != 61 {
+        return 0 - 1
+    }
+    let p: i32 = src[b - 1] as i32
+    if p == 61 or p == 33 or p == 60 or p == 62 or p == 43 or p == 45 or p == 42 or p == 47 or p == 37 {
+        return 0 - 1
+    }
+    # Back over the line for a `let`.
+    let mut k: i32 = b - 1
+    while k >= 0 and src[k] != 10 and src[k] != 123 and src[k] != 125 {
+        if fl_word_is(src, k, n, "let") and (k == 0 or fl_ident(src[k - 1] as i32) == false) {
+            return k
+        }
+        k = k - 1
+    }
+    # `name = match`.
+    let mut e: i32 = fl_before(src, b)
+    while e > 0 and fl_ident(src[e - 1] as i32) {
+        e = e - 1
+    }
+    return if e >= 0 and fl_ident(src[e] as i32) and (e == 0 or src[e - 1] != 46) { e } else { 0 - 1 }
+}
+
+# Rewrite src[0..n]. Returns the new length, or -1 after a message when src
+# has no room.
+export function flowc_forms_expand_in_place(src: ptr<u8>, n0: i32, cap: i32) -> i32 {
+    if n0 <= 0 {
+        return n0
+    }
+    fl_literals(src, n0)
+    let n1: i32 = if bb_has_text(src, n0, "type") { fl_aliases(src, n0, cap) } else { n0 }
+    if n1 < 0 {
+        return n1
+    }
+    let n: i32 = if bb_has_text(src, n1, "dyn") { fl_dyn(src, n1, cap) } else { n1 }
+    if n < 0 {
+        return n
+    }
+    let mut h: ForHead = ForHead { index_s: 0, index_e: 0, name_s: 0, name_e: 0, s: 0, e: 0, body: 0, place: false }
+    let mut ms: array<i32, 1> = [0]
+    let mut me: array<i32, 1> = [0]
+    let mut out: ptr<ByteBuf> = null
+    let mut count: i32 = 0
+    # Up to where src is copied.
+    let mut done: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if src[i] == 91 and i + 2 < n and src[i + 1] == 46 and src[i + 2] == 46 {
+            if out == null {
+                out = bb_new(n + 4096)
+            }
+            bb_put_span(out, src, done, i + 1)
+            bb_putc(out, 48)
+            done = i + 1
+            i = i + 3
+            continue
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        if fl_word_is(src, i, n, "match") and fl_value_start(src, i, n) < 0 {
+            let mut at: array<i32, 4> = [0, 0, 0, 0]
+            if fl_inner_match(src, i, n, &at[0]) and at[0] >= done {
+                if out == null {
+                    out = bb_new(n + 4096)
+                }
+                count = count + 1
+                bb_put_span(out, src, done, at[0])
+                bb_puts(out, "let __mi")
+                bb_put_i32(out, count)
+                bb_puts(out, ": ")
+                bb_put_span(out, src, at[1], at[2])
+                bb_puts(out, " = ")
+                bb_put_span(out, src, i, at[3])
+                bb_putc(out, 32)
+                bb_put_span(out, src, at[0], i)
+                bb_puts(out, "__mi")
+                bb_put_i32(out, count)
+                done = at[3]
+                i = at[3]
+                continue
+            }
+        }
+        if fl_word_is(src, i, n, "match") and fl_computed_scrutinee(src, i, n, &ms[0], &me[0]) {
+            let start: i32 = fl_value_start(src, i, n)
+            if start >= done {
+                if out == null {
+                    out = bb_new(n + 4096)
+                }
+                count = count + 1
+                bb_put_span(out, src, done, start)
+                bb_puts(out, "let __mv")
+                bb_put_i32(out, count)
+                bb_puts(out, " = ")
+                bb_put_span(out, src, ms[0], me[0])
+                bb_putc(out, 32)
+                bb_put_span(out, src, start, ms[0])
+                bb_puts(out, "__mv")
+                bb_put_i32(out, count)
+                done = me[0]
+                i = me[0]
+                continue
+            }
+        }
+        let lead: i32 = fl_before(src, i)
+        if fl_word_is(src, i, n, "for") == false or fl_for_head(src, i, n, &h) == false or
+           (h.place == false and lead >= 0 and src[lead] == 108) {
+            i = fl_ident_end(src, i, n)
+            continue
+        }
+        # The C emitter cannot type the span an unnamed slice makes.
+        let mut elem: array<i32, 2> = [0, 0]
+        let sliced: bool = fl_has_slice(src, h.s, h.e)
+        if sliced and not fl_slice_elem(src, i, n, h.s, h.e, &elem[0]) {
+            fl_report(src, i, "`for` over this slice needs it named with its type: let s: &[T] = xs[a..b]")
+            if out != null {
+                bb_free(out)
+            }
+            return 0 - 1
+        }
+        if out == null {
+            out = bb_new(n + 4096)
+        }
+        count = count + 1
+        bb_put_span(out, src, done, i)
+        if h.place == false {
+            bb_puts(out, "let __each_s")
+            bb_put_i32(out, count)
+            if sliced {
+                bb_puts(out, ": &[")
+                bb_put_span(out, src, elem[0], elem[1])
+                bb_putc(out, 93)
+            }
+            bb_puts(out, " = ")
+            fl_put_expr(out, src, h.s, h.e)
+            bb_putc(out, 32)
+        }
+        bb_puts(out, "for ")
+        fl_index(out, src, &h, count)
+        bb_puts(out, " in 0..len(")
+        fl_items(out, src, &h, count)
+        bb_puts(out, ") { let ")
+        bb_put_span(out, src, h.name_s, h.name_e)
+        bb_puts(out, " = ")
+        fl_items(out, src, &h, count)
+        bb_puts(out, "[")
+        fl_index(out, src, &h, count)
+        bb_puts(out, "] ")
+        done = h.body + 1
+        i = done
+    }
+    if out == null {
+        return n
+    }
+    bb_put_span(out, src, done, n)
+    let len: i32 = out.len
+    if len + 1 > cap {
+        puts("flowc: short form expansion overflowed the source buffer")
+        bb_free(out)
+        return 0 - 1
+    }
+    i = 0
+    while i < len {
+        src[i] = out.p[i]
+        i = i + 1
+    }
+    src[len] = 0
+    bb_free(out)
+    return len
+}
+
+# src[s..e) with `[..` written `[0..`.
+function fl_put_expr(out: ptr<ByteBuf>, src: ptr<u8>, s: i32, e: i32) {
+    let mut k: i32 = s
+    while k < e {
+        bb_putc(out, src[k])
+        if src[k] == 91 and k + 2 < e and src[k + 1] == 46 and src[k + 2] == 46 {
+            bb_putc(out, 48)
+        }
+        k = k + 1
+    }
+}
+
+function fl_index(out: ptr<ByteBuf>, src: ptr<u8>, h: ptr<ForHead>, count: i32) {
+    if h.index_e > h.index_s {
+        bb_put_span(out, src, h.index_s, h.index_e)
+    } else {
+        bb_puts(out, "__each_i")
+        bb_put_i32(out, count)
+    }
+}
+
+function fl_items(out: ptr<ByteBuf>, src: ptr<u8>, h: ptr<ForHead>, count: i32) {
+    if h.place {
+        bb_put_span(out, src, h.s, h.e)
+    } else {
+        bb_puts(out, "__each_s")
+        bb_put_i32(out, count)
+    }
+}

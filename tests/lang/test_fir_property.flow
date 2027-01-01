@@ -1,0 +1,326 @@
+# Property test of `@fir` against the definition (#1993): random
+# coefficients, states, signals (ordinary, subnormal and huge) and block
+# lengths, in place or not. Every bit must match.
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+}
+
+# A repeatable pseudo random stream.
+let mut seed: i64 = 20269
+
+function roll(limit: i32) -> i32 {
+    seed = (seed * 48271) % 2147483647
+    return (seed % (limit as i64)) as i32
+}
+
+
+function same(a: f32, b: f32) -> bool {
+    if a != a {
+        return b != b
+    }
+    let one: f32 = 1.0
+    return a == b and (a != 0.0 or one / a == one / b)
+}
+
+# Ordinary, subnormal or huge samples, by `regime`.
+function sample(regime: i32) -> f32 {
+    let v: f32 = ((roll(2001) - 1000) as f32) / 997.0
+    let mut scale: f32 = 1.0
+    if regime == 1 {
+        for i in 0 to 13 {
+            scale = scale * 0.001
+        }
+    }
+    if regime == 2 {
+        for i in 0 to 37 {
+            scale = scale * 10.0
+        }
+    }
+    if roll(11) == 0 {
+        return v * 0.0
+    }
+    return v * scale
+}
+
+
+function same64(a: f64, b: f64) -> bool {
+    if a != a {
+        return b != b
+    }
+    let one: f64 = 1.0
+    return a == b and (a != 0.0 or one / a == one / b)
+}
+
+# Ordinary, subnormal or huge samples, by `regime`.
+function sample64(regime: i32) -> f64 {
+    let v: f64 = ((roll(2001) - 1000) as f64) / 997.0
+    let mut scale: f64 = 1.0
+    if regime == 1 {
+        for i in 0 to 103 {
+            scale = scale * 0.001
+        }
+    }
+    if regime == 2 {
+        for i in 0 to 307 {
+            scale = scale * 10.0
+        }
+    }
+    if roll(11) == 0 {
+        return v * 0.0
+    }
+    return v * scale
+}
+
+@fir(taps=h, count=1)
+function f_0(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=1)
+function f64_0(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=2)
+function f_1(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=2)
+function f64_1(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=7)
+function f_2(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=7)
+function f64_2(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=8)
+function f_3(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=8)
+function f64_3(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=9)
+function f_4(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=9)
+function f64_4(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=16)
+function f_5(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=16)
+function f64_5(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=17)
+function f_6(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=17)
+function f64_6(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=31)
+function f_7(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=31)
+function f64_7(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=64)
+function f_8(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=64)
+function f64_8(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=200)
+function f_9(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=200)
+function f64_9(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=9, sums=1)
+function f_10(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=9, sums=1)
+function f64_10(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=31, sums=4)
+function f_11(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=31, sums=4)
+function f64_11(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=9, sums=3)
+function f_12(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=9, sums=3)
+function f64_12(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+function run(which: i32, h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    if which == 0 { f_0(h, z, x, y, n) }
+    if which == 1 { f_1(h, z, x, y, n) }
+    if which == 2 { f_2(h, z, x, y, n) }
+    if which == 3 { f_3(h, z, x, y, n) }
+    if which == 4 { f_4(h, z, x, y, n) }
+    if which == 5 { f_5(h, z, x, y, n) }
+    if which == 6 { f_6(h, z, x, y, n) }
+    if which == 7 { f_7(h, z, x, y, n) }
+    if which == 8 { f_8(h, z, x, y, n) }
+    if which == 9 { f_9(h, z, x, y, n) }
+    if which == 10 { f_10(h, z, x, y, n) }
+    if which == 11 { f_11(h, z, x, y, n) }
+    if which == 12 { f_12(h, z, x, y, n) }
+}
+
+function reference(h: ptr<f32>, t: i32, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    for i in 0 to n {
+        let s: f32 = x[i]
+        let mut acc: f32 = h[0] * s
+        for k in 1 to t {
+            let pm3 = h[k] * z[k - 1]
+            acc = acc + pm3
+        }
+        let mut j: i32 = t - 2
+        while j > 0 {
+            z[j] = z[j - 1]
+            j = j - 1
+        }
+        if t > 1 {
+            z[0] = s
+        }
+        y[i] = acc
+    }
+}
+
+function trial(which: i32, t: i32) -> i32 {
+    let h: ptr<f32> = malloc(1024) as ptr<f32>
+    let z: ptr<f32> = malloc(1024) as ptr<f32>
+    let zr: ptr<f32> = malloc(1024) as ptr<f32>
+    let x: ptr<f32> = malloc(2400) as ptr<f32>
+    let y: ptr<f32> = malloc(2400) as ptr<f32>
+    let yr: ptr<f32> = malloc(2400) as ptr<f32>
+    let regime: i32 = roll(3)
+    let total: i32 = 1 + roll(599)
+    for i in 0 to t {
+        h[i] = sample(0)
+        z[i] = sample(regime)
+        zr[i] = z[i]
+    }
+    for i in 0 to total {
+        x[i] = sample(regime)
+        y[i] = x[i]
+    }
+    reference(h, t, zr, x, yr, total)
+    let inplace: bool = roll(3) == 0
+    let mut at: i32 = 0
+    while at < total {
+        let mut n: i32 = roll(90)
+        if n > total - at {
+            n = total - at
+        }
+        let mut input: ptr<f32> = x + at
+        if inplace {
+            input = y + at
+        }
+        run(which, h, z, input, y + at, n)
+        at = at + n
+    }
+    for i in 0 to total {
+        if not same(y[i], yr[i]) {
+            return 1
+        }
+    }
+    for i in 0 to t - 1 {
+        if not same(z[i], zr[i]) {
+            return 2
+        }
+    }
+    return 0
+}
+
+function run64(which: i32, h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {
+    if which == 0 { f64_0(h, z, x, y, n) }
+    if which == 1 { f64_1(h, z, x, y, n) }
+    if which == 2 { f64_2(h, z, x, y, n) }
+    if which == 3 { f64_3(h, z, x, y, n) }
+    if which == 4 { f64_4(h, z, x, y, n) }
+    if which == 5 { f64_5(h, z, x, y, n) }
+    if which == 6 { f64_6(h, z, x, y, n) }
+    if which == 7 { f64_7(h, z, x, y, n) }
+    if which == 8 { f64_8(h, z, x, y, n) }
+    if which == 9 { f64_9(h, z, x, y, n) }
+    if which == 10 { f64_10(h, z, x, y, n) }
+    if which == 11 { f64_11(h, z, x, y, n) }
+    if which == 12 { f64_12(h, z, x, y, n) }
+}
+
+function reference64(h: ptr<f64>, t: i32, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {
+    for i in 0 to n {
+        let s: f64 = x[i]
+        let mut acc: f64 = h[0] * s
+        for k in 1 to t {
+            let pm4 = h[k] * z[k - 1]
+            acc = acc + pm4
+        }
+        let mut j: i32 = t - 2
+        while j > 0 {
+            z[j] = z[j - 1]
+            j = j - 1
+        }
+        if t > 1 {
+            z[0] = s
+        }
+        y[i] = acc
+    }
+}
+
+function trial64(which: i32, t: i32) -> i32 {
+    let h: ptr<f64> = malloc(2048) as ptr<f64>
+    let z: ptr<f64> = malloc(2048) as ptr<f64>
+    let zr: ptr<f64> = malloc(2048) as ptr<f64>
+    let x: ptr<f64> = malloc(4800) as ptr<f64>
+    let y: ptr<f64> = malloc(4800) as ptr<f64>
+    let yr: ptr<f64> = malloc(4800) as ptr<f64>
+    let regime: i32 = roll(3)
+    let total: i32 = 1 + roll(599)
+    for i in 0 to t {
+        h[i] = sample64(0)
+        z[i] = sample64(regime)
+        zr[i] = z[i]
+    }
+    for i in 0 to total {
+        x[i] = sample64(regime)
+        y[i] = x[i]
+    }
+    reference64(h, t, zr, x, yr, total)
+    let inplace: bool = roll(3) == 0
+    let mut at: i32 = 0
+    while at < total {
+        let mut n: i32 = roll(90)
+        if n > total - at {
+            n = total - at
+        }
+        let mut input: ptr<f64> = x + at
+        if inplace {
+            input = y + at
+        }
+        run64(which, h, z, input, y + at, n)
+        at = at + n
+    }
+    for i in 0 to total {
+        if not same64(y[i], yr[i]) {
+            return 1
+        }
+    }
+    for i in 0 to t - 1 {
+        if not same64(z[i], zr[i]) {
+            return 2
+        }
+    }
+    return 0
+}
+
+function main() -> i32 {
+    let counts: array<i32, 13> = [1, 2, 7, 8, 9, 16, 17, 31, 64, 200, 9, 31, 9]
+    for round in 0 to 12 {
+        for which in 0 to 13 {
+            if trial(which, counts[which]) != 0 { return 10 + which }
+            if trial64(which, counts[which]) != 0 { return 40 + which }
+        }
+    }
+    return 0
+}

@@ -217,7 +217,7 @@ struct Orbit {
 function describe(o: Orbit) -> string {
     let noun: string = if o.moons == 1 { "moon" } else { "moons" }
     let state: string = if o.rings { "on" } else { "off" }
-    return "" + o.moons + " " + noun + ", rings " + state
+    return "${o.moons} ${noun}, rings ${state}"
 }
 
 # Exit status: 0 on success, 2 for a usage error.
@@ -449,6 +449,8 @@ test "both doors must never be open together"
 
 Both declare `Door` and match on it, both return an `Option`, and both read it with a `let ... else`. Flow takes `Option<T>` from `std.sum`. Blood implements a `verify.Model` trait. Flow writes the model in the test: `reach` starts from `shut()`, applies `next` for every `Action`, and runs the body on every state it gets to. The compiler numbers the states. A second test removes the interlock and prints the four actions that open both doors.
 
+`reach` is one of four kinds of `test`. With no parameters a test runs once. `some m: Month` draws values at random and shrinks a failure. `every m: Month` runs each value of a finite type.
+
 ## native UI
 
 Blood shows a drum machine built on its UI library. Flow has no native UI
@@ -581,43 +583,44 @@ import "stdlib/sys.flow"
 
 import std.sum
 
-function save_note(path: string, body: string) -> Result<u64, i32> with Fs, Clock {
+struct IoError { code: i32 }
+
+function save_note(path: string, body: string) -> u64 with Fs, Clock fails { IoError } {
     let ts: u64 = Clock.now()
     let err: i32 = Fs.write_atomic(path, body)
-    if err != IO_OK { return Result.Err(err) }
-    return Result.Ok(ts)
+    if err != IO_OK { fail IoError { code: err } }
+    return ts
 }
 ```
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/notes.flow"
     # "save a note"
     handle Fs, Clock with MemFs(), FixedClock {
-        match save_note("/a.txt", "hi") {
-            Result.Ok(ts) => { if ts != 0 { fail = 1 } }
-            Result.Err(err) => { fail = 2 }
-        }
+        try {
+            let ts = save_note("/a.txt", "hi")?
+            if ts != 0 { bad = 1 }
+        } catch { IoError => { bad = 2 } }
     }
-    if fail != 0 { return fail }
+    if bad != 0 { return bad }
 
     # "a failed save keeps the original note"
     handle Fs, Clock with SimFs(2, 0 - 1), FixedClock {     # write 2 fails
-        if Fs.write("/note", "first") != IO_OK { fail = 3 }
-        match save_note("/note", "second") {
-            Result.Ok(ts) => { fail = 4 }
-            Result.Err(err) => { if err != IO_ERROR { fail = 5 } }
-        }
-        if strcmp(Fs.read_text("/note"), "first") != 0 { fail = 6 }
+        if Fs.write("/note", "first") != IO_OK { bad = 3 }
+        try {
+            save_note("/note", "second")?
+            bad = 4
+        } catch { IoError(e) => { if e.code != IO_ERROR { bad = 5 } } }
+        if strcmp(Fs.read_text("/note"), "first") != 0 { bad = 6 }
     }
-    if fail != 0 { return fail }
+    if bad != 0 { return bad }
     println("save_note: saved in memory, and a failed save kept the first note")
     return 0
-}
 ```
 
 </div>
 </div>
 
-Blood's `needs { Fs, Clock }` is Flow's `with Fs, Clock`. `provide` is `handle ... with ...`. Blood's `fails { IoError }` is a `Result<u64, i32>` here, the generic enum from `std.sum`, and each `?` is a `match`. The effects and their handlers are in `lib/stdlib/sys.flow`, as Blood's are in `std.sys`. `MemFs()` and `SimFs(eio_at, space)` hold state: each install starts with no files, and `SimFs(2, 0 - 1)` fails its second write.
+Blood's `needs { Fs, Clock }` is Flow's `with Fs, Clock`. `provide` is `handle ... with ...`. `fails { IoError }`, `?`, `try` and `catch` are written the same way. Flow lowers them to `Result` from `std.sum`, and `fail` raises one. The effects and their handlers are in `lib/stdlib/sys.flow`, as Blood's are in `std.sys`. `MemFs()` and `SimFs(eio_at, space)` hold state: each install starts with no files, and `SimFs(2, 0 - 1)` fails its second write.
 
 ## incremental compilation
 
@@ -816,7 +819,7 @@ function longer_bytes(x: span<u8>, y: span<u8>) -> span<u8> {
 }
 ```
 
-Returning `longer_bytes(orbit[0..5], sun[0..3])` for two local arrays is refused with "span outlives borrowed storage `orbit`". The check follows calls inside one module. A string built in a local buffer is refused the same way, with "string outlives local `buf`". Flow copies where Blood moves, so a view stays good until its storage goes out of scope, and there is no move to reject.
+Returning `longer_bytes(orbit[0..5], sun[0..3])` for two local arrays is refused with "span outlives borrowed storage `orbit`". The check follows calls inside one module. A string built in a local buffer is refused the same way, with "string outlives local `buf`". Flow copies where Blood moves, so a view stays good until its storage goes out of scope, and there is no move to reject. Heap memory can be released early with `free`. A read through a copy or a slice of freed memory further down the same block is an error.
 
 ## concurrency
 
@@ -1042,6 +1045,22 @@ On the Mac, [Flow 41243f883](https://github.com/flooooooooooow/flow/tree/main/be
 also before the spans, parsed the decimals against Blood 0.0.28 at 20:05 UTC on
 31 December. One pass gave ratios of 0.936 through C and 0.928 through MLIR. Over
 20 passes C was level at 1.002 and Blood was ahead of MLIR at 1.005.
+
+A later run added compression, images and WebAssembly. Flow
+`30160ef1c` through C against Blood 0.0.28, Flow's time over Blood's:
+deflate at level 6 1.046, inflate 0.965, JPEG 2.230, the document walk 1.089.
+In WebAssembly at Flow `fd8a756cc`, Blood was 2.14 times faster on CSV parse,
+3.97 on CSV count, 4.36 on BLAKE3 and 1.66 on SHA-256, and Flow was ahead on
+JSON lines (0.86). The
+[receipt](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2027-01-01-x86-rows)
+has the machines, the inputs and the raw lines.
+
+A later run at Flow `f7c8b5eaa` measured the codecs again. Flow time over
+Blood time was 1.10 for deflate level 6, 0.96 for inflate, 1.72 for JPEG
+decode and 1.09 for the JSON walk. Built for x86-64-v3, as Blood is, Flow
+was at 1.07, 0.95, 1.30 and 1.07. Blood wrote 0.3 percent fewer bytes. The
+[receipt](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2027-01-01-x86-codecs)
+has the raw lines.
 
 ## Historical measurements
 

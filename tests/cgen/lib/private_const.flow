@@ -1,0 +1,7 @@
+# Imported by private_name_message: its LIMIT is rewritten, as the entry has one.
+const LIMIT: i32 = 40
+
+export function bump() -> i32 {
+    LIMIT = 41
+    return LIMIT
+}

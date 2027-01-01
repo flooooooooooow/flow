@@ -18,7 +18,7 @@ import .ast {
     flowc_ast_count_kind, flowc_ast_chain_len
 }
 import .parser { flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser }
-import .fileio { flowc_env_replace, flowc_stderr_write, flowc_read_file, flowc_write_file, flowc_io_file_size, flowc_src_cap, flowc_ast_cap }
+import .fileio { flowc_env_replace, flowc_stderr_write, flowc_read_file, flowc_write_file, flowc_io_file_size, flowc_src_cap, flowc_source_file, flowc_ast_cap }
 import .pipeline_fusion { flowc_fuse_pipelines }
 import .proof_doc { flowc_proof_doc_mode }
 import .cgen { flowc_cgen_emit }
@@ -29,6 +29,7 @@ import .mlir_bundle { flowc_mlir_emit_program, flowc_mlir_wants_modules }
 import .mlir_obligations { FLOWC_TEST_OBLIGATIONS_ENV }
 import .refine { flowc_refine_relax_in_place }
 import .fmt { flowc_fmt_emit, flowc_fmt_source, flowc_fmt_token_dump }
+import .emitted_names { flowc_opaque_wanted, flowc_opaque_apply }
 import .wasm_gen { flowc_wasm_gen_compile }
 import .bpf_gen { flowc_bpf_gen_compile }
 import .shader_emit { flowc_shader_mode }
@@ -51,7 +52,7 @@ import .resolve {
     flowc_resolve_sibling_path, flowc_bundle_emit, flowc_bundle_typecheck, flowc_bundle_typecheck_fatal,
     flowc_resolve_dirname, flowc_expand_all_in_place, flowc_expand_stages_in_place,
     flowc_semcheck_imports, flowc_expand_for_mlir_in_place, flowc_sem_reuse_open, flowc_sem_reuse_close,
-    flowc_expand_for_parse
+    flowc_expand_for_parse, flowc_expand_short_forms
 }
 import .type_id {
     flowc_type_family_id, flowc_type_schema_id, flowc_type_transport_safe,
@@ -323,6 +324,18 @@ function flowc_emit_body() -> i32 {
     let in_path: string = getenv("FLOWC_IN")
     let out_path: string = getenv("FLOWC_OUT")
 
+    # Opaque names cover the C and CPU MLIR routes (#1980). Any other route
+    # stops here, so it never ignores the request.
+    if flowc_opaque_wanted() == 1 {
+        if flowc_env_set("FLOWC_SHADER") == 1 or flowc_env_eq("FLOWC_BACKEND", "wasm") == 1 or
+           flowc_env_eq("FLOWC_BACKEND", "bpf") == 1 or flowc_env_eq("FLOWC_BACKEND", "js") == 1 or
+           flowc_env_eq("FLOWC_MLIR_GPU", "1") == 1 or flowc_env_eq("FLOWC_MLIR_SIZE_T", "32") == 1 or
+           flowc_want_rust_ffi() == 1 or flowc_want_c_header() == 1 {
+            puts("flowc symbols: opaque names work with native C and CPU MLIR only, not wasm or GPU")
+            return 1
+        }
+    }
+
     if flowc_env_eq("FLOWC_BACKEND", "wasm") == 1 {
         if out_path as ptr<u8> == null {
             puts("flowc emit: wasm requires FLOWC_OUT")
@@ -472,7 +485,7 @@ function flowc_emit_body() -> i32 {
             zi = zi + 1
         }
         let t_read: i64 = flowc_prof_span_begin()
-        let mut nsrc: i32 = flowc_read_file(in_path, src, src_cap - 1)
+        let mut nsrc: i32 = flowc_read_file(flowc_source_file(in_path), src, src_cap - 1)
         flowc_prof_span_end(FLOWC_PROF_SOURCE_READ, t_read)
         # An empty file is an empty program, as on the Python host.
         if nsrc < 0 {
@@ -644,20 +657,36 @@ function flowc_emit_body() -> i32 {
     if want_mlir == 0 and want_rust_ffi == 0 and want_c_header == 0 and flowc_env_set("FLOWC_BACKEND") == 0 {
         flowc_explain_end()
     }
+    let mut emitted: ptr<u8> = out
+    let mut nemitted: i32 = nout
+    if flowc_opaque_wanted() == 1 {
+        let renamed_len: array<i32, 1> = [0]
+        emitted = flowc_opaque_apply(in_path, out_path, out, nout, want_mlir, &renamed_len[0] as ptr<i32>)
+        if emitted == null {
+            free(out)
+            return 1
+        }
+        nemitted = renamed_len[0]
+    }
     let mut rc: i32 = 0
     if flowc_env_set("FLOWC_OUT") == 1 {
         let out_path: string = getenv("FLOWC_OUT")
-        if flowc_write_file(out_path, out, nout) != 0 {
+        if flowc_write_file(out_path, emitted, nemitted) != 0 {
             puts("flowc emit: write FLOWC_OUT failed")
             rc = 1
         }
     } else {
-        if nout < out_cap {
+        if flowc_opaque_wanted() == 0 and nout < out_cap {
             out[nout] = 0
+        } elif flowc_opaque_wanted() == 1 {
+            emitted[nemitted] = 0
         }
-        puts(out as string)
+        puts(emitted as string)
     }
 
+    if flowc_opaque_wanted() == 1 {
+        free(emitted)
+    }
     free(out)
     return rc
 }
@@ -855,7 +884,7 @@ function flowc_parse_only_mode() -> i32 {
         return 2
     }
     let t_read: i64 = flowc_prof_span_begin()
-    let nsrc: i32 = flowc_read_file(in_path, src, src_cap - 1)
+    let mut nsrc: i32 = flowc_read_file(in_path, src, src_cap - 1)
     flowc_prof_span_end(FLOWC_PROF_SOURCE_READ, t_read)
     if nsrc < 0 {
         puts("flowc parse: read FLOWC_IN failed")
@@ -864,6 +893,12 @@ function flowc_parse_only_mode() -> i32 {
         return 2
     }
     src[nsrc] = 0
+    nsrc = flowc_expand_short_forms(src, nsrc, src_cap - 1)
+    if nsrc < 0 {
+        free(src)
+        flowc_prof_emit()
+        return 1
+    }
     # One node per source byte is more than any Flow program needs.
     let t_parse: i64 = flowc_prof_span_begin()
     let mut p: Parser = flowc_parser_new(src, nsrc, nsrc + 4096)

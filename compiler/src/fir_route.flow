@@ -1,4 +1,6 @@
 # @module flowc.fir_route
+# @status Prototype. The compiler does not run this. FIR here means the Flow
+#         IR graph. `@fir` filters are lowered by compiler/src/fir_lower.flow.
 # @means  FIR-G Phase 3: CPU vs bulk analysis routing decision.
 #         Port of the routing logic from src/flow/fir_route.py.
 #         The Python original does calibration timing and filesystem
