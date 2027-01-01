@@ -1180,6 +1180,18 @@ std.bits: the bit operations a processor has an instruction for.  bits_ctz64(x),
 | `bits_bswap64` | `(x: u64) -> u64` | - |
 | `bits_bswap32` | `(x: u32) -> u32` | - |
 
+### `blake3.flow`
+
+std.blake3: the BLAKE3 hash, keyed hash and key derivation, each with a 32-byte digest. The algorithm is the one of the BLAKE3 paper and its reference implementation, one compression at a time.
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `blake3` | `(data: span<u8>, out: span<mut u8>) -> void` | The digest of `data`, into the first 32 bytes of `out`. |
+| `blake3_keyed` | `(key: span<u8>, data: span<u8>, out: span<mut u8>) -> void` | The keyed hash. `key` holds 32 bytes. |
+| `blake3_derive_key` | `(context: span<u8>, material: span<u8>, out: span<mut u8>) -> void` | A key of 32 bytes derived from `material` for the purpose named by `context`. |
+
 ### `blas.flow`
 
 BLAS/LAPACK bindings via Apple Accelerate (or OpenBLAS on Linux) Import: import "stdlib/blas.flow"
@@ -1358,6 +1370,31 @@ FLOW Concurrency Standard Library Threads, mutexes, channels, atomics. Real pthr
 flow:lenient - cast arrays to ptrs Cryptographic primitives (FFI to platform or bundled implementations)
 
 *No `export` items found (internal / extern-only module).*
+
+### `csv.flow`
+
+std.csv: CSV text as RFC 4180 writes it, read where it lies.  csv_next reads one event at a time from a buffer and allocates nothing.
+
+**Structs:** `CsvReader`, `CsvCount`
+
+**Constants:**
+
+- `CSV_END: i32`
+- `CSV_ERROR: i32`
+- `CSV_FIELD: i32`
+- `CSV_ROW: i32`
+- `CSV_PLAIN: i32`
+- `CSV_QUOTED: i32`
+- `CSV_ESCAPED: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `csv_reader` | `(buf: span<u8>, sep: u8) -> CsvReader` | - |
+| `csv_next` | `(r: ptr<CsvReader>) -> i32` | - |
+| `csv_unescape` | `(r: ptr<CsvReader>, out: span<mut u8>) -> i32` | Write the last field with each doubled quote made one. The number of bytes, or -1 when `out` is too short. |
+| `csv_count` | `(buf: span<u8>, sep: u8) -> CsvCount` | - |
 
 ### `deflate.flow`
 

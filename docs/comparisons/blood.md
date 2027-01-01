@@ -1045,6 +1045,15 @@ also before the spans, parsed the decimals against Blood 0.0.28 at 20:05 UTC on
 31 December. One pass gave ratios of 0.936 through C and 0.928 through MLIR. Over
 20 passes C was level at 1.002 and Blood was ahead of MLIR at 1.005.
 
+A later run added compression, images and WebAssembly. Flow
+`30160ef1c` through C against Blood 0.0.28, Flow's time over Blood's:
+deflate at level 6 1.046, inflate 0.965, JPEG 2.230, the document walk 1.089.
+In WebAssembly at Flow `fd8a756cc`, Blood was 2.14 times faster on CSV parse,
+3.97 on CSV count, 4.36 on BLAKE3 and 1.66 on SHA-256, and Flow was ahead on
+JSON lines (0.86). The
+[receipt](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2027-01-01-x86-rows)
+has the machines, the inputs and the raw lines.
+
 ## Historical measurements
 
 These runs used selected best times. The raw samples and complete build

@@ -1,0 +1,230 @@
+# Rows of Blood's WebAssembly test (bench/wasm in anomalyco/blood): CSV
+# parse, CSV count, JSON lines, BLAKE3 and SHA-256, all with the library.
+#
+# Every export takes (ptr, len, seed, iters) and returns the checksum that
+# Blood's run.mjs expects, so that harness checks and times both modules.
+# The regular expression row is not here. It wants the start, length and
+# pattern of each match, and std.byte_dfa gives lines.
+import "lib/runtime/crypto.flow"
+import "stdlib/json_pull.flow"
+import "stdlib/csv.flow"
+import "stdlib/blake3.flow"
+
+const DUEL_PRIME: u64 = 0x100000001b3
+const DUEL_BASIS: u64 = 0xcbf29ce484222325
+const DUEL_REJECTED: u64 = 0xdeadbeefdeadbeef
+
+function duel_mix(h: u64, v: u64) -> u64 {
+    return (h ^ v) * DUEL_PRIME
+}
+
+# A 32-byte digest folded into one word as Blood folds it.
+function duel_fold(d: span<u8>) -> u64 {
+    let mut h: u64 = DUEL_BASIS
+    let mut i: i32 = 0
+    while i < 32 {
+        h = (h ^ (d[i] as u64)) * duel_mix(DUEL_PRIME, i as u64)
+        i = i + 1
+    }
+    return h
+}
+
+function duel_sha256(data: ptr<u8>, len: i32) -> u64 {
+    let mut d: [u8; 32]
+    flow_sha256(data as ptr<void>, len as i64, (&d[0]) as ptr<void>)
+    return duel_fold(d[0..32])
+}
+
+function duel_blake3(data: span<u8>) -> u64 {
+    let mut d: [u8; 32]
+    blake3(data, d[0..32])
+    return duel_fold(d[0..32])
+}
+
+# The checksum of every field's length and quoting and every row's width.
+function duel_csv_parse(text: span<u8>) -> u64 {
+    let mut r: CsvReader = csv_reader(text, 44)
+    let mut h: u64 = DUEL_BASIS
+    let mut rows: u64 = 0
+    let mut fields: u64 = 0
+    let mut width: u64 = 0
+    let mut bad: u64 = 0
+    while true {
+        let ev: i32 = csv_next(&r)
+        if ev == CSV_FIELD {
+            h = duel_mix(duel_mix(h, r.len as u64), r.quoting as u64)
+            fields = fields + 1
+            width = width + 1
+        } elif ev == CSV_ROW {
+            rows = rows + 1
+            h = duel_mix(h, width)
+            if width != 5 { bad = bad + 1 }
+            width = 0
+        } elif ev == CSV_END {
+            break
+        } else {
+            return DUEL_REJECTED
+        }
+    }
+    return duel_mix(duel_mix(duel_mix(h, rows), fields), bad)
+}
+
+function duel_csv_count(text: span<u8>) -> u64 {
+    let c: CsvCount = csv_count(text, 44)
+    if not c.ok { return DUEL_REJECTED }
+    return duel_mix((c.rows as u64) * 1000003 + (c.fields as u64), c.rows as u64)
+}
+
+# 1 for id, 2 for ts, 4 for level, 8 for msg, 16 for lat, 0 for another key.
+function duel_key(k: span<u8>) -> i32 {
+    if k.len == 2 and k[0] == 105 and k[1] == 100 { return 1 }
+    if k.len == 2 and k[0] == 116 and k[1] == 115 { return 2 }
+    if k.len == 5 and k[0] == 108 and k[1] == 101 { return 4 }
+    if k.len == 3 and k[0] == 109 and k[1] == 115 and k[2] == 103 { return 8 }
+    if k.len == 3 and k[0] == 108 and k[1] == 97 and k[2] == 116 { return 16 }
+    return 0
+}
+
+# info 1, warn 2, error 3, debug 4, anything else 5.
+function duel_level(s: span<u8>) -> u64 {
+    if s.len == 4 and s[0] == 105 and s[1] == 110 and s[2] == 102 and s[3] == 111 { return 1 }
+    if s.len == 4 and s[0] == 119 and s[1] == 97 and s[2] == 114 and s[3] == 110 { return 2 }
+    if s.len == 5 and s[0] == 101 and s[1] == 114 and s[2] == 114 and s[3] == 111 and s[4] == 114 { return 3 }
+    if s.len == 5 and s[0] == 100 and s[1] == 101 and s[2] == 98 and s[3] == 117 and s[4] == 103 { return 4 }
+    return 5
+}
+
+# One record a line: {"id":n,"ts":n,"level":s,"msg":s,"lat":n}.
+function duel_ndjson(text: span<u8>) -> u64 {
+    let mut h: u64 = DUEL_BASIS
+    let mut records: u64 = 0
+    let mut sum_id: u64 = 0
+    let mut sum_lat: u64 = 0
+    let mut levels: u64 = 0
+    let mut room: [u8; 256]
+    let scratch: span<mut u8> = room[0..256]
+    let mut at: i32 = 0
+    while at < text.len {
+        let mut end: i32 = at
+        while end < text.len and text[end] != 10 {
+            end = end + 1
+        }
+        let mut p: JsonPull = json_pull_new(text[at..end])
+        if json_pull_next(&p) != JP_OBJECT { return DUEL_REJECTED }
+        let mut id: u64 = 0
+        let mut ts: u64 = 0
+        let mut lat: u64 = 0
+        let mut level: u64 = 0
+        let mut msg: u64 = 0
+        let mut seen: i32 = 0
+        let mut ev: i32 = json_pull_next(&p)
+        while ev == JP_KEY {
+            let key: i32 = duel_key(p.buf[p.at..p.at + p.len])
+            ev = json_pull_next(&p)
+            if key == 4 or key == 8 {
+                if ev != JP_STRING { return DUEL_REJECTED }
+                let mut body: span<u8> = p.buf[p.at..p.at + p.len]
+                if p.escaped {
+                    let n: i64 = json_pull_text(&p, scratch)
+                    if n < 0 { return DUEL_REJECTED }
+                    body = room[0..n]
+                }
+                if key == 4 {
+                    level = duel_level(body)
+                } else {
+                    # The message is the one string the checksum reads.
+                    msg = duel_mix(h, id)
+                    let mut i: i32 = 0
+                    while i < body.len {
+                        msg = (msg ^ (body[i] as u64)) * DUEL_PRIME
+                        i = i + 1
+                    }
+                }
+            } elif key != 0 {
+                if ev != JP_NUMBER or not p.integer { return DUEL_REJECTED }
+                let digits: span<u8> = p.buf[p.at..p.at + p.len]
+                let mut v: u64 = 0
+                let mut i: i32 = 0
+                while i < digits.len {
+                    if digits[i] < 48 or digits[i] > 57 { return DUEL_REJECTED }
+                    v = v * 10 + ((digits[i] - 48) as u64)
+                    i = i + 1
+                }
+                if key == 1 { id = v } elif key == 2 { ts = v } else { lat = v }
+            } else {
+                return DUEL_REJECTED
+            }
+            # The checksum folds id before msg, so id has to come first.
+            if key == 8 and (seen & 1) == 0 { return DUEL_REJECTED }
+            seen = seen | key
+            ev = json_pull_next(&p)
+        }
+        if ev != JP_OBJECT_END or seen != 31 { return DUEL_REJECTED }
+        h = duel_mix(msg, duel_mix(ts, lat))
+        records = records + 1
+        sum_id = sum_id + id
+        sum_lat = sum_lat + lat
+        levels = levels + level
+        at = end + 1
+    }
+    return duel_mix(duel_mix(duel_mix(duel_mix(h, records), sum_id), sum_lat), levels)
+}
+
+# Blood's run.mjs asks this to know that the module allocates by growing memory.
+export function flow_kit() -> i32 {
+    return 1
+}
+
+export function b_bench_sha256(data: ptr<u8>, len: i32, seed: u32, iters: u32) -> u64 {
+    let mut h: u64 = 0
+    let mut i: u32 = 0
+    while i < iters {
+        h = h * DUEL_PRIME ^ (duel_sha256(data, len) ^ (seed as u64) ^ (i as u64))
+        i = i + 1
+    }
+    return h
+}
+
+export function b_bench_json_ndjson(data: ptr<u8>, len: i32, seed: u32, iters: u32) -> u64 {
+    let text: span<u8> = data[0..len]
+    let mut h: u64 = 0
+    let mut i: u32 = 0
+    while i < iters {
+        h = h * DUEL_PRIME ^ (duel_ndjson(text) ^ (seed as u64) ^ (i as u64))
+        i = i + 1
+    }
+    return h
+}
+
+export function b_bench_csv_parse(data: ptr<u8>, len: i32, seed: u32, iters: u32) -> u64 {
+    let text: span<u8> = data[0..len]
+    let mut h: u64 = 0
+    let mut i: u32 = 0
+    while i < iters {
+        h = h * DUEL_PRIME ^ (duel_csv_parse(text) ^ (seed as u64) ^ (i as u64))
+        i = i + 1
+    }
+    return h
+}
+
+export function b_bench_csv_count(data: ptr<u8>, len: i32, seed: u32, iters: u32) -> u64 {
+    let text: span<u8> = data[0..len]
+    let mut h: u64 = 0
+    let mut i: u32 = 0
+    while i < iters {
+        h = h * DUEL_PRIME ^ (duel_csv_count(text) ^ (seed as u64) ^ (i as u64))
+        i = i + 1
+    }
+    return h
+}
+
+export function b_bench_blake3(data: ptr<u8>, len: i32, seed: u32, iters: u32) -> u64 {
+    let text: span<u8> = data[0..len]
+    let mut h: u64 = 0
+    let mut i: u32 = 0
+    while i < iters {
+        h = h * DUEL_PRIME ^ (duel_blake3(text) ^ (seed as u64) ^ (i as u64))
+        i = i + 1
+    }
+    return h
+}

@@ -1,0 +1,57 @@
+-- deflate6-c
+# flow 30160ef1c413c22ae01f636b995bbf59476ebccf
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003
+# harness b563466f32f81ddb8f786fbc517cc1792e4b343d
+# at 2027-01-01 05:22:59 UTC
+# instructions flow 3434034526 (callgrind), blood 3074683959 (callgrind)
+# flow 381.526 ms, blood 364.551 ms, ratio 1.046, 95% 1.045 to 1.049: blood ahead
+-- inflate-c
+# flow 30160ef1c413c22ae01f636b995bbf59476ebccf
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003
+# harness b563466f32f81ddb8f786fbc517cc1792e4b343d
+# at 2027-01-01 05:23:32 UTC
+# instructions flow 596171750 (callgrind), blood 525906030 (callgrind)
+# flow 145.441 ms, blood 150.817 ms, ratio 0.965, 95% 0.962 to 0.970: flow ahead
+-- jpeg10-c
+# flow 30160ef1c413c22ae01f636b995bbf59476ebccf
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003
+# harness b563466f32f81ddb8f786fbc517cc1792e4b343d
+# at 2027-01-01 05:23:44 UTC
+# instructions flow 6381565813 (callgrind), blood 2078452863 (callgrind)
+# flow 587.520 ms, blood 263.771 ms, ratio 2.230, 95% 2.221 to 2.240: blood ahead
+-- jsonwalk-c
+# flow 30160ef1c413c22ae01f636b995bbf59476ebccf
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003
+# harness b563466f32f81ddb8f786fbc517cc1792e4b343d
+# at 2027-01-01 05:24:31 UTC
+# instructions flow 30443063 (callgrind), blood 19784210 (callgrind)
+# flow 6.854 ms, blood 6.204 ms, ratio 1.089, 95% 1.076 to 1.098: blood ahead
+-- deflate6-m
+# flow 30160ef1c413c22ae01f636b995bbf59476ebccf
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003
+# harness b563466f32f81ddb8f786fbc517cc1792e4b343d
+# at 2027-01-01 05:24:32 UTC
+# instructions flow 3533053357 (callgrind), blood 3074683959 (callgrind)
+# flow 386.384 ms, blood 363.048 ms, ratio 1.064, 95% 1.062 to 1.065: blood ahead
+-- inflate-m
+# flow 30160ef1c413c22ae01f636b995bbf59476ebccf
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003
+# harness b563466f32f81ddb8f786fbc517cc1792e4b343d
+# at 2027-01-01 05:25:03 UTC
+# instructions flow 599895377 (callgrind), blood 525906030 (callgrind)
+# flow 145.485 ms, blood 150.660 ms, ratio 0.965, 95% 0.961 to 0.969: flow ahead
+-- jpeg10-m
+# flow 30160ef1c413c22ae01f636b995bbf59476ebccf
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003
+# harness b563466f32f81ddb8f786fbc517cc1792e4b343d
+# at 2027-01-01 05:25:15 UTC
+# instructions flow 7789771858 (callgrind), blood 2078452863 (callgrind)
+# flow 702.369 ms, blood 266.300 ms, ratio 2.636, 95% 2.626 to 2.648: blood ahead
+-- jsonwalk-m
+# flow 30160ef1c413c22ae01f636b995bbf59476ebccf
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003
+# harness b563466f32f81ddb8f786fbc517cc1792e4b343d
+# at 2027-01-01 05:26:05 UTC
+# instructions flow 30861859 (callgrind), blood 19784210 (callgrind)
+# flow 6.888 ms, blood 6.290 ms, ratio 1.096, 95% 1.084 to 1.102: blood ahead
+##[group]Run git add -A && git diff --cached --stat | tail -40
