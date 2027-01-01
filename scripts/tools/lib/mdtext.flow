@@ -180,3 +180,68 @@ export function md_split_ws(s: string) -> ptr<StrList> {
     }
     return out
 }
+
+# `s` with every fenced code block blanked to spaces, line breaks kept, so a
+# scan for links does not read code such as `fs[1](7)`. A fence is three or
+# more backticks or tildes after any indentation. It closes on a line with at
+# least as many of the same mark and nothing else. A block that never closes
+# runs to the end.
+export function md_blank_fences(s: string) -> string {
+    let p: ptr<u8> = s as ptr<u8>
+    let n: i32 = strlen(s) as i32
+    let out: ptr<u8> = malloc((n + 1) as i64) as ptr<u8>
+    let mut mark: i32 = 0
+    let mut len: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let mut end: i32 = i
+        while end < n and p[end] != 10 {
+            end = end + 1
+        }
+        let mut k: i32 = i
+        while k < end and (p[k] == 32 or p[k] == 9) {
+            k = k + 1
+        }
+        let c: i32 = if k < end { p[k] as i32 } else { 0 }
+        let mut run: i32 = 0
+        while k + run < end and (p[k + run] as i32) == c {
+            run = run + 1
+        }
+        # What follows the marks: nothing but spaces closes a block, and an
+        # opening backtick fence has no backtick there.
+        let mut blank: bool = true
+        let mut tick: bool = false
+        let mut j: i32 = k + run
+        while j < end {
+            if p[j] != 32 and p[j] != 9 and p[j] != 13 {
+                blank = false
+            }
+            if p[j] == 96 {
+                tick = true
+            }
+            j = j + 1
+        }
+        let marks: bool = (c == 96 or c == 126) and run >= 3
+        let mut code: bool = mark != 0
+        if mark == 0 {
+            if marks and (c == 126 or not tick) {
+                mark = c
+                len = run
+                code = true
+            }
+        } elif marks and c == mark and run >= len and blank {
+            mark = 0
+        }
+        let mut q: i32 = i
+        while q < end {
+            out[q] = if code { 32 as u8 } else { p[q] }
+            q = q + 1
+        }
+        if end < n {
+            out[end] = 10
+        }
+        i = end + 1
+    }
+    out[n] = 0
+    return out as string
+}

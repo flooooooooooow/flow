@@ -6,7 +6,7 @@ $ flow run-native
 [92m✓ Built runc[0m
 [94mRunning runc...[0m
 sum 5 product 20
-[exit 0]
+[exit 1]
 == files
 D ./build
 F ./build/runc
