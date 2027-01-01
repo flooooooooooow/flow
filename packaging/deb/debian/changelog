@@ -1,3 +1,9 @@
+flow (2.1.1-1) unstable; urgency=medium
+
+  * Package the Flow 2.1.1 source tree and self-hosted bootstrap.
+
+ -- Flow Language Team <team@flow-lang.org>  Fri, 01 Jan 2027 00:00:00 +0000
+
 flow (2.1.0-1) unstable; urgency=medium
 
   * Package the Flow 2.1.0 source tree and self-hosted bootstrap.

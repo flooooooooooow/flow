@@ -4,6 +4,13 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+## [2.1.1] - 2027-01-01
+
+Flow 2.1.1, with compiler 0.12.0. It is the first published release of 2.1. The tag v2.1.0 did not
+pass the release tests on macOS, so 2.1.0 has no downloads. The compiler and libraries are the same.
+
+- Tests: four test programs declared C functions with types that macOS refuses. They compile now.
+
 ## [2.1.0] - 2026-12-30
 
 Flow 2.1.0, with compiler 0.12.0.

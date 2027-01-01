@@ -3,10 +3,6 @@ import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_timeout_ms, proc_wait }
 
-extern {
-    function creat(path: string, mode: u32) -> i32
-}
-
 const SOURCE: string = "tests/scripts/fixtures/c_effect_public_trace/subject.flow"
 const FRAME_SIZE: i32 = 28
 const FRAME_COUNT: i32 = 4096
@@ -57,7 +53,7 @@ function capture(driver: string, cc: string, source: string, stem: string) -> bo
 
     # The process owns the descriptor. Preserve exact stdout bytes for EOF.
     let run: ptr<ProcCmd> = command(sl_of1(binary))
-    run.out_fd = creat(at(stem + ".trace"), 384)
+    run.out_fd = create_fd(at(stem + ".trace"))
     if not a_true("open trace for " + stem, run.out_fd >= 0) { return false }
     let result: ptr<ProcResult> = proc_wait(proc_spawn(run))
     if not a_eq_int(result.exit_code, 0, "execute " + stem) or

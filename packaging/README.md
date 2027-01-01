@@ -85,11 +85,11 @@ For a local install/execution check without root, pass the computed hash:
 
 ```bash
 ./flow tool qualify_deb \
-  --package dist/deb/flow_2.1.0-1_all.deb \
-  --sha256 "$(awk '$2 == "flow_2.1.0-1_all.deb" { print $1 }' dist/deb/SHA256SUMS.deb.txt)"
+  --package dist/deb/flow_2.1.1-1_all.deb \
+  --sha256 "$(awk '$2 == "flow_2.1.1-1_all.deb" { print $1 }' dist/deb/SHA256SUMS.deb.txt)"
 ```
 
-This package name describes the currently declared 2.1.0 tree, not a published
+This package name describes the currently declared 2.1.1 tree, not a published
 Flow 2.0 release. The `.deb` verifier checks the archive, package metadata,
 installed symlinks, `flow version`, compiler execution and Fibonacci's exit
 status. Its evidence is in `build/linux-deb-qualification/qualification-deb.txt`.

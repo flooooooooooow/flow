@@ -6,10 +6,6 @@ import "tools/doc_examples/sha256.flow"
 import "tests/scripts/harness.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_timeout_ms, proc_wait }
 
-extern {
-    function creat(path: string, mode: u32) -> i32
-}
-
 const SOURCE: string = "tests/cgen/float_reduction_order.flow"
 const GOLDEN: string = "tests/cgen/float_reduction_order.expect"
 const FIXTURES: string = "tests/scripts/fixtures/float_reduction_order/"
@@ -128,7 +124,7 @@ function golden(stem: string, adapter: string, cc: string) -> bool {
 
 # Capture the observer output verbatim. proc_spawn owns the attached descriptor.
 function capture(c: ptr<ProcCmd>, path: string, label: string, may_skip: bool) -> i32 {
-    c.out_fd = creat(path, 384)
+    c.out_fd = create_fd(path)
     if not a_true("open raw capture for " + label, c.out_fd >= 0) { return T_FAIL }
     let result: ptr<ProcResult> = proc_wait(proc_spawn(c))
     if may_skip and result.exit_code == T_SKIP and s_eq(result.stderr, UNSUPPORTED) and read_bytes(path).len == 0 {
