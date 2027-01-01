@@ -388,7 +388,7 @@ function main() -> i32 {
     hdrs(hdr, "fir_node")
     compile_module(host, "fir_lower", "fileio fir_node")
     hdrs(hdr, "fir_lower")
-    compile_module(host, "biquad_lower", "fileio fir_lower")
+    compile_module(host, "biquad_lower", "fileio fir_node fir_lower")
     hdrs(hdr, "biquad_lower")
     compile_module(host, "dsp_forms", "fileio fir_lower")
     hdrs(hdr, "dsp_forms")
