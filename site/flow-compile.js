@@ -3112,8 +3112,47 @@
    * Public API
    * ==================================================================== */
 
+  // `Enum.Variant` names the constant the enum declares, and `Type.fn(` the
+  // function declared as `Type_fn` (#2184). The three tokens become that one
+  // name before parsing. Any other dotted name is left as it is.
+  function joinEnumPaths(tokens) {
+    var variants = Object.create(null);
+    for (var i = 0; i + 2 < tokens.length; i++) {
+      if (tokens[i].type !== 'ENUM' || tokens[i + 1].type !== 'IDENT') continue;
+      var names = variants[tokens[i + 1].value] = Object.create(null);
+      for (var j = i + 3; j < tokens.length && tokens[j].type !== 'RBRACE'; j++) {
+        if (tokens[j].type === 'IDENT') names[tokens[j].value] = true;
+      }
+    }
+    var functions = Object.create(null);
+    var types = Object.create(null);
+    for (var f = 0; f + 1 < tokens.length; f++) {
+      if (tokens[f + 1].type !== 'IDENT') continue;
+      if (tokens[f].type === 'FUNCTION') functions[tokens[f + 1].value] = true;
+      if (tokens[f].type === 'STRUCT' || tokens[f].type === 'ENUM') types[tokens[f + 1].value] = true;
+    }
+    var out = [];
+    for (var k = 0; k < tokens.length; k++) {
+      var t = tokens[k];
+      var set = t.type === 'IDENT' && variants[t.value];
+      var dotted = t.type === 'IDENT' && k + 2 < tokens.length && tokens[k + 1].type === 'DOT';
+      if (dotted && ((set && set[tokens[k + 2].value]) ||
+          (types[t.value] && functions[t.value + '_' + tokens[k + 2].value] &&
+           tokens[k + 3] && tokens[k + 3].type === 'LPAREN'))) {
+        var joined = {};
+        for (var key in t) joined[key] = t[key];
+        joined.value = t.value + '_' + tokens[k + 2].value;
+        out.push(joined);
+        k += 2;
+      } else {
+        out.push(t);
+      }
+    }
+    return out;
+  }
+
   function compileProgram(code) {
-    var tokens = lex(code);
+    var tokens = joinEnumPaths(lex(code));
     var parser = new Parser(tokens, collectStructNames(tokens));
     var prog = parser.parseProgram();
     checkCalls(prog);

@@ -1,0 +1,18 @@
+# A fixed-size array fits `&[T]` and `&mut [T]` of a generic function.
+function swap2<T>(xs: &mut [T]) {
+    let first: T = xs[0]
+    xs[0] = xs[1]
+    xs[1] = first
+}
+function head<T>(xs: &[T]) -> T { return xs[0] }
+function main() -> i32 {
+    let mut s: array<i32, 2> = [5, 6]
+    swap2(s)
+    println(s[0], s[1], head(s))
+    let mut w: array<f64, 2> = [1.5, 2.5]
+    swap2(w)
+    println(w[0], head(w))
+    let v: &[i32] = s[0..2]
+    println(head(v))
+    return 0
+}

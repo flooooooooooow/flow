@@ -20,7 +20,7 @@ import .ast {
     AST_EFFECT, AST_CAPABILITY, AST_EFFECT_OP, AST_CAP_METHOD, AST_EFFECT_ROW,
     AstIndex
 }
-import .ast_index { flowc_ast_ix_shape }
+import .ast_index { flowc_ast_ix_shape, flowc_ast_index_build, flowc_ast_index_free }
 
 extern {
     function strlen(s: string) -> i64
@@ -132,12 +132,16 @@ export function flowc_eff_row_of(arena: AstArena, owner: i32) -> i32 {
 
 # Append this module's effects, capabilities and function rows. Returns the
 # new length; an entry that does not fit is dropped whole.
-export function flowc_eff_collect(arena: AstArena, root: i32, src: ptr<u8>, buf: ptr<u8>, cap: i32, len: i32) -> i32 {
+export function flowc_eff_collect(given: AstArena, root: i32, src: ptr<u8>, buf: ptr<u8>, cap: i32, len: i32) -> i32 {
     if buf == null or root == AST_NONE or root < 0 {
         return len
     }
-    if arena.nodes[root].kind != AST_PROGRAM {
+    if given.nodes[root].kind != AST_PROGRAM {
         return len
+    }
+    let mut arena: AstArena = given
+    if given.ix == null {
+        arena.ix = flowc_ast_index_build(given, src)
     }
     let mut n: i32 = len
     let mut item: i32 = arena.nodes[root].a
@@ -243,6 +247,9 @@ export function flowc_eff_collect(arena: AstArena, root: i32, src: ptr<u8>, buf:
             }
         }
         item = arena.nodes[item].next
+    }
+    if given.ix == null {
+        flowc_ast_index_free(arena.ix)
     }
     return n
 }

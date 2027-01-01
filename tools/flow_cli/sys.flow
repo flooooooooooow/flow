@@ -139,6 +139,7 @@ static void flow_cli_exit(int32_t code) { exit(code); }
 ")
 
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_cmd, proc_arg, proc_env, proc_cwd, proc_stdin, proc_stdout, proc_stderr, proc_run, proc_getenv, proc_has_env, proc_setenv, proc_unsetenv, proc_getcwd, proc_which, proc_strs_new, proc_strs_push, proc_strs_len, proc_strs_get, proc_pid, ProcHandle, proc_spawn, proc_wait_any, PROC_CAPTURE, PROC_INHERIT, PROC_NULL, PROC_MERGE }
+import "compiler/src/jobs.flow"
 
 extern {
     function flow_cli_kind(p: string) -> i32
@@ -1638,59 +1639,11 @@ export function prune_cache(dir: string, suffix: string, limit: i64, keep: strin
     return gone
 }
 
-# The cores this process may use. Linux reads its affinity list, so a
-# restricted job counts what it was given. A cgroup CPU quota is not read.
-export function cpu_count() -> i32 {
-    let mut said: string = env("NUMBER_OF_PROCESSORS")
-    if s_eq(uname_s(), "Linux") {
-        said = capture(cmd(sl_of1("nproc")))
-    } elif s_eq(uname_s(), "Darwin") {
-        said = capture(cmd(sl_of3("sysctl", "-n", "hw.ncpu")))
-    }
-    return s_atoi(s_chomp_all(said), 1)
-}
-
-# The megabytes a new job may use, or -1 when the system does not say.
-export function memory_available_mb() -> i32 {
-    if s_eq(uname_s(), "Linux") {
-        let lines: ptr<ProcStrs> = s_lines(read_text("/proc/meminfo"))
-        let mut i: i32 = 0
-        while i < sl_len(lines) {
-            if s_starts(sl_get(lines, i), "MemAvailable:") {
-                let words: ptr<ProcStrs> = s_words(sl_get(lines, i))
-                if sl_len(words) > 1 {
-                    return s_atoi(sl_get(words, 1), -1024) / 1024
-                }
-            }
-            i = i + 1
-        }
-    } elif s_eq(uname_s(), "Darwin") {
-        let total: string = s_chomp_all(capture(cmd(sl_of3("sysctl", "-n", "hw.memsize"))))
-        let free_pct: string = s_chomp_all(capture(cmd(sl_of3("sysctl", "-n", "kern.memorystatus_level"))))
-        # Bytes to megabytes: drop six digits, which is near enough.
-        if s_len(total) > 6 {
-            return s_atoi(s_slice(total, 0, s_len(total) - 6), 0) / 100 * s_atoi(free_pct, 100)
-        }
-    }
-    return -1
-}
-
-# `want` jobs, never more than `cores`, and one for each JOB_MB that is free.
-# At least one. `free_mb` below zero means unknown.
-export function job_limit(want: i32, cores: i32, free_mb: i32) -> i32 {
-    let mut n: i32 = want
-    if n > cores {
-        n = cores
-    }
-    if free_mb >= 0 and n > free_mb / 256 {
-        n = free_mb / 256
-    }
-    if n < 1 {
-        n = 1
-    }
-    return n
-}
-
+# Job counts come from compiler/src/jobs.flow, which flowc asks too.
 export function job_budget(want: i32) -> i32 {
-    return job_limit(want, cpu_count(), memory_available_mb())
+    return flowc_jobs_budget(want)
+}
+
+export function job_done() {
+    flowc_jobs_done()
 }

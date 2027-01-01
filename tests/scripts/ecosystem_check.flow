@@ -220,7 +220,7 @@ function git_state(pkg: string) -> string {
     return capture(cmd(count)) + " commits; " + capture(cmd(status))
 }
 
-# A package with old spellings is pending and the run exits 1. Nothing in
+# A package with old spellings is pending, is not built, and the run exits 1. Nothing in
 # the package changes.
 function check_propagate_reports_pending() -> i32 {
     let need: i32 = t_need("git")
@@ -236,7 +236,7 @@ function check_propagate_reports_pending() -> i32 {
         t_cat(t_err())
         return T_FAIL
     }
-    if not a_eq(read_text(t_out()), "PASS base: 1 programs\nPENDING base: 5 names, 1 calls in the old spelling\nPASS top: 1 programs\nCURRENT top\necosystem propagate: 2 packages, 2 programs, 1 pending\n", "propagate output") {
+    if not a_eq(read_text(t_out()), "PENDING base: 5 names, 1 calls in the old spelling\nPASS top: 1 programs\nCURRENT top\necosystem propagate: 2 packages, 1 programs, 1 pending\n", "propagate output") {
         return T_FAIL
     }
     if not a_eq(git_state(dir + "/base"), "1 commits; ", "the package after a dry run") {

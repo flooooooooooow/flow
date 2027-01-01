@@ -495,7 +495,10 @@ function mlg_uint_bits(m: ptr<Mlg>, e: i32, depth: i32) -> i32 {
     }
     let kind: i32 = mlg_kind(m, e)
     if kind == AST_INT {
-        return 0 - 1
+        # A literal past the signed range is a u64.
+        let mut cls: i32 = 0
+        let _bits: u64 = mlg_int_bits(m, e, &cls)
+        return if cls == 2 { 64 } else { 0 - 1 }
     }
     if kind == AST_BINOP {
         let op: i32 = m[0].arena.nodes[e].ival
@@ -2287,7 +2290,8 @@ function mlg_if_else_wider(m: ptr<Mlg>, e: i32) -> bool {
 function mlg_source_arg_node(m: ptr<Mlg>, e: i32) -> i32 {
     let mut probe: i32 = e
     while (mlg_kind(m, probe) == AST_UNARY and (m[0].arena.nodes[probe].ival == TOK_MINUS or m[0].arena.nodes[probe].ival == TOK_TILDE)) or mlg_kind(m, probe) == AST_IF_EXPR {
-        if mlg_kind(m, probe) == AST_IF_EXPR { probe = if mlg_if_else_wider(m, probe) { m[0].arena.nodes[probe].c } else { m[0].arena.nodes[probe].b } } else { probe = m[0].arena.nodes[probe].a }
+        # An overload is chosen by the then arm, as the C backend chooses it.
+        if mlg_kind(m, probe) == AST_IF_EXPR { probe = m[0].arena.nodes[probe].b } else { probe = m[0].arena.nodes[probe].a }
     }
     return probe
 }
@@ -8584,6 +8588,10 @@ function mlg_emit_llarr_aggregate(m: ptr<Mlg>, lit: i32, la: i32) -> i32 {
         } elif mlg_is_llarr_mt(et) == 1 {
             v = mlg_emit_llarr_value(m, el, et)
             vt = et
+        } elif mlg_callback_target(m, el, et) >= 0 {
+            # A function named as an element is a closure.
+            v = mlg_emit_callback_closure(m, mlg_callback_target(m, el, et))
+            vt = et
         } else {
             v = mlg_emit_expr(m, el)
             vt = mlg_expr_mt(m, el)
@@ -9006,6 +9014,10 @@ function mlg_is_unsigned_expr(m: ptr<Mlg>, e: i32, v: i32) -> i32 {
         let lhs: i32 = m[0].arena.nodes[e].a
         if mlg_expr_mt(m, lhs) == MT_I8 { return 0 }
         return mlg_is_unsigned_expr(m, lhs, V_NONE)
+    }
+    # A conditional is as wide as its wider branch, which may be the second.
+    if mlg_kind(m, e) == AST_IF_EXPR and mlg_uint_bits(m, e, 0) == 64 {
+        return 1
     }
     return mlg_ft_unsigned(m, mlg_expr_ft(m, e))
 }
@@ -12145,6 +12157,10 @@ function mlg_emit_llarr_buf(m: ptr<Mlg>, la: i32) -> i32 {
 # A row literal takes the declared element type and length, including in
 # conditional arms. Other expressions already have an SSA type.
 function mlg_array_item(m: ptr<Mlg>, e: i32, hint: i32) -> i32 {
+    let cb: i32 = mlg_callback_target(m, e, hint)
+    if cb >= 0 {
+        return mlg_emit_callback_closure(m, cb)
+    }
     if mlg_is_memref_mt(hint) == 1 {
         if mlg_kind(m, e) == AST_ARRAY_LIT {
             m[0].lit_want = m[0].mr_n[hint - MT_MEMREF]
@@ -12577,7 +12593,7 @@ function mlg_emit_array_lit(m: ptr<Mlg>, e: i32, la: i32) -> i32 {
     let mut n: i32 = 0
     let mut el: i32 = m[0].arena.nodes[e].a
     while n < total and m[0].err == 0 {
-        vals[n] = mlg_emit_expr(m, el)
+        vals[n] = mlg_array_item(m, el, m[0].la_elem[la - MT_LLARR])
         n = n + 1
         if rep < 0 {
             el = m[0].arena.nodes[el].next
@@ -22088,7 +22104,9 @@ function mn_subst_expr(m: ptr<Mlg>, mo: ptr<Mono>, e: i32, tps: ptr<i32>, ntp: i
             }
         }
         mlg_free_i32(used)
-        if ntp > 1 {
+        # `Result_Ok_T_i32` in a generic with one parameter names `T` in the
+        # middle, and `Result_Ok_i32_E` ends with one of two arguments.
+        if ntp > 1 or hit == 0 or mn_find_gf(m, mo, s, t - (tps[1] - tps[0]) - 1) < 0 {
             mn_subst_call_name_all(m, mo, c, s, t, tps, ntp, targs)
         }
         return c

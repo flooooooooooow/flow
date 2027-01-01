@@ -16,6 +16,7 @@ import .ast {
     AST_RETURN, AST_BINOP, AST_ENUM, AST_IF_EXPR, flowc_ast_enum_of_const, AST_DEPLOY
 }
 import .proof_lower { flowc_proof_erase }
+import .jobs { flowc_jobs_budget, flowc_jobs_done }
 import .lexer { flowc_lexer_new, flowc_lexer_next, Lexer }
 import .token { TOK_MINUS, TOK_EQEQ, TOK_NE, TOK_EOF, TOK_STRING, Token }
 import .parser {
@@ -42,9 +43,11 @@ import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place, flowc_task_blocks_reset }
 import .cap_state { flowc_cap_state_expand_in_place }
+import .bytebuf { bb_has_text }
 import .sugar { flowc_interp_expand_in_place, flowc_tuple_expand_in_place }
 import .fails { flowc_fails_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads, flowc_cgen_is_libc_symbol }
+import .ast_index { flowc_ast_index_build, flowc_ast_index_free }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
 import .sem_model { Sem, sem_new, sem_add_module, sem_set_mod, sem_err }
@@ -332,6 +335,11 @@ function flowc_resolve_abspath(path: ptr<u8>) -> ptr<u8> {
     return out
 }
 
+# Whether src[0, n) has an annotation that one of the filter passes lowers.
+function flowc_has_filter_mark(src: ptr<u8>, n: i32) -> bool {
+    return bb_has_text(src, n, "@fir") or bb_has_text(src, n, "@biquad") or bb_has_text(src, n, "@oscillator") or bb_has_text(src, n, "@chain")
+}
+
 # The source expansions flowc runs before parse, in the Python host's
 # order: a fill-shader (FSL) module becomes its host stub, then the Field
 # DSL, then the dynamics DSL (module_resolver.py), then `flow` blocks
@@ -353,14 +361,14 @@ export function flowc_expand_stages_in_place(src: ptr<u8>, n: i32, cap: i32, sta
         m = flowc_flow_blocks_expand_in_place(src, m, cap)
     }
     # `@fir` and `@biquad` functions become the loops of their chosen representation.
-    if m >= 0 and (stages & 4) != 0 {
+    if m >= 0 and (stages & 4) != 0 and flowc_has_filter_mark(src, m) {
         m = flowc_fir_expand_in_place(src, m, cap)
-    }
-    if m >= 0 and (stages & 4) != 0 {
-        m = flowc_biquad_expand_in_place(src, m, cap)
-    }
-    if m >= 0 and (stages & 4) != 0 {
-        m = flowc_dsp_forms_expand_in_place(src, m, cap)
+        if m >= 0 {
+            m = flowc_biquad_expand_in_place(src, m, cap)
+        }
+        if m >= 0 {
+            m = flowc_dsp_forms_expand_in_place(src, m, cap)
+        }
     }
     return m
 }
@@ -2959,6 +2967,21 @@ function mli_bind_generic_call(arena: AstArena, src: ptr<u8>, pt: i32, arg: i32,
     return o
 }
 
+# `&[T]` or `&mut [T]` given an array or span: T is its element (#2517).
+function mli_bind_borrow(arena: AstArena, src: ptr<u8>, pt: i32, at: i32, ts: i32, te: i32) -> i32 {
+    if pt == AST_NONE or at == AST_NONE or arena.nodes[pt].a == AST_NONE or arena.nodes[at].a == AST_NONE {
+        return AST_NONE
+    }
+    let spelled: bool = arena.nodes[pt].name_start == 0 and arena.nodes[pt].name_end == 0
+    if spelled == false and mli_span_is(src, arena.nodes[pt].name_start, arena.nodes[pt].name_end, "span") == 0 {
+        return AST_NONE
+    }
+    if mli_span_is(src, arena.nodes[at].name_start, arena.nodes[at].name_end, "ptr") == 1 {
+        return AST_NONE
+    }
+    return mli_bind(arena, src, arena.nodes[pt].a, arena.nodes[at].a, ts, te, 0)
+}
+
 # Append `<T0, T1>` for the call `call` of generic function `gf` to the
 # pool. Returns the new length, or -1 when some type argument is not known.
 function mli_infer_call_args(arena: AstArena, src: ptr<u8>, gf: i32, call: i32, pool: ptr<u8>, len: i32) -> i32 {
@@ -3002,7 +3025,10 @@ function mli_infer_call_args(arena: AstArena, src: ptr<u8>, gf: i32, call: i32, 
                     }
                 } else {
                     let at: i32 = mli_expr_type_node(arena, src, fn, arg, 0)
-                    let bound: i32 = mli_bind(arena, src, pty, at, starts[k], ends[k], 0)
+                    let mut bound: i32 = mli_bind(arena, src, pty, at, starts[k], ends[k], 0)
+                    if bound == AST_NONE {
+                        bound = mli_bind_borrow(arena, src, pty, at, starts[k], ends[k])
+                    }
                     if bound != AST_NONE and mli_plain_type(arena, bound) == 1 {
                         o3 = mli_pool_span(pool, o3, src, arena.nodes[bound].name_start, arena.nodes[bound].name_end)
                     } else {
@@ -5621,7 +5647,9 @@ export function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>
 # pointer to one, leaves `struct __flowret_NAME { r: TYPE }` in `decl`, so
 # the emitter can type a field read from its result. An overload's
 # NAME is its mangled name, so each has its own (#2636).
-function flowc_resolve_add_ret_stubs(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32) -> i32 {
+function flowc_resolve_add_ret_stubs(given: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32) -> i32 {
+    let mut arena: AstArena = given
+    arena.ix = flowc_ast_index_build(given, src)
     let mut n: i32 = decl_len
     let mut item: i32 = arena.nodes[root].a
     while item != AST_NONE {
@@ -5676,6 +5704,64 @@ function flowc_resolve_add_ret_stubs(arena: AstArena, root: i32, src: ptr<u8>, o
             i = i + 1
         }
         n = flowc_resolve_put_text(decl, n, "\n}\n")
+        decl[n] = 0
+    }
+    flowc_ast_index_free(arena.ix)
+    return n
+}
+
+# An exported const array is declared to later modules, so that a `let` or an
+# index of it there has its element type (#2517). No code comes of it.
+function flowc_resolve_add_const_arrays(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32) -> i32 {
+    let mut n: i32 = decl_len
+    let mut item: i32 = arena.nodes[root].a
+    while item != AST_NONE {
+        # `export const` is the constant itself, marked ival 1.
+        let d: i32 = item
+        item = arena.nodes[item].next
+        if arena.nodes[d].kind != AST_CONST or arena.nodes[d].ival != 1 {
+            continue
+        }
+        let ty: i32 = arena.nodes[d].a
+        if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE or arena.nodes[ty].a == AST_NONE or arena.nodes[ty].ival <= 0 {
+            continue
+        }
+        let ns: i32 = arena.nodes[d].name_start
+        let ne: i32 = arena.nodes[d].name_end
+        let s: i32 = arena.nodes[ty].start
+        # The type ends where its `>` does.
+        let mut e: i32 = s
+        let mut depth: i32 = 0
+        while e < own_len {
+            if src[e] == 60 {
+                depth = depth + 1
+            } elif src[e] == 62 {
+                depth = depth - 1
+                if depth == 0 {
+                    break
+                }
+            }
+            e = e + 1
+        }
+        if ns < 0 or ne <= ns or s < 0 or e >= own_len or n + (ne - ns) + (e - s) + 32 >= decl_cap {
+            continue
+        }
+        n = flowc_resolve_put_text(decl, n, "\nextern const ")
+        let mut i: i32 = ns
+        while i < ne {
+            decl[n] = src[i]
+            n = n + 1
+            i = i + 1
+        }
+        n = flowc_resolve_put_text(decl, n, ": ")
+        i = s
+        while i <= e {
+            decl[n] = src[i]
+            n = n + 1
+            i = i + 1
+        }
+        decl[n] = 10
+        n = n + 1
         decl[n] = 0
     }
     return n
@@ -5930,9 +6016,6 @@ function flowc_eru_close() -> i32 {
 extern int fork(void);
 extern int waitpid(int, int *, int);
 extern int dup2(int, int);
-#ifdef __APPLE__
-extern int sysctlbyname(const char *, void *, size_t *, void *, size_t);
-#endif
 #ifndef MAP_NORESERVE
 #define MAP_NORESERVE 0
 #endif
@@ -5976,63 +6059,12 @@ int32_t flowc_par_wait(int32_t pid, int32_t k, int32_t replay) {
   return code;
 }
 void flowc_par_exit(int32_t code) { fflush(0); _Exit(code); }
-/* The cores the process may use. A cgroup CPU quota is not read. */
-int32_t flowc_par_cores(void) {
-#ifdef __APPLE__
-  int n = 0;
-  size_t len = sizeof n;
-  return sysctlbyname(\"hw.ncpu\", &n, &len, 0, 0) == 0 ? n : 1;
-#else
-  char line[512];
-  int32_t n = 0;
-  FILE *f = fopen(\"/proc/self/status\", \"r\");
-  if (!f) { return 1; }
-  while (fgets(line, sizeof line, f)) {
-    if (strncmp(line, \"Cpus_allowed_list:\", 18) != 0) { continue; }
-    char *p = line + 18;
-    while (*p) {
-      char *q;
-      long a = strtol(p, &q, 10);
-      if (q == p) { break; }
-      long b = a;
-      if (*q == '-') { b = strtol(q + 1, &q, 10); }
-      n += (int32_t)(b - a + 1);
-      p = *q == ',' ? q + 1 : q;
-    }
-  }
-  fclose(f);
-  return n > 0 ? n : 1;
-#endif
-}
-/* Megabytes free for new processes, or -1 when unknown. */
-int64_t flowc_par_free_mb(void) {
-#ifdef __APPLE__
-  int64_t total = 0;
-  int level = 0;
-  size_t a = sizeof total, b = sizeof level;
-  if (sysctlbyname(\"hw.memsize\", &total, &a, 0, 0) != 0) { return -1; }
-  if (sysctlbyname(\"kern.memorystatus_level\", &level, &b, 0, 0) != 0) { return -1; }
-  return total / 1048576 / 100 * level;
-#else
-  char line[256];
-  long long kb = -1;
-  FILE *f = fopen(\"/proc/meminfo\", \"r\");
-  if (!f) { return -1; }
-  while (fgets(line, sizeof line, f)) {
-    if (sscanf(line, \"MemAvailable: %lld\", &kb) == 1) { break; }
-  }
-  fclose(f);
-  return kb < 0 ? -1 : kb / 1024;
-#endif
-}
 #else
 uint8_t *flowc_par_map(int64_t n) { (void)n; return 0; }
 void flowc_par_unmap(uint8_t *p, int64_t n) { (void)p; (void)n; }
 int32_t flowc_par_fork(int32_t k) { (void)k; return -1; }
 int32_t flowc_par_wait(int32_t pid, int32_t k, int32_t replay) { (void)pid; (void)k; (void)replay; return 1; }
 void flowc_par_exit(int32_t code) { (void)code; }
-int32_t flowc_par_cores(void) { return 1; }
-int64_t flowc_par_free_mb(void) { return -1; }
 #endif
 ")
 
@@ -6042,8 +6074,6 @@ extern {
     function flowc_par_fork(k: i32) -> i32
     function flowc_par_wait(pid: i32, k: i32, replay: i32) -> i32
     function flowc_par_exit(code: i32)
-    function flowc_par_cores() -> i32
-    function flowc_par_free_mb() -> i64
 }
 
 # The pieces of the running bundle: one for each module a child emits.
@@ -6097,14 +6127,7 @@ function flowc_par_open(out: ptr<u8>, nmods: i32) {
     if n > 32 {
         n = 32
     }
-    let cores: i32 = flowc_par_cores()
-    if n > cores {
-        n = cores
-    }
-    let free_mb: i64 = flowc_par_free_mb()
-    if free_mb >= 0 and (n as i64) > free_mb / 256 {
-        n = (free_mb / 256) as i32
-    }
+    n = flowc_jobs_budget(n)
     if n < 2 {
         return
     }
@@ -6236,6 +6259,7 @@ function flowc_par_close(written: i32, cap: i32) -> i32 {
         flowc_par_unmap(mem, flowc_par_pieces[i].size + 4)
         i = i - 1
     }
+    flowc_jobs_done()
     if getenv("FLOWC_EMIT_JOBS_STATS") as ptr<u8> != null and flowc_par_jobs_n > 1 {
         printf("emit jobs: children=%d\n", flowc_par_n)
     }
@@ -6316,6 +6340,7 @@ function flowc_resolve_emit_one(
     if decl != null {
         decl_len[0] = flowc_resolve_add_decls(p.arena, root, src, own, decl, decl_cap, decl_len[0], 1)
         decl_len[0] = flowc_resolve_add_ret_stubs(p.arena, root, src, own, decl, decl_cap, decl_len[0])
+        decl_len[0] = flowc_resolve_add_const_arrays(p.arena, root, src, own, decl, decl_cap, decl_len[0])
     }
     flowc_fuse_pipelines(&p.arena, src)
     # The file this module's #line directives name (FLOWC_DEBUG_INFO=1).
@@ -7064,12 +7089,8 @@ export function flowc_bundle_typecheck_fatal(entry_path: string, search_dir: str
 # counts[1] = the errors that stop the compile. Returns 1 when the imports
 # do not resolve; the caller then checks the module alone.
 export function flowc_semcheck_imports(entry_path: string, counts: ptr<i32>) -> i32 {
-    flowc_resolve_size_for(entry_path)
-    let psz: i32 = FLOWC_RESOLVE_MAX_MODS * FLOWC_RESOLVE_PATH_CAP
-    let path_store: ptr<u8> = calloc(psz as i64, 1)
     let dir_buf: ptr<u8> = calloc(FLOWC_RESOLVE_PATH_CAP as i64, 1)
-    let proj_buf: ptr<u8> = calloc(FLOWC_RESOLVE_PATH_CAP as i64, 1)
-    if path_store == null or dir_buf == null or proj_buf == null {
+    if dir_buf == null {
         return 1
     }
     let mut search_dir: string = "."
@@ -7079,6 +7100,21 @@ export function flowc_semcheck_imports(entry_path: string, counts: ptr<i32>) -> 
     } elif flowc_resolve_dirname(entry_path, dir_buf, FLOWC_RESOLVE_PATH_CAP) > 0 {
         search_dir = dir_buf as string
     }
+    let rc: i32 = flowc_semcheck_imports_in(entry_path, search_dir, counts)
+    free(dir_buf)
+    return rc
+}
+
+# The same check for a caller that knows where imports are searched (the
+# MLIR bundle).
+export function flowc_semcheck_imports_in(entry_path: string, search_dir: string, counts: ptr<i32>) -> i32 {
+    flowc_resolve_size_for(entry_path)
+    let psz: i32 = FLOWC_RESOLVE_MAX_MODS * FLOWC_RESOLVE_PATH_CAP
+    let path_store: ptr<u8> = calloc(psz as i64, 1)
+    let proj_buf: ptr<u8> = calloc(FLOWC_RESOLVE_PATH_CAP as i64, 1)
+    if path_store == null or proj_buf == null {
+        return 1
+    }
     let _proj_len: i32 = flowc_resolve_project_root(entry_path, proj_buf, FLOWC_RESOLVE_PATH_CAP)
     let project_root: string = proj_buf as string
     let nmods: i32 = flowc_resolve_gather(entry_path, search_dir, project_root, path_store)
@@ -7087,7 +7123,6 @@ export function flowc_semcheck_imports(entry_path: string, counts: ptr<i32>) -> 
         rc = flowc_bundle_semcheck(path_store, nmods, search_dir, project_root, counts)
     }
     free(proj_buf)
-    free(dir_buf)
     free(path_store)
     return rc
 }

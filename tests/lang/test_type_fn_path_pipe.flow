@@ -1,0 +1,30 @@
+# `x |> Type.fn()` calls `Type_fn` with the piped value first (#2184).
+# Exit 0 on success.
+
+struct Dial { at: i32 }
+
+impl Dial {
+    function new(at: i32) -> Dial {
+        return Dial { at: at }
+    }
+
+    function turn(self, by: i32) -> Dial {
+        return Dial.new(self.at + by)
+    }
+
+    function less(by: i32, d: Dial) -> i32 {
+        return d.at - by
+    }
+}
+
+function main() -> i32 {
+    let d: Dial = 4 |> Dial.new()
+    let e: Dial = d |> Dial.turn(3) |> Dial.turn(1)
+    if d.at != 4 or e.at != 8 {
+        return 1
+    }
+    if (e |> Dial.less(2, _)) != 6 {
+        return 2
+    }
+    return 0
+}

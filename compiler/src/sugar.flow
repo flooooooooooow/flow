@@ -16,6 +16,7 @@
 # call `tuple2(a, b)`, and `let (q, r) = e` reads `e` into a local and binds
 # each name to a field of it. Both rewrites keep the line count.
 
+import .bytebuf { bb_has_text }
 import .lexer { flowc_lexer_new, flowc_lexer_next, Lexer }
 import .token {
     Token, TOK_EOF, TOK_IDENT, TOK_KEYWORD, TOK_STRING, TOK_LPAREN, TOK_RPAREN,
@@ -749,6 +750,9 @@ export function sg_commit(s: ptr<Sg>, what: string) -> i32 {
 # Rewrite the tuples of src[0, n) in place, when the file imports std.tuple.
 # Returns the new length, or -1 after printing why.
 export function flowc_tuple_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    if not bb_has_text(src, n, "tuple") {
+        return n
+    }
     let mut s: Sg = sg_lex(src, n, cap)
     let mut len: i32 = n
     if sg_imports_tuple(&s) {

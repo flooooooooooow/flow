@@ -32,7 +32,8 @@
 # `Enum_Variant` names and `Type_fn(...)` calls are still written the old
 # way, then builds the package with the candidate Flow as `build` does. A
 # package is `current` when it has no old spelling and builds, `pending` when
-# it builds and old spellings remain, and `broken` when a program fails. The
+# old spellings remain, and `broken` when a program fails. A dry run does not
+# build a pending package, which flowc would refuse. The
 # command stops after the first layer with a broken package. --write applies
 # the edits to the clones under <cache> before the build, so the build proves
 # the rewritten text. Those edits stay in the working tree of each clone, and
@@ -946,6 +947,11 @@ function propagate_all(flow: string, layer: ptr<ProcStrs>, only: ptr<ProcStrs>, 
                 if names < 0 or calls < 0 {
                     outln("FAIL " + name + ": path_migrate could not read the package")
                     broken = broken + 1
+                } elif not write and names + calls > 0 {
+                    # flowc refuses the old spellings, so the package does not
+                    # build as it is. A dry run reports it and moves on.
+                    pending = pending + 1
+                    outln("PENDING " + name + ": " + s_itoa(names) + " names, " + s_itoa(calls) + " calls in the old spelling")
                 } elif build_pkg(flow, name, run_too, &total[0] as ptr<i32>) > 0 {
                     broken = broken + 1
                 } elif names + calls > 0 {

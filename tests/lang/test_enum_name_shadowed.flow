@@ -13,8 +13,5 @@ function main() -> i32 {
     if Kind.B != 40 {
         return 1
     }
-    if Kind_B != 1 {
-        return 2
-    }
     return 0
 }

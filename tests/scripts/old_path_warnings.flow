@@ -64,15 +64,23 @@ function single_lines() -> string {
 }
 
 # The enum, the struct and the function are declared in an imported module.
-# The call after `|>` and the declaration in types.flow are left alone.
+# The declaration in types.flow is left alone.
 function uses_lines() -> string {
     let at: string = FIXTURES + "uses.flow:"
     return at + "5:19: error: `Dial_new(...)` is the old spelling of `Dial.new(...)`\n" +
+        at + "6:24: error: `Dial_new(...)` is the old spelling of `Dial.new(...)`\n" +
         at + "7:22: error: `Lamp_On` is the old spelling of `Lamp.On`\n"
 }
 
-# A parameter or a `let` with the name of a variant, a value with the name
-# of the enum, and a function declared in `extern` compile.
+# A parameter or a `let` with the name of a variant and a function declared
+# in `extern` compile.
+function more_lines() -> string {
+    let at: string = FIXTURES + "more.flow:"
+    return at + "17:24: error: `Dial_new(...)` is the old spelling of `Dial.new(...)`\n" +
+        at + "18:20: error: `Shape_Disc(...)` is the old spelling of `Shape.Disc(...)`\n" +
+        at + "19:17: error: `Shape_Dot` is the old spelling of `Shape.Dot`\n" +
+        at + "19:40: error: `Kind_B` is the old spelling of `Kind.B`; rename the variable `Kind` to write it\n"
+}
 function check_a_name_the_module_binds_is_left_alone() -> i32 {
     let need: i32 = t_need_cc()
     if need != T_PASS {
@@ -144,6 +152,8 @@ function main() -> i32 {
     t_begin("old_path_warnings")
     t_start()
     t_end("each_old_spelling_is_refused_with_its_place", check_refused("single.flow", "", "", single_lines()))
+    t_start()
+    t_end("piped_payload_and_shadowed_are_refused", check_refused("more.flow", "", "", more_lines()))
     t_start()
     t_end("declarations_of_an_imported_module_count", check_refused("uses.flow", "", "", uses_lines()))
     t_start()

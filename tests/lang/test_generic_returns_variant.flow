@@ -1,0 +1,28 @@
+# A generic may build an `Option` or `Result` of its type parameter (#2517).
+enum Result<T, E> { Ok(T), Err(E) }
+enum Option<T> { Some(T), None }
+
+function over<T>(x: T, n: i32) -> Result<T, i32> {
+    if n == 0 { return Result.Err(-7) }
+    return Result.Ok(x)
+}
+function under<E>(x: E, n: i32) -> Result<i32, E> {
+    if n == 0 { return Result.Err(x) }
+    return Result.Ok(n)
+}
+function opt<T>(x: T, n: i32) -> Option<T> {
+    if n == 0 { return Option.None }
+    return Option.Some(x)
+}
+function twice_over<T>(x: T, n: i32) -> Result<T, i32> { return over(x, n) }
+
+function main() -> i32 {
+    match over<f64>(1.5, 0) { Result.Ok(v) => { return 1 }, Result.Err(e) => { if e != -7 { return 2 } } }
+    match over(2.5, 1) { Result.Ok(v) => { if v != 2.5 { return 3 } }, Result.Err(e) => { return 4 } }
+    match under(2.5, 0) { Result.Ok(v) => { return 5 }, Result.Err(e) => { if e != 2.5 { return 6 } } }
+    match under(2.5, 9) { Result.Ok(v) => { if v != 9 { return 7 } }, Result.Err(e) => { return 8 } }
+    match opt(3, 1) { Option.Some(v) => { if v != 3 { return 9 } }, Option.None => { return 10 } }
+    match opt(1.5, 0) { Option.Some(v) => { return 11 }, Option.None => { } }
+    match twice_over(4, 1) { Result.Ok(v) => { if v != 4 { return 12 } }, Result.Err(e) => { return 13 } }
+    return 0
+}
