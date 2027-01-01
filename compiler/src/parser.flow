@@ -6198,8 +6198,15 @@ function flowc_parse_resolve_type_calls(p: ptr<Parser>) {
     let mut i: i32 = 0
     while i < n {
         if p[0].arena.nodes[i].kind == AST_CALL {
-            let recv: i32 = p[0].arena.nodes[i].a
-            if recv != AST_NONE and p[0].arena.nodes[recv].kind == AST_IDENT and p[0].arena.nodes[recv].ival == 0 {
+            # The receiver is the first argument, except after `|>`, where
+            # the piped value goes in front of it.
+            let mut recv: i32 = p[0].arena.nodes[i].a
+            let mut before: i32 = AST_NONE
+            while recv != AST_NONE and not (p[0].arena.nodes[recv].kind == AST_IDENT and p[0].arena.nodes[recv].name_end + 1 == p[0].arena.nodes[i].name_start and src[p[0].arena.nodes[recv].name_end] == 46) {
+                before = recv
+                recv = p[0].arena.nodes[recv].next
+            }
+            if recv != AST_NONE and p[0].arena.nodes[recv].ival == 0 {
                 let bs: i32 = p[0].arena.nodes[recv].name_start
                 let be: i32 = p[0].arena.nodes[recv].name_end
                 let fs: i32 = p[0].arena.nodes[i].name_start
@@ -6216,7 +6223,11 @@ function flowc_parse_resolve_type_calls(p: ptr<Parser>) {
                     }
                     if hit == 1 {
                         src[be] = 95
-                        p[0].arena.nodes[i].a = p[0].arena.nodes[recv].next
+                        if before == AST_NONE {
+                            p[0].arena.nodes[i].a = p[0].arena.nodes[recv].next
+                        } else {
+                            p[0].arena.nodes[before].next = p[0].arena.nodes[recv].next
+                        }
                         p[0].arena.nodes[recv].next = AST_NONE
                         p[0].arena.nodes[i].start = bs
                         p[0].arena.nodes[i].name_start = bs

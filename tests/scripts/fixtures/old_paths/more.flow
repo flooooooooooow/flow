@@ -1,0 +1,23 @@
+# A piped call, an enum that carries values, and a file that binds the name
+# of a type.
+enum Shape { Dot, Disc(i32) }
+
+enum Kind { A, B }
+
+struct Box { B: i32 }
+
+struct Dial { at: i32 }
+
+function Dial_new(at: i32) -> Dial {
+    return Dial { at: at }
+}
+
+function main() -> i32 {
+    let Kind: Box = Box { B: 40 }
+    let d: Dial = 4 |> Dial_new()
+    let s: Shape = Shape_Disc(3)
+    if s.tag == Shape_Dot or Kind.B != Kind_B {
+        return d.at
+    }
+    return 0
+}
