@@ -7324,14 +7324,18 @@ struct CcState {
     memo: ptr<i32>,
     round: i32,
     depth: i32,
-    changed: i32
+    changed: i32,
+    # The parameters the running round has scanned.
+    touched: ptr<i32>,
+    ntouched: i32
 }
 
 function flowc_cgen_cc_state(arena: AstArena) -> CcState {
     let n: i32 = arena.len + 1
     let fns: ptr<i32> = malloc(n * 4) as ptr<i32>
     let memo: ptr<i32> = malloc(n * 4) as ptr<i32>
-    let mut st: CcState = CcState { fns: fns, nfns: 0, memo: memo, round: 0, depth: 0, changed: 0 }
+    let touched: ptr<i32> = malloc(n * 4) as ptr<i32>
+    let mut st: CcState = CcState { fns: fns, nfns: 0, memo: memo, round: 0, depth: 0, changed: 0, touched: touched, ntouched: 0 }
     let mut i: i32 = 0
     while i < arena.len {
         memo[i] = 0
@@ -7347,6 +7351,7 @@ function flowc_cgen_cc_state(arena: AstArena) -> CcState {
 function flowc_cgen_cc_state_free(st: CcState) {
     free(st.fns as ptr<u8>)
     free(st.memo as ptr<u8>)
+    free(st.touched as ptr<u8>)
 }
 
 # The type a chain of aliases names.
@@ -7490,8 +7495,17 @@ function flowc_cgen_cc_call(w: ptr<CgenBuf>, st: ptr<CcState>, arena: AstArena, 
         return CC_LEAVES
     }
     let mut best: i32 = 0 - 1
+    let ix: ptr<AstIndex> = flowc_ast_ix(arena, src)
+    let mut named: i32 = if ix != null { flowc_ast_ix_find(ix, arena, AST_FN, ns, ne) } else { AST_NONE }
+    while named != AST_NONE {
+        if arena.nodes[named].c != AST_NONE {
+            let c: i32 = flowc_cgen_cc_param(w, st, arena, src, named, k)
+            best = if best < 0 { c } else { best | c }
+        }
+        named = flowc_ast_ix_find_next(ix, arena, named)
+    }
     let mut i: i32 = 0
-    while i < st[0].nfns {
+    while ix == null and i < st[0].nfns {
         let f: i32 = st[0].fns[i]
         if arena.nodes[f].c != AST_NONE and flowc_cgen_span_eq(src, ns, ne, arena.nodes[f].name_start, arena.nodes[f].name_end) == 1 {
             let c: i32 = flowc_cgen_cc_param(w, st, arena, src, f, k)
@@ -7543,8 +7557,11 @@ function flowc_cgen_cc_param(w: ptr<CgenBuf>, st: ptr<CcState>, arena: AstArena,
         if top == 1 {
             st[0].round = st[0].round + 1
             st[0].changed = 0
+            st[0].ntouched = 0
         }
         memo[p] = memo[p] % 4 + 4 * st[0].round
+        st[0].touched[st[0].ntouched] = p
+        st[0].ntouched = st[0].ntouched + 1
         st[0].depth = st[0].depth + 1
         let body: i32 = arena.nodes[f].c
         s.seen = malloc(CC_SEEN_BYTES) as ptr<CcSeen>
@@ -7568,13 +7585,10 @@ function flowc_cgen_cc_param(w: ptr<CgenBuf>, st: ptr<CcState>, arena: AstArena,
     }
     # Nothing changed in the last round, so what it scanned is final.
     i = 0
-    while i < st[0].nfns {
-        let mut q: i32 = arena.nodes[st[0].fns[i]].a
-        while q != AST_NONE {
-            if memo[q] >= 0 and memo[q] / 4 == st[0].round {
-                memo[q] = 0 - 1 - memo[q] % 4
-            }
-            q = arena.nodes[q].next
+    while i < st[0].ntouched {
+        let q: i32 = st[0].touched[i]
+        if memo[q] >= 0 and memo[q] / 4 == st[0].round {
+            memo[q] = 0 - 1 - memo[q] % 4
         }
         i = i + 1
     }
@@ -12366,9 +12380,15 @@ function flowc_cgen_means_builtin(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
 
 # 1 when a `let` in `fn` takes the name of one of its parameters.
 function flowc_cgen_shadows_param(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
-    let mut i: i32 = 0
-    while i < arena.len {
-        if arena.nodes[i].kind == AST_LET and arena.nodes[i].start >= arena.nodes[fn].start and arena.nodes[i].start < arena.nodes[fn].end {
+    let lo: i32 = arena.nodes[fn].start
+    let hi: i32 = arena.nodes[fn].end
+    let ix: ptr<AstIndex> = flowc_ast_ix_shape(arena)
+    let mut k: i32 = flowc_ast_ix_range_first(ix, arena, lo)
+    let k_end: i32 = flowc_ast_ix_range_end(ix, arena, lo, hi)
+    while k < k_end {
+        let i: i32 = flowc_ast_ix_node(ix, k)
+        k = k + 1
+        if arena.nodes[i].kind == AST_LET and arena.nodes[i].start >= lo and arena.nodes[i].start < hi {
             let mut prm: i32 = arena.nodes[fn].a
             while prm != AST_NONE {
                 if flowc_cgen_span_eq(src, arena.nodes[i].name_start, arena.nodes[i].name_end, arena.nodes[prm].name_start, arena.nodes[prm].name_end) == 1 {
@@ -12377,7 +12397,6 @@ function flowc_cgen_shadows_param(arena: AstArena, src: ptr<u8>, fn: i32) -> i32
                 prm = arena.nodes[prm].next
             }
         }
-        i = i + 1
     }
     return 0
 }
@@ -23767,7 +23786,7 @@ export function flowc_cgen_emit(arena: AstArena, root: i32, src: ptr<u8>, out: p
 # type into `buf` (capacity `cap`, already holding `len` bytes). Returns the
 # new length; entries that do not fit are dropped.
 export function flowc_cgen_collect_sigs(
-    arena: AstArena,
+    given: AstArena,
     root: i32,
     src: ptr<u8>,
     buf: ptr<u8>,
@@ -23777,8 +23796,13 @@ export function flowc_cgen_collect_sigs(
     if buf == null or root == AST_NONE or root < 0 {
         return len
     }
-    if arena.nodes[root].kind != AST_PROGRAM {
+    if given.nodes[root].kind != AST_PROGRAM {
         return len
+    }
+    # The lookups below go through tables built once, as in the emitter (#1445).
+    let mut arena: AstArena = given
+    if given.ix == null {
+        arena.ix = flowc_ast_index_build(given, src)
     }
     # Module level names that C's headers define, for every module (#2517).
     let mut scratch: CgenBuf = flowc_cgen_buf_init(buf, 0)
@@ -23826,5 +23850,8 @@ export function flowc_cgen_collect_sigs(
     n = flowc_cgen_sig_put_methods(arena, src, root, buf, cap, n)
     # Aliases this module wrote (#1030), so a later module skips them.
     n = flowc_cgen_export_mark(arena, src, root, buf, cap, n)
+    if given.ix == null {
+        flowc_ast_index_free(arena.ix)
+    }
     return n
 }

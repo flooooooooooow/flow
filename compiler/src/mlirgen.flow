@@ -495,7 +495,10 @@ function mlg_uint_bits(m: ptr<Mlg>, e: i32, depth: i32) -> i32 {
     }
     let kind: i32 = mlg_kind(m, e)
     if kind == AST_INT {
-        return 0 - 1
+        # A literal past the signed range is a u64.
+        let mut cls: i32 = 0
+        let _bits: u64 = mlg_int_bits(m, e, &cls)
+        return if cls == 2 { 64 } else { 0 - 1 }
     }
     if kind == AST_BINOP {
         let op: i32 = m[0].arena.nodes[e].ival
@@ -2287,7 +2290,8 @@ function mlg_if_else_wider(m: ptr<Mlg>, e: i32) -> bool {
 function mlg_source_arg_node(m: ptr<Mlg>, e: i32) -> i32 {
     let mut probe: i32 = e
     while (mlg_kind(m, probe) == AST_UNARY and (m[0].arena.nodes[probe].ival == TOK_MINUS or m[0].arena.nodes[probe].ival == TOK_TILDE)) or mlg_kind(m, probe) == AST_IF_EXPR {
-        if mlg_kind(m, probe) == AST_IF_EXPR { probe = if mlg_if_else_wider(m, probe) { m[0].arena.nodes[probe].c } else { m[0].arena.nodes[probe].b } } else { probe = m[0].arena.nodes[probe].a }
+        # An overload is chosen by the then arm, as the C backend chooses it.
+        if mlg_kind(m, probe) == AST_IF_EXPR { probe = m[0].arena.nodes[probe].b } else { probe = m[0].arena.nodes[probe].a }
     }
     return probe
 }
@@ -9006,6 +9010,10 @@ function mlg_is_unsigned_expr(m: ptr<Mlg>, e: i32, v: i32) -> i32 {
         let lhs: i32 = m[0].arena.nodes[e].a
         if mlg_expr_mt(m, lhs) == MT_I8 { return 0 }
         return mlg_is_unsigned_expr(m, lhs, V_NONE)
+    }
+    # A conditional is as wide as its wider branch, which may be the second.
+    if mlg_kind(m, e) == AST_IF_EXPR and mlg_uint_bits(m, e, 0) == 64 {
+        return 1
     }
     return mlg_ft_unsigned(m, mlg_expr_ft(m, e))
 }
