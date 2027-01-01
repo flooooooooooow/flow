@@ -2630,6 +2630,8 @@ const SEM_OP_GEN_ARG: i32 = 9
 # A generic body is checked once, with its type parameters unknown. These
 # record what it compares and what it is instantiated with, so that a `==`
 # reached by a struct is refused afterwards (#2240).
+# True while a 64-bit `let` takes a value of plain numbers.
+let mut sem_wide_shift: bool = false
 let mut sem_gc_cmp_fn: ptr<SemStrVec> = null
 let mut sem_gc_cmp_op: ptr<SemStrVec> = null
 let mut sem_gc_cmp_param: ptr<SemIntVec> = null
@@ -3055,6 +3057,7 @@ function sem_check_domain_call(c: ptr<Sem>, name: string) {
 # ---------------------------------------------------------------------------
 
 function sem_check_expression(c: ptr<Sem>, e: i32) -> i32
+function sem_check_wanted(c: ptr<Sem>, e: i32, want: i32) -> i32
 function sem_check_statement(c: ptr<Sem>, s: i32) -> i32
 function sem_check_block(c: ptr<Sem>, b: i32) -> i32
 function sem_module_binds_name(c: ptr<Sem>, name: string) -> bool
@@ -3438,6 +3441,13 @@ function sem_binary_types(c: ptr<Sem>, e: i32, op: string, lt: i32, rt: i32) -> 
         let mut width: i32 = sem_integer_bit_width(c, lt)
         if width > 0 and width < 32 {
             width = 32
+        }
+        if sem_wide_shift {
+            let ok4: array<i32, 1> = [0]
+            let _plain: i64 = sem_literal_int(c, sem_na(c, e), false, &ok4[0] as ptr<i32>)
+            if ok4[0] == 1 {
+                width = 64
+            }
         }
         if ok2[0] == 1 {
             if amount < 0 or (width > 0 and amount >= (width as i64)) {
@@ -4147,7 +4157,11 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
     let arg_types: ptr<SemIntVec> = sem_iv_new()
     let mut k: i32 = 0
     while k < args.len {
-        sem_iv_push(arg_types, sem_check_expression(c, args.data[k]))
+        let mut want: i32 = 0 - 1
+        if cands.len == 1 and k < sem_ty_nparams(c.t, cands.data[0]) {
+            want = sem_ty_param(c.t, cands.data[0], k)
+        }
+        sem_iv_push(arg_types, sem_check_wanted(c, args.data[k], want))
         k = k + 1
     }
     sem_gc_note_call(c, name, node, arg_types)
@@ -4243,7 +4257,17 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
     if implicit >= 0 {
         return tys.ret[implicit]
     }
-    if sem_builtin_kind(name) != 0 {
+    # A program's own `round` is the one meant when the builtin cannot take a
+    # string (#2517).
+    let mut text_math: bool = false
+    if sem_builtin_kind(name) == TK_F32 {
+        for ti in 0..arg_types.len {
+            if sem_tkind(c, arg_types.data[ti]) == TK_STRING {
+                text_math = true
+            }
+        }
+    }
+    if sem_builtin_kind(name) != 0 and text_math == false {
         return sem_builtin_type(c, name)
     }
     # null is the empty span for a span parameter. An overloaded name is left
@@ -4688,7 +4712,13 @@ function sem_check_struct_fields(c: ptr<Sem>, name: string, first: i32) -> i32 {
     while f != AST_NONE {
         let fname: string = sem_nname(c, f)
         let fval: i32 = sem_na(c, f)
-        let ft: i32 = sem_check_expression(c, fval)
+        let mut want: i32 = 0 - 1
+        for wi in 0..sem_se_nfields(c, se) {
+            if sem_s_eq(sem_se_field_name(c, se, wi), fname) {
+                want = sem_parse_type(c, sem_se_field_type(c, se, wi))
+            }
+        }
+        let ft: i32 = sem_check_wanted(c, fval, want)
         let mut k: i32 = 0
         let mut found: i32 = 0 - 1
         while k < pnames.len {
@@ -5926,6 +5956,31 @@ function sem_check_block(c: ptr<Sem>, b: i32) -> i32 {
 }
 
 # _check_var_decl
+# A tree of plain integer numbers.
+function sem_plain_tree(c: ptr<Sem>, e: i32) -> bool {
+    let k: i32 = sem_nk(c, e)
+    if k == AST_INT {
+        return true
+    }
+    if k == AST_UNARY {
+        return sem_plain_tree(c, sem_na(c, e))
+    }
+    if k == AST_BINOP {
+        return sem_plain_tree(c, sem_na(c, e)) and sem_plain_tree(c, sem_nb(c, e))
+    }
+    return false
+}
+
+# Check `e` where type `want` is expected: plain numbers wanted as a 64-bit
+# integer are worked out in 64 bits, so `1 << 40` is in range (#2517).
+function sem_check_wanted(c: ptr<Sem>, e: i32, want: i32) -> i32 {
+    let before: bool = sem_wide_shift
+    sem_wide_shift = want >= 0 and sem_integer_bit_width(c, want) == 64 and sem_plain_tree(c, e)
+    let t: i32 = sem_check_expression(c, e)
+    sem_wide_shift = before
+    return t
+}
+
 function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
     let name: string = sem_nname(c, s)
     let is_mut: bool = sem_nival(c, s) == 1
@@ -5956,7 +6011,7 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
         sem_define_var(c, name, expected, is_mut)
         return expected
     }
-    let et: i32 = sem_check_expression(c, init)
+    let et: i32 = sem_check_wanted(c, init, if has_ann { sem_parse_type(c, ann) } else { 0 - 1 })
     let mut expected2: i32 = et
     if has_ann {
         expected2 = sem_parse_type(c, ann)
@@ -6048,7 +6103,7 @@ function sem_check_return_stmt(c: ptr<Sem>, s: i32) -> i32 {
     }
     let mut rt: i32 = 0 - 1
     if v != AST_NONE {
-        rt = sem_check_expression(c, v)
+        rt = sem_check_wanted(c, v, c.current_return_type)
         let reported: bool = sem_domain_escape_by_return(c, s, v)
         if reported == false and sem_is_span(c, c.current_return_type) {
             let origin: string = sem_local_borrow_origin(c, v)
@@ -6128,8 +6183,8 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
                 sem_err(c, "cannot write through `" + binding + "`: " + sem_tstr(c, bt) + " is an immutable view (declare it " + sem_format_span_type("span_mut_" + sem_span_element_name(sem_tname(c, bt)), NO_SIZE) + ")")
             }
         }
-        let vt: i32 = sem_check_expression(c, value)
         let tt: i32 = sem_infer_type_quiet(c, lhs)
+        let vt: i32 = sem_check_wanted(c, value, tt)
         let et: i32 = if tt >= 0 { sem_null_as(c, value, vt, tt) } else { vt }
         if tt >= 0 and sem_span_as_pointer(c, value, et, tt, "This assignment") == false {
             if et >= 0 and sem_tkind(c, et) != TK_UNKNOWN and
@@ -6306,8 +6361,8 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
         }
         sem_iv_set(c.sy_mut, sym, 1)
     }
-    let et2: i32 = sem_check_expression(c, value)
     let st: i32 = sem_sym_type(c, sym)
+    let et2: i32 = sem_check_wanted(c, value, st)
     # A local given a new value points where that value points.
     if c.current_function_name as ptr<u8> != null and sem_sm_has(c.static_names, target) == false {
         let stk: i32 = sem_tkind(c, st)
@@ -6366,10 +6421,15 @@ function sem_check_condition(c: ptr<Sem>, cond: i32, what: string) {
 # _check_if_stmt. flowc nests `elif` as an if inside an else block.
 function sem_check_if_stmt(c: ptr<Sem>, s: i32) -> i32 {
     sem_check_condition(c, sem_na(c, s), "If")
+    # A name declared in a branch ends with it (#2517).
+    sem_push_scope(c)
     let then_t: i32 = sem_check_block(c, sem_nb(c, s))
+    sem_pop_scope(c)
     let els: i32 = sem_ncc(c, s)
     if els != AST_NONE {
+        sem_push_scope(c)
         sem_check_block(c, els)
+        sem_pop_scope(c)
         return then_t
     }
     return sem_tmk(c, TK_VOID)
@@ -7296,8 +7356,8 @@ function sem_check_const(c: ptr<Sem>, d: i32) {
     if sem_nival(c, node) == 2 {
         return
     }
-    let et: i32 = sem_check_expression(c, sem_nb(c, node))
     let xt: i32 = sem_parse_type(c, sem_pt_of_ast(c, sem_na(c, node)))
+    let et: i32 = sem_check_wanted(c, sem_nb(c, node), xt)
     if sem_can_coerce(c, et, xt) == false {
         sem_err(c, "Const '" + sem_decl_name(c, d) + "' has type " + sem_tstr(c, et) + " but should be " + sem_tstr(c, xt))
     }
@@ -7333,6 +7393,14 @@ function sem_is_const_scalar(c: ptr<Sem>, e: i32) -> bool {
             item = sem_nnext(c, item)
         }
         return true
+    }
+    # A constant, and arithmetic on constants (#2517).
+    if k == AST_IDENT {
+        let s: i32 = sem_lookup(c, sem_nname(c, e))
+        return s >= 0 and sem_sym_kind(c, s) == SK_CONST
+    }
+    if k == AST_BINOP {
+        return sem_is_const_scalar(c, sem_na(c, e)) and sem_is_const_scalar(c, sem_nb(c, e))
     }
     return false
 }

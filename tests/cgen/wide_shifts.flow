@@ -1,0 +1,14 @@
+# A shift of plain numbers wanted as a 64-bit integer, wherever it is wanted.
+const BIG: i64 = 1 << 41
+struct H { v: i64 }
+function give() -> i64 { return 1 << 40 }
+function take(a: i64) -> i64 { return a }
+function main() -> i32 {
+    let mut x: i64 = 0
+    x = 1 << 42
+    let h: H = H { v: 1 << 43 }
+    println(give(), take(1 << 39), BIG, x, h.v)
+    let u: u64 = 1 << 63
+    println(u)
+    return 0
+}

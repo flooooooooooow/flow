@@ -1,0 +1,7 @@
+# Where 32 bits are wanted, the shift is refused.
+function take(a: i32) -> i64 { return a as i64 }
+function main() -> i32 {
+    let x: i64 = take(1 << 40)
+    println(x)
+    return 0
+}
