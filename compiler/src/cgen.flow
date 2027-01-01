@@ -5532,6 +5532,59 @@ function flowc_cgen_imported_ret_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr
     return AST_NONE
 }
 
+# `ty` read through `base`, where `base` is a `let` bound to a generic call:
+# a type parameter of the callee stands for the call's type argument, so
+# `value` of `over<f64>(x)` is an f64 (#2517).
+function flowc_cgen_from_call(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, base: i32, ty: i32) -> i32 {
+    if ty == AST_NONE or arena.nodes[base].kind != AST_IDENT or arena.nodes[ty].a != AST_NONE {
+        return ty
+    }
+    let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, base)
+    if decl == AST_NONE or arena.nodes[decl].kind != AST_LET or arena.nodes[decl].a != AST_NONE {
+        return ty
+    }
+    let call: i32 = arena.nodes[decl].b
+    if call == AST_NONE or arena.nodes[call].kind != AST_CALL or arena.nodes[call].b == AST_NONE {
+        return ty
+    }
+    let fn: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[call].name_start, arena.nodes[call].name_end)
+    if fn == AST_NONE or arena.nodes[fn].ival <= 0 {
+        return ty
+    }
+    let mut starts: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut ends: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let n: i32 = flowc_cgen_fn_tp_names(src, fn, arena, &starts[0], &ends[0])
+    let idx: i32 = flowc_cgen_find_tp(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, &starts[0], &ends[0], n)
+    let mut ta: i32 = arena.nodes[call].b
+    let mut k: i32 = 0
+    while ta != AST_NONE and k < idx {
+        ta = arena.nodes[ta].next
+        k = k + 1
+    }
+    return if idx >= 0 and ta != AST_NONE { ta } else { ty }
+}
+
+# The return type of the generic function a `let` with no annotation calls,
+# for a field read through it. flowc_cgen_from_call fills in the arguments.
+function flowc_cgen_generic_base(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, base: i32) -> i32 {
+    if arena.nodes[base].kind != AST_IDENT {
+        return AST_NONE
+    }
+    let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, base)
+    if decl == AST_NONE or arena.nodes[decl].kind != AST_LET or arena.nodes[decl].a != AST_NONE {
+        return AST_NONE
+    }
+    let call: i32 = arena.nodes[decl].b
+    if call == AST_NONE or arena.nodes[call].kind != AST_CALL or arena.nodes[call].b == AST_NONE {
+        return AST_NONE
+    }
+    let fn: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[call].name_start, arena.nodes[call].name_end)
+    if fn == AST_NONE or arena.nodes[fn].ival <= 0 {
+        return AST_NONE
+    }
+    return arena.nodes[fn].b
+}
+
 function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     if id == AST_NONE {
         return AST_NONE
@@ -5565,6 +5618,9 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     }
     if kind == AST_FIELD_ACCESS {
         let mut bt: i32 = flowc_cgen_expr_type_node(w, arena, src, arena.nodes[id].a)
+        if bt == AST_NONE {
+            bt = flowc_cgen_generic_base(w, arena, src, arena.nodes[id].a)
+        }
         if bt == AST_NONE and arena.nodes[arena.nodes[id].a].kind == AST_IDENT and cgen_field_base_depth < 8 {
             # The base is a `let` with no annotation: `let q = p` then
             # `q.second`. Its value gives the type. The counter ends a
@@ -5593,7 +5649,8 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
                     if arena.nodes[st].b == AST_NONE {
                         return arena.nodes[f].a
                     }
-                    return flowc_cgen_generic_field_type(arena, src, st, bt, arena.nodes[f].a)
+                    let got: i32 = flowc_cgen_generic_field_type(arena, src, st, bt, arena.nodes[f].a)
+                    return flowc_cgen_from_call(w, arena, src, arena.nodes[id].a, got)
                 }
             }
             f = arena.nodes[f].next
@@ -6016,7 +6073,8 @@ function flowc_cgen_generic_field_ty(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
     let mut f: i32 = arena.nodes[st].a
     while f != AST_NONE {
         if arena.nodes[f].kind == AST_FIELD and flowc_cgen_span_eq(src, arena.nodes[id].name_start, arena.nodes[id].name_end, arena.nodes[f].name_start, arena.nodes[f].name_end) == 1 {
-            return arena.nodes[f].a
+            let got: i32 = flowc_cgen_generic_field_type(arena, src, st, bt, arena.nodes[f].a)
+            return if got == AST_NONE { arena.nodes[f].a } else { flowc_cgen_from_call(w, arena, src, arena.nodes[id].a, got) }
         }
         f = arena.nodes[f].next
     }
