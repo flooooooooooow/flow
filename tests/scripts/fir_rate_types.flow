@@ -26,6 +26,13 @@ function checks() -> i32 {
     if not refused("changed_type", "@fir(0.5, 0.5)\nfunction bad(z: span<f32>, x: Mono48, y: Mono44, n: i32) {}\nfunction main() -> i32 { return 0 }\n", "the input and output are one signal type") {
         return T_FAIL
     }
+    # The @biquad pass did not set the rate the rule reads, so it accepted this.
+    if not refused("changed_type_biquad", "@biquad(0.5, 0.0, 0.0, 0.0, 0.0)\nfunction bad(z: span<f32>, x: Mono48, y: Mono44, n: i32) {}\nfunction main() -> i32 { return 0 }\n", "the input and output are one signal type") {
+        return T_FAIL
+    }
+    if not refused("mixed_chain", FILTER + "@fir(0.5, 0.5)\nfunction other(z: span<f32>, x: Mono44, y: Mono44, n: i32) {}\n@chain(smooth, other)\nfunction both(za: span<f32>, zb: span<f32>, x: Mono48, y: Mono48, n: i32) {}\nfunction main() -> i32 { return 0 }\n", "No matching overload for function 'other'") {
+        return T_FAIL
+    }
     return T_PASS
 }
 

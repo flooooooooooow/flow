@@ -2228,7 +2228,7 @@ export function fir_ptr_elem(g: ptr<FirGen>, p: i32) -> i32 {
 
 # The element type of a parameter whose type is a `distinct type` of
 # `span<f32>` or `span<f64>` declared in this file (#2766): 32, 64 or 0.
-function fir_named_elem(g: ptr<FirGen>, p: i32) -> i32 {
+export function fir_named_elem(g: ptr<FirGen>, p: i32) -> i32 {
     let ns: i32 = g.pt_s[p]
     let len: i32 = g.pt_e[p] - ns
     if len <= 0 or fir_word_end(g, ns) != g.pt_e[p] {
@@ -2589,9 +2589,9 @@ export function fir_header(g: ptr<FirGen>, at: i32, head: i32, attr: string) -> 
         fir_fail(g, at, attr, "the parameters end with the state, input, output and count")
         return 0 - 1
     }
-    # `span<f32>` signals are checked by the filter; only @fir and @biquad.
+    # `span<f32>` signals are checked by the filter. Fixed point takes pointers.
     g.spans = 0
-    if g.q == 0 and (strcmp(attr, "fir") == 0 or strcmp(attr, "biquad") == 0) and fir_span_elem(g, g.np - 3) != 0 {
+    if g.q == 0 and (strcmp(attr, "fir") == 0 or strcmp(attr, "biquad") == 0 or strcmp(attr, "fir_bank") == 0 or strcmp(attr, "biquad_bank") == 0 or strcmp(attr, "chain") == 0) and fir_span_elem(g, g.np - 3) != 0 {
         g.spans = 1
     }
     # A fixed point filter has integer signals.
@@ -2841,6 +2841,7 @@ export function fir_run(src: ptr<u8>, n: i32, cap: i32, name: string, one: (ptr<
     g.target = 0
     g.narrow = 0
     g.spans = 0
+    g.rate = 1
     g.hz = 0
     g.reversed = 0
     g.src = src
