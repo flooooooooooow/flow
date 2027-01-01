@@ -4262,6 +4262,22 @@ TLS as a layer over a socket: a SockLayer for std.socket's streams, for a progra
 | `tls_free` | `(layer: ptr<SockLayer>) -> void` | Every stream with this layer has to be closed first. |
 | `tls_self_signed` | `(cert_file: string, key_file: string, host: string) -> bool` | Write a key and a certificate for `host` that is signed by itself and good for 30 days, for development. Only its owner can read the key file. |
 
+### `tuple.flow`
+
+Flow Standard Library: tuples  `import std.tuple` lets a file write a tuple of 2 to 6 values:
+
+**Structs:** `Tuple2`, `Tuple3`, `Tuple4`, `Tuple5`, `Tuple6`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `tuple2` | `<A, B>(a: A, b: B) -> Tuple2<A, B>` | - |
+| `tuple3` | `<A, B, C>(a: A, b: B, c: C) -> Tuple3<A, B, C>` | - |
+| `tuple4` | `<A, B, C, D>(a: A, b: B, c: C, d: D) -> Tuple4<A, B, C, D>` | - |
+| `tuple5` | `<A, B, C, D, E>(a: A, b: B, c: C, d: D, e: E) -> Tuple5<A, B, C, D, E>` | - |
+| `tuple6` | `<A, B, C, D, E, F>(a: A, b: B, c: C, d: D, e: E, f: F) -> Tuple6<A, B, C, D, E, F>` | - |
+
 ### `ui.flow`
 
 FLOW Terminal UI Helpers  Minimal, dependency-free helpers for building text UIs.
