@@ -73,6 +73,7 @@ function dsp_reset(g: ptr<FirGen>) {
     g.narrow = 0
     g.spans = 0
     g.hz = 0
+    g.reversed = 0
 }
 
 # The items after `@name(`. Returns the offset past `)`, or -1.

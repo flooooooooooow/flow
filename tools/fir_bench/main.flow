@@ -101,6 +101,50 @@ function regret(b: ptr<Bench>, taps: i32) {
     }
 }
 
+# `auto` against `c` on calls shorter than a block.
+function short_calls(b: ptr<Bench>, taps: i32) {
+    let t: string = s_itoa(taps)
+    let sizes: array<i32, 5> = [1, 8, 16, 32, 63]
+    for i in 0 to 5 {
+        let key: string = t + "_s" + s_itoa(sizes[i])
+        b.calls = b.calls + "    let mut c_" + key + ": f64 = 0.0\n    let mut a_" + key + ": f64 = 0.0\n"
+        timed_into(b, "c_fir_" + t, "fir taps=" + t + " form=c", sizes[i], taps, "        c_" + key + " = ns\n")
+        timed_into(b, "f" + t + "_auto", "fir taps=" + t + " form=auto", sizes[i], taps, "        a_" + key + " = ns\n")
+        b.calls = b.calls + "    printf(\"short taps=" + t + " block=" + s_itoa(sizes[i]) + " auto_over_c=%.3f\\n\", a_" + key + " / c_" + key + ")\n"
+    }
+}
+
+# Two cascades of `sections` literal sections each: `@chain` in one loop
+# against the two calls through a buffer.
+function chain_cases(b: ptr<Bench>, sections: i32) {
+    let s: string = s_itoa(sections)
+    let mut taps: string = ""
+    for i in 0 to sections {
+        taps = taps + "0.2, 0.4, 0.2, -0.5, 0.25, "
+    }
+    let sig: string = "(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32)"
+    b.decls = b.decls + "@biquad(" + taps + "form=df2t)\nfunction ca" + s + sig + " {}\n\n@biquad(" + taps + "form=df2t)\nfunction cb" + s + sig + " {}\n\n@chain(ca" + s + ", cb" + s + ")\nfunction cf" + s + "(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\n"
+    b.decls = b.decls + "function one" + s + ARGS + " {\n    cf" + s + "(z, z + 64, x, y, n)\n}\n\nfunction two" + s + ARGS + " {\n    let mut t: array<f32, 256>\n    let mut at: i32 = 0\n    while at < n {\n        let mut m: i32 = 256\n        if m > n - at { m = n - at }\n        ca" + s + "(z, x + at, &t[0], m)\n        cb" + s + "(z + 64, &t[0], y + at, m)\n        at = at + m\n    }\n}\n\n"
+    let label: string = "chain sections=" + s + "+" + s + " form="
+    let sizes: array<i32, 3> = [1, 64, 1024]
+    for i in 0 to 3 {
+        timed(b, "one" + s, label + "one_loop", sizes[i], sections * 10)
+        timed(b, "two" + s, label + "two_calls", sizes[i], sections * 10)
+    }
+}
+
+# A 31 tap half band interpolator by 2, strict and relaxed.
+function halfband_cases(b: ptr<Bench>) {
+    let mut taps: string = ""
+    for k in 0 to 31 {
+        let d: i32 = if k < 15 { 15 - k } else { k - 15 }
+        let v: string = if d == 0 { "0.5" } elif d % 2 == 0 { "0.0" } elif d % 4 == 1 { "0.1" } else { "-0.03" }
+        taps = taps + v + ", "
+    }
+    filter(b, "hb_strict", "@fir(" + taps + "interpolate=2)", "halfband interpolate=2 form=strict", 31)
+    filter(b, "hb_relaxed", "@fir(" + taps + "interpolate=2, relaxed)", "halfband interpolate=2 form=relaxed", 31)
+}
+
 function fir_cases(b: ptr<Bench>, taps: i32) {
     let t: string = s_itoa(taps)
     let label: string = "fir taps=" + t + " form="
@@ -132,8 +176,12 @@ function fir_cases(b: ptr<Bench>, taps: i32) {
     }
     strict_form(b, "f" + t + "_auto", head + ")", label + "auto", taps, true)
     timed(b, "f" + t + "_auto", label + "auto", 1, taps)
+    strict_form(b, "f" + t + "_rev", head + ", form=reversed)", label + "reversed", taps, false)
     regret(b, taps)
     against_c(b, taps)
+    if taps <= 64 {
+        short_calls(b, taps)
+    }
     # Relaxed forms change rounding, so they are outside the regret.
     filter(b, "f" + t + "_tr", head + ", relaxed, form=transposed)", label + "transposed", taps)
     if taps >= 64 {
@@ -185,19 +233,24 @@ function main() -> i32 {
     b.calls = ""
     b.csrc = BASELINE
     b.externs = "    function bench_now() -> f64\n"
-    let taps: array<i32, 8> = [8, 16, 31, 64, 128, 256, 512, 1024]
+    let taps: array<i32, 9> = [8, 16, 31, 32, 64, 128, 256, 512, 1024]
     let check: bool = not s_empty(env("FIR_BENCH_CHECK"))
-    for i in 0 to 8 {
+    for i in 0 to 9 {
         if not check or taps[i] == 16 or taps[i] == 64 or taps[i] == 256 {
             fir_cases(b, taps[i])
         }
+    }
+    if not check {
+        chain_cases(b, 1)
+        chain_cases(b, 4)
+        halfband_cases(b)
     }
     let sections: array<i32, 4> = [1, 4, 8, 16]
     for i in 0 to 4 {
         biquad_cases(b, sections[i])
     }
     # Taps that keep the output near the input, and stable sections.
-    let program: string = "extern {\n    function malloc(size: i64) -> ptr<void>\n    function printf(fmt: string, ...) -> i32\n" + b.externs + "}\n\n" + b.decls + "function main() -> i32 {\n    let h: ptr<f32> = malloc(8192) as ptr<f32>\n    let z: ptr<f32> = malloc(8192) as ptr<f32>\n    let x: ptr<f32> = malloc(65536) as ptr<f32>\n    let y: ptr<f32> = malloc(65536) as ptr<f32>\n    let mut bad: i32 = 0\n    for i in 0 to 16384 { x[i] = (((i * 37) % 19) as f32) / 7.0 - 1.0 }\n    for i in 0 to 2048 {\n        h[i] = 0.4 / ((i + 2) as f32)\n        if i < 80 and i % 5 >= 3 { h[i] = 0.2 }\n    }\n" + b.calls + "    return bad\n}\n"
+    let program: string = "extern {\n    function malloc(size: i64) -> ptr<void>\n    function printf(fmt: string, ...) -> i32\n" + b.externs + "}\n\n" + b.decls + "function main() -> i32 {\n    let h: ptr<f32> = malloc(8192) as ptr<f32>\n    let z: ptr<f32> = malloc(8192) as ptr<f32>\n    let x: ptr<f32> = malloc(65536) as ptr<f32>\n    let y: ptr<f32> = malloc(131072) as ptr<f32>\n    let mut bad: i32 = 0\n    for i in 0 to 16384 { x[i] = (((i * 37) % 19) as f32) / 7.0 - 1.0 }\n    for i in 0 to 2048 {\n        h[i] = 0.4 / ((i + 2) as f32)\n        if i < 80 and i % 5 >= 3 { h[i] = 0.2 }\n    }\n" + b.calls + "    return bad\n}\n"
 
     let root: string = env_or("FLOW_REPO_ROOT", ".")
     let dir: string = root + "/build/fir_bench"
