@@ -1,0 +1,44 @@
+# What the strict checks have to accept, on C and on MLIR: types named with
+# an underscore, every path of a function ending, numbers at the edge of their
+# type, a span of a parameter in a returned struct, `==` in a generic over
+# numbers, and a type that comes from where the value goes. It imports nothing,
+# so the MLIR backend runs the same semantic checker on it.
+struct My_Type { n: i32 }
+struct Box<T> { v: T, n: i32 }
+struct Holder { a: My_Type, b: Box<My_Type> }
+struct View { xs: &[i32] }
+
+function same<T>(a: T, b: T) -> bool { return a == b }
+
+function read(x: My_Type, y: Box<My_Type>) -> i32 { return x.n + y.n }
+
+function both(n: i32) -> i32 { if n > 0 { return 1 } else { return 2 } }
+function forever(n: i32) -> i32 { while true { if n > 0 { return n } } }
+function arms(n: i32) -> i32 { match n { 1 => { return 1 }, _ => { return 2 } } }
+
+function view(xs: &[i32]) -> View { let s = View { xs: xs } return s }
+
+function second(xs: &[i32]) -> i32 { let v: View = view(xs) return v.xs[1] }
+
+function empty<T>() -> Box<T> { let mut b: Box<T> b.n = 0 return b }
+function count(b: Box<i64>) -> i32 { return b.n }
+
+function main() -> i32 {
+    let a: u8 = 255
+    let b: i8 = -128
+    let c: u32 = 0xFFFFFFFF
+    let d: u32 = -1
+    if a as i32 + b as i32 != 127 { return 1 }
+    if c != d { return 2 }
+    if both(1) + forever(2) + arms(3) != 5 { return 3 }
+    if not same(4, 4) { return 4 }
+    let local: array<i32, 3> = [5, 6, 7]
+    if second(local) != 6 { return 5 }
+    let w: Box<i32> = empty()
+    if count(empty()) + w.n != 0 { return 6 }
+    let mut h: Holder
+    h.a.n = 2
+    h.b.n = 3
+    if read(h.a, h.b) != 5 { return 7 }
+    return 0
+}

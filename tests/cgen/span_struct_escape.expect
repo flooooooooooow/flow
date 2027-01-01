@@ -1,0 +1,2 @@
+reject span_struct_escape.flow:3:
+reject span_struct_escape.flow:4:
