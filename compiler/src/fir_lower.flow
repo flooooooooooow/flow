@@ -2457,9 +2457,11 @@ function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
         # One expression: 2^-24 (2^-54) where it is fused and 0 where not.
         fir_tpl(g, " let __fpa: $e = ")
         fir_puts(g, one)
-        fir_tpl(g, " + ($x[0] - $x[0]) let __fpf: $e = __fpa * __fpa - ")
+        # The subtrahend is a variable of the element type: a literal may be
+        # wider, and a product widened before the subtraction is never fused.
+        fir_tpl(g, " + ($x[0] - $x[0]) let __fpb: $e = ")
         fir_puts(g, two)
-        fir_puts(g, " if __fpf != 0.0 {")
+        fir_tpl(g, " let __fpf: $e = __fpa * __fpa - __fpb if __fpf != 0.0 {")
         fir_span(g, body + 1, brace)
         fir_puts(g, " } else {")
     }
