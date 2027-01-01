@@ -1,0 +1,29 @@
+# A struct field can hold a plain C function pointer.
+
+struct Op { f: cfn(i32, i32) -> i32, k: i32 }
+struct Table { fs: array<cfn(i32) -> i32, 2>, n: i32 }
+struct Named<T> { run: cfn(i32) -> i32, v: T }
+
+function add(a: i32, b: i32) -> i32 { return a + b }
+function sub(a: i32, b: i32) -> i32 { return a - b }
+function twice(x: i32) -> i32 { return x * 2 }
+function next(x: i32) -> i32 { return x + 1 }
+
+function main() -> i32 {
+    let mut o: Op = Op { f: add, k: 2 }
+    let g: cfn(i32, i32) -> i32 = o.f
+    if g(40, o.k) != 42 { return 1 }
+    o.f = sub
+    let h: cfn(i32, i32) -> i32 = o.f
+    if h(40, o.k) != 38 { return 2 }
+
+    let t: Table = Table { fs: [twice, next], n: 2 }
+    let t0: cfn(i32) -> i32 = t.fs[0]
+    let t1: cfn(i32) -> i32 = t.fs[1]
+    if t0(5) != 10 or t1(5) != 6 { return 3 }
+
+    let m: Named<i32> = Named<i32> { run: twice, v: 9 }
+    let r: cfn(i32) -> i32 = m.run
+    if r(m.v) != 18 { return 4 }
+    return 0
+}
