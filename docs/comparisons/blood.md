@@ -1336,7 +1336,7 @@ Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/219
 
 ## How Flow models a program
 
-Flow is a general-purpose programming language. Its compiler is written in Flow.
+Flow is a general-purpose programming language.
 Consider what happens when you edit a file. At a fixed revision, a parser maps
 source text to a syntax tree. In an editor, each keystroke produces a new
 revision. The same parser works in both settings. The editor decides when to
