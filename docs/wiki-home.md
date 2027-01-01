@@ -10,7 +10,7 @@
 <a class="wiki-doc" href="book/README.md"><strong>The Flow book</strong><span>Work through the language, from functions to evolving systems.</span></a>
 <a class="wiki-doc" href="guides/README.md"><strong>Guides</strong><span>Use Flow for simulations, audio, graphics, and systems.</span></a>
 <a class="wiki-doc" href="language/README.md"><strong>Language reference</strong><span>Look up syntax, types, and language rules.</span></a>
-<a class="wiki-doc" href="library/stdlib-reference.md"><strong>Standard library</strong><span>Look up common modules and functions.</span></a>
+<a class="wiki-doc" href="library/stdlib-api.md"><strong>Standard library</strong><span>Search modules and function signatures.</span></a>
 <a class="wiki-doc" href="book/appendix-c-command-reference.md"><strong>Command reference</strong><span>Look up commands and flags for the Flow CLI.</span></a>
 </nav>
 </div>

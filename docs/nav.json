@@ -354,36 +354,32 @@
           "path": "language/README.md"
         },
         {
-          "label": "Language Spec",
+          "label": "Language specification",
           "path": "LANGUAGE_SPEC.md"
         },
         {
-          "label": "API Reference",
-          "path": "library/stdlib-reference.md"
+          "label": "Standard library API",
+          "path": "library/stdlib-api.md"
         },
         {
           "label": "Command reference",
           "path": "book/appendix-c-command-reference.md"
         },
         {
-          "label": "API (generated)",
-          "path": "library/stdlib-api.md"
+          "label": "Specification index",
+          "path": "language/spec-index.md"
+        },
+        {
+          "label": "Library guides",
+          "path": "library/stdlib-reference.md"
         }
       ]
     },
     {
       "id": "lang-ref",
       "tab": "reference",
-      "title": "Language fundamentals",
+      "title": "Syntax and declarations",
       "items": [
-        {
-          "label": "Grammar",
-          "path": "language/grammar.md"
-        },
-        {
-          "label": "Formal EBNF",
-          "path": "grammar.ebnf"
-        },
         {
           "label": "Overview",
           "path": "language/overview.md"
@@ -391,14 +387,6 @@
         {
           "label": "Syntax",
           "path": "language/syntax.md"
-        },
-        {
-          "label": "Types",
-          "path": "language/types.md"
-        },
-        {
-          "label": "Type identity",
-          "path": "language/type-identity.md"
         },
         {
           "label": "Variables",
@@ -409,40 +397,68 @@
           "path": "language/functions.md"
         },
         {
-          "label": "Modules",
+          "label": "Imports and exports",
           "path": "language/modules.md"
         },
         {
-          "label": "Modules & Namespacing",
+          "label": "Namespaces",
           "path": "language/modules-namespacing.md"
         },
         {
-          "label": "Testing",
-          "path": "language/testing.md"
+          "label": "Grammar",
+          "path": "language/grammar.md"
+        },
+        {
+          "label": "Formal EBNF",
+          "path": "grammar.ebnf"
         }
       ],
       "collapsed": true
     },
     {
-      "id": "lang-features",
+      "id": "types-values",
       "tab": "reference",
-      "title": "Language features",
+      "title": "Types and expressions",
+      "items": [
+        {
+          "label": "Types",
+          "path": "language/types.md"
+        },
+        {
+          "label": "Type identity",
+          "path": "language/type-identity.md"
+        },
+        {
+          "label": "Value Semantics",
+          "path": "language/value-semantics.md"
+        },
+        {
+          "label": "Ranges and Range Algebra",
+          "path": "language/ranges.md"
+        },
+        {
+          "label": "Declarative Ordering",
+          "path": "language/ordering.md"
+        },
+        {
+          "label": "Vector types",
+          "path": "language/vectors.md"
+        }
+      ],
+      "collapsed": true
+    },
+    {
+      "id": "memory-lifetimes",
+      "tab": "reference",
+      "title": "Memory and lifetimes",
       "items": [
         {
           "label": "Spans",
           "path": "language/spans.md"
         },
         {
-          "label": "Vector types",
-          "path": "language/vectors.md"
-        },
-        {
           "label": "Noalias and restrict",
           "path": "language/noalias.md"
-        },
-        {
-          "label": "Ranges and Range Algebra",
-          "path": "language/ranges.md"
         },
         {
           "label": "Lifetime Domains",
@@ -463,13 +479,17 @@
         {
           "label": "RT / lifetime summaries",
           "path": "language/rt-summaries.md"
-        },
+        }
+      ],
+      "collapsed": true
+    },
+    {
+      "id": "lang-features",
+      "tab": "reference",
+      "title": "Effects and safety",
+      "items": [
         {
-          "label": "Value Semantics",
-          "path": "language/value-semantics.md"
-        },
-        {
-          "label": "Effects Showcase",
+          "label": "Effects and capabilities",
           "path": "effects-showcase.md"
         },
         {
@@ -479,10 +499,6 @@
         {
           "label": "Async via Effects",
           "path": "language/async-effects.md"
-        },
-        {
-          "label": "Declarative Ordering",
-          "path": "language/ordering.md"
         },
         {
           "label": "Safety Profiles",
@@ -510,11 +526,15 @@
     {
       "id": "lang-dsl",
       "tab": "reference",
-      "title": "Domain surfaces",
+      "title": "Models and graphics",
       "items": [
         {
-          "label": "Dynamics DSL",
+          "label": "Dynamics",
           "path": "language/dynamics-dsl.md"
+        },
+        {
+          "label": "Physics DSL",
+          "path": "language/physics-dsl.md"
         },
         {
           "label": "Shaders",
@@ -527,74 +547,6 @@
         {
           "label": "Graphics 3D",
           "path": "language/graphics-3d.md"
-        },
-        {
-          "label": "Physics DSL",
-          "path": "language/physics-dsl.md"
-        }
-      ],
-      "collapsed": true
-    },
-    {
-      "id": "lang-targets",
-      "tab": "reference",
-      "title": "Targets & interop",
-      "items": [
-        {
-          "label": "WebAssembly",
-          "path": "language/wasm.md"
-        },
-        {
-          "label": "eBPF",
-          "path": "language/bpf.md"
-        },
-        {
-          "label": "WASM Crossings",
-          "path": "language/wasm-crossings.md"
-        },
-        {
-          "label": "MLIR Opt Flags",
-          "path": "language/mlir-opt-flags.md"
-        },
-        {
-          "label": "MLIR Autotuning",
-          "path": "language/mlir-autotuning.md"
-        },
-        {
-          "label": "C SIMD Loops",
-          "path": "language/c-simd-loops.md"
-        },
-        {
-          "label": "MLIR Value Semantics",
-          "path": "language/mlir-value-semantics.md"
-        },
-        {
-          "label": "Export ABI",
-          "path": "language/export-abi.md"
-        },
-        {
-          "label": "FFI Buffer ABI",
-          "path": "language/ffi-buffer.md"
-        },
-        {
-          "label": "FFI Boundary Audit",
-          "path": "language/ffi-boundary-audit.md"
-        },
-        {
-          "label": "Copy Elision",
-          "path": "language/copy-elision.md"
-        },
-        {
-          "label": "C Function Pointers",
-          "path": "language/c-fnptr-call.md"
-        },
-        {
-          "label": "GPU report",
-          "path": "gpu/gpu-report.md"
-        },
-        {
-          "label": "GPU tuner",
-          "path": "gpu/gpu-tune.md"
         }
       ],
       "collapsed": true
@@ -602,19 +554,11 @@
     {
       "id": "stdlib",
       "tab": "reference",
-      "title": "Standard library",
+      "title": "Text, data and OS",
       "items": [
         {
           "label": "Strings and text I/O",
           "path": "library/strings.md"
-        },
-        {
-          "label": "Processes",
-          "path": "library/process.md"
-        },
-        {
-          "label": "HTTP",
-          "path": "library/http.md"
         },
         {
           "label": "Regular Expressions",
@@ -625,13 +569,33 @@
           "path": "library/json-path.md"
         },
         {
+          "label": "Byte Buffer",
+          "path": "library/bytebuf.md"
+        },
+        {
+          "label": "Processes",
+          "path": "library/process.md"
+        },
+        {
+          "label": "HTTP",
+          "path": "library/http.md"
+        },
+        {
           "label": "errno and Signals",
           "path": "library/os.md"
         },
         {
-          "label": "Byte Buffer",
-          "path": "library/bytebuf.md"
-        },
+          "label": "Orchestrate",
+          "path": "library/orchestrate.md"
+        }
+      ],
+      "collapsed": true
+    },
+    {
+      "id": "library-storage",
+      "tab": "reference",
+      "title": "Storage and allocation",
+      "items": [
         {
           "label": "Memory",
           "path": "library/memory.md"
@@ -641,40 +605,12 @@
           "path": "library/memory-profile.md"
         },
         {
-          "label": "GPU Graph",
-          "path": "library/gpu-graph.md"
-        },
-        {
-          "label": "GPU Memory",
-          "path": "library/gpu-memory.md"
-        },
-        {
-          "label": "GPU Resource Types",
-          "path": "library/gpu-resource-types.md"
-        },
-        {
-          "label": "GPU Render Jobs",
-          "path": "library/gpu-render.md"
-        },
-        {
-          "label": "GPU Tensors",
-          "path": "library/gpu-tensor.md"
-        },
-        {
           "label": "Tiny Pointers",
           "path": "library/tiny-pointers.md"
         },
         {
           "label": "Tiny Pointers: Variable Values",
           "path": "library/tiny-pointers-variable-values.md"
-        },
-        {
-          "label": "Orchestrate",
-          "path": "library/orchestrate.md"
-        },
-        {
-          "label": "Flow Numerics",
-          "path": "packages/flow-numerics.md"
         }
       ],
       "collapsed": true
@@ -682,7 +618,7 @@
     {
       "id": "stdlib-domains",
       "tab": "reference",
-      "title": "Domain libraries",
+      "title": "Audio and numerics",
       "items": [
         {
           "label": "Audio DSP",
@@ -719,6 +655,38 @@
         {
           "label": "BLAS Bindings",
           "path": "blas-bindings.md"
+        },
+        {
+          "label": "Flow Numerics",
+          "path": "packages/flow-numerics.md"
+        }
+      ],
+      "collapsed": true
+    },
+    {
+      "id": "gpu-api",
+      "tab": "reference",
+      "title": "GPU library",
+      "items": [
+        {
+          "label": "GPU Graph",
+          "path": "library/gpu-graph.md"
+        },
+        {
+          "label": "GPU Memory",
+          "path": "library/gpu-memory.md"
+        },
+        {
+          "label": "GPU Resource Types",
+          "path": "library/gpu-resource-types.md"
+        },
+        {
+          "label": "GPU Render Jobs",
+          "path": "library/gpu-render.md"
+        },
+        {
+          "label": "GPU Tensors",
+          "path": "library/gpu-tensor.md"
         }
       ],
       "collapsed": true
@@ -726,11 +694,15 @@
     {
       "id": "tools-reference",
       "tab": "reference",
-      "title": "Commands and targets",
+      "title": "Build, test and debug",
       "items": [
         {
           "label": "Running Flow",
           "path": "language/flow-run.md"
+        },
+        {
+          "label": "Testing",
+          "path": "language/testing.md"
         },
         {
           "label": "Debugging",
@@ -743,10 +715,91 @@
         {
           "label": "Compiled-program cold start",
           "path": "language/cold-start.md"
+        }
+      ],
+      "collapsed": true,
+      "category": "tooling"
+    },
+    {
+      "id": "lang-targets",
+      "tab": "reference",
+      "title": "Targets and interop",
+      "items": [
+        {
+          "label": "Export ABI",
+          "path": "language/export-abi.md"
+        },
+        {
+          "label": "FFI Buffer ABI",
+          "path": "language/ffi-buffer.md"
+        },
+        {
+          "label": "C Function Pointers",
+          "path": "language/c-fnptr-call.md"
+        },
+        {
+          "label": "FFI Boundary Audit",
+          "path": "language/ffi-boundary-audit.md"
+        },
+        {
+          "label": "WebAssembly",
+          "path": "language/wasm.md"
+        },
+        {
+          "label": "WASM Crossings",
+          "path": "language/wasm-crossings.md"
         },
         {
           "label": "Python Target",
           "path": "python-target.md"
+        },
+        {
+          "label": "eBPF",
+          "path": "language/bpf.md"
+        }
+      ],
+      "collapsed": true
+    },
+    {
+      "id": "codegen",
+      "tab": "reference",
+      "title": "Compiler optimizations",
+      "items": [
+        {
+          "label": "MLIR Opt Flags",
+          "path": "language/mlir-opt-flags.md"
+        },
+        {
+          "label": "MLIR Autotuning",
+          "path": "language/mlir-autotuning.md"
+        },
+        {
+          "label": "MLIR Value Semantics",
+          "path": "language/mlir-value-semantics.md"
+        },
+        {
+          "label": "C SIMD Loops",
+          "path": "language/c-simd-loops.md"
+        },
+        {
+          "label": "Copy Elision",
+          "path": "language/copy-elision.md"
+        }
+      ],
+      "collapsed": true
+    },
+    {
+      "id": "gpu-tools",
+      "tab": "reference",
+      "title": "GPU tools",
+      "items": [
+        {
+          "label": "GPU report",
+          "path": "gpu/gpu-report.md"
+        },
+        {
+          "label": "GPU tuner",
+          "path": "gpu/gpu-tune.md"
         },
         {
           "label": "vgpu conformance",
@@ -1140,7 +1193,6 @@
     "research/recognition-ssa.md": "Maintainer material linked from project/README.md.",
     "research/schur_lattice_allpass/README.md": "Maintainer material linked from project/README.md.",
     "research/compiler-optimization-2026.md": "Maintainer material linked from project/README.md.",
-    "language/spec-index.md": "Detailed specification index linked from language/README.md.",
     "library/autodiff-guide.md": "Compatibility page for library/autodiff.md.",
     "design/flow-model-dot-calls.md": "Proposed model-call syntax, linked from project/Questions.md.",
     "comparisons/c.md": "Compatibility link to the consolidated comparisons page.",

@@ -609,7 +609,7 @@ function buildPageToc(container) {
     const tocCol = document.getElementById('tocColumn');
     const tocNav = document.getElementById('pageToc');
     assignHeadingIds(container);
-    const headings = [...container.querySelectorAll('h2, h3')].filter(h => !h.closest('[hidden]'));
+    const headings = [...container.querySelectorAll('h2, h3, [data-toc-label]')].filter(h => !h.closest('[hidden]'));
 
     tocObserver?.disconnect();
     tocObserver = null;
@@ -630,10 +630,10 @@ function buildPageToc(container) {
     const links = new Map();
     headings.forEach((h) => {
         const li = document.createElement('li');
-        if (h.tagName === 'H3') li.className = 'toc-h3';
+        if (h.tagName === 'H3' || h.dataset.tocLabel) li.className = 'toc-h3';
         const a = document.createElement('a');
         a.href = docHash(currentPath + "#" + h.id);
-        a.textContent = h.textContent;
+        a.textContent = h.dataset.tocLabel || h.textContent;
         const mobile = a.cloneNode(true);
         mobile.className = li.className;
         mobileLinks.appendChild(mobile);
@@ -764,7 +764,14 @@ function isRunnablePage(path) {
 function wireInternalLinks(container, basePath) {
     container.querySelectorAll('a[href]').forEach((a) => {
         const href = a.getAttribute('href');
-        if (!href || href.startsWith('http') || href.startsWith('#') || href.startsWith('mailto:')) return;
+        if (!href || href.startsWith('http') || href.startsWith('mailto:')) return;
+        if (href.startsWith('#')) {
+            const id = href.slice(1);
+            if (id && container.querySelector('#' + CSS.escape(id))) {
+                a.href = docHash(basePath + href);
+            }
+            return;
+        }
         const resolved = comparisonRoute(resolveRelative(basePath, href));
         const sourceUrl = repoSourceUrl(resolved);
         if (sourceUrl) {
@@ -1034,7 +1041,19 @@ async function loadDoc(path, fromRoute = false) {
             content.innerHTML = `<pre class="code-panel"><code class="language-yaml">${escapeHtml(text)}</code></pre>`;
             highlightCode(content);
         } else {
-            content.innerHTML = marked.parse(text);
+            if (['language/README.md', 'library/stdlib-api.md', 'LANGUAGE_SPEC.md',
+                'book/appendix-c-command-reference.md'].includes(path)) {
+                const { renderReference } = await import('./assets/reference.js');
+                if (request !== documentRequest) return;
+                const draft = document.createElement('div');
+                if (path !== 'library/stdlib-api.md') draft.innerHTML = marked.parse(text);
+                await renderReference(draft, path, anchor);
+                if (request !== documentRequest) return;
+                content.replaceChildren(...draft.childNodes);
+            } else {
+                content.innerHTML = marked.parse(text);
+            }
+            assignHeadingIds(content);
             transformAdmonitions(content);
             annotateChangelogHeadings(content);
             rewriteMediaUrls(content, path);
@@ -1065,9 +1084,10 @@ async function loadDoc(path, fromRoute = false) {
             addHeadingAnchors(content);
             if (anchor) {
                 const target = document.getElementById(anchor);
-                if (target) requestAnimationFrame(() => {
+                if (target?.matches('h1')) window.scrollTo({ top: 0, behavior: 'instant' });
+                else if (target) requestAnimationFrame(() => {
                     if (request === documentRequest) target.scrollIntoView({
-                        behavior: path === 'comparison.md' ? 'instant' : 'smooth', block: 'start'
+                        behavior: path === 'comparison.md' || activeTab === 'reference' ? 'instant' : 'smooth', block: 'start'
                     });
                 });
             }
@@ -1093,14 +1113,11 @@ async function loadDoc(path, fromRoute = false) {
         addStatusBadges(titleEl, path);
 
         if (!path.endsWith('.ebnf')) {
-            const firstP = content.querySelector('blockquote, p');
-            if (firstP && firstP.textContent.length < 220) {
-                leadEl.textContent = firstP.textContent;
+            const lead = [...content.children].find(el => !el.matches('h1, a[id]:empty, .ref-lookup'));
+            if (lead?.matches('p, blockquote') && lead.textContent.length < 220) {
+                leadEl.replaceChildren(...lead.childNodes);
                 leadEl.hidden = false;
-                // Only a leading subtitle gets promoted into the header; drop
-                // the original so it does not read twice.
-                const lead = [...content.children].find((el) => el.tagName !== 'H1');
-                if (lead === firstP) firstP.remove();
+                lead.remove();
             }
         }
 

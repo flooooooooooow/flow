@@ -495,6 +495,24 @@ function verify_reader_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme: st
     check(failures, theme, "no errors after reader navigation", ft_list_len(errors) == 0, py_list_repr(errors, 3))
 }
 
+function verify_reference_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme: string, tag: string) {
+    let _index: ptr<Json> = eval_ok(c, "loadDoc('language/README.md')", tag)
+    check(failures, theme, "reference finds a qualified export", eval_bool(c,
+        "new Promise(resolve => {const input=document.querySelector('.ref-query input'); if(!input) return resolve(false);" +
+        "input.value='std.string.str_parse_f64'; input.dispatchEvent(new Event('input')); const end=Date.now()+5000;" +
+        "const poll=()=>{const a=document.querySelector('.ref-result'); if(a) return resolve(decodeURIComponent(a.hash)==='#library/stdlib-api.md#stringflow--str_parse_f64');" +
+        "if(Date.now()>end) return resolve(false); setTimeout(poll,50);}; poll();})", tag) == 1, "")
+    let _api: ptr<Json> = eval_ok(c, "loadDoc('library/stdlib-api.md#audioioflow--audio_device_ok')", tag)
+    check(failures, theme, "export after multiline declaration is reachable", eval_bool(c,
+        "document.querySelector('.ref-function.ref-target a')?.textContent === 'audio_device_ok' && document.querySelector('.ref-module-name')?.textContent === 'std.audio.io'", tag) == 1, "")
+    let _overloads: ptr<Json> = eval_ok(c, "loadDoc('library/stdlib-api.md#autodiffflow')", tag)
+    check(failures, theme, "overloads have distinct links", eval_bool(c,
+        "(() => {const links=[...document.querySelectorAll('.ref-function a')].filter(a=>a.textContent==='add'); return links.length>1 && new Set(links.map(a=>a.hash)).size===links.length;})()", tag) == 1, "")
+    let _cli: ptr<Json> = eval_ok(c, "loadDoc('book/appendix-c-command-reference.md#cmd-flow-run-file')", tag)
+    check(failures, theme, "command permalink selects its row", eval_bool(c,
+        "document.querySelector('tr.ref-target code')?.textContent==='flow run FILE' && !!document.querySelector('tr.ref-target .ref-copy')", tag) == 1, "")
+}
+
 function verify_comparison_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme: string, tag: string) {
     let _wide: ptr<Json> = cdp_call(c, "Emulation.setDeviceMetricsOverride", "{\"width\":1500,\"height\":1000,\"deviceScaleFactor\":1,\"mobile\":false}", true)
     let _load: ptr<Json> = eval_ok(c, "loadDoc('comparison.md')", tag)
@@ -667,6 +685,7 @@ function run_verify() -> i32 {
         check(failures, theme, "read progress advances", progress as ptr<u8> != null and ft_eq(prog, "none") == false and ft_eq(prog, "matrix(0, 0, 0, 1, 0, 0)") == false, prog)
 
         verify_reader_navigation(c, failures, theme, tag)
+        verify_reference_navigation(c, failures, theme, tag)
         verify_comparison_navigation(c, failures, theme, tag)
         cdp_close_page(c)
         t = t + 1
