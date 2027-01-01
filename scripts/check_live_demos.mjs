@@ -581,23 +581,31 @@ async function docsBrowserCheck(wikiRoot, opts) {
                 waitUntil: 'domcontentloaded', timeout: opts.timeout,
             });
             await page.locator('.comparison-menu').waitFor({ timeout: opts.timeout });
-            for (const section of ['c', 'cpp', 'rust', 'zig', 'go', 'python', 'julia', 'mojo', 'rattle']) {
+            for (const section of ['c', 'cpp', 'rust', 'zig', 'go', 'python', 'julia', 'mojo', 'blood', 'rattle']) {
                 await page.locator('.comparison-menu a').filter({
                     hasText: new RegExp('^' + ({ cpp: 'C\\+\\+', c: 'C' }[section] ||
                         section[0].toUpperCase() + section.slice(1)) + '$'),
                 }).click();
                 await page.waitForFunction(id =>
                     decodeURIComponent(location.hash.slice(1)) === 'comparison.md#' + id &&
-                    document.getElementById(id), section, { timeout: opts.timeout });
+                    document.getElementById(id)?.closest('section:not([hidden])'), section, { timeout: opts.timeout });
             }
-            const chartCount = await page.locator('#markdownContent img').count();
-            if (chartCount !== 4) throw new Error('Expected four comparison charts');
-            for (const img of await page.locator('#markdownContent img').all()) {
-                await img.scrollIntoViewIfNeeded();
-                await page.waitForFunction(src => {
-                    const image = [...document.images].find(node => node.src === src);
-                    return image?.complete && image.naturalWidth > 0;
-                }, await img.evaluate(node => node.src), { timeout: opts.timeout });
+            // Charts live in separate views. Exercise each visible group.
+            for (const label of ['Benchmarks', 'Funding and outlook']) {
+                await page.locator('.comparison-menu').getByRole('link', {name:label, exact:true}).click();
+                const images = page.locator('#markdownContent section:not([hidden]) img');
+                await images.first().waitFor({ state: 'attached', timeout: opts.timeout });
+                for (const summary of await page.locator('#markdownContent section:not([hidden]) details:has(img) > summary').all()) {
+                    await summary.click();
+                }
+                if (await images.count() !== 2) throw new Error('Expected two charts in ' + label);
+                for (const img of await images.all()) {
+                    await img.scrollIntoViewIfNeeded();
+                    await page.waitForFunction(src => {
+                        const image = [...document.images].find(node => node.src === src);
+                        return image?.complete && image.naturalWidth > 0;
+                    }, await img.evaluate(node => node.src), { timeout: opts.timeout });
+                }
             }
             await page.setViewportSize({ width: 390, height: 844 });
             await page.locator('.comparison-menu').scrollIntoViewIfNeeded();

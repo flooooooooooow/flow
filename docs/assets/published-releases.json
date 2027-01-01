@@ -1,0 +1,95 @@
+{
+  "asOf": "2027-01-01",
+  "releases": [
+    {
+      "tag": "v2.0.0",
+      "published": "2026-10-13T00:31:17Z",
+      "commit": "c7040155f89c1fd4403c44358557d51f279dbf66",
+      "assets": [
+        "flow-v2.0.0.tar.gz",
+        "flow-v2.0.0.zip",
+        "SHA256SUMS.txt"
+      ]
+    },
+    {
+      "tag": "v1.0.1",
+      "published": "2026-08-23T11:09:26Z",
+      "commit": "4c46f2889b2e2aa176a8cc749865049d2ecc50c7",
+      "assets": [
+        "flow-v1.0.1.tar.gz",
+        "flow-v1.0.1.zip",
+        "SHA256SUMS.txt"
+      ]
+    },
+    {
+      "tag": "v1.0.0",
+      "published": "2026-08-22T09:52:10Z",
+      "commit": "5486a51a7599a254ddfed8af70b04d27c6306b38",
+      "assets": [
+        "flow-v1.0.0.tar.gz",
+        "flow-v1.0.0.zip",
+        "SHA256SUMS.txt"
+      ]
+    },
+    {
+      "tag": "v0.11.1",
+      "published": "2026-08-14T09:28:43Z",
+      "commit": "81376e5e00b65592a356278f162266d0b66460fe",
+      "assets": [
+        "flow-v0.11.1.tar.gz",
+        "flow-v0.11.1.zip",
+        "SHA256SUMS.txt"
+      ]
+    },
+    {
+      "tag": "v0.11.0",
+      "published": "2026-08-13T23:48:48Z",
+      "commit": "eae987704cb13da0e1ee0fe66cae35bfee791a8d",
+      "assets": [
+        "flow-v0.11.0.tar.gz",
+        "flow-v0.11.0.zip",
+        "SHA256SUMS.txt"
+      ]
+    },
+    {
+      "tag": "v0.10.0",
+      "published": "2026-08-08T05:02:38Z",
+      "commit": "b46d284839dd9bcdec4c31141c7a8f81cfaa4182",
+      "assets": [
+        "flow-v0.10.0.tar.gz",
+        "flow-v0.10.0.zip",
+        "SHA256SUMS.txt"
+      ]
+    },
+    {
+      "tag": "v0.9.0",
+      "published": "2026-08-05T20:34:17Z",
+      "commit": "8751d8ea9f483dc5046b9e204b3fc4df2fb4560a",
+      "assets": [
+        "flow-v0.9.0.tar.gz",
+        "flow-v0.9.0.zip",
+        "SHA256SUMS.txt"
+      ]
+    },
+    {
+      "tag": "v0.8.0",
+      "published": "2026-08-05T11:24:54Z",
+      "commit": "f916f4913c26505612eb104c5b568fa52f306414",
+      "assets": [
+        "flow-v0.8.0.tar.gz",
+        "flow-v0.8.0.zip",
+        "SHA256SUMS.txt"
+      ]
+    },
+    {
+      "tag": "v0.7.0",
+      "published": "2026-08-05T11:25:22Z",
+      "commit": "9eb9b61094a4da5e559b4cc4380c007691ec4d52",
+      "assets": [
+        "flow-v0.7.0.tar.gz",
+        "flow-v0.7.0.zip",
+        "SHA256SUMS-0.7.0.txt"
+      ]
+    }
+  ]
+}
