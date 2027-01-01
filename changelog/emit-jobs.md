@@ -1,2 +1,1 @@
-- `FLOWC_EMIT_JOBS=N` writes the C of up to N modules at a time, on Linux and macOS. The output is
-  the same bytes as with one job, which stays the default. See #2593.
+- A bundle emits its modules in parallel by default, up to 8 jobs, never more than the cores or one per 256 MB free. `FLOWC_EMIT_JOBS=1` keeps one job (#2593).

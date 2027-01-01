@@ -1,0 +1,47 @@
+# @module tools.cc_timer
+# @means  Stand in for a C compiler and record when it ran (#2593).
+#
+# tools/build_trials puts a copy of this program, named `clang`, first on
+# PATH. It runs CC_TIMER_REAL with the same arguments and, for a call that
+# compiles or links, appends the start and end in microseconds to
+# CC_TIMER_LOG.
+
+import "tools/flow_cli/sys.flow"
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function snprintf(s: ptr<u8>, n: i64, fmt: string, ...) -> i32
+    function malloc(size: i64) -> ptr<void>
+}
+
+function micros() -> string {
+    let buf: ptr<u8> = malloc(32) as ptr<u8>
+    let _n: i32 = snprintf(buf, 32, "%lld", now_ns() / (1000 as i64))
+    return buf as string
+}
+
+function main() -> i32 {
+    let real: string = env("CC_TIMER_REAL")
+    if s_len(real) == 0 {
+        errln("cc_timer: set CC_TIMER_REAL")
+        return 2
+    }
+    let argv: ptr<ProcStrs> = sl_of1(real)
+    let mut work: bool = false
+    let mut i: i32 = 1
+    while i < proc_argc() {
+        let a: string = proc_argv(i)
+        if s_eq(a, "-o") or s_eq(a, "-c") {
+            work = true
+        }
+        sl_push(argv, a)
+        i = i + 1
+    }
+    let start: string = micros()
+    let rc: i32 = run_argv(argv)
+    let log: string = env("CC_TIMER_LOG")
+    if work and s_len(log) > 0 {
+        let _w: bool = append_text(log, start + " " + micros() + "\n")
+    }
+    return rc
+}
