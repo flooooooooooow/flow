@@ -1267,6 +1267,7 @@
   "unlisted": {
     "coverage_plan.md": "internal test-coverage plan, not reader documentation",
     "discord-webhooks.md": "operations runbook for the project's Discord integration",
+    "project/ci-pipeline.md": "how CI splits, stores and shares checks, for maintainers",
     "project/direct-push.md": "how listed documentation files land on main without a pull request",
     "project/ISSUE_CLOSEOUT.md": "internal issue-closure process",
     "project/archive-tags.md": "maintainer index of archive/* git tags, not reader documentation",
