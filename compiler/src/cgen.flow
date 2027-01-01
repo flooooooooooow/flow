@@ -479,6 +479,96 @@ export function flowc_cgen_is_libc_clash(src: ptr<u8>, s: i32, e: i32) -> i32 {
     return 0
 }
 
+# 1 for a function of the C library or POSIX that the two tables above and
+# flowc_cgen_is_libc_fn leave out. A Flow definition of such a name takes the
+# symbol prefix __flowc_libc_ (#2610): with the plain name it clashes with the
+# header's declaration in C, and at link time it replaces the library's
+# function, for the library's own callers too.
+export function flowc_cgen_is_libc_symbol(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let names: string = "|accept|access|alarm|bind|brk|chdir|chown|chroot|close|closedir|closelog|connect|crypt|ctermid|daemon|dup|dup2|encrypt|execl|execle|execlp|execv|execve|execvp|fchdir|fchmod|fchown|fcntl|fdatasync|flock|fork|fpathconf|freeaddrinfo|fsync|ftruncate|getaddrinfo|getcwd|getegid|geteuid|getgid|getgroups|gethostbyaddr|gethostbyname|gethostid|gethostname|getlogin|getnameinfo|getopt|getpeername|getpgid|getpgrp|getpid|getppid|getpriority|getrlimit|getrusage|getsid|getsockname|getsockopt|getuid|glob|globfree|htonl|htons|ioctl|isatty|kill|killpg|lchown|link|listen|lockf|lseek|mkfifo|mknod|mlock|mmap|mprotect|msync|munlock|munmap|nice|ntohl|ntohs|open|openat|opendir|openlog|pathconf|pause|pipe|poll|posix_spawn|pread|pselect|pwrite|raise|read|readdir|readlink|readv|recv|recvfrom|recvmsg|rewinddir|rmdir|sbrk|seekdir|select|send|sendmsg|sendto|setegid|seteuid|setgid|setpgid|setpriority|setregid|setreuid|setrlimit|setsid|setsockopt|setuid|shutdown|sigaction|signal|sleep|socket|socketpair|statvfs|swab|symlink|sync|sysconf|syslog|tcgetpgrp|tcsetpgrp|telldir|truncate|ttyname|ualarm|uname|unlink|usleep|utime|utimes|vfork|write|writev|"
+    let nl: i32 = strlen(names) as i32
+    let mut i: i32 = 0
+    while i < nl {
+        if names[i] == 124 {
+            let mut j: i32 = 0
+            while s + j < e and i + 1 + j < nl and names[i + 1 + j] == src[s + j] {
+                j = j + 1
+            }
+            if s + j == e and i + 1 + j < nl and names[i + 1 + j] == 124 {
+                return 1
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# 1 when function `fn` is marked @flow_api: C calls it by its plain name.
+export function flowc_cgen_is_flow_api(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
+    let mut i: i32 = 0
+    while i < fn {
+        if arena.nodes[i].kind == AST_ATTR and arena.nodes[i].b == fn and flowc_cgen_span_is(src, arena.nodes[i].name_start, arena.nodes[i].name_end, "flow_api") == 1 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# 1 when function `fn` of this module is emitted with the symbol prefix. A
+# declaration without a body names the C function, a @flow_api function and
+# a library unit (FLOWC_LIBRARY=1) keep plain names for their C callers.
+function flowc_cgen_fn_takes_prefix(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
+    if fn == AST_NONE or arena.nodes[fn].c == AST_NONE or arena.nodes[fn].ival != 0 or arena.nodes[fn].name_start < 0 {
+        return 0
+    }
+    if flowc_cgen_is_libc_symbol(src, arena.nodes[fn].name_start, arena.nodes[fn].name_end) == 0 or flowc_cgen_library_mode() == 1 {
+        return 0
+    }
+    return 1 - flowc_cgen_is_flow_api(arena, src, fn)
+}
+
+# Write __flowc_libc_ when the function named ns..ne takes it: one of this
+# module, or one an earlier module of the bundle recorded.
+function flowc_cgen_put_libc_prefix(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) {
+    if flowc_cgen_is_libc_symbol(src, ns, ne) == 0 {
+        return
+    }
+    let fn: i32 = flowc_cgen_find_fn(arena, src, ns, ne)
+    if fn != AST_NONE {
+        if flowc_cgen_fn_takes_prefix(arena, src, fn) == 1 {
+            flowc_cgen_puts(w, "__flowc_libc_")
+        }
+        return
+    }
+    # The record is `%name\0\0` (flowc_cgen_sig_put_user_libc).
+    let buf: ptr<u8> = w[0].sigs
+    let blen: i32 = w[0].sigs_len
+    if buf == null {
+        return
+    }
+    let mut p: i32 = 0
+    while p < blen {
+        let mut k: i32 = 0
+        while p + k < blen and buf[p + k] != 0 {
+            k = k + 1
+        }
+        let mut v: i32 = p + k + 1
+        if v >= blen {
+            return
+        }
+        let value: i32 = v
+        while v < blen and buf[v] != 0 {
+            v = v + 1
+        }
+        if buf[p] == 37 and v == value and flowc_cgen_span_eq_buf(src, ns, ne, buf, p + 1, p + k) == 1 {
+            flowc_cgen_puts(w, "__flowc_libc_")
+            return
+        }
+        p = v + 1
+    }
+}
+
 # 1 when `init` is a plain function: a function of this module, a
 # parameter of function type, a local bound to a lambda that captures
 # nothing (those are emitted as plain C function pointers), or a cast to a
@@ -1710,6 +1800,7 @@ function flowc_cgen_try_sret_call_into(w: ptr<CgenBuf>, arena: AstArena, src: pt
     if flowc_cgen_fn_is_overloaded(arena, src, fn) == 1 {
         flowc_cgen_put_mangled_fn(w, arena, src, fn)
     } else {
+        flowc_cgen_put_libc_prefix(w, arena, src, arena.nodes[fn].name_start, arena.nodes[fn].name_end)
         flowc_cgen_put_ident(w, src, arena.nodes[fn].name_start, arena.nodes[fn].name_end)
     }
     flowc_cgen_putc(w, 40)
@@ -3377,6 +3468,9 @@ function flowc_cgen_fn_is_overloaded(arena: AstArena, src: ptr<u8>, id: i32) -> 
 # Emit a mangled function name: name_type1_type2_...
 # For example, pick(x: i32) -> pick_i32, pick(x: u32) -> pick_u32
 function flowc_cgen_put_mangled_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, fn_id: i32) {
+    if arena.nodes[fn_id].a == AST_NONE and flowc_cgen_fn_takes_prefix(arena, src, fn_id) == 1 {
+        flowc_cgen_puts(w, "__flowc_libc_")
+    }
     flowc_cgen_put_span(w, src, arena.nodes[fn_id].name_start, arena.nodes[fn_id].name_end)
     let mut param: i32 = arena.nodes[fn_id].a
     while param != AST_NONE {
@@ -6299,7 +6393,10 @@ function flowc_cgen_user_libc_define(w: ptr<CgenBuf>, src: ptr<u8>, fn: i32, are
 # Record `%name\0Struct\0` (or `%name\0\0` when every call is routed) for a
 # function flowc_cgen_user_libc_kind renames, for later bundle modules.
 function flowc_cgen_sig_put_user_libc(arena: AstArena, src: ptr<u8>, buf: ptr<u8>, cap: i32, len: i32, fn: i32) -> i32 {
-    let k: i32 = flowc_cgen_user_libc_kind(arena, src, fn)
+    let mut k: i32 = flowc_cgen_user_libc_kind(arena, src, fn)
+    if k == AST_NONE and flowc_cgen_fn_takes_prefix(arena, src, fn) == 1 {
+        k = fn
+    }
     if k == AST_NONE {
         return len
     }
@@ -8897,6 +8994,7 @@ function flowc_cgen_emit_fat_thunks(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 flowc_cgen_puts(w, "__flowc_lambda_")
                 flowc_cgen_put_i32(w, 0 - arena.nodes[f].name_start)
             } else {
+                flowc_cgen_put_libc_prefix(w, arena, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
                 flowc_cgen_put_ident(w, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
             }
             flowc_cgen_putc(w, 40)
@@ -10727,6 +10825,9 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             flowc_cgen_puts(w, "0")
             return
         }
+        if flowc_cgen_is_libc_symbol(src, arena.nodes[id].name_start, arena.nodes[id].name_end) == 1 and flowc_cgen_scoped_decl(w, arena, src, id) == AST_NONE {
+            flowc_cgen_put_libc_prefix(w, arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+        }
         flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
         return
     }
@@ -11940,6 +12041,9 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 }
                 if w[0].in_lambda != 0 and flowc_cgen_is_captured(w, src, ns, ne) == 1 {
                     flowc_cgen_puts(w, "_env->")
+                }
+                if is_closure == 0 {
+                    flowc_cgen_put_libc_prefix(w, arena, src, ns, ne)
                 }
                 flowc_cgen_put_ident(w, src, ns, ne)
                 if is_closure == 1 {
@@ -16382,6 +16486,7 @@ function flowc_cgen_put_na_fn_name(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         flowc_cgen_put_mangled_fn(w, arena, src, id)
         return
     }
+    flowc_cgen_put_libc_prefix(w, arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
     flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
 }
 
@@ -16389,6 +16494,7 @@ function flowc_cgen_put_callee_name(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
     if flowc_noalias_call_use_clone(arena, src, call) == 1 {
         flowc_cgen_puts(w, "__flowc_na_")
     }
+    flowc_cgen_put_libc_prefix(w, arena, src, arena.nodes[call].name_start, arena.nodes[call].name_end)
     flowc_cgen_put_ident(w, src, arena.nodes[call].name_start, arena.nodes[call].name_end)
 }
 
@@ -18405,6 +18511,7 @@ function flowc_cgen_emit_export_alias(w: ptr<CgenBuf>, arena: AstArena, src: ptr
     if flowc_cgen_count_overloads(arena, src, ns, ne) > 1 {
         flowc_cgen_put_mangled_fn(w, arena, src, fn)
     } else {
+        flowc_cgen_put_libc_prefix(w, arena, src, ns, ne)
         flowc_cgen_put_ident(w, src, ns, ne)
     }
     flowc_cgen_putc(w, 40)

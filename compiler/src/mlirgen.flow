@@ -112,7 +112,7 @@ import .mlir_complex {
 }
 import .mlir_symbol {
     mlg_module_of,
-    mlg_find_fn, mlg_same_params, mlg_put_fn_sym, mlg_fn_entry_of,
+    mlg_find_fn, mlg_same_params, mlg_put_fn_sym, mlg_fn_entry_of, mlg_takes_libc_prefix,
     mlg_add_fn, mlg_is_name_char
 }
 import .mlir_clayout { MLG_C_PREAMBLE, mlg_ctype_mt, mlg_ct_puts, mlg_ct_put }
@@ -26581,7 +26581,7 @@ function mlg_lc_declared(m: ptr<Mlg>, name: string) -> i32 {
     let mut i: i32 = 0
     while i < m[0].nfn {
         let f: i32 = m[0].fn_node[i]
-        if mlg_span_is(m, mlg_ns(m, f), mlg_ne(m, f), name) == 1 and mlg_libc_mode(m, i) == 0 {
+        if mlg_span_is(m, mlg_ns(m, f), mlg_ne(m, f), name) == 1 and mlg_libc_mode(m, i) == 0 and mlg_takes_libc_prefix(m, i) == 0 {
             return 1
         }
         i = i + 1

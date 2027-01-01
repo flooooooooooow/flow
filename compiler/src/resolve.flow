@@ -36,7 +36,7 @@ import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place, flowc_task_blocks_reset }
 import .cap_state { flowc_cap_state_expand_in_place }
-import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads }
+import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads, flowc_cgen_is_libc_symbol }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
 import .sem_model { Sem, sem_new, sem_add_module }
@@ -5312,12 +5312,16 @@ function flowc_resolve_emit_renames(buf: ptr<u8>, len: i32, mi: i32, undef: i32,
         if em == mi and flowc_resolve_needs_rename(buf, len, e) == 1 {
             let name: string = (buf + (e + 2)) as string
             let nl: i32 = strlen(name) as i32
-            if n + 6 * nl + 192 >= cap {
+            if n + 8 * nl + 256 >= cap {
                 return 0 - 1
             }
             n = flowc_resolve_put_rename(out, n, "", name, mi, undef)
             n = flowc_resolve_put_rename(out, n, "__flowc_fnadapt_", name, mi, undef)
             n = flowc_resolve_put_rename(out, n, "__flowc_na_", name, mi, undef)
+            # A C library name is emitted with a prefix already (#2610).
+            if flowc_cgen_is_libc_symbol(buf + (e + 2), 0, nl) == 1 {
+                n = flowc_resolve_put_rename(out, n, "__flowc_libc_", name, mi, undef)
+            }
         }
         e = flowc_resolve_next_entry(buf, e)
     }

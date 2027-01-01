@@ -1,0 +1,10 @@
+# Imported by test_libc_symbol_names: C library names defined in a module.
+export function read(x: i32) -> i32 { return x + 40 }
+export function sync() -> i32 { return 9 }
+function pause(x: i32) -> i32 { return x + 2 }
+export function module_pause(x: i32) -> i32 { return pause(x) }
+
+function main() -> i32 {
+    if read(2) != 42 { return 1 }
+    return 0
+}
