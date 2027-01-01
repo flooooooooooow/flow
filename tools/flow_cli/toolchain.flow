@@ -1019,11 +1019,58 @@ function rt_keep(store: string, name: string, made: string) {
     }
 }
 
+# The compiler behind Apple's /usr/bin stub: the one of the selected developer
+# folder. "" when `path` is not that stub or the choice cannot be told.
+export function apple_cc_behind(path: string) -> string {
+    if not s_eq(uname_s(), "Darwin") or env_isset("TOOLCHAINS") {
+        return ""
+    }
+    if not s_eq(path, "/usr/bin/cc") and not s_eq(path, "/usr/bin/clang") {
+        return ""
+    }
+    let mut dir: string = env("DEVELOPER_DIR")
+    if s_len(dir) == 0 {
+        dir = abs_dir_physical("/var/db/xcode_select_link")
+    }
+    if s_len(dir) == 0 {
+        return ""
+    }
+    let xcode: string = dir + "/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang"
+    if is_file(xcode) {
+        return xcode
+    }
+    let tools: string = dir + "/usr/bin/clang"
+    return if is_file(tools) { tools } else { "" }
+}
+
+function file_stamp(path: string) -> string {
+    return path + " " + s_itoa(file_size(path) as i32) + " " + u32_str((mtime(path) as u64) >> 32) + "." + u32_str(mtime(path) as u64)
+}
+
+# What `cc --version` says. Through Apple's stub that call costs about 20 ms, so
+# the answer is kept with the size and time of the compiler behind the stub.
+# Any other compiler is asked each time, as it may be a wrapper.
+function cc_said(cc: string, path: string) -> string {
+    let behind: string = apple_cc_behind(path)
+    if s_len(behind) == 0 {
+        return capture(cmd(sl_of2(cc, "--version")))
+    }
+    let f: ptr<Fnv> = fnv_start(14695981039346656037)
+    fnv_str(f, file_stamp(path) + "\n" + file_stamp(behind))
+    let memo: string = cache_dir("flowc_cc") + "/said-" + fnv_text(f)
+    let mut said: string = read_text(memo)
+    if s_len(said) == 0 {
+        said = capture(cmd(sl_of2(cc, "--version")))
+        let _w: bool = write_text(memo, said)
+    }
+    return said
+}
+
 # The identity of the C compiler: what it says of itself and the bytes of its
 # binary. The bytes are hashed once and kept with the size and time they had.
 function cc_identity(cc: string) -> string {
     let path: string = which(cc)
-    let said: string = capture(cmd(sl_of2(cc, "--version")))
+    let said: string = cc_said(cc, path)
     let stamp: string = path + " " + s_itoa(file_size(path) as i32) + " " + u32_str((mtime(path) as u64) >> 32) + "." + u32_str(mtime(path) as u64)
     let f: ptr<Fnv> = fnv_start(14695981039346656037)
     fnv_str(f, stamp)

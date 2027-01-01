@@ -1,0 +1,31 @@
+# Proof for #2593: Apple's compiler stub is followed to the compiler behind it,
+# whose size and time key the remembered answer of `cc --version`.
+
+import "tools/flow_cli/toolchain.flow"
+import "tests/scripts/harness.flow"
+
+function follows() -> i32 {
+    if not s_eq(apple_cc_behind("/usr/local/bin/gcc"), "") { return T_FAIL }
+    if not s_eq(uname_s(), "Darwin") {
+        return if s_eq(apple_cc_behind("/usr/bin/cc"), "") { T_PASS } else { T_FAIL }
+    }
+    let dir: string = t_tmp() + "/developer"
+    let _m: bool = mkdir_p(dir + "/usr/bin")
+    let _w: bool = write_text(dir + "/usr/bin/clang", "x")
+    env_set("DEVELOPER_DIR", dir)
+    let chosen: string = apple_cc_behind("/usr/bin/cc")
+    env_set("TOOLCHAINS", "other")
+    let unsure: string = apple_cc_behind("/usr/bin/cc")
+    env_unset("TOOLCHAINS")
+    env_unset("DEVELOPER_DIR")
+    if not s_eq(chosen, dir + "/usr/bin/clang") or not s_eq(unsure, "") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("apple_cc")
+    t_start()
+    t_end("behind_the_stub", follows())
+    t_done()
+    return 0
+}
