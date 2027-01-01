@@ -502,6 +502,8 @@ function verify_project_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme: s
     let _map: ptr<Json> = eval_ok(c, "loadDoc('ecosystem.md')", tag)
     check(failures, theme, "map resolves qualified functions", eval_bool(c,
         "(()=>{const q=document.querySelector('#flow-map input');if(!q)return false;q.value='std.string.str_parse_f64';q.dispatchEvent(new Event('input'));return [...document.querySelectorAll('.eco-tree a')].some(a=>decodeURIComponent(a.hash)==='#library/stdlib-api.md#stringflow--str_parse_f64')})()", tag) == 1, "")
+    check(failures, theme, "map finds the vehicle library by topic", eval_bool(c,
+        "(()=>{const q=document.querySelector('#flow-map input');if(!q)return false;q.value='tires';q.dispatchEvent(new Event('input'));return [...document.querySelectorAll('.eco-tree a')].some(a=>a.href==='https://flow.quilio.dev/ecosystem/flow-vehicle-sim/')})()", tag) == 1, "")
     let _log: ptr<Json> = eval_ok(c, "loadDoc('project/CHANGELOG.md#v-2-0-0')", tag)
     check(failures, theme, "published release points to checksums", eval_bool(c,
         "document.querySelector('.release-bar select')?.value==='v-2-0-0' && [...document.querySelectorAll('.release-meta a')].some(a=>a.href.endsWith('/v2.0.0/SHA256SUMS.txt'))", tag) == 1, "")

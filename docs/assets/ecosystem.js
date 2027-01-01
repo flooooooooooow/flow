@@ -58,6 +58,14 @@ async function inventory() {
 
 export async function showMap(root, anchor) {
     const rows = await inventory();
+    // Index the published library directory before the wiki wraps its table.
+    for (const tr of root.querySelectorAll('#engineering-libraries + p + table tbody tr')) {
+        const [domain, library, scope] = tr.cells;
+        const link = library?.querySelector('a');
+        if (!link || !scope) continue;
+        rows.push({layer:'Libraries', domain:domain.textContent, name:link.textContent,
+            url:link.href, detail:scope.textContent, members:[]});
+    }
     const map = root.querySelector('#flow-map');
     const input = make('input');
     input.type = 'search';
@@ -111,7 +119,9 @@ export async function showMap(root, anchor) {
         const q = input.value.trim().toLowerCase();
         const matches = [];
         for (const row of rows) {
-            if (!q || [row.name,row.domain,row.layer].some(v => v.toLowerCase().includes(q))) {
+            const fields = [row.name, row.domain, row.layer];
+            if (row.layer === 'Libraries') fields.push(row.detail);
+            if (!q || fields.some(v => v.toLowerCase().includes(q))) {
                 matches.push(row);
             } else {
                 for (const fn of row.members) {
