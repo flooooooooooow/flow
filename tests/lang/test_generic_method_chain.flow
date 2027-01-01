@@ -1,0 +1,32 @@
+# A method of a generic type can be called on the result of a call (#2517).
+
+struct Acc<T> { total: T }
+
+impl<T> Acc<T> {
+    function add(self, x: T) -> Acc<T> { return Acc<T> { total: self.total + x } }
+    function get(self) -> T { return self.total }
+}
+
+function make() -> Acc<i32> { return Acc<i32> { total: 1 } }
+function from(n: i32) -> Acc<i32> { return Acc<i32> { total: n } }
+
+function main() -> i32 {
+    if make().get() != 1 {
+        return 1
+    }
+    if make().add(2).add(3).get() != 6 {
+        return 2
+    }
+    let a: Acc<f64> = Acc<f64> { total: 1.0 }
+    if a.add(2.5).get() != 3.5 {
+        return 3
+    }
+    if from((1 + 2) * 3).add(from(4).add(1).get()).get() != 14 {
+        return 4
+    }
+    let xs: array<Acc<i32>, 2> = [make(), make().add(7)]
+    if xs[1].add(1).get() != 9 {
+        return 5
+    }
+    return 0
+}
