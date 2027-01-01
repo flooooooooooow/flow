@@ -1,0 +1,37 @@
+# A span where a `ptr<T>` is expected is a type error that offers `&s[0]`, in
+# the default lenient mode too (#2700): neither backend can build it.
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const PROGRAM: string = "function main() -> i32 {\n    let mut b: [u8; 4] = [3; 4]\n    let s: span<u8> = b\n    let p: ptr<u8> = s\n    return p[1] as i32 - 3\n}\n"
+
+function check_span_as_pointer() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    let path: string = t_tmp() + "/span_as_pointer.flow"
+    let _w: bool = write_text(path, PROGRAM)
+    let rc: i32 = t_run_argv(sl_of3("./flow", "compile", path))
+    rm_rf("build/span_as_pointer")
+    rm_rf("build/span_as_pointer.c")
+    if rc == 0 {
+        outln("flow compile built a span bound to a pointer")
+        return T_FAIL
+    }
+    if not (a_file_contains(t_out(), "use `&s[0]`") or a_file_contains(t_err(), "use `&s[0]`")) {
+        outln("the error does not offer &s[0]")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("span_as_pointer")
+    t_end("span_as_pointer", check_span_as_pointer())
+    t_done()
+    return 0
+}

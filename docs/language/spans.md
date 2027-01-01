@@ -54,7 +54,9 @@ error: bare `span` with inferred element type is not yet implemented in this
 
 ## Reading and writing through a span
 
-A span exposes its length as `.len` (an `i32`) and its elements by index.
+A span exposes its length as `.len` and its elements by index. The type
+checker gives `.len` the type `i64`. The C backend stores the length in the
+span as an `int32_t`, and the MLIR backend stores an `i64`.
 `len(values)` is accepted and means the same thing; `.len` is the canonical
 spelling.
 
@@ -173,6 +175,10 @@ let middle: span<f32> = samples[128..256]
 Bounds are ordinary expressions and may be runtime values. Literal bounds on
 a fixed array give the slice a compile-time extent, which is what makes a
 `span<T, N>` parameter checkable.
+
+The same sources become a span in a `let`, a `return`, a struct literal field
+and an assignment. A span is
+not a pointer: write `&s[0]` for one.
 
 Three sources borrow; everything else is an error:
 
