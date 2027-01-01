@@ -14993,22 +14993,27 @@ function mlg_emit_match(m: ptr<Mlg>, st: i32) {
         }
         if mlg_kind(m, a) == AST_MATCH_ARM_EXT and m[0].arena.nodes[a].c != AST_NONE {
             let g: i32 = m[0].arena.nodes[a].c
+            # The guard runs only when the pattern matched: it reads the
+            # payload and may call or divide.
+            let guard_l: i32 = mlg_new_label(m)
+            mlg_line(m)
+            mlg_s(m, "cf.cond_br ")
+            mlg_v(m, cond)
+            mlg_s(m, ", ")
+            mlg_label(m, guard_l)
+            mlg_s(m, ", ")
+            mlg_label(m, next_l[i])
+            mlg_nl(m)
+            mlg_line(m)
+            mlg_label(m, guard_l)
+            mlg_s(m, ":")
+            mlg_nl(m)
             let gv: i32 = mlg_emit_expr(m, g)
             let mut gt: i32 = mlg_vty(m, gv)
             if gt == MT_NONE {
                 gt = mlg_expr_mt(m, g)
             }
-            let gi: i32 = mlg_guard_i1(m, gv, gt)
-            let both: i32 = mlg_new_val(m, MT_I1)
-            mlg_line(m)
-            mlg_v(m, both)
-            mlg_s(m, " = arith.andi ")
-            mlg_v(m, cond)
-            mlg_s(m, ", ")
-            mlg_v(m, gi)
-            mlg_s(m, " : i1")
-            mlg_nl(m)
-            cond = both
+            cond = mlg_guard_i1(m, gv, gt)
         }
         mlg_line(m)
         mlg_s(m, "cf.cond_br ")
