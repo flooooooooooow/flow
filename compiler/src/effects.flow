@@ -694,3 +694,61 @@ export function flowc_eff_has_fiber_cap(buf: ptr<u8>, len: i32) -> i32 {
     }
     return flowc_eff_has_cap_lit(buf, len, "FiberCont")
 }
+
+# --- the helper behind `Trait.m(x)` (#2517) --------------------------------
+
+# 1 when src[i, n) starts with `text`.
+function eff_text_at(src: ptr<u8>, i: i32, n: i32, text: string) -> bool {
+    let t: ptr<u8> = text as ptr<u8>
+    let mut k: i32 = 0
+    while t[k] != 0 {
+        if i + k >= n or src[i + k] != t[k] {
+            return false
+        }
+        k = k + 1
+    }
+    return true
+}
+
+function eff_word_byte(c: i32) -> bool {
+    return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+}
+
+# 1 when function `f` is the `Trait_m` that resolve.flow writes for
+# `Trait.m(x)`: its body is one call of `Type_Trait_m` with `self`. Another
+# file can give the trait to another type, so `Trait_m` is an overload even
+# when its module has only one (#2517).
+export function flowc_fn_is_trait_call(arena: AstArena, src: ptr<u8>, f: i32) -> i32 {
+    let ns: i32 = arena.nodes[f].name_start
+    let nl: i32 = arena.nodes[f].name_end - ns
+    let param: i32 = arena.nodes[f].a
+    if nl <= 0 or param == AST_NONE or arena.nodes[f].c == AST_NONE {
+        return 0
+    }
+    let ps: i32 = arena.nodes[param].name_start
+    let pe: i32 = arena.nodes[param].name_end
+    if pe - ps != 4 or not eff_text_at(src, ps, pe, "self") {
+        return 0
+    }
+    let mut i: i32 = arena.nodes[arena.nodes[f].c].start
+    let end: i32 = arena.nodes[f].end
+    while i < end and (src[i] == 123 or src[i] == 32) {
+        i = i + 1
+    }
+    if eff_text_at(src, i, end, "return ") {
+        i = i + 7
+    }
+    let cs: i32 = i
+    while i < end and eff_word_byte(src[i] as i32) {
+        i = i + 1
+    }
+    if i - cs <= nl + 1 or src[i - nl - 1] != 95 or not eff_text_at(src, i, end, "(self") {
+        return 0
+    }
+    for k in 0..nl {
+        if src[ns + k] != src[i - nl + k] {
+            return 0
+        }
+    }
+    return 1
+}

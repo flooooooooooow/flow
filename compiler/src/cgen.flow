@@ -41,6 +41,7 @@ import .sort_plans {
 import .sort_sites { flowc_sort_sites_hints, flowc_sort_sites_is_site }
 import .attributes { flowc_attr_args_from_span, flowc_validate_target_spec, flowc_normalize_target_spec }
 import .effects {
+    flowc_fn_is_trait_call,
     FLOWC_EFF_EFFECT, flowc_eff_collect, flowc_eff_has_fiber_cap, flowc_eff_copy_entries, flowc_eff_find,
     flowc_eff_is_effect, flowc_eff_is_cap, flowc_eff_cap_has_method, flowc_eff_field, flowc_eff_item_len
 }
@@ -3661,26 +3662,30 @@ export function flowc_cgen_count_overloads(arena: AstArena, src: ptr<u8>, start:
     let ix: ptr<AstIndex> = flowc_ast_ix(arena, src)
     if ix != null and end > start and start >= 0 {
         let mut f: i32 = flowc_ast_ix_find(ix, arena, AST_FN, start, end)
+        let mut only: i32 = AST_NONE
         while f != AST_NONE {
             if arena.nodes[f].c != AST_NONE and arena.nodes[f].ival == 0 {
                 count = count + 1
+                only = f
             }
             f = flowc_ast_ix_find_next(ix, arena, f)
         }
-        return count
+        return if count == 1 { 1 + flowc_fn_is_trait_call(arena, src, only) } else { count }
     }
     let mut i: i32 = 0
+    let mut last: i32 = AST_NONE
     while i < arena.len {
         if arena.nodes[i].kind == AST_FN {
             if arena.nodes[i].c != AST_NONE and arena.nodes[i].ival == 0 {
                 if flowc_cgen_span_eq(src, start, end, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
                     count = count + 1
+                    last = i
                 }
             }
         }
         i = i + 1
     }
-    return count
+    return if count == 1 { 1 + flowc_fn_is_trait_call(arena, src, last) } else { count }
 }
 
 # Source text of span start..end with surrounding blanks trimmed, compared
@@ -4213,8 +4218,9 @@ function flowc_cgen_is_method_key(buf: ptr<u8>, p: i32, len: i32) -> bool {
     return len > 3 and buf[p] == 126 and buf[p + 1] == 109 and buf[p + 2] == 32
 }
 
-# Record the methods this module's `impl Type` blocks declare, so that a
-# later module can call them as `x.m()` (#2517).
+# Record the methods this module's `impl` blocks declare, so that a later
+# module can call them as `x.m()` (#2517). One of `impl Trait for Type` is
+# recorded as `Trait~Type_Trait_method`.
 function flowc_cgen_sig_put_methods(arena: AstArena, src: ptr<u8>, root: i32, buf: ptr<u8>, cap: i32, len: i32) -> i32 {
     let mut nmarks: i32 = 0
     let marks: ptr<i32> = flowc_cgen_impl_markers(src, &nmarks)
@@ -4239,6 +4245,23 @@ function flowc_cgen_sig_put_methods(arena: AstArena, src: ptr<u8>, root: i32, bu
                     buf[n + 2] = 0
                     n = n + 3
                     k = nmarks * 4
+                } elif marks[k + 1] > marks[k] {
+                    let tl: i32 = marks[k + 1] - marks[k]
+                    if ne - ns > yl + tl + 2 and src[ns + yl] == 95 and src[ns + yl + 1 + tl] == 95 and
+                       flowc_cgen_span_eq(src, ns, ns + yl, marks[k + 2], marks[k + 3]) == 1 and
+                       flowc_cgen_span_eq(src, ns + yl + 1, ns + yl + 1 + tl, marks[k], marks[k + 1]) == 1 and n + tl + (ne - ns) + 9 < cap {
+                        buf[n] = 126
+                        buf[n + 1] = 109
+                        buf[n + 2] = 32
+                        n = flowc_cgen_copy_span(buf, n + 3, src, marks[k], marks[k + 1])
+                        buf[n] = 126
+                        n = flowc_cgen_copy_span(buf, n + 1, src, ns, ne)
+                        buf[n] = 0
+                        buf[n + 1] = 49
+                        buf[n + 2] = 0
+                        n = n + 3
+                        k = nmarks * 4
+                    }
                 }
                 k = k + 4
             }
@@ -4382,6 +4405,41 @@ function flowc_cgen_is_method_of(buf: ptr<u8>, ns: i32, ne: i32, t: ptr<u8>, ts:
     return true
 }
 
+# The function that the recorded method buf[ns, ne) names when it is
+# `src[ms, me)` of the type t[ts, te): where its name starts, else -1. The
+# method of a trait is recorded as `Trait~Type_Trait_method`.
+function flowc_cgen_recorded_method(buf: ptr<u8>, ns: i32, ne: i32, t: ptr<u8>, ts: i32, te: i32, src: ptr<u8>, ms: i32, me: i32) -> i32 {
+    let mut mark: i32 = ns
+    while mark < ne and buf[mark] != 126 {
+        mark = mark + 1
+    }
+    if mark == ne {
+        return if flowc_cgen_is_method_of(buf, ns, ne, t, ts, te, src, ms, me) { ns } else { 0 - 1 }
+    }
+    let at: i32 = mark + 1
+    let tl: i32 = mark - ns
+    let yl: i32 = te - ts
+    if ne - at != yl + tl + (me - ms) + 2 or buf[at + yl] != 95 or buf[at + yl + 1 + tl] != 95 {
+        return 0 - 1
+    }
+    for i in 0..yl {
+        if buf[at + i] != t[ts + i] {
+            return 0 - 1
+        }
+    }
+    for i in 0..tl {
+        if buf[at + yl + 1 + i] != buf[ns + i] {
+            return 0 - 1
+        }
+    }
+    for i in 0..me - ms {
+        if buf[ne - (me - ms) + i] != src[ms + i] {
+            return 0 - 1
+        }
+    }
+    return at
+}
+
 # The struct a receiver is, or points to, as a span in src. 1 when known.
 function flowc_cgen_recv_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, recv: i32, span: ptr<i32>) -> i32 {
     if arena.nodes[recv].kind == AST_STRUCT_LIT {
@@ -4504,8 +4562,9 @@ function flowc_cgen_bind_methods(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
                     while src[at] != 10 {
                         at = at + 1
                     }
-                    if flowc_cgen_is_method_of(src, ns, at, tbuf, ts, te, src, ms, me) {
-                        arena.nodes[id].name_start = ns
+                    let named: i32 = flowc_cgen_recorded_method(src, ns, at, tbuf, ts, te, src, ms, me)
+                    if named >= 0 {
+                        arena.nodes[id].name_start = named
                         arena.nodes[id].name_end = at
                         n = nimported
                     }
@@ -4671,6 +4730,27 @@ function flowc_cgen_pick_imported_overload(w: ptr<CgenBuf>, arena: AstArena, src
         return 0 - 2
     }
     return best
+}
+
+# 1 when `fn`, the function of this module chosen for `call`, cannot take an
+# argument that an overload of an earlier module takes. `fn` is AST_NONE when
+# none was chosen.
+function flowc_cgen_imported_fits(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32, fn: i32) -> i32 {
+    let mut misfit: i32 = if fn == AST_NONE { 1 } else { 0 }
+    let mut arg: i32 = arena.nodes[call].a
+    let mut param: i32 = if fn == AST_NONE { AST_NONE } else { arena.nodes[fn].a }
+    while misfit == 0 and arg != AST_NONE and param != AST_NONE {
+        let ty: i32 = arena.nodes[param].a
+        if ty != AST_NONE and flowc_cgen_overload_arg_score(w, arena, src, arg, src, arena.nodes[ty].name_start, arena.nodes[ty].name_end) == 0 {
+            misfit = 1
+        }
+        arg = arena.nodes[arg].next
+        param = arena.nodes[param].next
+    }
+    if misfit == 1 and flowc_cgen_pick_imported_overload(w, arena, src, call) >= 0 {
+        return 1
+    }
+    return 0
 }
 
 # Write the mangled name of the imported overload the call calls and return 1,
@@ -14765,7 +14845,9 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             if fn_id == AST_NONE {
                 fn_id = flowc_cgen_resolve_overload(w, arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end, id)
             }
-            if fn_id != AST_NONE {
+            if flowc_cgen_imported_fits(w, arena, src, id, fn_id) == 1 and flowc_cgen_put_imported_overload(w, arena, src, id) == 1 {
+                fn_id = AST_NONE
+            } elif fn_id != AST_NONE {
                 flowc_cgen_put_mangled_fn(w, arena, src, fn_id)
             } else {
                 flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)

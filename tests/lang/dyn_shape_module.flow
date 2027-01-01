@@ -1,0 +1,15 @@
+# Declares the trait that test_dyn_across_files.flow uses as `dyn Shape`.
+export trait Shape {
+    function area(self) -> i32      # square units
+    function scaled(self, k: i32, by: i32) -> i32
+    function note(self, at: ptr<i32>)
+}
+
+export function total(a: dyn Shape, b: dyn Shape) -> i32 {
+    return a.area() + b.area()
+}
+
+# The suite runs every file here.
+function main() -> i32 {
+    return 0
+}

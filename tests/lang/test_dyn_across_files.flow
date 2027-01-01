@@ -1,0 +1,37 @@
+# `dyn Trait` of an exported trait: the trait, its types and the code that
+# uses them are in different files (#2517).
+import tests.lang.dyn_shape_module { Shape, total }
+import tests.lang.dyn_square_module
+
+struct Rect { w: i32, h: i32 }
+
+impl Shape for Rect {
+    function area(self) -> i32 { return self.w * self.h }
+    function scaled(self, k: i32, by: i32) -> i32 { return self.w * k + by }
+    function note(self, at: ptr<i32>) { at[0] = self.h }
+}
+
+function main() -> i32 {
+    let s: Sq = Sq { s: 3 }
+    let mut r = Rect { w: 2, h: 5 }
+    let x: dyn Shape = &s as dyn Shape
+    let y: dyn Shape = &r as dyn Shape
+    if total(x, y) != 19 { return 1 }
+    if y.scaled(4, 1) != 9 { return 2 }
+
+    # A method with no result.
+    let mut seen: i32 = 0
+    y.note(&seen)
+    if seen != 5 { return 3 }
+    if two_squares(6) != 72 { return 4 }
+
+    # The value is borrowed, so a change to it shows.
+    r.w = 10
+    if y.area() != 50 { return 5 }
+
+    # The methods of a trait, called on a type of another file.
+    s.note(&seen)
+    if seen != 3 { return 6 }
+    if Shape.area(s) + Shape.area(r) != 59 { return 7 }
+    return 0
+}
