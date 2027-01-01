@@ -28,7 +28,14 @@ import "tools/flow_cli/sys.flow"
 import "scripts/tools/lib/json.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_cmd, proc_arg, proc_input, proc_stdin, proc_stdout, proc_stderr, proc_run, proc_chdir, PROC_CAPTURE, PROC_INHERIT, PROC_NULL }
 
+# mode_t is 16 bits on macOS and 32 on Linux, so C makes this call.
+@cEmbed("#include <fcntl.h>
+static int32_t create_fd(const char *path) { return creat(path, 0600); }
+")
+
 extern {
+    # A new file that only its owner can read, open for writing. Negative on failure.
+    function create_fd(path: string) -> i32
     function malloc(size: i64) -> ptr<void>
 }
 
