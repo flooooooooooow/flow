@@ -13,15 +13,15 @@ on:
 # approves them. This job approves them itself: it made the branch, and the
 # branch holds two generated files and nothing else. A run started with
 # workflow_dispatch does not count toward the required checks of the pull
-# request, so that route is not used. The queue keeper queues the pull
-# request once its checks are green (docs/project/queue-keeper.md, rule 7).
+# request, so that route is not used. Bot snapshots require manual review
+# and queueing by the owner (docs/project/queue-keeper.md).
 
 permissions:
   contents: read
 
 jobs:
   regenerate:
-    name: Regenerate and queue Stage-A snapshot
+    name: Regenerate Stage-A snapshot for review
     # The snapshot is C text and its source stamp, the same on every
     # platform. A newer push replaces a run still in progress: only the
     # snapshot of the newest compiler sources is worth landing.

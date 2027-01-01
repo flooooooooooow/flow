@@ -7,7 +7,7 @@
 #
 # A pull request is one row of tab-separated fields, in this order:
 #
-#    0 number              7 author login       12 files totalCount (-1 unknown)
+#    0 number              7 GitHub user ID       12 files totalCount (-1 unknown)
 #    1 node id             8 labels, joined ,   13 paths, joined |
 #    2 isDraft             9 mergeable          14 ejections for failed checks
 #    3 isCrossRepository  10 isInMergeQueue        since the last commit
@@ -17,13 +17,13 @@
 #
 # Rules, first match wins:
 #
+#    0 non-owner or unknown identity             EXTERNAL      label external
 #    1 base is not main                          STACKED       label stacked
 #    2 draft                                     SKIP
 #    3 from a fork                               SKIP
 #    4 label hold                                SKIP
 #    5 already in the merge queue                QUEUED
 #    6 conflicts with main                       NEEDS_AGENT   label needs-agent
-#    7 Stage-A snapshot from the workflow        ENQUEUE_JUMP when green, else WAIT
 #    8 touches a guarded path, or too many files NEEDS_OWNER   label needs-owner
 #    9 checks failed                             NEEDS_AGENT
 #   10 checks not finished                       WAIT
@@ -60,15 +60,14 @@ export const QK_MAX_FILES: i32 = 100
 # name is one exact file.
 const GUARDED: string = ".github/ tools/queue_keeper/ tools/agent_sandbox/ tools/hooks/ scripts/tools/prepare_release/ scripts/tools/qualify_release/ tests/scripts/queue_keeper.flow"
 
-const SNAPSHOT_C: string = "compiler/bootstrap/flowc_stage_a.c"
-const SNAPSHOT_STAMP: string = "compiler/bootstrap/flowc_stage_a.srchash"
 const SNAPSHOT_BRANCH: string = "integration/bootstrap-snapshot-"
 const REGEN_BRANCH: string = "fix/regen-bootstrap"
-const SNAPSHOT_AUTHORS: string = "github-actions[bot] app/github-actions github-actions"
+# godofecht. Only a GitHub User can supply this ID.
+const OWNER_ID: string = "11516291"
 
 # The labels the keeper adds and removes. `hold` is set by a person and is
 # only ever read.
-export const QK_MANAGED_LABELS: string = "needs-agent needs-owner stacked"
+export const QK_MANAGED_LABELS: string = "needs-agent needs-owner stacked external"
 
 export struct Decision {
     action: string,
@@ -148,25 +147,6 @@ function first_guarded(paths: ptr<ProcStrs>) -> string {
 }
 
 
-# The snapshot pull request the integration workflow opens: its branch, its
-# author, and a change set of exactly the two generated files, or those
-# two and the source hash stamp written with them.
-function is_workflow_snapshot(f: ptr<ProcStrs>, paths: ptr<ProcStrs>) -> bool {
-    if not s_starts(sl_get(f, QK_HEAD), SNAPSHOT_BRANCH) {
-        return false
-    }
-    if not sl_has(s_words(SNAPSHOT_AUTHORS), sl_get(f, QK_AUTHOR)) {
-        return false
-    }
-    if not sl_has(paths, SNAPSHOT_C) {
-        return false
-    }
-    if s_eq(sl_get(f, QK_TOTAL), "2") and sl_len(paths) == 2 {
-        return sl_has(paths, SNAPSHOT_STAMP)
-    }
-    return s_eq(sl_get(f, QK_TOTAL), "1") and sl_len(paths) == 1
-}
-
 function verdict(action: string, reason: string) -> Decision {
     return Decision { action: action, reason: reason, add_label: "", drop_labels: "" }
 }
@@ -177,6 +157,9 @@ function rule(f: ptr<ProcStrs>, snapshot_stale: bool) -> Decision {
     let rollup: string = sl_get(f, QK_ROLLUP)
     let total: i32 = s_atoi(sl_get(f, QK_TOTAL), -1)
 
+    if not s_eq(sl_get(f, QK_AUTHOR), OWNER_ID) {
+        return verdict("EXTERNAL", "manual review")
+    }
     if not s_eq(sl_get(f, QK_BASE), "main") {
         return verdict("STACKED", "base is " + sl_get(f, QK_BASE))
     }
@@ -194,12 +177,6 @@ function rule(f: ptr<ProcStrs>, snapshot_stale: bool) -> Decision {
     }
     if s_eq(sl_get(f, QK_MERGEABLE), "CONFLICTING") {
         return verdict("NEEDS_AGENT", "conflicts with main")
-    }
-    if is_workflow_snapshot(f, paths) {
-        if s_eq(rollup, "SUCCESS") {
-            return verdict("ENQUEUE_JUMP", "Stage-A snapshot from the workflow")
-        }
-        return verdict("WAIT", "checks " + rollup)
     }
     if total < 0 {
         return verdict("NEEDS_OWNER", "the file list is unavailable")
@@ -228,6 +205,9 @@ function rule(f: ptr<ProcStrs>, snapshot_stale: bool) -> Decision {
 
 # The label a decision puts on the pull request, or "".
 export function qk_label_for(action: string) -> string {
+    if s_eq(action, "EXTERNAL") {
+        return "external"
+    }
     if s_eq(action, "NEEDS_AGENT") {
         return "needs-agent"
     }

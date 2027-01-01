@@ -75,7 +75,7 @@ function check_green_enqueues() -> i32 {
     if not a_row(t, "101", "ENQUEUE", "enqueue") { return T_FAIL }
     if not a_row(t, "118", "ENQUEUE", "feat/ejected-once") { return T_FAIL }
     if not a_row(t, "127", "ENQUEUE", "feat/unknown-mergeable") { return T_FAIL }
-    if not a_contains(t, "queue_keeper: 27 open: ENQUEUE 6, QUEUED 1, WAIT 2, NEEDS_AGENT 5, NEEDS_OWNER 7, STACKED 2, SKIP 4; Stage-A snapshot current") { return T_FAIL }
+    if not a_contains(t, "queue_keeper: 27 open: ENQUEUE 6, EXTERNAL 1, QUEUED 1, WAIT 2, NEEDS_AGENT 5, NEEDS_OWNER 7, STACKED 2, SKIP 3; Stage-A snapshot current") { return T_FAIL }
     return T_PASS
 }
 
@@ -88,7 +88,7 @@ function check_draft_skipped() -> i32 {
 
 function check_fork_skipped() -> i32 {
     let t: string = table("rules.tsv", "false")
-    if not a_row(t, "103", "SKIP", "fork") { return T_FAIL }
+    if not a_row(t, "103", "EXTERNAL", "+external") { return T_FAIL }
     return T_PASS
 }
 
@@ -176,14 +176,13 @@ function check_compiler_waits_for_snapshot() -> i32 {
     return T_PASS
 }
 
-function check_snapshot_jumps() -> i32 {
+function check_snapshot_requires_review() -> i32 {
     let t: string = table("snapshot.tsv", "false")
-    if not a_row(t, "201", "ENQUEUE_JUMP", "enqueue-jump") { return T_FAIL }
-    if not a_row(t, "207", "ENQUEUE_JUMP", "enqueue-jump") { return T_FAIL }
-    # The two files and the source hash stamp regenerated with them.
-    if not a_row(t, "209", "ENQUEUE_JUMP", "enqueue-jump") { return T_FAIL }
-    if not a_row(t, "202", "WAIT", "checks PENDING") { return T_FAIL }
-    if not a_row(t, "208", "NEEDS_AGENT", "conflicts with main") { return T_FAIL }
+    if not a_row(t, "201", "EXTERNAL", "+external") { return T_FAIL }
+    if not a_row(t, "207", "EXTERNAL", "+external") { return T_FAIL }
+    if not a_row(t, "209", "EXTERNAL", "+external") { return T_FAIL }
+    if not a_row(t, "202", "EXTERNAL", "+external") { return T_FAIL }
+    if not a_row(t, "208", "EXTERNAL", "+external") { return T_FAIL }
     # A compiler change does not wait for an open snapshot.
     if not a_row(t, "205", "ENQUEUE", "enqueue") { return T_FAIL }
     return T_PASS
@@ -191,10 +190,8 @@ function check_snapshot_jumps() -> i32 {
 
 function check_snapshot_name_is_not_enough() -> i32 {
     let t: string = table("snapshot.tsv", "false")
-    # The branch name, with another author and a workflow edit.
-    if not a_row(t, "203", "NEEDS_OWNER", "touches guarded path .github/workflows/ci.yml") { return T_FAIL }
-    # The workflow's own account, with a third file.
-    if not a_row(t, "204", "NEEDS_OWNER", "touches guarded path .github/workflows/ci.yml") { return T_FAIL }
+    if not a_row(t, "203", "EXTERNAL", "+external") { return T_FAIL }
+    if not a_row(t, "204", "EXTERNAL", "+external") { return T_FAIL }
     # The two snapshot files from a person: an ordinary pull request.
     if not a_row(t, "206", "ENQUEUE", "integration/bootstrap-snapshot-by-hand") { return T_FAIL }
     if not a_not_contains(row_of(t, "206"), "enqueue-jump") { return T_FAIL }
@@ -230,7 +227,7 @@ function check_summary_and_usage() -> i32 {
 }
 
 # A gh that answers from the fixture and logs its arguments, one call per
-# line. It refuses every enqueue with jump, and every enqueue of 302. The
+# line. It refuses the enqueue of 302. The
 # file is written at run time into the scratch directory.
 function fake_gh(issue_number: string) -> string {
     let dir: string = t_tmp() + "/bin"
@@ -272,10 +269,12 @@ function check_acts_through_gh() -> i32 {
     if not a_contains(log, "pr edit 303 --repo octo/flow --add-label needs-agent") { return T_FAIL }
     if not a_row(t, "304", "ENQUEUE", "-stacked: ok") { return T_FAIL }
     if not a_contains(log, "pr edit 304 --repo octo/flow --remove-label stacked") { return T_FAIL }
-    # The snapshot jumps the queue; when GitHub refuses, it joins the end.
-    if not a_row(t, "305", "ENQUEUE_JUMP", "enqueue (jump refused): ok") { return T_FAIL }
-    if not a_contains(log, "-f id=PR_node305 -f head=0000000000000000000000000000000000000305 -F jump=true") { return T_FAIL }
-    if not a_contains(log, "-f id=PR_node305 -f head=0000000000000000000000000000000000000305 -F jump=false") { return T_FAIL }
+    # Both a bot snapshot and a green same-repository contributor need review.
+    if not a_row(t, "305", "EXTERNAL", "+external: ok") { return T_FAIL }
+    if not a_row(t, "308", "EXTERNAL", "+external: ok") { return T_FAIL }
+    if not a_not_contains(log, "PR_node305") { return T_FAIL }
+    if not a_not_contains(log, "PR_node308") { return T_FAIL }
+    if not a_contains(log, "pr edit 308 --repo octo/flow --add-label external") { return T_FAIL }
     if not a_row(t, "306", "SKIP", "hold label") { return T_FAIL }
     if not a_not_contains(log, "PR_node306") { return T_FAIL }
     if not a_not_contains(log, "pr edit 306") { return T_FAIL }
@@ -377,7 +376,7 @@ function main() -> i32 {
     t_start()
     t_end("compiler_waits_for_snapshot", check_compiler_waits_for_snapshot())
     t_start()
-    t_end("snapshot_jumps", check_snapshot_jumps())
+    t_end("snapshot_requires_review", check_snapshot_requires_review())
     t_start()
     t_end("snapshot_name_is_not_enough", check_snapshot_name_is_not_enough())
     t_start()
