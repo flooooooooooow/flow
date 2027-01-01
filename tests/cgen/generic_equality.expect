@@ -1,0 +1,1 @@
+reject '==' is not defined for struct 'P': compare its fields

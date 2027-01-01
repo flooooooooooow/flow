@@ -523,6 +523,26 @@ export function flowc_cgen_is_libc_symbol(src: ptr<u8>, s: i32, e: i32) -> i32 {
     return 0
 }
 
+# 1 when the definition `fn`, which has the name of a C library function, is the
+# program's own, so that its calls reach it (docs/language/modules.md). It is C's
+# when it is marked @libm, when its body calls its own name (a wrapper), and for
+# the flowc_ helpers the prelude defines.
+export function flowc_cgen_owns_c_name(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
+    let ns: i32 = arena.nodes[fn].name_start
+    let ne: i32 = arena.nodes[fn].name_end
+    if arena.nodes[fn].c == AST_NONE or (ne - ns > 6 and flowc_cgen_span_is(src, ns, ns + 6, "flowc_") == 1) {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < fn {
+        if arena.nodes[i].kind == AST_ATTR and arena.nodes[i].b == fn and flowc_cgen_span_is(src, arena.nodes[i].name_start, arena.nodes[i].name_end, "libm") == 1 {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1 - flowc_cgen_tree_uses_name(arena, src, arena.nodes[fn].c, ns, ne)
+}
+
 # 1 when function `fn` is marked @flow_api: C calls it by its plain name.
 export function flowc_cgen_is_flow_api(arena: AstArena, src: ptr<u8>, fn: i32) -> i32 {
     let mut i: i32 = 0
@@ -6808,8 +6828,9 @@ function flowc_cgen_user_libc_kind(arena: AstArena, src: ptr<u8>, fn: i32) -> i3
         if r != AST_NONE and arena.nodes[r].kind == AST_TYPE and arena.nodes[r].a == AST_NONE and flowc_cgen_span_is(src, arena.nodes[r].name_start, arena.nodes[r].name_end, "void") == 0 {
             return fn
         }
+        return AST_NONE
     }
-    return AST_NONE
+    return if flowc_cgen_owns_c_name(arena, src, fn) == 1 { fn } else { AST_NONE }
 }
 
 # `#define name __flowc_libc_name` (open 1) or `#undef name` (open 0)
@@ -10417,6 +10438,9 @@ function flowc_cgen_emit_fat_thunks(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 flowc_cgen_put_i32(w, 0 - arena.nodes[f].name_start)
             } else {
                 flowc_cgen_put_libc_prefix(w, arena, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
+                if flowc_cgen_is_libc_symbol(src, arena.nodes[f].name_start, arena.nodes[f].name_end) == 0 and flowc_cgen_user_libc_kind(arena, src, f) != AST_NONE {
+                    flowc_cgen_puts(w, "__flowc_libc_")
+                }
                 flowc_cgen_put_ident(w, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
             }
             flowc_cgen_putc(w, 40)

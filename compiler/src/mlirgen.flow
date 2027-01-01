@@ -21,7 +21,7 @@
 
 import .fileio { flowc_write_file }
 import .deploy { flowc_deploy_member_where }
-import .cgen { flowc_cgen_is_libc_clash, flowc_cgen_impl_markers, flowc_cgen_changes, flowc_cgen_is_wide_literal, flowc_cgen_lit_value }
+import .cgen { flowc_cgen_is_libc_clash, flowc_cgen_owns_c_name, flowc_cgen_impl_markers, flowc_cgen_changes, flowc_cgen_is_wide_literal, flowc_cgen_lit_value }
 import .proof_lower { flowc_proof_erase }
 import .type_id {
     flowc_type_id_builtin_kind, flowc_type_family_id, flowc_type_schema_id,
@@ -4412,7 +4412,8 @@ function mlg_libc_sig(m: ptr<Mlg>, ns: i32, ne: i32, pts: ptr<i32>, np: ptr<i32>
 # name; 1 the libc function (a Flow definition or extern of it is dropped,
 # as C's header wins, and calls use the C signature); 2 the program's own
 # function that happens to share the name (its first parameter is a struct,
-# or it takes a different number of parameters), emitted as
+# it takes a different number of parameters, or flowc_cgen_owns_c_name says so),
+# emitted as
 # __flowc_libc_<name>.
 function mlg_libc_mode(m: ptr<Mlg>, k: i32) -> i32 {
     if k < 0 {
@@ -4447,8 +4448,9 @@ function mlg_libc_mode(m: ptr<Mlg>, k: i32) -> i32 {
         if r != AST_NONE and mlg_kind(m, r) == AST_TYPE and m[0].arena.nodes[r].a == AST_NONE and mlg_span_is(m, mlg_ns(m, r), mlg_ne(m, r), "void") == 0 {
             return 2
         }
+        return 1
     }
-    return 1
+    return 1 + flowc_cgen_owns_c_name(m[0].arena, m[0].src, f)
 }
 
 # 1 when call e to function k reaches libc: k is the libc function, or k
