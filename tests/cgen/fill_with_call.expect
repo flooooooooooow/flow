@@ -1,3 +1,7 @@
 exit 0
 stdout 6 1 1 1
 stdout 4 4 2
+stdout 3 8 3 3
+stdout 4 4 4
+stdout 5 5
+stdout 9

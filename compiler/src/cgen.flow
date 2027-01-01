@@ -6065,9 +6065,6 @@ function flowc_cgen_expr_prim(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         if x == FLOWC_PRIM_F64 or y == FLOWC_PRIM_F64 {
             return FLOWC_PRIM_F64
         }
-        if x == FLOWC_PRIM_STRING {
-            return x
-        }
         return FLOWC_PRIM_UNKNOWN
     }
     if kind == AST_BINOP and flowc_cgen_is_wide_literal(arena, src, id) == 1 {
@@ -6543,6 +6540,7 @@ function flowc_cgen_libc_arity(src: ptr<u8>, s: i32, e: i32) -> i32 {
     if flowc_cgen_span_is(src, s, e, "memchr") == 1 { return 3 }
     if flowc_cgen_span_is(src, s, e, "pow") == 1 { return 2 }
     if flowc_cgen_span_is(src, s, e, "atan2") == 1 { return 2 }
+    if flowc_cgen_span_is(src, s, e, "time") == 1 { return 1 }
     if flowc_cgen_span_is(src, s, e, "fmod") == 1 { return 2 }
     if flowc_cgen_span_is(src, s, e, "cexp") == 1 { return 1 }
     if flowc_cgen_span_is(src, s, e, "csqrt") == 1 { return 1 }
@@ -10556,7 +10554,7 @@ function flowc_cgen_declares(arena: AstArena, src: ptr<u8>, id: i32, ns: i32, ne
 # mode 0: anything another function could read, or output. mode 1: the module
 # static src[ns..ne]. mode 2: a field of that name. `fn` is the function that
 # holds the tree, or AST_NONE when its own stores do not count.
-function flowc_cgen_changes(arena: AstArena, src: ptr<u8>, fn: i32, id: i32, ns: i32, ne: i32, mode: i32, depth: i32) -> i32 {
+export function flowc_cgen_changes(arena: AstArena, src: ptr<u8>, fn: i32, id: i32, ns: i32, ne: i32, mode: i32, depth: i32) -> i32 {
     let mut cur: i32 = id
     while cur != AST_NONE and cur >= 0 {
         let k: i32 = arena.nodes[cur].kind
@@ -10727,7 +10725,7 @@ function flowc_cgen_emit_in_order(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
 
 # The value of an expression of plain integer numbers, worked out in 64
 # bits. 0 when `id` is not one. over[0] is set when a step leaves 32 bits.
-function flowc_cgen_lit_value(arena: AstArena, src: ptr<u8>, id: i32, over: ptr<i32>, out: ptr<i64>) -> i32 {
+export function flowc_cgen_lit_value(arena: AstArena, src: ptr<u8>, id: i32, over: ptr<i32>, out: ptr<i64>) -> i32 {
     if id == AST_NONE {
         return 0
     }
@@ -10761,7 +10759,10 @@ function flowc_cgen_lit_value(arena: AstArena, src: ptr<u8>, id: i32, over: ptr<
     } elif op == TOK_MINUS {
         r = a - b
     } else {
-        if b < (0 as i64) or b > (62 as i64) { return 0 }
+        if b < (0 as i64) or b > (63 as i64) { return 0 }
+        if b >= (31 as i64) {
+            over[0] = 1
+        }
         r = a
         let mut s: i64 = 0
         while s < b {
@@ -10776,7 +10777,7 @@ function flowc_cgen_lit_value(arena: AstArena, src: ptr<u8>, id: i32, over: ptr<
     return 1
 }
 
-function flowc_cgen_is_wide_literal(arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
+export function flowc_cgen_is_wide_literal(arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     if id == AST_NONE or arena.nodes[id].kind != AST_BINOP {
         return 0
     }
@@ -10853,21 +10854,69 @@ function flowc_cgen_end_is_fixed(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
         return flowc_cgen_end_is_fixed(w, arena, src, arena.nodes[e].b, body)
     }
     if k == AST_FIELD_ACCESS {
-        let base: i32 = arena.nodes[e].a
-        # Storing an element leaves a span's length alone.
-        if flowc_cgen_span_is(src, ns, ne, "len") == 1 and arena.nodes[base].kind == AST_IDENT {
-            let bs: i32 = arena.nodes[base].name_start
-            let be: i32 = arena.nodes[base].name_end
-            return 1 - flowc_cgen_writes_name(arena, src, body, bs, be, 1)
-        }
-        # A store to the field, here or in a function the body calls.
-        if flowc_cgen_span_is(src, ns, ne, "len") == 0 and flowc_cgen_changes(arena, src, w[0].cur_fn, body, ns, ne, 2, 0) == 1 {
-            return 0
-        }
-        return flowc_cgen_end_is_fixed(w, arena, src, base, body)
+        return flowc_cgen_path_is_fixed(w, arena, src, e, body)
     }
     if k == AST_CALL and flowc_cgen_span_is(src, ns, ne, "len") == 1 and flowc_cgen_find_fn(arena, src, ns, ne) == AST_NONE {
         return flowc_cgen_end_is_fixed(w, arena, src, arena.nodes[e].a, body)
+    }
+    return 0
+}
+
+# end_is_fixed for `a.b.c`: storing an element or another field of `a` leaves
+# it alone, as does a field of the same name in a value nothing points at.
+function flowc_cgen_path_is_fixed(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32, body: i32) -> i32 {
+    let mut root: i32 = e
+    let mut through: bool = false
+    while root != AST_NONE and (arena.nodes[root].kind == AST_FIELD_ACCESS or arena.nodes[root].kind == AST_INDEX) {
+        if arena.nodes[root].kind == AST_INDEX {
+            through = true
+            if flowc_cgen_end_is_fixed(w, arena, src, arena.nodes[root].b, body) == 0 { return 0 }
+        }
+        root = arena.nodes[root].a
+    }
+    if root == AST_NONE or arena.nodes[root].kind != AST_IDENT {
+        return 0
+    }
+    let rs: i32 = arena.nodes[root].name_start
+    let re: i32 = arena.nodes[root].name_end
+    if flowc_cgen_writes_name(arena, src, body, rs, re, 1) == 1 {
+        return 0
+    }
+    if flowc_cgen_scoped_decl(w, arena, src, root) == AST_NONE {
+        if flowc_cgen_find_const(arena, src, root) != AST_NONE {
+            return 1
+        }
+        through = true
+    } elif flowc_cgen_base_is_ptr(w, arena, src, root) == 1 or flowc_cgen_tree_addr_taken(arena, src, w[0].cur_fn, rs, re) == 1 {
+        through = true
+    }
+    # Depth 3 looks at the stores in the body alone, 0 also into its calls.
+    let depth: i32 = if through { 0 } else { 3 }
+    let mut at: i32 = e
+    while at != root {
+        if arena.nodes[at].kind == AST_FIELD_ACCESS {
+            let fs: i32 = arena.nodes[at].name_start
+            let fe: i32 = arena.nodes[at].name_end
+            if flowc_cgen_span_is(src, fs, fe, "len") == 0 and flowc_cgen_changes(arena, src, w[0].cur_fn, body, fs, fe, 2, depth) == 1 {
+                return 0
+            }
+        }
+        at = arena.nodes[at].a
+    }
+    return 1
+}
+
+# 1 when argument `e` is known to be a 32-bit float.
+function flowc_cgen_arg_is_f32(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: i32) -> i32 {
+    if e == AST_NONE {
+        return 0
+    }
+    let mut ty: i32 = flowc_cgen_expr_type_node(w, arena, src, e)
+    if ty == AST_NONE {
+        ty = flowc_cgen_infer_value_type(w, arena, src, e, 0)
+    }
+    if ty != AST_NONE and flowc_cgen_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "f32") == 1 {
+        return 1
     }
     return 0
 }
@@ -10996,6 +11045,10 @@ function flowc_cgen_means_builtin(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
     if k == AST_NONE or k == fn or arena.nodes[call].a == AST_NONE {
         return 0
     }
+    # An f32 argument already takes the C function by its `f` name.
+    if flowc_cgen_arg_is_f32(w, arena, src, arena.nodes[call].a) == 1 {
+        return 0
+    }
     # Only an argument known to be a number means the C function.
     let p: i32 = flowc_cgen_expr_prim(w, arena, src, arena.nodes[call].a)
     if p == FLOWC_PRIM_UNKNOWN or p == FLOWC_PRIM_STRING {
@@ -11054,6 +11107,16 @@ function flowc_cgen_redirect_outer(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         cur = arena.nodes[cur].next
     }
     return seen
+}
+
+# 1 when name `id` is bound by an unannotated `let` that reads its own name:
+# its type is then left to C.
+function flowc_cgen_from_shadow(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
+    let d: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
+    if d == AST_NONE or arena.nodes[d].kind != AST_LET or arena.nodes[d].a != AST_NONE or arena.nodes[d].b == AST_NONE {
+        return 0
+    }
+    return flowc_cgen_tree_uses_name(arena, src, arena.nodes[d].b, arena.nodes[d].name_start, arena.nodes[d].name_end)
 }
 
 # Names C's headers define, which a program may declare as its own.
@@ -11504,6 +11567,24 @@ function flowc_cgen_emit_local_arg(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     # A span parameter converts an array or null.
     if flowc_cgen_fn_param_is_span(arena, src, fn_id, param_idx) == 1 {
         if flowc_cgen_emit_as_span(w, arena, src, arg, flowc_cgen_fn_param_type(arena, fn_id, param_idx)) == 1 {
+            return 1
+        }
+    }
+    # An array literal for a span parameter is a span over a literal array.
+    if arena.nodes[arg].kind == AST_ARRAY_LIT and arena.nodes[arg].b == AST_NONE and flowc_cgen_fn_param_is_span(arena, src, fn_id, param_idx) == 1 {
+        let sty: i32 = flowc_cgen_fn_param_type(arena, fn_id, param_idx)
+        let inner: i32 = arena.nodes[sty].a
+        let count: i32 = flowc_cgen_array_lit_len(arena, arg)
+        if inner != AST_NONE and count > 0 {
+            flowc_cgen_puts(w, "((")
+            flowc_cgen_emit_type(w, arena, src, sty)
+            flowc_cgen_puts(w, "){ (")
+            flowc_cgen_emit_type(w, arena, src, inner)
+            flowc_cgen_puts(w, "[])")
+            flowc_cgen_emit_expr(w, arena, src, arg)
+            flowc_cgen_puts(w, ", ")
+            flowc_cgen_put_i32(w, count)
+            flowc_cgen_puts(w, " })")
             return 1
         }
     }
@@ -13053,7 +13134,8 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 # The arguments choose between the float and the double
                 # function: one f64 argument makes it a double call (#2517).
                 if is_f32_math == 1 and (flowc_cgen_is_math_name(src, arena.nodes[id].name_start, arena.nodes[id].name_end) == 1 or flowc_cgen_span_is(src, arena.nodes[id].name_start, arena.nodes[id].name_end, "abs") == 1) {
-                    if flowc_cgen_any_f64_arg(w, arena, src, id) == 1 {
+                    # The program's own function wins when it takes these.
+                    if flowc_cgen_any_f64_arg(w, arena, src, id) == 1 or (arena.nodes[id].a != AST_NONE and flowc_cgen_expr_is_string(w, arena, src, arena.nodes[id].a) == 1 and flowc_cgen_users_accept(w, arena, src, id) == 1) {
                         is_f32_math = 0
                     }
                 }
@@ -13480,6 +13562,20 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
     if kind == AST_ARRAY_LIT {
         # [v; N] → { [0 ... (N) - 1] = (v) } (GNU range designator).
         if arena.nodes[id].b != AST_NONE {
+            # C takes only a constant in a range of rows, so a row of a
+            # held value is written out N times (#2517).
+            let rows: i32 = flowc_cgen_rows_to_write(w, arena, src, id)
+            if rows > 0 {
+                flowc_cgen_puts(w, "{ ")
+                for ri in 0..rows {
+                    if ri > 0 {
+                        flowc_cgen_puts(w, ", ")
+                    }
+                    flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
+                }
+                flowc_cgen_puts(w, " }")
+                return
+            }
             flowc_cgen_puts(w, "{ [0 ... (")
             flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
             flowc_cgen_puts(w, ") - 1] = ")
@@ -16178,9 +16274,38 @@ function flowc_cgen_region_let_remark(w: ptr<CgenBuf>, arena: AstArena, src: ptr
     }
 }
 
+# N when `id` is `[[v; M]; N]` with a literal N and a value C holds in a name,
+# which a range of rows cannot take. Else 0.
+function flowc_cgen_rows_to_write(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
+    let count: i32 = arena.nodes[id].b
+    let mut e: i32 = arena.nodes[id].a
+    if e == AST_NONE or arena.nodes[e].kind != AST_ARRAY_LIT or arena.nodes[e].b == AST_NONE or arena.nodes[count].kind != AST_INT {
+        return 0
+    }
+    while e != AST_NONE and arena.nodes[e].kind == AST_ARRAY_LIT and arena.nodes[e].b != AST_NONE {
+        e = arena.nodes[e].a
+    }
+    if e == AST_NONE or (flowc_cgen_once_find(w, e) < 0 and arena.nodes[e].kind != AST_IDENT) {
+        return 0
+    }
+    let n: i64 = flowc_cgen_int_value(arena, src, count)
+    if n < (1 as i64) or n > (1024 as i64) {
+        return 0
+    }
+    return n as i32
+}
+
 # The value of `[f(); n]`, also of a fill of fills, is worked out once,
 # before the array (#2517).
 function flowc_cgen_emit_fill_once(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, init: i32) {
+    if init != AST_NONE and arena.nodes[init].kind == AST_STRUCT_LIT {
+        let mut field: i32 = arena.nodes[init].a
+        while field != AST_NONE {
+            flowc_cgen_emit_fill_once(w, arena, src, arena.nodes[field].a)
+            field = arena.nodes[field].next
+        }
+        return
+    }
     let mut e: i32 = init
     while e != AST_NONE and arena.nodes[e].kind == AST_ARRAY_LIT and arena.nodes[e].b != AST_NONE {
         e = arena.nodes[e].a
@@ -16346,9 +16471,11 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                 named = "  double "
             } elif ty == AST_NONE and flowc_cgen_is_wide_literal(arena, src, init) == 1 {
                 named = "  __auto_type "
+            } elif ty == AST_NONE and ik == AST_IDENT and flowc_cgen_from_shadow(w, arena, src, init) == 1 {
+                named = "  __auto_type "
             } elif ty == AST_NONE and (ik == AST_IF_EXPR or ik == AST_TRY) {
                 let p: i32 = flowc_cgen_expr_prim(w, arena, src, init)
-                if ik == AST_TRY or p == FLOWC_PRIM_F64 or p == FLOWC_PRIM_STRING {
+                if ik == AST_TRY or p == FLOWC_PRIM_F64 or flowc_cgen_expr_is_string(w, arena, src, arena.nodes[init].b) == 1 {
                     named = "  __auto_type "
                 }
             }
@@ -20892,6 +21019,19 @@ while item != AST_NONE {
     # Pass 0.95: closure typedefs over primitive types (struct fields may
     # hold them).
     flowc_cgen_emit_fat_typedefs(&w, arena, src, root, 0)
+
+    # A program struct named like one in the headers of C (#2517). The headers
+    # are read by now, so the rename reaches only the program.
+    for i in 0..arena.len {
+        if arena.nodes[i].kind == AST_STRUCT and (flowc_cgen_span_is(src, arena.nodes[i].name_start, arena.nodes[i].name_end, "tm") == 1 or flowc_cgen_span_is(src, arena.nodes[i].name_start, arena.nodes[i].name_end, "stat") == 1) {
+            let sn: string = if flowc_cgen_span_is(src, arena.nodes[i].name_start, arena.nodes[i].name_end, "tm") == 1 { "tm" } else { "stat" }
+            flowc_cgen_puts(&w, "#define ")
+            flowc_cgen_puts(&w, sn)
+            flowc_cgen_puts(&w, " _flow_")
+            flowc_cgen_puts(&w, sn)
+            flowc_cgen_putc(&w, 10)
+        }
+    }
 
     # Pass 0.96: forward typedefs for every non-generic struct. Structs are emitted
     # as `typedef struct Name {...} Name;`, so `typedef struct Name Name;` first is

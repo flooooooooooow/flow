@@ -306,6 +306,10 @@ export struct Mlg {
     # and the field index
     vtx: ptr<i32>,
     vtxi: ptr<i32>,
+    # values worked out ahead of their use (#2517): node and value
+    once_node: ptr<i32>,
+    once_val: ptr<i32>,
+    once_n: i32,
     # vector<NxT> table
     vc_elem: ptr<i32>,
     vc_n: ptr<i32>,

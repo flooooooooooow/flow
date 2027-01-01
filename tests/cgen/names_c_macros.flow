@@ -2,6 +2,8 @@
 # headers of C, also of a macro.
 enum Token { EOF, NULL, Word(string) }
 struct Range { INT32_MIN: i32, INT32_MAX: i32 }
+struct tm { year: i32 }
+function later(a: tm) -> tm { return tm { year: a.year + 1 } }
 const DOMAIN: i32 = 7
 const stat: f64 = 0.5
 let mut time: i32 = 3
@@ -24,5 +26,6 @@ function main() -> i32 {
     time += r.INT32_MAX - r.INT32_MIN
     println(name(Token.EOF), name(Token.NULL), name(Token.Word("w")))
     println(scale(2, 3), stat, time)
+    println(later(tm { year: 1 }).year)
     return 0
 }
