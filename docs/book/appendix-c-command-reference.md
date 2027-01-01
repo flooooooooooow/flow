@@ -10,6 +10,7 @@ Commands are shown from the repository root, with `flow` on your PATH. See
 | `flow run FILE` | compile and run through C by default |
 | `flow run FILE --backend=mlir` | compile and run through MLIR |
 | `flow compile FILE` | build an executable without running it |
+| `flow build [--release]` | build the project here to `build/<name>` |
 | `flow transpile FILE ARGS...` | invoke advanced transpiler options |
 | `flow mlir FILE` | emit MLIR; accepts `--affine`, `--tile-size N`, `--tile-l2-size N`, and optimisation flags |
 | `flow mlir-run FILE` | compile and run through MLIR |
@@ -92,6 +93,7 @@ Historical Vulkan and UI command aliases remain accepted.
 | Command | Purpose |
 |---|---|
 | `flow fmt FILES...` | format source |
+| `flow lint [FILE or DIR]` | type-check and report dead code |
 | `flow repl` | interactive core-language session |
 | `flow lsp` | language server on stdio, for editors |
 | `flow debug FILE` | debug build and LLDB/GDB launch |
@@ -240,3 +242,10 @@ flow wasm FILE \
 | `FLOW_REGISTRY_PATH=FILE` | local registry index override |
 | `FLOW_REGISTRY_URL=URL` | remote JSON registry override |
 | `FLOW_HOME=DIR` | Flow package/cache home override |
+| `FLOW_SPLIT_BUILD=1` | development builds: compile the generated C in cached groups, and keep an executable whose inputs did not change; needs `clang`, `llvm-split` and `opt`, and calls between groups are not inlined |
+| `FLOW_SPLIT_GROUPS=N` | groups of a split build, 32 by default |
+| `FLOW_SPLIT_JOBS=N` | groups compiled at a time, 8 by default |
+| `FLOW_RUNTIME_JOBS=N` | jobs that build the runtime archive, 4 by default, at most 32 |
+| `FLOWC_EMIT_JOBS=N` | modules whose C is written at a time, 1 by default (Linux and macOS) |
+| `FLOWC_EMIT_REUSE=0` | write the C of every module again; `verify` compares the stored C with fresh C |
+| `FLOWC_CHECK_REUSE=0` | check every function again; `verify` runs both |

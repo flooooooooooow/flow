@@ -1,0 +1,8 @@
+# Every [native] source a flow.toml of the repository names exists.
+
+import "tools/flow_cli/sys.flow"
+import std.process { ProcStrs }
+
+function main() -> i32 {
+    return run(cmd(sl_of3("./flow", "tool", "scripts/check_native_sources.flow")))
+}

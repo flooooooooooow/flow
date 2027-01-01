@@ -413,17 +413,22 @@ function chain_declaration(g: ptr<FirGen>, at: i32) -> i32 {
 # ── The pass ──────────────────────────────────────────────────────
 
 export function flowc_dsp_forms_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    let mut m: i32 = fir_run(src, n, cap, "fir_bank", bank_declaration)
+    # Typed here, so that this module compiles on its own.
+    let bank: (ptr<FirGen>, i32) -> i32 = bank_declaration
+    let fixed: (ptr<FirGen>, i32) -> i32 = fixed_declaration
+    let osc: (ptr<FirGen>, i32) -> i32 = osc_declaration
+    let chain: (ptr<FirGen>, i32) -> i32 = chain_declaration
+    let mut m: i32 = fir_run(src, n, cap, "fir_bank", bank)
     if m < 0 {
         return m
     }
-    m = fir_run(src, m, cap, "fir_fixed", fixed_declaration)
+    m = fir_run(src, m, cap, "fir_fixed", fixed)
     if m < 0 {
         return m
     }
-    m = fir_run(src, m, cap, "oscillator", osc_declaration)
+    m = fir_run(src, m, cap, "oscillator", osc)
     if m < 0 {
         return m
     }
-    return fir_run(src, m, cap, "chain", chain_declaration)
+    return fir_run(src, m, cap, "chain", chain)
 }

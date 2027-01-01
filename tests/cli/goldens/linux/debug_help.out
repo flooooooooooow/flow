@@ -1,4 +1,5 @@
-Usage: flow debug <program.flow> [--break N|--break main] [--no-launch]
+Usage: flow debug <program.flow> [--break N|FILE:LINE|main] [--no-launch]
   --break N     Break at Flow source line N (LLDB/GDB)
+  --break FILE:LINE  Break in an imported module
   --break main  Break at main (default)
   --no-launch   Build only; print paths and exit

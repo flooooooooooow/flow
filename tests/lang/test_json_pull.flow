@@ -271,6 +271,10 @@ function main() -> i32 {
     if !bad_escape("\"\\ud83d\"") { return 26 }
     if !bad_escape("\"\\ude00\"") { return 27 }
     if !bad_escape("\"\\u12g4\"") { return 28 }
+    # Escapes with nothing between them.
+    if !decodes("\"\\n\\n\\t\\\\\\\"\\u0041\\nx\\t\\t\"", "\n\n\t\\\"A\nx\t\t") { return 29 }
+    if !bad_escape("\"\\n\\n\\q\"") { return 35 }
+    if !refused("\"\\n\\n\\") { return 36 }
 
     # Numbers.
     if !number_is("0", 0.0, true) { return 30 }

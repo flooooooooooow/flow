@@ -381,6 +381,13 @@ function main() -> i32 {
 
     # Deploy check and member lookup, used by cgen since slice 4b.
     hdrs(hdr, "fileio")
+    # The filter lowerings, which write Flow loops (#1993).
+    compile_module(host, "fir_lower", "fileio")
+    hdrs(hdr, "fir_lower")
+    compile_module(host, "biquad_lower", "fileio fir_lower")
+    hdrs(hdr, "biquad_lower")
+    compile_module(host, "dsp_forms", "fileio fir_lower")
+    hdrs(hdr, "dsp_forms")
     compile_module(host, "embed", "fileio")
     hdrs(hdr, "embed")
     compile_module(host, "deploy", "ast fileio")
@@ -455,7 +462,9 @@ function main() -> i32 {
     hdrs(hdr, "sem_gpu")
     compile_module(host, "sem_vector", "token ast sem_util sem_types sem_model")
     hdrs(hdr, "sem_vector")
-    compile_module(host, "sem_check", "token ast lexer parser sem_util sem_types sem_model sem_gpu sem_vector sem_cheader rt_summary region type_id")
+    compile_module(host, "sem_lint", "token ast sem_util sem_types sem_model")
+    hdrs(hdr, "sem_lint")
+    compile_module(host, "sem_check", "token ast lexer parser sem_util sem_types sem_model sem_lint sem_gpu sem_vector sem_cheader rt_summary region type_id")
     hdrs(hdr, "sem_check")
 
     compile_module(host, "pipeline_fusion", "ast")
@@ -463,7 +472,7 @@ function main() -> i32 {
     # Opt-in phase timers (#735): resolve records import/parse/codegen spans.
     compile_module(host, "profile", "fileio")
     hdrs(hdr, "profile")
-    compile_module(host, "resolve", "token ast lexer parser fileio denotation version field_dsl enum_payload derive refine array_size embed finite old_paths cap_state task_blocks sugar fails bytebuf dynamics_dsl flow_blocks shader_dsl effects sort_plans cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile")
+    compile_module(host, "resolve", "token ast lexer parser fileio denotation version field_dsl enum_payload derive refine array_size embed finite old_paths cap_state task_blocks sugar fails bytebuf dynamics_dsl flow_blocks fir_lower biquad_lower dsp_forms shader_dsl effects proof_lower sort_plans cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile")
     let rs: ptr<ProcStrs> = sl_of3("flowc_bundle_emit", "flowc_bundle_typecheck", "flowc_resolve_sibling_path")
     sl_push(rs, "flowc_resolve_dirname")
     module_needs("resolve", rs)

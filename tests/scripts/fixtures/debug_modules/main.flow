@@ -1,0 +1,5 @@
+import .pick { pick }
+
+function main() -> i32 {
+    return pick<i32>(0, 1)
+}
