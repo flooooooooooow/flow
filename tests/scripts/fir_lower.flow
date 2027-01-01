@@ -48,7 +48,7 @@ function refused(name: string, source: string, message: string) -> i32 {
 }
 
 # The representation reaches the C the production compiler writes: the block
-# form has four sums and a loop over them, and split has no wrap test.
+# form has two vectors of sums, and split has no wrap test.
 function emitted(name: string, attr: string, wanted: string) -> i32 {
     let need: i32 = t_need_cc()
     if need != T_PASS {
@@ -69,16 +69,109 @@ function emitted(name: string, attr: string, wanted: string) -> i32 {
     return T_PASS
 }
 
+# Compile the C of a language test with the address and undefined behaviour
+# sanitizers and run it.
+function sanitized(name: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let stem: string = "fir_san_" + name
+    let source: string = read_text(t_root() + "/tests/lang/" + name + ".flow")
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, source) {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    if t_run_argv(argv) != 0 {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    let binary: string = t_tmp() + "/" + stem + ".san"
+    let build: ptr<ProcStrs> = s_words("cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Iruntime")
+    sl_push(build, "build/" + stem + ".c")
+    sl_push(build, "-o")
+    sl_push(build, binary)
+    sl_push(build, "-lm")
+    sl_push(build, "-lpthread")
+    let built: i32 = t_run_argv(build)
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    if built != 0 {
+        outln(name + ": the sanitizer build failed")
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if t_run_argv(s_words(binary)) != 0 {
+        outln(name + ": the sanitized program failed")
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# Packed multiplies in the assembly of the C that `@fir` writes: the block
+# form has them and the plain loop does not.
+function packed(name: string, attr: string) -> i32 {
+    let stem: string = "fir_lower_probe_" + name
+    let program_text: string = attr + "\nexport function f(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    return 0\n}\n"
+    if compile_program(name, program_text) != 0 {
+        t_cat(t_out())
+        forget(name)
+        return 0 - 1
+    }
+    let listing: string = t_tmp() + "/" + stem + ".s"
+    let build: ptr<ProcStrs> = s_words("cc -O2 -S -Iruntime")
+    sl_push(build, "build/" + stem + ".c")
+    sl_push(build, "-o")
+    sl_push(build, listing)
+    let rc: i32 = t_run_argv(build)
+    forget(name)
+    if rc != 0 {
+        t_cat(t_err())
+        return 0 - 1
+    }
+    let text: string = read_text(listing)
+    return count_of(text, "mulps") + count_of(text, "ps231ps") + count_of(text, "fmla.4s") + count_of(text, "fmul.4s") + count_of(text, ".4s, v")
+}
+
+function vectorizes() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let block: i32 = packed("asm_block", "@fir(taps=h, count=8)")
+    let plain: i32 = packed("asm_plain", "@fir(taps=h, count=8, form=plain)")
+    if block <= 0 or plain != 0 {
+        outln("packed multiplies: block " + s_itoa(block) + ", plain " + s_itoa(plain))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("fir_lower")
-    t_end("block_has_four_sums", emitted("block", "@fir(0.25, 0.5, 0.25)", "__fa3"))
-    t_end("plain_has_one_sum", emitted("plain", "@fir(0.25, 0.5, 0.25, form=plain)", "__fa0"))
+    t_end("block_has_two_vectors", emitted("block", "@fir(0.25, 0.5, 0.25)", "__fir_a1"))
+    t_end("plain_has_one_sum", emitted("plain", "@fir(0.25, 0.5, 0.25, form=plain)", "__fir_a0"))
     t_end("mirror_buffer", emitted("mirror", "@fir(0.25, 0.5, 0.25, form=mirror)", "__fb["))
     t_end("body_not_empty", refused("body", program("@fir(0.5)", " return "), "the body is empty"))
     t_end("not_a_float", refused("literal", program("@fir(half)", ""), "a tap is a float literal"))
-    t_end("unknown_form", refused("form", program("@fir(0.5, form=fft)", ""), "form= is plain, ring, split, mirror or block"))
+    t_end("unknown_form", refused("form", program("@fir(0.5, form=fft)", ""), "form= is plain, ring, split, mirror, block or fft"))
     t_end("count_missing", refused("count", program("@fir(taps=x)", ""), "taps= with count="))
     t_end("wrong_signature", refused("signature", "@fir(0.5)\nfunction f(x: ptr<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    return 0\n}\n", "the parameters end with the state, input, output and count"))
+    t_end("fft_needs_relaxed", refused("fft", program("@fir(0.5, 0.5, form=fft)", ""), "it needs relaxed"))
+    t_end("both_rates", refused("rates", program("@fir(0.5, 0.5, decimate=2, interpolate=2)", ""), "one of decimate= and interpolate="))
+    t_end("biquad_four_literals", refused("biquad", program("@biquad(0.5, 0.5, 0.5, 0.5)", ""), "five literals for each section"))
+    t_end("biquad_form", refused("biquad_form", program("@biquad(coeffs=x, sections=1, form=df3)", ""), "form= is df2t, df1 or df2"))
+    t_end("long_relaxed_is_fft", emitted("fft_c", "@fir(taps=x, count=256, relaxed)", "__fir_fft_f"))
+    t_end("long_strict_is_direct", emitted("direct_c", "@fir(taps=x, count=256)", "__fir_blk_f"))
+    t_end("block_pointers_restrict", emitted("restrict_c", "@fir(0.5, 0.5)", "restrict"))
+    t_end("block_vectorizes", vectorizes())
+    t_end("sanitized_property", sanitized("test_fir_property"))
+    t_end("sanitized_rates", sanitized("test_fir_rates"))
+    t_end("sanitized_biquad", sanitized("test_biquad"))
     t_done()
     return 0
 }
