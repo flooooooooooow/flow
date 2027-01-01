@@ -1,5 +1,5 @@
 # @module tools.flow_cli.cache_sweep
-# @means  Keep the compiler's cache of parsed files and emitted C under SWEEP_LIMIT.
+# @means  Keep the parsed files, check records and emitted C under SWEEP_LIMIT.
 #
 # A record's name holds the bytes of the compiler that wrote it, so each new
 # build of the compiler leaves all the records of the last one behind. Work on
@@ -21,7 +21,7 @@ function cs_younger(dir: string, all: ptr<ProcStrs>, now: i64, age: i64, drop: b
     while i < sl_len(all) {
         let p: string = dir + "/" + sl_get(all, i)
         i = i + 1
-        if not s_ends(p, ".ast") and not s_ends(p, ".cunit") {
+        if not s_ends(p, ".ast") and not s_ends(p, ".cunit") and not s_ends(p, ".check") {
             continue
         }
         if now - mtime(p) < age * SECOND_NS {
