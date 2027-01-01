@@ -314,7 +314,7 @@ function machine() -> string {
     }
     let cc: ptr<ProcStrs> = s_lines(capture(cmd(sl_of2("cc", "--version"))))
     let version: string = if sl_len(cc) > 0 { sl_get(cc, 0) } else { "unknown cc" }
-    return uname_s() + " " + uname_m() + ", " + s_itoa(cpu_count()) + " cpus, " + model + ", " + version
+    return uname_s() + " " + uname_m() + ", " + s_itoa(flowc_jobs_cores()) + " cpus, " + model + ", " + version
 }
 
 function usage() -> i32 {
