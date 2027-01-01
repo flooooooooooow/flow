@@ -1,0 +1,29 @@
+# tools/blood_compare/pair.flow names both sides, the harness commit and the
+# time, and counts instructions. /bin/cat stands in for both drivers.
+import "tests/scripts/harness.flow"
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcStrs }
+
+function main() -> i32 {
+    t_begin("blood_pair")
+    let input: string = t_work() + "/in.txt"
+    write_text(input, "one line\n")
+    env_set("PAIR_FLOW", "flow-commit-x")
+    env_set("PAIR_BLOOD", "blood-commit-y")
+    let args: ptr<ProcStrs> = sl_of3("./flow", "tool", "tools/blood_compare/pair.flow")
+    sl_push2(args, "/bin/cat", "/bin/cat")
+    sl_push(args, input)
+    a_eq_int(t_run(t_cmd(args)), 0, "pair.flow with equal outputs")
+    let out: string = read_text(t_out())
+    a_contains(out, "# flow flow-commit-x\n")
+    a_contains(out, "# blood blood-commit-y\n")
+    a_contains(out, "# harness ")
+    a_contains(out, "# at ")
+    a_contains(out, "# instructions flow ")
+    # The workflow takes the last line as the summary.
+    let lines: ptr<ProcStrs> = s_lines(s_chomp_all(out))
+    a_contains(sl_get(lines, sl_len(lines) - 1), "# flow ")
+    a_contains(sl_get(lines, sl_len(lines) - 1), "ratio")
+    t_done()
+    return 0
+}

@@ -34,6 +34,8 @@ jobs:
       - uses: ./.github/actions/install-toolchain
         with:
           mlir: "true"
+      - name: Install the instruction counter
+        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
       - name: Record the machine
         run: |
           mkdir -p "$RUNNER_TEMP/b/out"
@@ -103,6 +105,8 @@ jobs:
           ./flow tool --path tools/blood_compare/pair.flow
       - name: Time them in pairs
         run: |
+          export PAIR_FLOW="$(git rev-parse HEAD)"
+          export PAIR_BLOOD="$BLOOD_VERSION, source $BLOOD_COMMIT, benchmarks $BENCH_COMMIT"
           b="$RUNNER_TEMP/b"; d="$b/data"
           pair() {
             name=$1; shift
@@ -130,3 +134,73 @@ jobs:
         with:
           name: blood-comparison
           path: ${{ runner.temp }}/b/out
+
+  wasm:
+    name: WebAssembly SHA-256 and JSON lines
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/install-toolchain
+        with:
+          mlir: "true"
+      - name: Fetch Blood and check it
+        run: |
+          mkdir -p "$RUNNER_TEMP/w/out" && cd "$RUNNER_TEMP/w"
+          name=blood-$BLOOD_VERSION-linux-x86_64.tar.gz
+          curl -fsSL -o "$name" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$name"
+          echo "$BLOOD_SHA256  $name" | sha256sum -c
+          mkdir x && tar xzf "$name" -C x
+          git clone -q --filter=blob:none https://github.com/anomalyco/blood.git src
+          git -C src checkout -q "$BLOOD_COMMIT"
+          dirname "$(find "$PWD/x" -maxdepth 2 -name blood -type f | head -1)" >> "$GITHUB_PATH"
+      - name: Build Blood's module with the two kernels
+        run: |
+          cd "$RUNNER_TEMP/w"
+          mkdir -p ws/pkg ws/bench/wasm
+          cp -R src/std ws/std
+          cp -R src/pkg/csv src/pkg/regex ws/pkg/
+          cp -R src/bench/wasm/blood ws/bench/wasm/blood
+          members='"std", "pkg/csv", "pkg/regex", "bench/wasm/blood"'
+          if [ -d src/pkg/verify ]; then cp -R src/pkg/verify ws/pkg/; members="$members, \"pkg/verify\""; fi
+          printf 'Workspace {\n    members: [%s]\n}\n' "$members" > ws/workspace.blood
+          # Drop the exports Flow has no kernel for, so the sizes compare.
+          sed -i -E '/b_bench_(csv_parse|csv_count|regex_teddy|blake3)/d' ws/bench/wasm/blood/bench.blood
+          cd ws
+          blood --db ../db load --stage-only .
+          blood --db ../db build bench.wasm.root --cdylib --target wasm32-unknown-unknown -o ../blood.wasm
+      - name: Build Flow's module with this commit's compiler
+        run: |
+          export FLOWC_BIN="$(./flow tool compiler/scripts/flowc_host.flow | tail -1)"
+          ./flow flow-to-llvm --wasm32 benchmarks/blood/wasm_duel.flow "$RUNNER_TEMP/w/flow.ll"
+          clang --target=wasm32-unknown-unknown -x ir -O3 -msimd128 -mbulk-memory -nostdlib "$RUNNER_TEMP/w/flow.ll" \
+            -Wl,--no-entry -Wl,--export=flow_kit -Wl,--export=b_bench_sha256 -Wl,--export=b_bench_json_ndjson \
+            -Wl,--export-memory -Wl,--strip-all -Wl,--stack-first -Wl,-z,stack-size=1048576 \
+            -o "$RUNNER_TEMP/w/flow.wasm"
+      - name: Check and time both with Blood's harness
+        run: |
+          w="$RUNNER_TEMP/w"
+          cp "$w/src/bench/wasm/run.mjs" "$w/run.mjs"
+          cp "$w/src/bench/wasm/expected.tsv" "$w/expected.tsv"
+          mkdir -p "$w/fixtures"
+          cp "$w/src/bench/wasm/fixtures/SHA256SUMS" "$w/fixtures/"
+          # Two workloads, Flow in the place of Rust, and memory from memory.grow.
+          sed -i -E "/^  \{ id: '(csv_parse|csv_count|blake3_4mb)'/d; /^  \{ id: 'regex_teddy'/,/ecosystem row/d" "$w/run.mjs"
+          sed -i "s/'rust'/'flow'/g; s/args\.rust/args.flow/g; s/\brust: join(HERE, 'out', 'rust_bench.wasm')/flow: join(HERE, 'out', 'flow.wasm')/; s/out\.rust = /out.flow = /; s/--rust/--flow/g" "$w/run.mjs"
+          sed -i 's/const alloc = typeof ex.bench_alloc/const alloc = ex.flow_kit ? { alloc: (n) => ex.memory.grow(Math.ceil(n \/ 65536)) * 65536, free: () => {}, abi: "memory.grow" } : typeof ex.bench_alloc/' "$w/run.mjs"
+          {
+            echo "flow $(git rev-parse HEAD)"
+            echo "blood $BLOOD_VERSION, source $BLOOD_COMMIT"
+            date -u '+%Y-%m-%d %H:%M:%S UTC'
+            lscpu | grep -E 'Model name|^CPU\(s\)'
+            clang --version | head -1
+            node --version
+          } | tee "$w/out/machine.txt"
+          node "$w/run.mjs" --blood "$w/blood.wasm" --flow "$w/flow.wasm" --fixtures "$w/fixtures" \
+            --expected "$w/expected.tsv" --json "$w/out/wasm.json" | tee "$w/out/report.md"
+          cat "$w/out/machine.txt" "$w/out/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: blood-wasm
+          path: ${{ runner.temp }}/w/out

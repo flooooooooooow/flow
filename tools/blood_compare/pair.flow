@@ -5,6 +5,12 @@
 # and the order changes after each pair. The raw pairs are
 # printed as CSV, then a line that sums them up:
 #
+# Lines that start with # come first and name what was compared: the Flow
+# commit in PAIR_FLOW, the Blood version and commits in PAIR_BLOOD, the
+# commit of this harness and the UTC time. Without the variables they say
+# "not given". After the pairs, one line has the instructions of one run of
+# each side.
+#
 #   # flow 37.012 ms, blood 28.004 ms, ratio 1.316, 95% 1.286 to 1.391: blood ahead
 #
 # The ratio is the median of Flow's time over Blood's. The interval is the
@@ -43,13 +49,84 @@ function json_walk() -> bool {
     return proc_argc() == 5 and s_eq(proc_argv(4), "--json-walk")
 }
 
-function driver(which: i32) -> ptr<ProcCmd> {
-    let cmd: ptr<ProcCmd> = proc_cmd(proc_argv(which))
+# The number before `label` on its line of `text`, or after it, as digits.
+# Commas are skipped. Empty when there is none.
+function count_in(text: string, label: string, before: bool) -> string {
+    let lines: ptr<ProcStrs> = s_lines(text)
+    for i in 0 to sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        let at: i32 = s_find(line, label, 0)
+        if at < 0 { continue }
+        let from: i32 = if before { 0 } else { at + s_len(label) }
+        let to: i32 = if before { at } else { s_len(line) }
+        let mut digits: string = ""
+        for k in from to to {
+            let c: i32 = s_byte(line, k)
+            if c >= 48 and c <= 57 { digits = digits + s_slice(line, k, k + 1) }
+        }
+        return digits
+    }
+    return ""
+}
+
+# The instructions one run retires, and the tool that counted them: perf on
+# Linux, time(1) on macOS, callgrind where the machine hides the counters.
+# The count is its own run, outside the timed pairs.
+function instructions(which: i32) -> string {
+    let perf: ptr<ProcCmd> = proc_cmd("perf")
+    proc_arg(perf, "stat")
+    proc_arg(perf, "-x")
+    proc_arg(perf, ",")
+    proc_arg(perf, "-e")
+    proc_arg(perf, "instructions:u")
+    proc_arg(perf, "--")
+    let bsd: ptr<ProcCmd> = proc_cmd("/usr/bin/time")
+    proc_arg(bsd, "-l")
+    let grind: ptr<ProcCmd> = proc_cmd("valgrind")
+    proc_arg(grind, "--tool=callgrind")
+    proc_arg(grind, "--callgrind-out-file=/dev/null")
+    let mut n: string = counted(perf, which, ",,instructions", true)
+    if s_len(n) > 0 { return n + " (perf)" }
+    n = counted(bsd, which, "instructions retired", true)
+    if s_len(n) > 0 { return n + " (time -l)" }
+    n = counted(grind, which, "Collected :", false)
+    if s_len(n) > 0 { return n + " (callgrind)" }
+    return "not counted"
+}
+
+function counted(cmd: ptr<ProcCmd>, which: i32, label: string, before: bool) -> string {
+    driver_args(cmd, which, true)
+    proc_stdout(cmd, PROC_NULL)
+    let r: ptr<ProcResult> = proc_run(cmd)
+    return if r.exit_code == 0 { count_in(r.stderr, label, before) } else { "" }
+}
+
+# What was compared, for the reader of the file.
+function provenance() {
+    let head: ptr<ProcCmd> = proc_cmd("git")
+    proc_arg(head, "rev-parse")
+    proc_arg(head, "HEAD")
+    let h: ptr<ProcResult> = proc_run(head)
+    let harness: string = if h.exit_code == 0 { s_chomp_all(h.stdout) } else { "unknown" }
+    let date: ptr<ProcCmd> = proc_cmd("date")
+    proc_arg(date, "-u")
+    proc_arg(date, "+%Y-%m-%d %H:%M:%S UTC")
+    let d: ptr<ProcResult> = proc_run(date)
+    outln("# flow " + env_or("PAIR_FLOW", "not given"))
+    outln("# blood " + env_or("PAIR_BLOOD", "not given"))
+    outln("# harness " + harness)
+    outln("# at " + s_chomp_all(d.stdout))
+}
+
+# The arguments of one side, appended to `cmd`. `program` says whether the
+# binary is an argument too, as it is when a counter runs it.
+function driver_args(cmd: ptr<ProcCmd>, which: i32, program: bool) {
+    if program { proc_arg(cmd, proc_argv(which)) }
     if json_walk() {
         if which == 2 { proc_arg(cmd, "pull") }
         proc_arg(cmd, proc_argv(3))
         proc_arg(cmd, "1")
-        return cmd
+        return
     }
     if which == 2 and s_ends(proc_argv(which), "bgrep") {
         proc_arg(cmd, "--no-config")
@@ -57,6 +134,11 @@ function driver(which: i32) -> ptr<ProcCmd> {
     }
     for i in 4 to proc_argc() { proc_arg(cmd, proc_argv(i)) }
     proc_arg(cmd, proc_argv(3))
+}
+
+function driver(which: i32) -> ptr<ProcCmd> {
+    let cmd: ptr<ProcCmd> = proc_cmd(proc_argv(which))
+    driver_args(cmd, which, false)
     return cmd
 }
 
@@ -80,6 +162,7 @@ function main() -> i32 {
     }
     proc_stdout(a, PROC_NULL)
     proc_stdout(b, PROC_NULL)
+    provenance()
     outln("pair,flow_ms,blood_ms")
     let mut ours: [f64; 20] = [0.0; 20]
     let mut theirs: [f64; 20] = [0.0; 20]
@@ -98,6 +181,7 @@ function main() -> i32 {
         ratios[k] = left / right
         printf("%d,%.3f,%.3f\n", k + 1, left, right)
     }
+    printf("# instructions flow %s, blood %s\n", instructions(1), instructions(2))
     sorted(&ours[0], PAIRS)
     sorted(&theirs[0], PAIRS)
     sorted(&ratios[0], PAIRS)

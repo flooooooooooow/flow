@@ -1,0 +1,59 @@
+# The two WebAssembly kernels give the checksums Blood pins for them in
+# bench/wasm/expected.tsv, on the inputs its run.mjs generates.
+import "benchmarks/blood/wasm_duel.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function snprintf(out: ptr<u8>, n: i64, fmt: string, ...) -> i32
+}
+
+function word(i: i64) -> string {
+    let k: i64 = i % 10
+    if k == 0 { return "amber" }
+    if k == 1 { return "birch" }
+    if k == 2 { return "cedar" }
+    if k == 3 { return "dune" }
+    if k == 4 { return "ember" }
+    if k == 5 { return "fern" }
+    if k == 6 { return "gale" }
+    if k == 7 { return "harbor" }
+    if k == 8 { return "iris" }
+    return "juno"
+}
+
+function level(i: i64) -> string {
+    let k: i64 = i % 4
+    if k == 0 { return "info" }
+    if k == 1 { return "warn" }
+    if k == 2 { return "error" }
+    return "debug"
+}
+
+function main() -> i32 {
+    # 4 MiB from xorshift64*.
+    let rand: ptr<u8> = malloc(4194304) as ptr<u8>
+    let mut s: u64 = 0x9e3779b97f4a7c15
+    for i in 0 to 524288 {
+        s = s ^ (s >> 12)
+        s = s ^ (s << 25)
+        s = s ^ (s >> 27)
+        let v: u64 = s * 0x2545f4914f6cdd1d
+        for b in 0 to 8 {
+            rand[i * 8 + b] = ((v >> ((b * 8) as u64)) & 255) as u8
+        }
+    }
+    # One call with seed 0 returns the checksum of the input.
+    if b_bench_sha256(rand, 4194304, 0, 1) != 4850105615561900680 { return 1 }
+
+    let text: ptr<u8> = malloc(8000000) as ptr<u8>
+    let mut n: i64 = 0
+    let mut i: i64 = 0
+    while i < 64000 {
+        n = n + (snprintf(&text[n], 256, "{\"id\":%lld,\"ts\":%lld,\"level\":\"%s\",\"msg\":\"%s %s %s %s %s #%lld\",\"lat\":%lld}\n",
+            i, 1765000000 + i, level(i), word(i), word(i * 3), word(i * 7), word(i * 11), word(i * 13), i % 977, 100 + (i % 4000)) as i64)
+        i = i + 1
+    }
+    if n != 6143230 { return 2 }
+    if b_bench_json_ndjson(text, n as i32, 0, 1) != 1914450096090144537 { return 3 }
+    return 0
+}
