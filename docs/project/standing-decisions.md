@@ -76,5 +76,6 @@ same session.
 ## CI
 
 - GitHub Actions runs no macOS jobs for pull requests or the merge queue
-  (#1883). The macOS check runs on a maintainer's Mac.
+  (#1883). `macos-qualification.yml` runs the Tier 1 steps on macOS once a day
+  on `main`, and by hand on a branch before its release tag.
 - Where each job runs is in [CI runners](ci-runners.md).

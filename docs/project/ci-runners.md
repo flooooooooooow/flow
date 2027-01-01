@@ -16,7 +16,8 @@ since the last green one.
 failed, `flow tool main_trace` finds the last run in which that job passed
 and lists the merges since then in the issue `Main is failing: CI`. The issue
 closes when a run passes. It does the same for the Windows and Tier 1
-workflows, which run on `main` for compiler changes.
+workflows, which run on `main` for compiler changes, and for
+`macos-qualification.yml`, which runs the Tier 1 steps on macOS once a day.
 
 To run every job on a branch before it merges:
 
