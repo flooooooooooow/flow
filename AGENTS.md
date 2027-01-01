@@ -5,6 +5,14 @@ trust model for retrieved material, prompts, CI credentials, review, and
 independent verification is documented in
 [agent trust boundaries](docs/project/agent-trust-boundaries.md).
 
+## Git attribution
+
+Use the authenticated account's verified Git identity. For synthetic agent
+identities use `Flow Automation <automation@flow.invalid>`. Never derive
+GitHub noreply addresses from agent or role names. Check author, committer
+and co-author trailers before pushing and inspect the final squash message.
+Do not add automated co-author credits. Preserve genuine contributors.
+
 ## Operating contract
 
 The full loop (intake, triage, claim, verify, review, merge, learn) is in
