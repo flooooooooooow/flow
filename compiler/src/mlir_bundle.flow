@@ -57,6 +57,12 @@ static int32_t flowc_mlir_output_kind(const char *path) {
     return (info.st_mode & S_IFMT) == S_IFREG ? 1 : -1;
 }
 static char *flowc_mlir_output_dir(const char *path) { return _fullpath(NULL, path, 0); }
+/* The full path with forward slashes, as the rest of this module reads it. */
+static char *flowc_mlir_drive_path(const char *path) {
+    char *full = _fullpath(NULL, path, 0);
+    for (char *c = full; c != NULL && *c != 0; c++) { if (*c == 92) { *c = 47; } }
+    return full;
+}
 static int32_t flowc_mlir_make_stage(uint8_t *path) {
     return _mktemp((char *)path) != NULL && _mkdir((char *)path) == 0;
 }
@@ -90,6 +96,7 @@ static int32_t flowc_mlir_output_kind(const char *path) {
     return S_ISREG(info.st_mode) ? 1 : -1;
 }
 static char *flowc_mlir_output_dir(const char *path) { return realpath(path, NULL); }
+static char *flowc_mlir_drive_path(const char *path) { (void)path; return NULL; }
 static int32_t flowc_mlir_make_stage(uint8_t *path) { return mkdtemp((char *)path) != NULL; }
 static int32_t flowc_mlir_same_output(const char *a, const char *b) {
     struct stat first, second;
@@ -115,6 +122,7 @@ extern {
     function rename(src: string, dst: string) -> i32
     function flowc_mlir_output_kind(path: string) -> i32
     function flowc_mlir_output_dir(path: string) -> ptr<u8>
+    function flowc_mlir_drive_path(path: string) -> ptr<u8>
     function flowc_mlir_make_stage(path: ptr<u8>) -> i32
     function flowc_mlir_same_output(a: string, b: string) -> i32
     function flowc_mlir_output_is_source(output: string, source: string) -> i32
@@ -257,6 +265,14 @@ function mb_module(b: ptr<MlirBundle>, p: ptr<u8>) -> i32 {
 # directory in front of a relative path, then `.`, `..` and repeated
 # slashes folded. 1 on success.
 function mb_realpath(p: string, out: ptr<u8>) -> i32 {
+    # Windows: `D:/dir/file`, which starts with no slash.
+    let dp: ptr<u8> = flowc_mlir_drive_path(p)
+    if dp != null {
+        mb_zero(out, MB_PATH)
+        let put: i32 = mb_put(out, 0, MB_PATH, dp, mb_cstr_len(dp))
+        free(dp)
+        return if put > 0 { 1 } else { 0 }
+    }
     let raw: ptr<u8> = malloc((MB_PATH * 2) as i64)
     mb_zero(raw, MB_PATH * 2)
     let pp: ptr<u8> = p
