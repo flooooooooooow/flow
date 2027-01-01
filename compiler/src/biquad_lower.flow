@@ -831,7 +831,13 @@ function bq_fuse(g: ptr<FirGen>, at: i32, end: ptr<i32>) -> i32 {
         fir_span(g, g.lit_s[j], g.lit_e[j])
         fir_puts(g, ", ")
     }
-    fir_puts(g, if shape == BQ_DF1 { "form=df1" } elif shape == BQ_DF2 { "form=df2" } else { "form=df2t" })
+    if shape == BQ_DF1 {
+        fir_puts(g, "form=df1")
+    } elif shape == BQ_DF2 {
+        fir_puts(g, "form=df2")
+    } else {
+        fir_puts(g, "form=df2t")
+    }
     fir_puts(g, ")\nfunction __chain_")
     fir_span(g, g.nm_s, g.nm_e)
     fir_tpl(g, "(z: ptr<$e>, x: ptr<$e>, y: ptr<$e>, n: i32) {}\n")
