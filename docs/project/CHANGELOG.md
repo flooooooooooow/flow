@@ -86,6 +86,9 @@ Flow 2.1.0, with compiler 0.12.0.
 - Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
 - `embed_file("logo.svg")` is the text of a file, read when the program is compiled, and
   `embed_size("logo.svg")` is its number of bytes. The path is relative to the source file.
+- Compiler: an enum returned by a function value can be compared with a variant before it has a name, as
+  in `f(1) == Verdict.Go` (#2607). Both backends refused it. Covered by
+  `tests/lang/test_enum_compare_function_value.flow`.
 - Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
 - Compiler (C backend): an overload picked by a struct literal argument is called by its mangled
   name. `area(Ci { r: 2 })` failed to link. Covered by `tests/lang/test_overload_struct_literal.flow`.
