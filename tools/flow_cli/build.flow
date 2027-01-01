@@ -7,6 +7,7 @@ import "tools/flow_cli/toolchain.flow"
 import "tools/flow_cli/tool.flow"
 import "tools/flow_cli/mlir_tools.flow"
 import "tools/flow_cli/jit.flow"
+import "tools/flow_cli/tune.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_arg, proc_input, proc_now_ms }
 import std.os { os_signal_watch, os_signal_take, SIGINT, SIGTERM }
 
@@ -298,11 +299,35 @@ export function run_patch_smoke(args: ptr<ProcStrs>) -> i32 {
 }
 
 export function compile_program_cli(args: ptr<ProcStrs>) -> i32 {
-    let p: Parsed = parse_program_backend(args)
+    # --tune is compile's own; after `--` it belongs to the program.
+    let rest: ptr<ProcStrs> = sl_new()
+    let mut tune: bool = false
+    let mut mine: bool = true
+    let mut i: i32 = 0
+    while i < sl_len(args) {
+        let a: string = sl_get(args, i)
+        if s_eq(a, "--") {
+            mine = false
+        }
+        if mine and s_eq(a, "--tune") {
+            tune = true
+        } else {
+            sl_push(rest, a)
+        }
+        i = i + 1
+    }
+    let p: Parsed = parse_program_backend(rest)
     if s_eq(p.backend, "mlir") {
+        if tune {
+            error("--tune works with the C backend")
+            return 1
+        }
         return compile_program_mlir(p.program)
     }
-    return compile_program(p.program)
+    if tune {
+        return tune_program(p.program, p.program_args)
+    }
+    return compile_tuned(p.program)
 }
 
 # ---------------------------------------------------------------------------

@@ -1465,6 +1465,14 @@ export function check_mlir_deps() {
 # ---------------------------------------------------------------------------
 
 export function compile_program_flowc(program: string) -> i32 {
+    if emit_program_c(program) != 0 {
+        return 1
+    }
+    return link_program_c(program)
+}
+
+# The first half of compile_program_flowc: build/NAME.c from the program.
+export function emit_program_c(program: string) -> i32 {
     require_flow_file(program)
     let basename: string = path_stem(program, ".flow")
     let build_dir: string = TC_BUILD_ROOT
@@ -1475,6 +1483,13 @@ export function compile_program_flowc(program: string) -> i32 {
         return 1
     }
     success("FLOW → C: " + basename + ".c")
+    return 0
+}
+
+# The second half: build/NAME from build/NAME.c.
+export function link_program_c(program: string) -> i32 {
+    let basename: string = path_stem(program, ".flow")
+    let build_dir: string = TC_BUILD_ROOT
     let c_file: string = build_dir + "/" + basename + ".c"
     let is_gfx: bool = s_contains(read_text(c_file), "flow_gfx_")
     if s_eq(env("FLOW_GFX_HEADLESS"), "1") and is_gfx {
