@@ -177,7 +177,10 @@ jobs:
                 & $cli compile "--backend=$backend" "$test.flow"
                 if ($LASTEXITCODE -ne 0) { throw "compile failed" }
                 $env:FLOW_MAXPROCS = '4'
-                Invoke-Bounded (Join-Path $env:FLOW_BUILD_ROOT ((Split-Path $test -Leaf) + '.exe'))
+                # Not every linker adds .exe to the name it was given.
+                $out = Join-Path $env:FLOW_BUILD_ROOT (Split-Path $test -Leaf)
+                if (-not (Test-Path "$out.exe")) { Copy-Item $out "$out.exe" }
+                Invoke-Bounded "$out.exe"
                 Remove-Item Env:FLOW_MAXPROCS
               } catch {
                 Write-Host $_
