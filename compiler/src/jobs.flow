@@ -13,8 +13,18 @@
 #include <stdlib.h>
 #include <string.h>
 #if defined(__linux__) || defined(__APPLE__)
-#include <fcntl.h>
-#include <poll.h>
+/* Programs built with this module declare open and poll themselves, so the
+   two are bound here under names of their own, without their headers. */
+#ifdef __APPLE__
+extern int flowc_jobs_open(const char *, int, ...) __asm__(\"_open\");
+extern int flowc_jobs_poll(void *, unsigned int, int) __asm__(\"_poll\");
+#define FLOWC_JOBS_NONBLOCK 0x4
+#else
+extern int flowc_jobs_open(const char *, int, ...) __asm__(\"open\");
+extern int flowc_jobs_poll(void *, unsigned long, int) __asm__(\"poll\");
+#define FLOWC_JOBS_NONBLOCK 04000
+#endif
+struct flowc_jobs_pollfd { int fd; short events; short revents; };
 extern int dup(int);
 #ifdef __APPLE__
 extern int sysctlbyname(const char *, void *, size_t *, void *, size_t);
@@ -160,8 +170,8 @@ int32_t flowc_jobs_take(int32_t want) {
     value[strcspn(value, \" \")] = 0;
     flowc_jobs_give();
     if (strncmp(value, \"fifo:\", 5) == 0) {
-      rfd = open(value + 5, O_RDONLY | O_NONBLOCK);
-      if (rfd >= 0) { wfd = open(value + 5, O_WRONLY | O_NONBLOCK); }
+      rfd = flowc_jobs_open(value + 5, 0 | FLOWC_JOBS_NONBLOCK);
+      if (rfd >= 0) { wfd = flowc_jobs_open(value + 5, 1 | FLOWC_JOBS_NONBLOCK); }
     } else if (sscanf(value, \"%d,%d\", &r, &w) == 2 && r >= 0 && w >= 0) {
 #ifdef __APPLE__
       /* A copy of each end. A token is read only when one is waiting. */
@@ -171,9 +181,9 @@ int32_t flowc_jobs_take(int32_t want) {
       /* A second open of the pipe, so O_NONBLOCK is ours and not make's. */
       char path[64];
       snprintf(path, sizeof path, \"/proc/self/fd/%d\", r);
-      rfd = open(path, O_RDONLY | O_NONBLOCK);
+      rfd = flowc_jobs_open(path, 0 | FLOWC_JOBS_NONBLOCK);
       snprintf(path, sizeof path, \"/proc/self/fd/%d\", w);
-      if (rfd >= 0) { wfd = open(path, O_WRONLY | O_NONBLOCK); }
+      if (rfd >= 0) { wfd = flowc_jobs_open(path, 1 | FLOWC_JOBS_NONBLOCK); }
 #endif
     }
     FILE *in = rfd >= 0 ? fdopen(rfd, \"r\") : 0;
@@ -183,8 +193,8 @@ int32_t flowc_jobs_take(int32_t want) {
     setvbuf(flowc_jobs_back, 0, _IONBF, 0);
     if (!registered) { registered = 1; atexit(flowc_jobs_give); }
     while (flowc_jobs_n_held < 64 && flowc_jobs_n_held + 1 < want) {
-      struct pollfd ready = { rfd, POLLIN, 0 };
-      if (poll(&ready, 1, 0) != 1) { break; }
+      struct flowc_jobs_pollfd ready = { rfd, 1, 0 };
+      if (flowc_jobs_poll(&ready, 1, 0) != 1) { break; }
       int c = fgetc(in);
       if (c == EOF) { break; }
       flowc_jobs_held[flowc_jobs_n_held++] = (char)c;
