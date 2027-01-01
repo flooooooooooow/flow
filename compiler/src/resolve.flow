@@ -6055,6 +6055,10 @@ struct FlowcPiece {
 }
 
 const FLOWC_PAR_DEFAULT: i32 = 8
+# A module with less text than this is emitted in place, as a child costs more.
+# A job count that is asked for holds for every module.
+const FLOWC_PAR_MIN_SRC: i32 = 16384
+let mut flowc_par_min: i32 = 0
 
 let mut flowc_par_jobs_n: i32 = 1
 let mut flowc_par_pieces: ptr<FlowcPiece> = null
@@ -6076,8 +6080,10 @@ function flowc_par_open(out: ptr<u8>, nmods: i32) {
         return
     }
     let mut n: i32 = FLOWC_PAR_DEFAULT
+    flowc_par_min = FLOWC_PAR_MIN_SRC
     if v as ptr<u8> != null {
         let p: ptr<u8> = v as ptr<u8>
+        flowc_par_min = 0
         let mut i: i32 = 0
         n = 0
         while p[i] >= 48 and p[i] <= 57 and n < 100 {
@@ -6123,7 +6129,7 @@ function flowc_par_reap() {
 # The C of one module: written to out now (its length), or left to a child
 # (0, and the piece remembers where it goes).
 function flowc_par_emit(path: string, arena: AstArena, root: i32, src: ptr<u8>, nsrc: i32, own: i32, out: ptr<u8>, out_cap: i32, flags: i32, sigs: ptr<u8>, siglen: i32) -> i32 {
-    let mut alone: bool = flowc_par_jobs_n < 2
+    let mut alone: bool = flowc_par_jobs_n < 2 or nsrc < flowc_par_min
     # A deploy block records the manifests it read in this process.
     let mut i: i32 = 0
     while not alone and i < arena.len {
