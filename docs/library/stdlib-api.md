@@ -1187,7 +1187,9 @@ std.byte_dfa: a regular expression compiled to a byte table, for searching lines
 | `bd_count_lines` | `(d: ptr<ByteDfa>, buf: ptr<u8>, n: i64) -> i64` | The number of lines in buf[0 .. n) that have a match. |
 | `bd_lits_new` | `() -> ByteLits` | - |
 | `bd_lits_add` | `(s: ptr<ByteLits>, lit: span<u8>) -> i32` | Add a string. Its number, or -1 for an empty one or a full set. A string added twice keeps its first number in matches. |
-| `bd_lits_find` | `(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch` | The leftmost match at or after `from`, the longest that starts there. For matches that do not overlap, search again from at + len. |
+| `bd_lits_find_pairs` | `(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch` | bd_lits_find by a test of two bytes in the table of pairs, one position at a time. |
+| `bd_lits_find_shuffle` | `(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch` | bd_lits_find by byte shuffles, 16 positions at a time. |
+| `bd_lits_find` | `(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch` | The leftmost match at or after `from`, the longest that starts there. For matches that do not overlap, search again from at + len. Where vec_shuffle is one instruction or two it is used, and elsewhere the table of pairs. |
 
 ### `bytebuf.flow`
 
@@ -1846,6 +1848,7 @@ gfx: explicit native graphics API (macOS / Linux SDL2 / Windows)  Backend: runti
 | `gfx_blit_rgb` | `(g: Gfx, x: i32, y: i32, w: i32, h: i32, src: ptr<u8>) -> void` | Blit a packed RGB8 buffer (w*h*3 bytes, row-major) at (x, y). Per-pixel fields (particle sands, software rasterizers, image filters) should build a buffer and blit it once per frame. A fill_rect per pixel is tens of thousands of calls a frame and will not keep up. |
 | `gfx_blit_rgb_region` | `(g: Gfx, src: ptr<u8>, src_w: i32, x: i32, y: i32, w: i32, h: i32) -> void` | Copy only the rectangle (x, y, w, h) of src, a packed RGB8 canvas src_w pixels wide that covers the whole framebuffer. |
 | `gfx_present` | `(g: Gfx) -> void` | - |
+| `gfx_text_input` | `(g: Gfx, out: ptr<u8>, cap: i32) -> i32` | The text typed and pasted since the last call, as UTF-8, up to cap bytes into out. Byte 8 is a backspace. It follows the keyboard layout. Input methods that compose one character over several keys are not read. The number of bytes written. |
 | `gfx_frame_pump` | `(g: Gfx) -> bool` | Poll events; return false if the window should close or Esc is down. |
 | `gfx_run` | `(g: Gfx, max_frames: i32) -> i32` | Run up to max_frames, calling user-defined flow_gfx_frame(ctx, frame) each tick. Returns the number of frames completed. Requires linking the gfx runtime. |
 | `gfx_time_ms` | `(g: Gfx) -> f64` | Milliseconds since the window opened. The clock lives on the gfx ABI rather than in stdlib/time.flow because it has to mean the right thing in every build mode, and the backends disagree on purpose: |
@@ -2863,11 +2866,35 @@ Keyboard constants for gfx programs.  Every backend speaks macOS NSEvent virtual
 
 *No `export` items found (internal / extern-only module).*
 
+### `list.flow`
+
+@module stdlib.list @means  List<T>, a growable array of any type.
+
+**Structs:** `List`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `list_new` | `<T>() -> List<T>` | An empty list. It takes no memory until the first push. |
+
 ### `logpkg.flow`
 
 Minimal logging package for tests/examples.
 
 *No `export` items found (internal / extern-only module).*
+
+### `map.flow`
+
+@module stdlib.map @means  Map<V>, a hash map from strings to any type.
+
+**Structs:** `Map`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `map_new` | `<V>() -> Map<V>` | - |
 
 ### `math.flow`
 
@@ -4051,6 +4078,9 @@ FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format a
 | `lower` | `(s: string) -> string` | - |
 | `same_word` | `(a: string, b: string) -> bool` | True when a and b differ at most in the case of ASCII letters. |
 | `compare` | `(a: string, b: string) -> i32` | Below 0 when a sorts before b by bytes, 0 when equal, above 0 after. |
+| `split` | `(s: string, by: string) -> List<string>` | The parts of s between the separators, empty ones too. The list and its strings are the caller's. |
+| `lines` | `(s: string) -> List<string>` | The lines of s, without their ends. A last newline starts no line. |
+| `join` | `(parts: List<string>, by: string) -> string` | The parts with `by` between each pair. |
 | `repeat` | `(s: string, times: i32) -> string` | - |
 | `pad_right` | `(s: string, width: i32) -> string` | s with spaces after it, or before it, to fill `width` bytes. |
 | `pad_left` | `(s: string, width: i32) -> string` | - |
@@ -4392,21 +4422,21 @@ std.widgets: labels, buttons, sliders, text fields and lists for a native window
 | `widgets_label` | `(ui: ptr<Widgets>, r: UiRect, text: string) -> void` | - |
 | `widgets_button` | `(ui: ptr<Widgets>, id: i32, r: UiRect, label: string) -> bool` | True in the frame the pointer is let go over the button it was pressed on. |
 | `widgets_slider` | `(ui: ptr<Widgets>, id: i32, r: UiRect, value: ptr<f32>) -> bool` | A value from 0 to 1, set by a press and a drag. True when it changed. |
-| `widgets_field` | `(ui: ptr<Widgets>, id: i32, r: UiRect, buf: span<mut u8>) -> bool` | A line of ASCII text in `buf`, which is kept ended by a zero byte. A press in the rectangle gives it the keys. True when the text changed. |
-| `widgets_list` | `(ui: ptr<Widgets>, id: i32, r: UiRect, items: ptr<string>, count: i32, row: i32, selected: ptr<i32>) -> bool` | Rows of `row` pixels, one for each item that fits. A press on a row selects it. True when the selection changed. |
+| `widgets_field` | `(ui: ptr<Widgets>, id: i32, r: UiRect, buf: span<mut u8>) -> bool` | A line of UTF-8 text in `buf`, which is kept ended by a zero byte. A press in the rectangle gives it the keys. True when the text changed. |
+| `widgets_list` | `(ui: ptr<Widgets>, id: i32, r: UiRect, items: span<string>, row: i32, top: ptr<i32>, selected: ptr<i32>) -> bool` | Rows of `row` pixels. `top` is the first item shown, which the wheel moves while the pointer is over the list. Rows that do not fit whole are not drawn. A press on a row selects it. True when the selection changed. |
 
 ### `widgets_window.flow`
 
 std.widgets_window: a gfx window for std.widgets. It reads the pointer and the keys of the window and paints the list of a frame.
 
-**Structs:** `WidgetKeys`
+**Structs:** `WidgetWindow`
 
 **Functions:**
 
 | Name | Signature | Docs |
 |------|-----------|------|
-| `widgets_keys_new` | `() -> WidgetKeys` | - |
-| `widgets_window_input` | `(g: Gfx, keys: ptr<WidgetKeys>) -> WidgetInput` | The input of this frame. One new key a frame. A second one pressed at the same time comes in the next frame. |
+| `widgets_window_new` | `() -> WidgetWindow` | - |
+| `widgets_window_input` | `(g: Gfx, w: ptr<WidgetWindow>) -> WidgetInput` | The input of this frame. The text lasts until the next call. |
 | `widgets_window_paint` | `(g: Gfx, ui: ptr<Widgets>) -> void` | - |
 
 ### `wire.flow`

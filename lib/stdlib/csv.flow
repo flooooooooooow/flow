@@ -31,6 +31,11 @@ export const CSV_ROW: i32 = 3
 
 # How a field was written: with no quotes, in quotes, or in quotes with a
 # doubled quote inside.
+const CSV_AT_ROW: i32 = 0
+const CSV_AT_FIELD: i32 = 1
+const CSV_AT_END: i32 = 2
+const CSV_AT_ERROR: i32 = 3
+
 export const CSV_PLAIN: i32 = 0
 export const CSV_QUOTED: i32 = 1
 export const CSV_ESCAPED: i32 = 2
@@ -44,7 +49,8 @@ export struct CsvReader {
     at: i32,
     len: i32,
     quoting: i32,
-    # 0 at the start of a row, 1 after a field.
+    # What stands at pos: the start of a row, a field that must follow a
+    # separator, the end of a row, or an error.
     state: i32,
     # The stops of the 64 bytes at `block`, for the search of a field's end.
     block: i32,
@@ -72,17 +78,13 @@ function csv_stops(text: span<u8>, at: i32, sep: u8) -> u64 {
 }
 
 # The index of the first byte at or after `from` that is the separator, a
-# quote, CR or LF, or the length of the text. The bits of the last block read
-# are kept in the reader, so short fields share one read.
+# quote, CR or LF, or the length of the text, looked for past the last block
+# read. The bits of the block that has it are kept in the reader, so short
+# fields share one read.
 function csv_stop(r: ptr<CsvReader>, text: span<u8>, from: i32, sep: u8) -> i32 {
     let n: i32 = text.len
-    let mut i: i32 = from
     let off: i32 = from - r.block
-    if off >= 0 and off < 64 {
-        let rest: u64 = r.mask >> (off as u64)
-        if rest != 0 { return from + bits_ctz64(rest) }
-        i = r.block + 64
-    }
+    let mut i: i32 = if off >= 0 and off < 64 { r.block + 64 } else { from }
     while i <= n - 64 {
         let bits: u64 = csv_stops(text, i, sep)
         if bits != 0 {
@@ -116,75 +118,122 @@ function csv_quote(text: span<u8>, from: i32) -> i32 {
     return i
 }
 
-export function csv_next(r: ptr<CsvReader>) -> i32 {
+# A field in quotes, which starts at p. It reads its end as well, so that
+# the next call starts at a field or gives the end of the row.
+function csv_quoted(r: ptr<CsvReader>, p: i32) -> i32 {
     let text: span<u8> = r.buf
     let n: i32 = text.len
-    let mut p: i32 = r.pos
-    let sep: u8 = r.sep
-    if r.state == 1 {
-        if p >= n {
-            r.state = 0
-            return CSV_ROW
+    let mut i: i32 = p + 1
+    let mut quoting: i32 = CSV_QUOTED
+    while true {
+        i = csv_quote(text, i)
+        if i >= n {
+            r.pos = p
+            r.state = CSV_AT_ERROR
+            return CSV_ERROR
         }
-        let c: u8 = text[p]
-        if c == sep {
-            p = p + 1
+        if i + 1 < n and text[i + 1] == 34 {
+            quoting = CSV_ESCAPED
+            i = i + 2
+            continue
+        }
+        break
+    }
+    r.at = p + 1
+    r.len = i - p - 1
+    r.quoting = quoting
+    let j: i32 = i + 1
+    r.pos = j
+    r.state = CSV_AT_END
+    if j < n {
+        let c: u8 = text[j]
+        if c == r.sep {
+            r.pos = j + 1
+            r.state = CSV_AT_FIELD
         } elif c == 10 {
-            r.pos = p + 1
-            r.state = 0
-            return CSV_ROW
-        } elif c == 13 and p + 1 < n and text[p + 1] == 10 {
-            r.pos = p + 2
-            r.state = 0
-            return CSV_ROW
+            r.pos = j + 1
+        } elif c == 13 and j + 1 < n and text[j + 1] == 10 {
+            r.pos = j + 2
         } else {
-            return CSV_ERROR
+            # Text after the closing quote. The field stands, and the next
+            # call reports the error.
+            r.state = CSV_AT_ERROR
         }
-    } elif p >= n {
-        return CSV_END
     }
-    r.pos = p
-    if p < n and text[p] == 34 {
-        let mut i: i32 = p + 1
-        let mut quoting: i32 = CSV_QUOTED
-        while true {
-            i = csv_quote(text, i)
-            if i >= n { return CSV_ERROR }
-            if i + 1 < n and text[i + 1] == 34 {
-                quoting = CSV_ESCAPED
-                i = i + 2
-                continue
-            }
-            break
-        }
-        r.at = p + 1
-        r.len = i - p - 1
-        r.quoting = quoting
-        r.pos = i + 1
-    } else {
-        let mut i: i32 = p
-        while true {
-            i = csv_stop(r, text, i, sep)
-            if i >= n { break }
-            let c: u8 = text[i]
-            if c == sep or c == 10 { break }
-            if c == 13 {
-                if i + 1 < n and text[i + 1] == 10 { break }
-                # A CR with no LF after it is part of the field.
-                i = i + 1
-                continue
-            }
-            r.pos = i
-            return CSV_ERROR
-        }
-        r.at = p
-        r.len = i - p
-        r.quoting = CSV_PLAIN
-        r.pos = i
-    }
-    r.state = 1
     return CSV_FIELD
 }
+
+# The next event. A field is found together with what ends it, so no byte is
+# read twice, and the call is written into the loop that makes it.
+@always_inline
+export function csv_next(r: ptr<CsvReader>) -> i32 {
+    let state: i32 = r.state
+    if state == CSV_AT_END {
+        r.state = CSV_AT_ROW
+        return CSV_ROW
+    }
+    if state == CSV_AT_ERROR { return CSV_ERROR }
+    let text: span<u8> = r.buf
+    let n: i32 = text.len
+    let p: i32 = r.pos
+    if p >= n {
+        # A separator at the end of the text is followed by an empty field.
+        if state != CSV_AT_FIELD { return CSV_END }
+        r.at = p
+        r.len = 0
+        r.quoting = CSV_PLAIN
+        r.state = CSV_AT_END
+        return CSV_FIELD
+    }
+    if text[p] == 34 { return csv_quoted(r, p) }
+    let sep: u8 = r.sep
+    let mut i: i32 = p
+    while true {
+        let off: i32 = i - r.block
+        let mut rest: u64 = 0
+        if off >= 0 and off < 64 { rest = r.mask >> (off as u64) }
+        if rest != 0 {
+            i = i + bits_ctz64(rest)
+        } else {
+            i = csv_stop(r, text, i, sep)
+        }
+        if i >= n {
+            r.pos = n
+            r.state = CSV_AT_END
+            break
+        }
+        let c: u8 = text[i]
+        if c == sep {
+            r.pos = i + 1
+            r.state = CSV_AT_FIELD
+            break
+        }
+        if c == 10 {
+            r.pos = i + 1
+            r.state = CSV_AT_END
+            break
+        }
+        if c == 13 {
+            if i + 1 < n and text[i + 1] == 10 {
+                r.pos = i + 2
+                r.state = CSV_AT_END
+                break
+            }
+            # A CR with no LF after it is part of the field.
+            i = i + 1
+            continue
+        }
+        # A quote in a field with no quotes around it.
+        r.pos = i
+        r.state = CSV_AT_ERROR
+        return CSV_ERROR
+    }
+    r.at = p
+    r.len = i - p
+    r.quoting = CSV_PLAIN
+    return CSV_FIELD
+}
+
 
 # Write the last field with each doubled quote made one. The number of bytes,
 # or -1 when `out` is too short.

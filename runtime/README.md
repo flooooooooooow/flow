@@ -14,6 +14,7 @@ Contract is defined by `lib/stdlib/gfx.flow` and implemented for macOS in
 | `flow_gfx_poll(ctx)` | Pump events |
 | `flow_gfx_should_close(ctx) -> i32` | Nonzero when user closed window |
 | `flow_gfx_key_down(ctx, keycode) -> i32` | Key state |
+| `flow_gfx_text_input(ctx, out, cap) -> i32` | Text typed and pasted since the last call, UTF-8 |
 | `flow_gfx_clear` / `flow_gfx_fill_rect` / `flow_gfx_present` | Software 2D draw + present |
 
 | File | Platform | Status |

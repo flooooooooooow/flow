@@ -182,8 +182,8 @@ a single step.
 
 | Command | Purpose |
 |---|---|
-| `flow flow-to-mlir [--gpu] [--wasm32] [--affine] [--tile-size N] [--tile-l2-size N] [--jit] [--lenient] IN.flow OUT.mlir` | emit MLIR with flowc (`FLOWC_EMIT=mlir`); @cEmbed C goes to `OUT.mlir.c` |
-| `flow flow-to-llvm [--wasm32] [--optimize OLEVEL] IN.flow OUT.ll` | `flow-to-mlir`, then `mlir-lower` |
+| `flow flow-to-mlir [--gpu] [--wasm32 [--simd128]] [--affine] [--tile-size N] [--tile-l2-size N] [--jit] [--lenient] IN.flow OUT.mlir` | emit MLIR with flowc (`FLOWC_EMIT=mlir`); @cEmbed C goes to `OUT.mlir.c` |
+| `flow flow-to-llvm [--wasm32 [--simd128]] [--optimize OLEVEL] IN.flow OUT.ll` | `flow-to-mlir`, then `mlir-lower` |
 | `flow mlir-lower IN.mlir OUT.ll` | lower to LLVM IR with mlir-opt and mlir-translate; `--tools` prints their paths |
 | `flow mlir-optimize [FLAGS] [--opt-report] IN.mlir OUT.mlir` | run the `--optimize` pass pipeline; `--print-pass-pipeline` prints it |
 | `flow mlir-spirv spirv\|msl\|metallib\|mlir-msl\|mlir-metallib IN OUT` | lower a GPU module to SPIR-V, Metal Shading Language or a .metallib |

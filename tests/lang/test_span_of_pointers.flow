@@ -1,0 +1,45 @@
+# span<string>, and spans of other element types whose C name has a space or a
+# star, are parameters, fields, results and slices like any other span.
+
+struct Names {
+    all: span<string>
+}
+
+const FRUIT: [string; 3] = ["fig", "plum", "sloe"]
+
+function byte0(s: string) -> u8 {
+    let p: ptr<u8> = s as ptr<u8>
+    return p[0]
+}
+
+function last(items: span<string>) -> string {
+    return items[items.len - 1]
+}
+
+function tail(items: span<string>) -> span<string> {
+    return items[1..items.len]
+}
+
+function replace(items: span<mut string>) {
+    items[0] = "date"
+}
+
+function first_of(items: span<ptr<u8>>) -> u8 {
+    return items[0][0]
+}
+
+function main() -> i32 {
+    let mut room: [string; 3] = ["a", "b", "c"]
+    if byte0(last(room[0..3])) != 99 { return 1 }
+    let rest: span<string> = tail(room[0..3])
+    if rest.len != 2 or byte0(rest[0]) != 98 { return 2 }
+    replace(room[0..3])
+    if byte0(room[0]) != 100 { return 3 }
+    let n: Names = Names { all: room[0..2] }
+    if n.all.len != 2 or byte0(last(n.all)) != 98 { return 4 }
+    if byte0(last(FRUIT[0..3])) != 115 { return 5 }
+    let text: ptr<u8> = "hi" as ptr<u8>
+    let mut ps: [ptr<u8>; 2] = [text, text]
+    if first_of(ps[0..2]) != 104 { return 6 }
+    return 0
+}

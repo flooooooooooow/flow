@@ -17,6 +17,7 @@
 #import <CoreText/CoreText.h>
 #import <dispatch/dispatch.h>
 #include <stdlib.h>
+#include "gfx_text_queue.h"
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
@@ -60,6 +61,8 @@ struct FlowGfxContext {
     bool mouse_middle;
     int32_t mouse_wheel;  // cumulative signed total, never reset by a read
     bool mouse_inside;
+
+    FlowGfxText text;     // typed and pasted, until flow_gfx_text_input reads it
 
     // HiDPI mode (flow_gfx_init_hidpi). The framebuffer is in device pixels:
     // width = view points * scale. Mouse and text coordinates follow it.
@@ -288,6 +291,23 @@ static void flow_gfx_pump_events(FlowGfxContext* ctx) {
 - (void)keyDown:(NSEvent*)event {
     unsigned short code = event.keyCode;
     if (code < 256) self.ctx->keys[code] = true;
+    /* The characters of the key under the current layout. A command or
+     * control chord types nothing. Input methods that compose a character
+     * over several keys are not read. */
+    if (!(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
+        flow_gfx_text_push(&self.ctx->text, event.characters.UTF8String, 0);
+    }
+}
+
+/* Command-V: the window has no menu, so the view takes it. */
+- (BOOL)performKeyEquivalent:(NSEvent*)event {
+    if ((event.modifierFlags & NSEventModifierFlagCommand) &&
+        [event.charactersIgnoringModifiers isEqualToString:@"v"]) {
+        NSString* clip = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+        if (clip) flow_gfx_text_push(&self.ctx->text, clip.UTF8String, 1);
+        return YES;
+    }
+    return [super performKeyEquivalent:event];
 }
 
 - (void)keyUp:(NSEvent*)event {
@@ -744,6 +764,11 @@ void flow_gfx_poll(void* handle) {
     FlowGfxContext* ctx = (FlowGfxContext*)handle;
     if (!ctx) return;
     flow_gfx_pump_events(ctx);
+}
+
+int32_t flow_gfx_text_input(void* handle, uint8_t* out, int32_t cap) {
+    FlowGfxContext* ctx = (FlowGfxContext*)handle;
+    return ctx ? flow_gfx_text_take(&ctx->text, out, cap) : 0;
 }
 
 int32_t flow_gfx_key_down(void* handle, int32_t keycode) {

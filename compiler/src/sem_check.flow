@@ -4432,14 +4432,9 @@ function sem_own_method(c: ptr<Sem>, recv_type: i32, method: string) -> string {
         return null as string
     }
     let head: string = "#mpl " + sname + " {"
-    if sem_module_has_line(c.m_src[c.cm], head) {
-        return full
-    }
     let mut m: i32 = 0
     while m < c.nm {
         if sem_module_has_line(c.m_src[m], head) {
-            # The C emitter names methods from the markers of its own module.
-            sem_err(c, "method '" + method + "' of 'impl " + sname + "' can only be called as " + sname + "." + method + " or in the module that declares the impl; call " + full + "(...) here")
             return full
         }
         m = m + 1

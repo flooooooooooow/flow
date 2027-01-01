@@ -294,6 +294,8 @@
     "stdlib:srir": "library/stdlib-api.md",
     "stdlib:stable_kl": "library/stdlib-api.md",
     "stdlib:state_space": "library/dynamics.md",
+    "stdlib:list": "library/stdlib-api.md",
+    "stdlib:map": "library/stdlib-api.md",
     "stdlib:strings": "library/stdlib-api.md",
     "stdlib:string": "library/stdlib-api.md",
     "stdlib:sum": "library/stdlib-api.md",

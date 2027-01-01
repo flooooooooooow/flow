@@ -2,58 +2,47 @@
 # the keys of the window and paints the list of a frame.
 #
 #   let g: Gfx = gfx_open(480, 320, "Notes")
-#   let mut keys: WidgetKeys = widgets_keys_new()
+#   let mut window: WidgetWindow = widgets_window_new()
 #   while gfx_frame_pump(g) {
-#       widgets_begin(&ui, widgets_window_input(g, &keys))
+#       widgets_begin(&ui, widgets_window_input(g, &window))
 #       ...
 #       widgets_end(&ui)
 #       widgets_window_paint(g, &ui)
 #   }
 #
-# gfx reports keys that are held, by code, and no typed text. This module
-# turns the codes of a US keyboard into letters, digits, space, comma, full
-# stop, hyphen and backspace. Other layouts and input methods are not read.
+# Text is what gfx_text_input gives: the characters of the keyboard layout,
+# backspace and paste. Input methods that compose a character over several
+# keys are not read. The recorder takes scripted text, see
+# runtime/gfx_record.c.
 
 import "stdlib/gfx.flow"
 import "stdlib/widgets.flow"
 
-const WIDGET_KEY_COUNT: i32 = 41
-
-# macOS key codes, which every gfx backend speaks: a to z, 0 to 9, space,
-# hyphen, full stop, comma and backspace.
-const WIDGET_KEY_CODES: [i32; 41] = [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6, 29, 18, 19, 20, 21, 23, 22, 26, 28, 25, 49, 27, 47, 43, 51]
-const WIDGET_KEY_BYTES: [i32; 41] = [97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 32, 45, 46, 44, 8]
-
-# Which keys were down in the last frame.
-export struct WidgetKeys {
-    held: [bool; 41]
+# The text of one frame, and the wheel total of the last.
+export struct WidgetWindow {
+    text: [u8; 256],
+    wheel: i32,
+    started: bool
 }
 
-export function widgets_keys_new() -> WidgetKeys {
-    let mut k: WidgetKeys
-    for i in 0 to WIDGET_KEY_COUNT {
-        k.held[i] = false
-    }
-    return k
+export function widgets_window_new() -> WidgetWindow {
+    let mut w: WidgetWindow
+    w.text[0] = 0
+    w.wheel = 0
+    w.started = false
+    return w
 }
 
-# The input of this frame. One new key a frame. A second one pressed at the
-# same time comes in the next frame.
-export function widgets_window_input(g: Gfx, keys: ptr<WidgetKeys>) -> WidgetInput {
-    let mut key: i32 = 0
-    for i in 0 to WIDGET_KEY_COUNT {
-        let down: bool = gfx_key_down(g, WIDGET_KEY_CODES[i])
-        if not down {
-            keys.held[i] = false
-        } elif not keys.held[i] and key == 0 {
-            keys.held[i] = true
-            key = WIDGET_KEY_BYTES[i]
-        }
-    }
-    # Shift makes a letter a capital.
-    if key >= 97 and key <= 122 and (gfx_key_down(g, 56) or gfx_key_down(g, 60)) { key = key - 32 }
+# The input of this frame. The text lasts until the next call.
+export function widgets_window_input(g: Gfx, w: ptr<WidgetWindow>) -> WidgetInput {
+    let n: i32 = gfx_text_input(g, &w.text[0], 255)
+    w.text[n] = 0
     let m: Mouse = gfx_mouse(g)
-    return WidgetInput { x: m.x, y: m.y, down: m.left != 0, key: key }
+    # The wheel of gfx is a total that only grows and shrinks.
+    let turned: i32 = if w.started { m.wheel - w.wheel } else { 0 }
+    w.wheel = m.wheel
+    w.started = true
+    return WidgetInput { x: m.x, y: m.y, down: m.left != 0, wheel: turned, text: (&w.text[0]) as string }
 }
 
 export function widgets_window_paint(g: Gfx, ui: ptr<Widgets>) {

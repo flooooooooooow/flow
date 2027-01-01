@@ -61,7 +61,9 @@ EM_JS(void, flow_gfx_js_init, (int32_t w, int32_t h, const char *title), {
         release: new Uint8Array(256),
         age: new Uint8Array(256),
         closed: 0,
-        frames: 0
+        frames: 0,
+        // Typed and pasted text, until flow_gfx_text_input reads it.
+        text: ""
     };
     if (cv) {
         // Set the backing store only; the host page's CSS decides how big it
@@ -106,7 +108,17 @@ EM_JS(void, flow_gfx_js_init, (int32_t w, int32_t h, const char *title), {
                 state.release[code] = 0;
                 state.age[code] = 0;
             }
+            // ev.key is the character typed, or the name of a key.
+            if (ev.key === "Backspace") {
+                state.text += "\b";
+            } else if (!ev.ctrlKey && !ev.metaKey && ev.key && Array.from(ev.key).length === 1) {
+                state.text += ev.key;
+            }
             if (SWALLOW[ev.code]) { ev.preventDefault(); }
+        };
+        state.onPaste = function (ev) {
+            var clip = ev.clipboardData && ev.clipboardData.getData("text");
+            if (clip) { state.text += clip.replace(/[\n\t]/g, " ").replace(/\r/g, ""); }
         };
         state.onUp = function (ev) {
             var code = MAC[ev.code];
@@ -126,6 +138,7 @@ EM_JS(void, flow_gfx_js_init, (int32_t w, int32_t h, const char *title), {
             state.age.fill(0);
         };
         target.addEventListener("keydown", state.onDown, { passive: false });
+        target.addEventListener("paste", state.onPaste);
         target.addEventListener("keyup", state.onUp, { passive: false });
         target.addEventListener("blur", state.onBlur);
     }
@@ -228,6 +241,7 @@ EM_JS(void, flow_gfx_js_shutdown, (int32_t presented), {
     state.closed = 1;
     if (state.onDown) {
         window.removeEventListener("keydown", state.onDown);
+        window.removeEventListener("paste", state.onPaste);
         window.removeEventListener("keyup", state.onUp);
         window.removeEventListener("blur", state.onBlur);
     }
@@ -371,6 +385,30 @@ void flow_gfx_poll(void *handle) {
     // nothing to drain here. Refresh the close flag so a program that polls
     // without presenting still notices the stop button.
     if (flow_gfx_js_closed()) g->should_close = true;
+}
+
+/* Whole characters of the queued text, up to cap bytes. */
+EM_JS(int32_t, flow_gfx_js_text, (uint8_t *out, int32_t cap), {
+    var st = (typeof window !== "undefined") ? window.flowGfx : null;
+    if (!st || !st.text) return 0;
+    var enc = new TextEncoder();
+    var n = 0;
+    var taken = 0;
+    for (var ch of st.text) {
+        var bytes = enc.encode(ch);
+        if (n + bytes.length > cap) break;
+        HEAPU8.set(bytes, out + n);
+        n += bytes.length;
+        taken += ch.length;
+    }
+    st.text = st.text.slice(taken);
+    return n;
+});
+
+int32_t flow_gfx_text_input(void *handle, uint8_t *out, int32_t cap) {
+    (void)handle;
+    if (!out || cap <= 0) return 0;
+    return flow_gfx_js_text(out, cap);
 }
 
 int32_t flow_gfx_key_down(void *handle, int32_t keycode) {

@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "gfx_text_queue.h"
 
 #if !defined(FLOW_GFX_STUB) && defined(__has_include)
 #  if __has_include(<SDL2/SDL.h>)
@@ -60,6 +61,7 @@ typedef struct FlowGfxContext {
     uint8_t mouse_middle;
     int32_t mouse_wheel;   /* cumulative signed total */
     uint8_t mouse_inside;
+    FlowGfxText text;      /* typed and pasted, until it is read */
 } FlowGfxContext;
 
 /* Map SDL scancode → macOS-style virtual keycode used by lib/stdlib/gfx.flow.
@@ -240,7 +242,20 @@ void flow_gfx_poll(void* handle) {
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_QUIT) {
             ctx->should_close = 1;
+        } else if (ev.type == SDL_TEXTINPUT) {
+            flow_gfx_text_push(&ctx->text, ev.text.text, 0);
         } else if (ev.type == SDL_KEYDOWN || ev.type == SDL_KEYUP) {
+            /* Text events carry no backspace and no paste. */
+            if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_BACKSPACE) {
+                flow_gfx_text_push(&ctx->text, "\b", 0);
+            } else if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_v &&
+                       (ev.key.keysym.mod & (KMOD_CTRL | KMOD_GUI))) {
+                char* clip = SDL_GetClipboardText();
+                if (clip) {
+                    flow_gfx_text_push(&ctx->text, clip, 1);
+                    SDL_free(clip);
+                }
+            }
             int code = flow_gfx_map_scancode(ev.key.keysym.scancode);
             if (code >= 0 && code < 256) {
                 ctx->keys[code] = (ev.type == SDL_KEYDOWN) ? 1 : 0;
@@ -277,6 +292,11 @@ int32_t flow_gfx_should_close(void* handle) {
     FlowGfxContext* ctx = (FlowGfxContext*)handle;
     if (!ctx) return 1;
     return ctx->should_close ? 1 : 0;
+}
+
+int32_t flow_gfx_text_input(void* handle, uint8_t* out, int32_t cap) {
+    FlowGfxContext* ctx = (FlowGfxContext*)handle;
+    return ctx ? flow_gfx_text_take(&ctx->text, out, cap) : 0;
 }
 
 int32_t flow_gfx_key_down(void* handle, int32_t keycode) {
@@ -561,6 +581,11 @@ void flow_gfx_poll(void* handle) {
 int32_t flow_gfx_should_close(void* handle) {
     (void)handle;
     return 1;
+}
+
+int32_t flow_gfx_text_input(void* handle, uint8_t* out, int32_t cap) {
+    (void)handle; (void)out; (void)cap;
+    return 0;
 }
 
 int32_t flow_gfx_key_down(void* handle, int32_t keycode) {

@@ -104,6 +104,7 @@ import .mlir_pointer {
 import .mlir_vector {
     mlg_vector_from_values, mlg_vector_cast, mlg_vector_bytes, mlg_vector_mask_elem, mlg_vector_splat,
     mlg_vector_bitcast, mlg_vector_lane, mlg_vector_compare, mlg_vector_any, mlg_vector_all, mlg_vector_mask,
+    mlg_vector_shuffle, mlg_vector_flag,
     mlg_vector_load, mlg_vector_store
 }
 import .mlir_complex {
@@ -167,6 +168,16 @@ function mlg_st32(m: ptr<Mlg>) -> i32 {
         return 1
     }
     return 0
+}
+
+# 1 when vec_shuffle has an instruction: wasm32 under FLOWC_MLIR_SIMD128=1
+# (`--simd128`). A native target has no name here, so it counts as without.
+function mlg_swizzle(m: ptr<Mlg>) -> i32 {
+    let p: ptr<u8> = getenv("FLOWC_MLIR_SIMD128")
+    if p == null or mlg_st32(m) == 0 {
+        return 0
+    }
+    return if p[0] == 49 and p[1] == 0 { 1 } else { 0 }
 }
 
 # Python _pointer_bytes: 4 under --wasm32, else 8.
@@ -2509,6 +2520,7 @@ function mlg_expr_ft(m: ptr<Mlg>, e: i32) -> i32 {
     if kind == AST_CALL and mlg_is_vector_builtin(m, e) == 1 {
         if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_load") == 1 { return m[0].arena.nodes[e].b }
         if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_mask") == 1 { return mlg_named_ft(m, 8, "u64") }
+        if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_shuffle") == 1 { return mlg_expr_ft(m, m[0].arena.nodes[e].a) }
         return mlg_named_ft(m, 4, "bool")
     }
     # Literals and operators, so `let x = e` takes the type of e.
@@ -2947,6 +2959,7 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
         if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_load") == 1 { return mlg_ft_to_mt(m, m[0].arena.nodes[e].b, e) }
         if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_store") == 1 { return MT_VOID }
         if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_mask") == 1 { return MT_I64 }
+        if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_shuffle") == 1 { return mlg_expr_mt(m, m[0].arena.nodes[e].a) }
         return MT_I1
     }
     if kind == AST_CALL {
@@ -5689,7 +5702,7 @@ function mlg_emit_abi_call(m: ptr<Mlg>, k: i32, vals: ptr<i32>, exp: ptr<i32>, n
 function mlg_is_vector_builtin(m: ptr<Mlg>, e: i32) -> i32 {
     let ns: i32 = mlg_ns(m, e)
     let ne: i32 = mlg_ne(m, e)
-    if mlg_span_is(m, ns, ne, "vec_load") == 0 and mlg_span_is(m, ns, ne, "vec_store") == 0 and mlg_span_is(m, ns, ne, "vec_any") == 0 and mlg_span_is(m, ns, ne, "vec_all") == 0 and mlg_span_is(m, ns, ne, "vec_mask") == 0 {
+    if mlg_span_is(m, ns, ne, "vec_load") == 0 and mlg_span_is(m, ns, ne, "vec_store") == 0 and mlg_span_is(m, ns, ne, "vec_any") == 0 and mlg_span_is(m, ns, ne, "vec_all") == 0 and mlg_span_is(m, ns, ne, "vec_mask") == 0 and mlg_span_is(m, ns, ne, "vec_shuffle") == 0 and mlg_span_is(m, ns, ne, "vec_shuffle_fast") == 0 {
         return 0
     }
     if mlg_find_fn(m, ns, ne) >= 0 {
@@ -6121,6 +6134,25 @@ function mlg_emit_vector_builtin(m: ptr<Mlg>, e: i32) -> i32 {
         }
         let p: i32 = mlg_emit_vector_address(m, e, args - 1, vt)
         return if m[0].err != 0 { V_NONE } else { mlg_vector_load(m, p, vt) }
+    }
+    if mlg_span_is(m, ns, ne, "vec_shuffle_fast") == 1 {
+        if args != 0 {
+            mlg_refuse(m, e, "vec_shuffle_fast with arguments")
+            return V_NONE
+        }
+        return mlg_vector_flag(m, mlg_swizzle(m))
+    }
+    if mlg_span_is(m, ns, ne, "vec_shuffle") == 1 {
+        let tt: i32 = mlg_expr_mt(m, first)
+        if args != 2 or mlg_is_vector_mt(tt) == 0 {
+            mlg_refuse(m, e, "vec_shuffle of this type")
+            return V_NONE
+        }
+        let table: i32 = mlg_emit_expr(m, first)
+        if m[0].err != 0 { return V_NONE }
+        let index: i32 = mlg_emit_expr(m, m[0].arena.nodes[first].next)
+        if m[0].err != 0 { return V_NONE }
+        return mlg_vector_shuffle(m, table, index, tt, mlg_swizzle(m))
     }
     let mut value: i32 = first
     while m[0].arena.nodes[value].next != AST_NONE { value = m[0].arena.nodes[value].next }
