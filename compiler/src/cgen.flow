@@ -10676,9 +10676,11 @@ function flowc_cgen_emit_fat_thunks(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         # An imported function used as a value takes the adapter its module
         # recorded. Modules of one C file share it through the guard.
         if which == 1 and arena.nodes[i].kind == AST_IDENT and arena.nodes[i].name_start >= 0 and flowc_cgen_find_fn(arena, src, arena.nodes[i].name_start, arena.nodes[i].name_end) == AST_NONE {
-            let at: i32 = flowc_cgen_sig_adapter(w, src, arena.nodes[i].name_start, arena.nodes[i].name_end)
+            # The table is read once for each name, at its first identifier.
             let ixi: ptr<AstIndex> = flowc_ast_ix(arena, src)
-            if at >= 0 and (ixi == null or flowc_ast_ix_find(ixi, arena, AST_IDENT, arena.nodes[i].name_start, arena.nodes[i].name_end) == i) {
+            let first: bool = ixi == null or flowc_ast_ix_find(ixi, arena, AST_IDENT, arena.nodes[i].name_start, arena.nodes[i].name_end) == i
+            let at: i32 = if first { flowc_cgen_sig_adapter(w, src, arena.nodes[i].name_start, arena.nodes[i].name_end) } else { 0 - 1 }
+            if at >= 0 {
                 flowc_cgen_puts(w, "#ifndef __FLOWC_IMP_")
                 flowc_cgen_put_span(w, src, arena.nodes[i].name_start, arena.nodes[i].name_end)
                 flowc_cgen_puts(w, "\n#define __FLOWC_IMP_")
@@ -22080,6 +22082,15 @@ function flowc_cgen_ty_names(arena: AstArena, src: ptr<u8>, ty: i32, ns: i32, ne
 # (flowc_cgen_span_elem_is_early).
 # Declare the spans a slice of a pointer makes: `p[a..b]` or `(p + n)[a..b]`
 # names no span type of its own (#2517).
+function flowc_cgen_slice_ptr_span_of(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, decl: i32, early_only: i32) {
+    let ty: i32 = flowc_cgen_binding_type(arena, decl)
+    if ty != AST_NONE and arena.nodes[ty].a != AST_NONE and flowc_cgen_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "ptr") == 1 and flowc_cgen_fat_is_generic(arena, src, ty) == 0 {
+        if early_only == 0 or flowc_cgen_span_elem_is_early(arena, src, arena.nodes[ty].a) == 1 {
+            flowc_cgen_put_span_typedef(w, arena, src, arena.nodes[ty].a)
+        }
+    }
+}
+
 function flowc_cgen_slice_ptr_spans(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, base: i32, early_only: i32) {
     if base == AST_NONE {
         return
@@ -22092,15 +22103,26 @@ function flowc_cgen_slice_ptr_spans(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
     if arena.nodes[base].kind != AST_IDENT {
         return
     }
+    let ns: i32 = arena.nodes[base].name_start
+    let ne: i32 = arena.nodes[base].name_end
+    let ix: ptr<AstIndex> = flowc_ast_ix(arena, src)
+    if ix != null and ne > ns {
+        let mut d: i32 = flowc_ast_ix_find(ix, arena, AST_PARAM, ns, ne)
+        while d != AST_NONE {
+            flowc_cgen_slice_ptr_span_of(w, arena, src, d, early_only)
+            d = flowc_ast_ix_find_next(ix, arena, d)
+        }
+        d = flowc_ast_ix_find(ix, arena, AST_LET, ns, ne)
+        while d != AST_NONE {
+            flowc_cgen_slice_ptr_span_of(w, arena, src, d, early_only)
+            d = flowc_ast_ix_find_next(ix, arena, d)
+        }
+        return
+    }
     let mut i: i32 = 0
     while i < arena.len {
         if (arena.nodes[i].kind == AST_PARAM or arena.nodes[i].kind == AST_LET) and flowc_cgen_span_eq(src, arena.nodes[base].name_start, arena.nodes[base].name_end, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
-            let ty: i32 = flowc_cgen_binding_type(arena, i)
-            if ty != AST_NONE and arena.nodes[ty].a != AST_NONE and flowc_cgen_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "ptr") == 1 and flowc_cgen_fat_is_generic(arena, src, ty) == 0 {
-                if early_only == 0 or flowc_cgen_span_elem_is_early(arena, src, arena.nodes[ty].a) == 1 {
-                    flowc_cgen_put_span_typedef(w, arena, src, arena.nodes[ty].a)
-                }
-            }
+            flowc_cgen_slice_ptr_span_of(w, arena, src, i, early_only)
         }
         i = i + 1
     }
