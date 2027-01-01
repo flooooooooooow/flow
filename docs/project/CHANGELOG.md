@@ -25,6 +25,13 @@ Changes since the last release are also in `changelog/` in the repository, one f
   `for i in 5000000000 to n` ran over the wrong numbers. This covers bounds such as `xs.len` and `u64`
   values. A literal bound above 32 bits is read whole.
 
+## [2.1.2] - 2027-01-01
+
+Flow 2.1.2, with compiler 0.12.0. This is the first published release of 2.1. Everything under 2.1.0
+below is new in it. The tags v2.1.0 and v2.1.1 point at an earlier commit and have no downloads.
+
+- Tests: four test programs declared C functions with types that macOS refuses. They compile now.
+
 ## [2.1.0] - 2026-12-31
 
 Flow 2.1.0, with compiler 0.12.0.
