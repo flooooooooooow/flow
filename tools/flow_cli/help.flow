@@ -19,7 +19,7 @@ export function show_help() {
     outln("                    Compile program only; --show-flags prints clang flags")
     outln("                    --strict    A type error stops the build (default)")
     outln("                    --lenient   Type errors are warnings")
-    outln("                    --tune -- ARGS  Time a few C builds with ARGS and keep the")
+    outln("                    --tune -- ARGS  Time a few builds with ARGS and keep the")
     outln("                                fastest for later compiles (FLOW_TUNE=0 ignores it)")
     outln("                    --symbol-key FILE  Opaque function names (also --symbol-map,")
     outln("                                --keep-symbol); --strip strips the executable")

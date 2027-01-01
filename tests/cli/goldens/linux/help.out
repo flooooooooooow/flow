@@ -9,7 +9,7 @@ Options:
                     Compile program only; --show-flags prints clang flags
                     --strict    A type error stops the build (default)
                     --lenient   Type errors are warnings
-                    --tune -- ARGS  Time a few C builds with ARGS and keep the
+                    --tune -- ARGS  Time a few builds with ARGS and keep the
                                 fastest for later compiles (FLOW_TUNE=0 ignores it)
                     --symbol-key FILE  Opaque function names (also --symbol-map,
                                 --keep-symbol); --strip strips the executable
