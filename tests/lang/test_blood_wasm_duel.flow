@@ -1,4 +1,4 @@
-# The two WebAssembly kernels give the checksums Blood pins for them in
+# The WebAssembly kernels give the checksums Blood pins for them in
 # bench/wasm/expected.tsv, on the inputs its run.mjs generates.
 import "benchmarks/blood/wasm_duel.flow"
 
@@ -50,6 +50,19 @@ function main() -> i32 {
     }
     # One call with seed 0 returns the checksum of the input.
     if b_bench_sha256(rand, 4194304, 0, 1) != 4850105615561900680 { return 1 }
+
+    if b_bench_blake3(rand, 4194304, 0, 1) != 10519852384278614064 { return 4 }
+
+    let csv: ptr<u8> = malloc(1000000) as ptr<u8>
+    let mut m: i64 = snprintf(csv, 64, "id,name,city,note,amount\r\n") as i64
+    for r in 0 to 18000 {
+        let row: i64 = r as i64
+        m = m + (snprintf(&csv[m], 256, "%lld,\"name, %lld\",\"say \"\"hi\"\" %lld\",note-%lld,%lld.%02lld\r\n",
+            row, row % 997, row % 13, row % 250, row % 1000, row % 100) as i64)
+    }
+    if m != 881124 { return 5 }
+    if b_bench_csv_parse(csv, m as i32, 0, 1) != 13248063396657084256 { return 6 }
+    if b_bench_csv_count(csv, m as i32, 0, 1) != 17577162451458092539 { return 7 }
 
     let text: ptr<u8> = malloc(8000000) as ptr<u8>
     let mut n: i64 = 0

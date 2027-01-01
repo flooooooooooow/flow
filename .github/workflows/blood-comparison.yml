@@ -136,7 +136,7 @@ jobs:
           path: ${{ runner.temp }}/b/out
 
   wasm:
-    name: WebAssembly SHA-256 and JSON lines
+    name: WebAssembly rows
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -154,7 +154,7 @@ jobs:
           git clone -q --filter=blob:none https://github.com/anomalyco/blood.git src
           git -C src checkout -q "$BLOOD_COMMIT"
           dirname "$(find "$PWD/x" -maxdepth 2 -name blood -type f | head -1)" >> "$GITHUB_PATH"
-      - name: Build Blood's module with the two kernels
+      - name: Build Blood's module with Flow's kernels
         run: |
           cd "$RUNNER_TEMP/w"
           mkdir -p ws/pkg ws/bench/wasm
@@ -165,7 +165,7 @@ jobs:
           if [ -d src/pkg/verify ]; then cp -R src/pkg/verify ws/pkg/; members="$members, \"pkg/verify\""; fi
           printf 'Workspace {\n    members: [%s]\n}\n' "$members" > ws/workspace.blood
           # Drop the exports Flow has no kernel for, so the sizes compare.
-          sed -i -E '/b_bench_(csv_parse|csv_count|regex_teddy|blake3)/d' ws/bench/wasm/blood/bench.blood
+          sed -i -E '/b_bench_regex_teddy/d' ws/bench/wasm/blood/bench.blood
           cd ws
           blood --db ../db load --stage-only .
           blood --db ../db build bench.wasm.root --cdylib --target wasm32-unknown-unknown -o ../blood.wasm
@@ -192,6 +192,7 @@ jobs:
           clang --target=wasm32-unknown-unknown -O3 -nostdlib -ffreestanding -fno-builtin -c "$RUNNER_TEMP/w/stubs.c" -o "$RUNNER_TEMP/w/stubs.o"
           clang --target=wasm32-unknown-unknown -O3 -msimd128 -mbulk-memory -nostdlib -x ir "$RUNNER_TEMP/w/flow.ll" -x none "$RUNNER_TEMP/w/stubs.o" \
             -Wl,--no-entry -Wl,--export=flow_kit -Wl,--export=b_bench_sha256 -Wl,--export=b_bench_json_ndjson \
+            -Wl,--export=b_bench_csv_parse -Wl,--export=b_bench_csv_count -Wl,--export=b_bench_blake3 \
             -Wl,--export-memory -Wl,--strip-all -Wl,--stack-first -Wl,-z,stack-size=1048576 \
             -o "$RUNNER_TEMP/w/flow.wasm"
       - name: Check and time both with Blood's harness
@@ -201,8 +202,8 @@ jobs:
           cp "$w/src/bench/wasm/expected.tsv" "$w/expected.tsv"
           mkdir -p "$w/fixtures"
           cp "$w/src/bench/wasm/fixtures/SHA256SUMS" "$w/fixtures/"
-          # Two workloads, Flow in the place of Rust, and memory from memory.grow.
-          sed -i -E "/^  \{ id: '(csv_parse|csv_count|blake3_4mb)'/d; /^  \{ id: 'regex_teddy'/,/ecosystem row/d" "$w/run.mjs"
+          # Five workloads, Flow in the place of Rust, and memory from memory.grow.
+          sed -i -E "/^  \{ id: 'regex_teddy'/,/ecosystem row/d" "$w/run.mjs"
           sed -i "s/'rust'/'flow'/g; s/args\.rust/args.flow/g; s/\brust: join(HERE, 'out', 'rust_bench.wasm')/flow: join(HERE, 'out', 'flow.wasm')/; s/out\.rust = /out.flow = /; s/--rust/--flow/g" "$w/run.mjs"
           sed -i 's/const alloc = typeof ex.bench_alloc/const alloc = ex.flow_kit ? { alloc: (n) => ex.memory.grow(Math.ceil(n \/ 65536)) * 65536, free: () => {}, abi: "memory.grow" } : typeof ex.bench_alloc/' "$w/run.mjs"
           {

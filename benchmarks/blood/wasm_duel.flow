@@ -1,13 +1,14 @@
-# Two rows of Blood's WebAssembly test (bench/wasm in anomalyco/blood):
-# SHA-256 of 4 MiB and 64,000 lines of JSON. Both use the library: the
-# SHA-256 of the Flow runtime and std.json_pull.
+# Rows of Blood's WebAssembly test (bench/wasm in anomalyco/blood): CSV
+# parse, CSV count, JSON lines, BLAKE3 and SHA-256, all with the library.
 #
 # Every export takes (ptr, len, seed, iters) and returns the checksum that
 # Blood's run.mjs expects, so that harness checks and times both modules.
-# The other rows of that test are not here. std has no CSV parser and no
-# BLAKE3, and its regular expressions need a C library.
+# The regular expression row is not here. It wants the start, length and
+# pattern of each match, and std.byte_dfa gives lines.
 import "lib/runtime/crypto.flow"
 import "stdlib/json_pull.flow"
+import "stdlib/csv.flow"
+import "stdlib/blake3.flow"
 
 const DUEL_PRIME: u64 = 0x100000001b3
 const DUEL_BASIS: u64 = 0xcbf29ce484222325
@@ -17,10 +18,8 @@ function duel_mix(h: u64, v: u64) -> u64 {
     return (h ^ v) * DUEL_PRIME
 }
 
-# The digest of data[0 .. len), folded into one word as Blood folds it.
-function duel_sha256(data: ptr<u8>, len: i32) -> u64 {
-    let mut d: [u8; 32]
-    flow_sha256(data as ptr<void>, len as i64, (&d[0]) as ptr<void>)
+# A 32-byte digest folded into one word as Blood folds it.
+function duel_fold(d: span<u8>) -> u64 {
     let mut h: u64 = DUEL_BASIS
     let mut i: i32 = 0
     while i < 32 {
@@ -28,6 +27,52 @@ function duel_sha256(data: ptr<u8>, len: i32) -> u64 {
         i = i + 1
     }
     return h
+}
+
+function duel_sha256(data: ptr<u8>, len: i32) -> u64 {
+    let mut d: [u8; 32]
+    flow_sha256(data as ptr<void>, len as i64, (&d[0]) as ptr<void>)
+    return duel_fold(d[0..32])
+}
+
+function duel_blake3(data: span<u8>) -> u64 {
+    let mut d: [u8; 32]
+    blake3(data, d[0..32])
+    return duel_fold(d[0..32])
+}
+
+# The checksum of every field's length and quoting and every row's width.
+function duel_csv_parse(text: span<u8>) -> u64 {
+    let mut r: CsvReader = csv_reader(text, 44)
+    let mut h: u64 = DUEL_BASIS
+    let mut rows: u64 = 0
+    let mut fields: u64 = 0
+    let mut width: u64 = 0
+    let mut bad: u64 = 0
+    while true {
+        let ev: i32 = csv_next(&r)
+        if ev == CSV_FIELD {
+            h = duel_mix(duel_mix(h, r.len as u64), r.quoting as u64)
+            fields = fields + 1
+            width = width + 1
+        } elif ev == CSV_ROW {
+            rows = rows + 1
+            h = duel_mix(h, width)
+            if width != 5 { bad = bad + 1 }
+            width = 0
+        } elif ev == CSV_END {
+            break
+        } else {
+            return DUEL_REJECTED
+        }
+    }
+    return duel_mix(duel_mix(duel_mix(h, rows), fields), bad)
+}
+
+function duel_csv_count(text: span<u8>) -> u64 {
+    let c: CsvCount = csv_count(text, 44)
+    if not c.ok { return DUEL_REJECTED }
+    return duel_mix((c.rows as u64) * 1000003 + (c.fields as u64), c.rows as u64)
 }
 
 # 1 for id, 2 for ts, 4 for level, 8 for msg, 16 for lat, 0 for another key.
@@ -146,6 +191,39 @@ export function b_bench_json_ndjson(data: ptr<u8>, len: i32, seed: u32, iters: u
     let mut i: u32 = 0
     while i < iters {
         h = h * DUEL_PRIME ^ (duel_ndjson(text) ^ (seed as u64) ^ (i as u64))
+        i = i + 1
+    }
+    return h
+}
+
+export function b_bench_csv_parse(data: ptr<u8>, len: i32, seed: u32, iters: u32) -> u64 {
+    let text: span<u8> = data[0..len]
+    let mut h: u64 = 0
+    let mut i: u32 = 0
+    while i < iters {
+        h = h * DUEL_PRIME ^ (duel_csv_parse(text) ^ (seed as u64) ^ (i as u64))
+        i = i + 1
+    }
+    return h
+}
+
+export function b_bench_csv_count(data: ptr<u8>, len: i32, seed: u32, iters: u32) -> u64 {
+    let text: span<u8> = data[0..len]
+    let mut h: u64 = 0
+    let mut i: u32 = 0
+    while i < iters {
+        h = h * DUEL_PRIME ^ (duel_csv_count(text) ^ (seed as u64) ^ (i as u64))
+        i = i + 1
+    }
+    return h
+}
+
+export function b_bench_blake3(data: ptr<u8>, len: i32, seed: u32, iters: u32) -> u64 {
+    let text: span<u8> = data[0..len]
+    let mut h: u64 = 0
+    let mut i: u32 = 0
+    while i < iters {
+        h = h * DUEL_PRIME ^ (duel_blake3(text) ^ (seed as u64) ^ (i as u64))
         i = i + 1
     }
     return h
