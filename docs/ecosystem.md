@@ -11,12 +11,12 @@ These libraries publish their own documentation. The [dependency diagram](https:
 | Domain | Library | Scope |
 |---|---|---|
 | Audio and DSP | [Flow Audio](https://flow.quilio.dev/audio/) | Real-time signal processing and DSP benchmarks. |
-| Application UI | [flow-eacp](https://github.com/flooooooooooow/flow-eacp) | Windows, widgets and graphics through eacp bindings. |
+| Application UI | [EACP Bindings](https://github.com/flooooooooooow/flow-eacp) | Windows, widgets and graphics through eacp bindings. |
 | Vehicle simulation | [Herbie](https://flooooooooooow.github.io/herbie/) | Vehicle and powertrain models for engineering research. |
-| Vehicle simulation | [flow-physics](https://flow.quilio.dev/ecosystem/flow-physics/) | Rigid bodies, contact forces, joints and deformation. |
-| Vehicle simulation | [flow-vehicle-sim](https://flow.quilio.dev/ecosystem/flow-vehicle-sim/) | Tires, powertrain dynamics and thermal models. |
-| Rendering and telemetry | [flow-game-engine](https://flow.quilio.dev/ecosystem/flow-game-engine/) | Roadframe world generation, weather and rendering. |
-| Rendering and telemetry | [flow-drive-ui](https://flow.quilio.dev/ecosystem/flow-drive-ui/) | Driving displays and telemetry panels. |
+| Vehicle simulation | [Flow Physics](https://flow.quilio.dev/ecosystem/flow-physics/) | Rigid bodies, contact forces, joints and deformation. |
+| Vehicle simulation | [Vehicle Simulation](https://flow.quilio.dev/ecosystem/flow-vehicle-sim/) | Tires, powertrain dynamics and thermal models. |
+| Rendering and telemetry | [Roadframe](https://flow.quilio.dev/ecosystem/flow-game-engine/) | Roadframe world generation, weather and rendering. |
+| Rendering and telemetry | [Drive UI](https://flow.quilio.dev/ecosystem/flow-drive-ui/) | Driving displays and telemetry panels. |
 
 ## Source and scope
 
