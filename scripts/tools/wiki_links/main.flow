@@ -12,6 +12,7 @@
 
 import .text { ft_out, ft_outln, ft_err, ft_errln, ft_eq, ft_len, ft_itoa, ft_read_file, ft_exists, ft_starts, ft_ends, ft_slice, ft_from, ft_find_byte, ft_split_lines, ft_normpath, ft_dirname, ft_basename, ft_list_new, ft_list_push, ft_list_len, ft_list_get, ft_set_new, ft_set_add, ft_set_has, ft_map_new, ft_map_get, ft_map_put, StrList, StrSet, StrMap }
 import .unicode { uc_strip }
+import .mdtext { md_blank_fences }
 import .repo { rp_enter_root, rp_capture, rp_status, rp_argv2 }
 
 extern {
@@ -327,7 +328,7 @@ function main() -> i32 {
         }
         let text: string = ft_read_file(full)
         if text as ptr<u8> != null {
-            let links: ptr<StrList> = find_links(text)
+            let links: ptr<StrList> = find_links(md_blank_fences(text))
             let mut li: i32 = 0
             while li < ft_list_len(links) {
                 let href: string = ft_list_get(links, li)
