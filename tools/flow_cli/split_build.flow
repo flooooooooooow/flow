@@ -1,0 +1,352 @@
+# Split build of the generated C, on request with FLOW_SPLIT_BUILD=1.
+#
+# One large C file is optimised on one core. Here clang writes it as LLVM IR
+# once, llvm-split divides the functions into groups, the groups are compiled
+# several at a time, and each object is cached under a hash of its group.
+# Calls between groups are not inlined, so this is for development builds.
+#
+# A group's hash must not move when an unrelated part of the program does:
+#   - clang numbers string constants, so they are renamed by content
+#   - each group declares every function, so unused declarations are dropped
+#
+# FLOW_SPLIT_GROUPS (32) and FLOW_SPLIT_JOBS (8) set the sizes.
+
+import "tools/flow_cli/sys.flow"
+
+const SB_SEED: u64 = 14695981039346656037
+
+function sb_hash(h0: u64, p: ptr<u8>, n: i64) -> u64 {
+    let mut h: u64 = h0
+    let mut i: i64 = 0
+    while i < n {
+        h = (h ^ (p[i] as u64)) * 1099511628211
+        i = i + 1
+    }
+    return h
+}
+
+function sb_hex(out: ptr<u8>, at: i64, v: u64) -> i64 {
+    let digits: string = "0123456789abcdef"
+    let mut x: u64 = v
+    let mut i: i32 = 15
+    while i >= 0 {
+        out[at + (i as i64)] = (digits as ptr<u8>)[(x & 15) as i32]
+        x = x >> 4
+        i = i - 1
+    }
+    return at + 16
+}
+
+# 1 when p[at..] starts with lit.
+function sb_at(p: ptr<u8>, n: i64, at: i64, lit: string) -> bool {
+    let l: ptr<u8> = lit as ptr<u8>
+    let mut i: i64 = 0
+    while l[i] != 0 {
+        if at + i >= n or p[at + i] != l[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+# String constant numbers: clang's "@.str" and "@.str.7", and the MLIR path's
+# "@str_7", kept apart by this offset.
+const SB_MLIR: i32 = 524288
+
+# The number of the string constant named at `at` and, in end[0], the offset
+# past the name. -1 when no such name is there.
+function sb_str_number(p: ptr<u8>, n: i64, at: i64, end: ptr<i64>) -> i32 {
+    let mut i: i64 = at
+    let mut v: i32 = 0
+    let mut base: i32 = 0
+    if sb_at(p, n, at, "@.str") {
+        i = at + 5
+        if i + 1 < n and p[i] == 46 and p[i + 1] >= 48 and p[i + 1] <= 57 {
+            i = i + 1
+        }
+    } elif sb_at(p, n, at, "@str_") and at + 5 < n and p[at + 5] >= 48 and p[at + 5] <= 57 {
+        i = at + 5
+        base = SB_MLIR
+    } else {
+        return 0 - 1
+    }
+    while i < n and p[i] >= 48 and p[i] <= 57 and v < SB_MLIR {
+        v = v * 10 + ((p[i] as i32) - 48)
+        i = i + 1
+    }
+    # "@.strange" and "@.str.x" are other names.
+    if i < n and (p[i] == 46 or p[i] == 95 or (p[i] >= 48 and p[i] <= 57) or (p[i] >= 65 and p[i] <= 90) or (p[i] >= 97 and p[i] <= 122)) {
+        return 0 - 1
+    }
+    end[0] = i
+    return base + v
+}
+
+# Rewrite the IR so that every private string constant is named by a hash of
+# its definition. Equal constants become one. False on any surprise.
+function sb_name_strings(ll: string, out_path: string) -> bool {
+    let b: Bytes = read_bytes(ll)
+    if b.len <= 0 {
+        return false
+    }
+    let p: ptr<u8> = b.data
+    let n: i64 = b.len
+    let cap: i32 = 1048576
+    let hashes: ptr<u64> = malloc((cap as i64) * 8) as ptr<u64>
+    let state: ptr<u8> = malloc(cap as i64) as ptr<u8>
+    let mut q: i32 = 0
+    while q < cap {
+        state[q] = 0
+        q = q + 1
+    }
+    let end: ptr<i64> = malloc(8) as ptr<i64>
+    # Pass 1: hash each definition, from "=" to the end of its line. state 1
+    # is the first of its content, 2 a repeat to be dropped.
+    let mut at: i64 = 0
+    while at < n {
+        let mut stop: i64 = at
+        while stop < n and p[stop] != 10 {
+            stop = stop + 1
+        }
+        let id: i32 = sb_str_number(p, n, at, end)
+        if id >= 0 and (sb_at(p, n, end[0], " = private ") or sb_at(p, n, end[0], " = internal constant ")) {
+            if id >= cap {
+                return false
+            }
+            let h: u64 = sb_hash(SB_SEED, p + end[0], stop - end[0])
+            hashes[id] = h
+            state[id] = 1
+            let mut j: i32 = 0
+            while j < id {
+                if state[j] == 1 and hashes[j] == h {
+                    state[id] = 2
+                    j = id
+                }
+                j = j + 1
+            }
+        }
+        at = stop + 1
+    }
+    # Pass 2: rewrite names, skipping repeated definitions.
+    let out: ptr<u8> = malloc(n * 3 + 64) as ptr<u8>
+    let mut w: i64 = 0
+    at = 0
+    let mut bol: bool = true
+    while at < n {
+        if bol {
+            let id0: i32 = sb_str_number(p, n, at, end)
+            if id0 >= 0 and state[id0] == 2 {
+                while at < n and p[at] != 10 {
+                    at = at + 1
+                }
+                at = at + 1
+                continue
+            }
+        }
+        if p[at] == 64 {
+            let id: i32 = sb_str_number(p, n, at, end)
+            if id >= 0 and id < cap and state[id] != 0 {
+                out[w] = 64
+                out[w + 1] = 46
+                out[w + 2] = 115
+                out[w + 3] = 46
+                w = sb_hex(out, w + 4, hashes[id])
+                at = end[0]
+                bol = false
+                continue
+            }
+        }
+        out[w] = p[at]
+        w = w + 1
+        bol = p[at] == 10
+        at = at + 1
+    }
+    return write_bytes(out_path, out, w)
+}
+
+# Hash a group's IR without the two lines that carry file paths.
+function sb_group_key(seed: u64, path: string) -> u64 {
+    let b: Bytes = read_bytes(path)
+    let p: ptr<u8> = b.data
+    let n: i64 = b.len
+    let mut h: u64 = seed
+    let mut at: i64 = 0
+    while at < n {
+        let mut stop: i64 = at
+        while stop < n and p[stop] != 10 {
+            stop = stop + 1
+        }
+        if not sb_at(p, n, at, "; ModuleID") and not sb_at(p, n, at, "source_filename") {
+            h = sb_hash(h, p + at, stop - at + 1)
+        }
+        at = stop + 1
+    }
+    return h
+}
+
+function sb_decimal(v: i32) -> string {
+    let mut x: i32 = v
+    let mut s: string = ""
+    while x > 0 {
+        let d: i32 = x % 10
+        s = s_slice("0123456789", d, d + 1) + s
+        x = x / 10
+    }
+    if s_len(s) == 0 {
+        return "0"
+    }
+    return s
+}
+
+# The value of a run of digits, or `dflt` when there is none.
+function sb_number(s: string, dflt: i32) -> i32 {
+    let p: ptr<u8> = s as ptr<u8>
+    let mut i: i32 = 0
+    let mut v: i32 = 0
+    while p[i] >= 48 and p[i] <= 57 and v < 10000 {
+        v = v * 10 + ((p[i] as i32) - 48)
+        i = i + 1
+    }
+    if v < 1 {
+        return dflt
+    }
+    return v
+}
+
+# The files llvm-split wrote in `dir`, in group order.
+function sb_parts(dir: string, count: i32) -> ptr<ProcStrs> {
+    let parts: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < count {
+        let path: string = dir + "/part" + sb_decimal(i)
+        if is_file(path) {
+            sl_push(parts, path)
+        }
+        i = i + 1
+    }
+    return parts
+}
+
+function sb_all_ok(status: ptr<i32>, logs: ptr<ProcStrs>) -> bool {
+    let mut i: i32 = 0
+    while i < sl_len(logs) {
+        if status[i] != 0 {
+            errs(read_text(sl_get(logs, i)))
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+# Compile `c_file` to a set of objects, reusing cached ones. `cflags` are the
+# flags of the link step that affect compilation. Returns the object paths, or
+# null when the tools are missing or a step fails, so the caller can build the
+# file whole.
+export function split_compile(lp: string, cache: string, cflags: ptr<ProcStrs>, c_file: string) -> ptr<ProcStrs> {
+    let clang: string = lp + "/clang"
+    let splitter: string = lp + "/llvm-split"
+    let optimiser: string = lp + "/opt"
+    if not is_exec(clang) or not is_exec(splitter) or not is_exec(optimiser) {
+        errln("flow: split build needs clang, llvm-split and opt in " + lp)
+        return null
+    }
+    if s_len(cache) == 0 {
+        return null
+    }
+    let work: string = mktemp_dir(cache + "/tmp.XXXXXX")
+    if s_len(work) == 0 {
+        return null
+    }
+    let groups: i32 = sb_number(env("FLOW_SPLIT_GROUPS"), 32)
+    let jobs: i32 = sb_number(env("FLOW_SPLIT_JOBS"), 8)
+
+    let front: ptr<ProcStrs> = sl_of1(clang)
+    sl_extend(front, cflags)
+    sl_push2(front, "-w", "-Xclang")
+    sl_push2(front, "-disable-llvm-passes", "-emit-llvm")
+    sl_push2(front, "-S", "-o")
+    sl_push2(front, work + "/all.ll", c_file)
+    if run_argv(front) != 0 {
+        return null
+    }
+    if not sb_name_strings(work + "/all.ll", work + "/named.ll") {
+        return null
+    }
+    let split: ptr<ProcStrs> = sl_of3(splitter, "-j", sb_decimal(groups))
+    sl_push2(split, work + "/named.ll", "-o")
+    sl_push(split, work + "/part")
+    if run_argv(split) != 0 {
+        return null
+    }
+    let parts: ptr<ProcStrs> = sb_parts(work, groups)
+    let count: i32 = sl_len(parts)
+    if count == 0 {
+        return null
+    }
+
+    let strip: ptr<ptr<ProcCmd>> = malloc((count as i64) * 8) as ptr<ptr<ProcCmd>>
+    let strip_logs: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < count {
+        let a: ptr<ProcStrs> = sl_of3(optimiser, "-passes=strip-dead-prototypes", "-S")
+        sl_push2(a, sl_get(parts, i), "-o")
+        sl_push(a, sl_get(parts, i) + ".ll")
+        strip[i] = cmd(a)
+        sl_push(strip_logs, sl_get(parts, i) + ".strip.log")
+        i = i + 1
+    }
+    if not sb_all_ok(run_pool(strip, strip_logs, jobs), strip_logs) {
+        return null
+    }
+
+    # The key covers the compiler and its flags as well as the group.
+    let flags: string = clang + "\n" + capture(cmd(sl_of2(clang, "--version"))) + "\n" + sl_join(cflags, "\n")
+    let seed: u64 = sb_hash(SB_SEED, flags as ptr<u8>, s_len(flags) as i64)
+    let builds: ptr<ptr<ProcCmd>> = malloc((count as i64) * 8) as ptr<ptr<ProcCmd>>
+    let build_logs: ptr<ProcStrs> = sl_new()
+    let fresh: ptr<ProcStrs> = sl_new()
+    let keep: ptr<ProcStrs> = sl_new()
+    let objects: ptr<ProcStrs> = sl_new()
+    let hex: ptr<u8> = malloc(17) as ptr<u8>
+    let mut misses: i32 = 0
+    i = 0
+    while i < count {
+        let ir: string = sl_get(parts, i) + ".ll"
+        let _end: i64 = sb_hex(hex, 0, sb_group_key(seed, ir))
+        hex[16] = 0
+        let object: string = cache + "/" + (hex as string) + ".o"
+        # Copy the name out of the shared buffer before the next group.
+        let name: string = s_slice(object, 0, s_len(object))
+        sl_push(objects, name)
+        if not is_file(name) {
+            let a: ptr<ProcStrs> = sl_of1(clang)
+            sl_extend(a, cflags)
+            sl_push2(a, "-w", "-c")
+            sl_push2(a, "-x", "ir")
+            sl_push2(a, ir, "-o")
+            sl_push(a, sl_get(parts, i) + ".o")
+            builds[misses] = cmd(a)
+            sl_push(build_logs, sl_get(parts, i) + ".build.log")
+            sl_push(fresh, sl_get(parts, i) + ".o")
+            sl_push(keep, name)
+            misses = misses + 1
+        }
+        i = i + 1
+    }
+    if misses > 0 and not sb_all_ok(run_pool(builds, build_logs, jobs), build_logs) {
+        return null
+    }
+    i = 0
+    while i < misses {
+        # A rename within the cache directory publishes the object whole.
+        if not move_file(sl_get(fresh, i), sl_get(keep, i)) {
+            return null
+        }
+        i = i + 1
+    }
+    rm_rf(work)
+    info("split build: compiled " + sb_decimal(misses) + " of " + sb_decimal(count) + " groups")
+    return objects
+}
