@@ -217,6 +217,7 @@ function main() -> i32 {
     t_end("cost_default_is_wide", choice("wide_default", "@fir(taps=x, count=256)", "", "__fir_a3", true))
     t_end("cost_narrow_call", choice("narrow", "@fir(taps=x, count=64)", "narrow_call=77", "< 77", true))
     t_end("cost_fft_taps", choice("fft_taps", "@fir(taps=x, count=512, relaxed)", "fft_taps=512", "__fir_fft_f", true))
+    t_end("chain_rates_differ", refused("rates", "@biquad(0.2, 0.4, 0.2, -0.5, 0.25, hz=48000)\nfunction a(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\n@biquad(0.2, 0.4, 0.2, -0.5, 0.25, hz=44100)\nfunction b(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\n@chain(a, b)\nfunction c(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    return 0\n}\n", "different hz="))
     t_end("short_span_traps", traps("span", "@fir(0.5, 0.5)\nfunction f(z: span<f32>, x: span<f32>, y: span<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    let mut z: array<f32, 1> = [0.0]\n    let mut x: array<f32, 4> = [0.0; 4]\n    let mut y: array<f32, 4> = [0.0; 4]\n    f(z, x, y, 5)\n    return 0\n}\n"))
     t_end("long_strict_is_direct", emitted("direct_c", "@fir(taps=x, count=256)", "__fir_blk_f"))
     t_end("block_pointers_restrict", emitted("restrict_c", "@fir(0.5, 0.5)", "restrict"))
