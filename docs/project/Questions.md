@@ -2,10 +2,9 @@
 
 This file tracks questions that need human resolution before the AI can proceed.
 
-Format:
-- Questions are added by AI when uncertain
-- Answers are added by human
-- Resolved questions move to the archive at the bottom
+New questions go in [`questions/`](questions/README.md), one file each. This
+page keeps the earlier ones, and its links stay valid. An answer to a question
+on this page is still written here.
 
 ---
 

@@ -152,6 +152,19 @@ function wn_has_hidden_part(rel: string) -> bool {
     return false
 }
 
+# True when a folder of `page` is an unlisted entry, written with its final
+# slash: "project/questions/" covers every page below that folder.
+function wn_in_unlisted_dir(unlisted: ptr<StrSet>, page: string) -> bool {
+    let mut i: i32 = ft_find_byte(page, 47, 0)
+    while i >= 0 {
+        if ft_set_has(unlisted, ft_slice(page, 0, i + 1)) {
+            return true
+        }
+        i = ft_find_byte(page, 47, i + 1)
+    }
+    return false
+}
+
 # Every problem with the manifest; empty means it is consistent.
 # `docs` is the docs directory and `parent` its parent directory.
 export function wn_validate(j: ptr<Json>, docs: string, parent: string) -> ptr<StrList> {
@@ -226,7 +239,7 @@ export function wn_validate(j: ptr<Json>, docs: string, parent: string) -> ptr<S
     let mut k: i32 = 0
     while k < ft_list_len(pages) {
         let page: string = ft_list_get(pages, k)
-        if ft_set_has(listed, page) == false and ft_set_has(unlisted_keys, page) == false {
+        if ft_set_has(listed, page) == false and ft_set_has(unlisted_keys, page) == false and wn_in_unlisted_dir(unlisted_keys, page) == false {
             ft_list_push(problems, ft_repr(page) + " is in no nav section and has no unlisted reason")
         }
         k = k + 1
