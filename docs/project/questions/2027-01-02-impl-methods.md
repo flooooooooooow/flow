@@ -13,7 +13,6 @@ trait's method of the type it stands for.
 
 **Recommendation:** option 1.
 
-Not built: a method on a receiver whose type is not written (a call result in
-a chain, an untyped `let` of a generic static call), a method with its own
-type parameters, and a static call that leaves out the type arguments of a
-generic type. `dyn Trait`, `std.list`, `std.map` and `examples/database` are
+Not built: a method on a chain or an untyped static call of a generic type, a
+method with its own type parameters, and a static call that leaves out the type
+arguments of a generic type.
