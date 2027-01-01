@@ -1646,7 +1646,7 @@ export function generate_mlir(args: ptr<ProcStrs>) -> i32 {
         }
     }
     if llvm {
-        if mlir_lower_for_build(sl_of2(mlir_file, mlir_file + ".ll")) != 0 {
+        if mlir_lower(sl_of2(mlir_file, mlir_file + ".ll")) != 0 {
             errln("LLVM IR generation failed")
             error("MLIR generation failed")
             cli_exit(1)
