@@ -1,0 +1,32 @@
+# Syntax the compiler expands before it parses: dsys, derive and let-else.
+enum Option<T> { None, Some(T) }
+
+derive Total {
+    function $Name_total(v:$Name) -> i32 {
+        return $each { v.$field $sep(+) }
+    }
+}
+
+@derive(Total)
+struct Pair { a: i32, b: i32 }
+
+dsys plant {
+    continuous
+    dt 0.1
+    n 2 m 1 p 1
+    A 0.0 1.0 -1.0 -0.2
+    B 0.0 1.0
+    C 1.0 0.0
+}
+
+function first(v: Option<i32>) -> i32 {
+    let Option.Some(x) = v else {
+        return 0 - 1
+    }
+    return x
+}
+
+function main() -> i32 {
+    let p: Pair = Pair { a: 1, b: 2 }
+    return Pair_total(p) + first(Option.Some(3)) - 6
+}

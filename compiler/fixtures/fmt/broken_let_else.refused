@@ -1,0 +1,6 @@
+enum Option<T> { None, Some(T) }
+
+function main() -> i32 {
+    let Option.Some(x) = else { return 1 }
+    return x
+}

@@ -1,0 +1,7 @@
+dsys plant {
+    continuous
+}
+
+function main() -> i32 {
+    return (
+}
