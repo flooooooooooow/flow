@@ -47,6 +47,10 @@ import .effects {
 }
 import .proof_lower { flowc_proof_erase }
 import .deploy { flowc_deploy_member_where }
+import .c_names {
+    flowc_cgen_span_is, flowc_cgen_is_libc_clash, flowc_cgen_is_libc_symbol,
+    flowc_cgen_libc_arity, flowc_cgen_is_math_name, flowc_cgen_is_libc_fn
+}
 import .type_id {
     flowc_type_id_builtin_kind, flowc_type_family_id, flowc_type_schema_id,
     flowc_type_transport_safe, flowc_type_schema_revision, flowc_type_member_count,
@@ -540,23 +544,6 @@ function flowc_cgen_span_eq(src: ptr<u8>, a0: i32, a1: i32, b0: i32, b1: i32) ->
     return 1
 }
 
-# 1 if source span equals string literal `lit`.
-function flowc_cgen_span_is(src: ptr<u8>, start: i32, end: i32, lit: string) -> i32 {
-    let p: ptr<u8> = lit
-    let n: i32 = strlen(lit) as i32
-    if end - start != n {
-        return 0
-    }
-    let mut i: i32 = 0
-    while i < n {
-        if src[start + i] != p[i] {
-            return 0
-        }
-        i = i + 1
-    }
-    return 1
-}
-
 # 1 for an `array<T[, N]>` type node, or the `[T; N]` form (no name span,
 # AST_TYPE_FIXED_ARRAY in c).
 function flowc_cgen_ty_is_array(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
@@ -567,63 +554,6 @@ function flowc_cgen_ty_is_array(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
         return 1
     }
     return flowc_cgen_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "array")
-}
-
-# 1 for libc names the preamble's headers declare that a Flow program may
-# define with its own signature.
-export function flowc_cgen_is_libc_clash(src: ptr<u8>, s: i32, e: i32) -> i32 {
-    if flowc_cgen_span_is(src, s, e, "heapsort") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "alloca") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "mergesort") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "radixsort") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "index") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "rindex") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "random") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "srandom") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "bcopy") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "bzero") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "gamma") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "y0") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "y1") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "j0") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "j1") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "abs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "div") == 1 { return 1 }
-    # POSIX functions <stdlib.h>, <stdio.h> and <sys/stat.h>
-    # declare on macOS and glibc (#1045): `function wait(...)` clashed
-    # with <sys/wait.h>, which <stdlib.h> pulls in.
-    if flowc_cgen_span_is(src, s, e, "wait") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "waitpid") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "wait3") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "wait4") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "chmod") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "umask") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "getline") == 1 { return 1 }
-    return 0
-}
-
-# 1 for a function of the C library or POSIX that the two tables above and
-# flowc_cgen_is_libc_fn leave out. A Flow definition of such a name takes the
-# symbol prefix __flowc_libc_ (#2610): with the plain name it clashes with the
-# header's declaration in C, and at link time it replaces the library's
-# function, for the library's own callers too.
-export function flowc_cgen_is_libc_symbol(src: ptr<u8>, s: i32, e: i32) -> i32 {
-    let names: string = "|accept|access|alarm|bind|brk|chdir|chown|chroot|close|closedir|closelog|connect|crypt|ctermid|daemon|dup|dup2|encrypt|execl|execle|execlp|execv|execve|execvp|fchdir|fchmod|fchown|fcntl|fdatasync|flock|fork|fpathconf|freeaddrinfo|fsync|ftruncate|getaddrinfo|getcwd|getegid|geteuid|getgid|getgroups|gethostbyaddr|gethostbyname|gethostid|gethostname|getlogin|getnameinfo|getopt|getpeername|getpgid|getpgrp|getpid|getppid|getpriority|getrlimit|getrusage|getsid|getsockname|getsockopt|getuid|glob|globfree|htonl|htons|ioctl|isatty|kill|killpg|lchown|link|listen|lockf|lseek|mkfifo|mknod|mlock|mmap|mprotect|msync|munlock|munmap|nice|ntohl|ntohs|open|openat|opendir|openlog|pathconf|pause|pipe|poll|posix_spawn|pread|pselect|pwrite|raise|read|readdir|readlink|readv|recv|recvfrom|recvmsg|rewinddir|rmdir|sbrk|seekdir|select|send|sendmsg|sendto|setegid|seteuid|setgid|setpgid|setpriority|setregid|setreuid|setrlimit|setsid|setsockopt|setuid|shutdown|sigaction|signal|sleep|socket|socketpair|statvfs|swab|symlink|sync|sysconf|syslog|tcgetpgrp|tcsetpgrp|telldir|truncate|ttyname|ualarm|uname|unlink|usleep|utime|utimes|vfork|write|writev|"
-    let nl: i32 = strlen(names) as i32
-    let mut i: i32 = 0
-    while i < nl {
-        if names[i] == 124 {
-            let mut j: i32 = 0
-            while s + j < e and i + 1 + j < nl and names[i + 1 + j] == src[s + j] {
-                j = j + 1
-            }
-            if s + j == e and i + 1 + j < nl and names[i + 1 + j] == 124 {
-                return 1
-            }
-        }
-        i = i + 1
-    }
-    return 0
 }
 
 # 1 when the definition `fn`, which has the name of a C library function, is the
@@ -7022,51 +6952,6 @@ function flowc_cgen_sig_put_param_types(
     return n
 }
 
-# Parameter count of a fixed-arity C library function flowc_cgen_is_libc_fn
-# knows, or -1 for one this table leaves out.
-function flowc_cgen_libc_arity(src: ptr<u8>, s: i32, e: i32) -> i32 {
-    if flowc_cgen_span_is(src, s, e, "bsearch") == 1 { return 5 }
-    if flowc_cgen_span_is(src, s, e, "qsort") == 1 { return 4 }
-    if flowc_cgen_span_is(src, s, e, "strlen") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "strcmp") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "strncmp") == 1 { return 3 }
-    if flowc_cgen_span_is(src, s, e, "strcpy") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "strncpy") == 1 { return 3 }
-    if flowc_cgen_span_is(src, s, e, "strcat") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "strchr") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "strstr") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "memchr") == 1 { return 3 }
-    if flowc_cgen_span_is(src, s, e, "pow") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "atan2") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "time") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "fmod") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "cexp") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "csqrt") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "conj") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "clog") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "cabs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "carg") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "fmin") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "fmax") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "hypot") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "abs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "labs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "atoi") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "atol") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "atof") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "rand") == 1 { return 0 }
-    if flowc_cgen_span_is(src, s, e, "srand") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "exit") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "clock") == 1 { return 0 }
-    if flowc_cgen_span_is(src, s, e, "getenv") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "puts") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "putchar") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "getchar") == 1 { return 0 }
-    if flowc_cgen_span_is(src, s, e, "remove") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "rename") == 1 { return 2 }
-    return 0 - 1
-}
-
 # A Flow function named like a libc function that is not that function:
 # its first parameter is a struct (`log(x: Dual)`), or it is an allocator
 # whose Flow signature returns a non-pointer (`malloc(size: i32) -> i32`).
@@ -12715,25 +12600,6 @@ function flowc_cgen_arg_is_f64(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e
     }
     if ty != AST_NONE and flowc_cgen_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "f64") == 1 {
         return 1
-    }
-    return 0
-}
-
-function flowc_cgen_is_math_name(src: ptr<u8>, ns: i32, ne: i32) -> i32 {
-    let names: string = "|sqrt|sin|cos|tan|asin|acos|atan|atan2|exp|exp2|log|log2|log10|sinh|cosh|tanh|cbrt|floor|ceil|round|trunc|fabs|fmod|fmin|fmax|pow|hypot|"
-    let nl: i32 = strlen(names) as i32
-    let mut i: i32 = 0
-    while i < nl {
-        if names[i] == 124 {
-            let mut j: i32 = 0
-            while ns + j < ne and i + 1 + j < nl and names[i + 1 + j] == src[ns + j] {
-                j = j + 1
-            }
-            if ns + j == ne and i + 1 + j < nl and names[i + 1 + j] == 124 {
-                return 1
-            }
-        }
-        i = i + 1
     }
     return 0
 }
@@ -19514,237 +19380,6 @@ function flowc_cgen_is_cli_main(arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     if n == 2 {
         return 1
     }
-    return 0
-}
-
-# Check if a function name is a C standard library function already declared
-# by the included headers (stdio.h, stdlib.h, string.h, math.h).
-function flowc_cgen_is_libc_fn(arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
-    let ns: i32 = arena.nodes[id].name_start
-    let ne: i32 = arena.nodes[id].name_end
-    if flowc_cgen_span_is(src, ns, ne, "fopen") == 1 { return 1 }
-    # POSIX names stdio.h and stdlib.h declare (#1067).
-    if flowc_cgen_span_is(src, ns, ne, "fdopen") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fileno") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "realpath") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fclose") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fread") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fwrite") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fgets") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fputs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fputc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fgetc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "putc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "getc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "ungetc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fflush") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "feof") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "ferror") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clearerr") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "rename") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "remove") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "tmpfile") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fseek") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "ftell") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "printf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "snprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "vprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "vfprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "vsprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "vsnprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "puts") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "putchar") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "malloc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "calloc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "realloc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "free") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "aligned_alloc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "memmove") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strlen") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strcmp") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strncmp") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strcpy") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strncpy") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strcat") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strchr") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strrchr") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strstr") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "memcpy") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flow_mem_note_arena") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flow_mem_note_stack") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "memset") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "memcmp") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sin") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cos") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sqrt") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fabs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pow") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "exp") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cexp") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "csqrt") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "conj") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clog") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cabs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "carg") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cexpf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "csqrtf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "conjf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clogf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cabsf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cargf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fabsf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sqrtf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sinf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cosf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "tanf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "asinf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "acosf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atanf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atan2f") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "expf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "logf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "log2f") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "log10f") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sinhf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "coshf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "tanhf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cbrtf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "exp2f") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "floorf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "ceilf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "roundf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "truncf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fmodf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fminf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fmaxf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "powf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "hypotf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "log") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "log2") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "log10") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "floor") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "ceil") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atan2") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fmod") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "tanh") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "tan") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "asin") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "acos") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atan") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sinh") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cosh") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "exit") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "abort") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clock") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "time") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "qsort") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "rand") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "srand") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "getenv") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "putenv") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "setenv") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "unsetenv") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "system") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "abs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atoi") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atof") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtol") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtod") == 1 { return 1 }
-    # Rest of stdlib.h, string.h, math.h and time.h (#958, #969): a
-    # prototype built from Flow types would clash with the header's.
-    if flowc_cgen_span_is(src, ns, ne, "strtoll") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtoul") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtoull") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtof") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtold") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atol") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atoll") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "labs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "llabs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "bsearch") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atexit") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "memchr") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strncat") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strspn") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strcspn") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strpbrk") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtok") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strerror") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strdup") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strndup") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "getchar") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "perror") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "round") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "trunc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fmin") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fmax") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "hypot") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cbrt") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "exp2") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "log1p") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "expm1") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "copysign") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sinf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cosf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sqrtf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "powf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "expf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "logf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fabsf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "floorf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "ceilf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "roundf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "difftime") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "mktime") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "gmtime") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "localtime") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strftime") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "gmtime_r") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "localtime_r") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clock_gettime") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clock_getres") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clock_gettime_nsec_np") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "nanosleep") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "popen") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pclose") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fscanf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sscanf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "scanf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_create") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_join") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_exit") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_mutex_init") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_mutex_destroy") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_mutex_lock") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_mutex_unlock") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_cond_init") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_cond_destroy") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_cond_wait") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_cond_signal") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_cond_broadcast") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_self") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "stat") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fstat") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "lstat") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "mkdir") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_fopen") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_fclose") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_fread") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_fwrite") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_fseek") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_ftell") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_read_file") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_write_file") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_remove") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_mkdir") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_env_replace") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_stderr_write") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_exists") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_file_size") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_popen_read") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_system") == 1 { return 1 }
     return 0
 }
 
