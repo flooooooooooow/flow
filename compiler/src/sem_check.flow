@@ -6810,6 +6810,10 @@ function sem_check_statement(c: ptr<Sem>, s: i32) -> i32 {
         if sem_nk(c, e) == AST_UNARY and sem_nival(c, e) == KW_DBG {
             return sem_check_expression_stmt(c, e, s)
         }
+        # A name on its own still has to exist.
+        if sem_nk(c, e) == AST_IDENT {
+            sem_check_expression(c, e)
+        }
         return sem_tmk(c, TK_VOID)
     }
     if k == AST_LAYOUT {
