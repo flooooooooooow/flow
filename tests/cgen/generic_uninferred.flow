@@ -1,0 +1,2 @@
+function tally<T>(n: i32) -> i32 { return n }
+function main() -> i32 { return tally(3) }
