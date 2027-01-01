@@ -9441,19 +9441,20 @@ function flowc_cgen_checked_array_size(w: ptr<CgenBuf>, arena: AstArena, src: pt
     return 0
 }
 
-# 1 when field access `base` names a span-typed struct field. The field's C
+# 1 when `base` is a span-typed struct field or a call that returns a span. Its C
 # value is the flowc_span_T struct, so indexing it goes through `.data`.
 function flowc_cgen_field_is_span(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, base: i32) -> i32 {
-    if arena.nodes[base].kind != AST_FIELD_ACCESS {
+    if arena.nodes[base].kind != AST_FIELD_ACCESS and arena.nodes[base].kind != AST_CALL {
         return 0
     }
-    return flowc_cgen_type_is_span(arena, src, flowc_cgen_expr_type_node(w, arena, src, base))
+    let ty: i32 = flowc_cgen_expr_type_node(w, arena, src, base)
+    return if ty == AST_NONE { 0 } else { flowc_cgen_type_is_span(arena, src, ty) }
 }
 
 # 1 when a variable is declared as a span (span<T>, &[T], &mut [T]), or a
 # struct field is (`c.values` for a `values: span<f64>` field).
 function flowc_cgen_checked_is_span(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, base: i32) -> i32 {
-    if arena.nodes[base].kind == AST_FIELD_ACCESS {
+    if arena.nodes[base].kind == AST_FIELD_ACCESS or arena.nodes[base].kind == AST_CALL {
         return flowc_cgen_field_is_span(w, arena, src, base)
     }
     if arena.nodes[base].kind != AST_IDENT {

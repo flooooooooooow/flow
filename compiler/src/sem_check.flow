@@ -4219,6 +4219,22 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
     if sem_builtin_kind(name) != 0 {
         return sem_builtin_type(c, name)
     }
+    # null is the empty span for a span parameter. An overloaded name is left
+    # alone: null fits a span and a pointer.
+    if cands.len == 1 and sem_ty_nparams(c.t, cands.data[0]) == arg_types.len and args.len == arg_types.len {
+        let mut fits: bool = true
+        let mut a1: i32 = 0
+        while a1 < args.len {
+            let want: i32 = sem_ty_param(c.t, cands.data[0], a1)
+            if sem_can_coerce(c, sem_null_as(c, args.data[a1], arg_types.data[a1], want), want) == false {
+                fits = false
+            }
+            a1 = a1 + 1
+        }
+        if fits {
+            return tys.ret[cands.data[0]]
+        }
+    }
     let mut ci2: i32 = 0
     while ci2 < cands.len {
         let cand2: i32 = cands.data[ci2]
