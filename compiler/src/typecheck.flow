@@ -51,7 +51,8 @@ import .overload_call {
 }
 import .overload_registry {
     flowc_overload_registry_reset,
-    flowc_overload_registry_collect
+    flowc_overload_registry_collect,
+    flowc_overload_registry_has_trait_call
 }
 import .overload_select {
     FLOWC_OVERLOAD_SELECT_NO_MATCH,
@@ -1746,7 +1747,7 @@ function flowc_tc_check_expr(ctx: ptr<TcCtx>, arena: AstArena, id: i32) {
                     if selected == FLOWC_OVERLOAD_SELECT_AMBIGUOUS {
                         flowc_tc_note(ctx, "flowc tc: ambiguous overload call", ns, ne)
                         flowc_tc_err(ctx)
-                    } elif selected == FLOWC_OVERLOAD_SELECT_NO_MATCH {
+                    } elif selected == FLOWC_OVERLOAD_SELECT_NO_MATCH and flowc_overload_registry_has_trait_call(&ctx[0].overloads, arena, ns, ne) == 0 {
                         flowc_tc_note(ctx, "flowc tc: no matching overload", ns, ne)
                         flowc_tc_err(ctx)
                     }
