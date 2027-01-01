@@ -401,6 +401,108 @@ function flowc_cgen_emit_int_literal(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, 
     flowc_cgen_puts(w, "ULL)")
 }
 
+# The concrete type that `ty` stands for in the current instantiation.
+function flowc_cgen_try_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
+    if w[0].mono_ntp > 0 and ty != AST_NONE and arena.nodes[ty].a == AST_NONE {
+        let idx: i32 = flowc_cgen_find_tp(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, w[0].mono_tp_starts, w[0].mono_tp_ends, w[0].mono_ntp)
+        if idx >= 0 {
+            return w[0].mono_tp_concrete[idx]
+        }
+    }
+    return ty
+}
+
+# 1 when the two type nodes are written the same, type parameters replaced.
+function flowc_cgen_try_same(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, x: i32, y: i32) -> i32 {
+    let a: i32 = flowc_cgen_try_type(w, arena, src, x)
+    let b: i32 = flowc_cgen_try_type(w, arena, src, y)
+    if a == AST_NONE or b == AST_NONE {
+        return 0
+    }
+    if arena.nodes[a].ival != arena.nodes[b].ival or flowc_cgen_span_eq(src, arena.nodes[a].name_start, arena.nodes[a].name_end, arena.nodes[b].name_start, arena.nodes[b].name_end) == 0 {
+        return 0
+    }
+    let mut i: i32 = arena.nodes[a].a
+    let mut j: i32 = arena.nodes[b].a
+    while i != AST_NONE and j != AST_NONE {
+        if flowc_cgen_try_same(w, arena, src, i, j) == 0 {
+            return 0
+        }
+        i = arena.nodes[i].next
+        j = arena.nodes[j].next
+    }
+    return if i == j { 1 } else { 0 }
+}
+
+# What `?` returns on failure. The operand itself, or, when the function's
+# `Option` or `Result` has another success type and the same error type,
+# that error in the function's own type.
+function flowc_cgen_emit_try_error(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, from: i32) {
+    let to: i32 = if w[0].cur_fn != AST_NONE { arena.nodes[w[0].cur_fn].b } else { AST_NONE }
+    let mut differs: i32 = 0
+    if from != AST_NONE and to != AST_NONE and arena.nodes[from].a != AST_NONE and arena.nodes[to].a != AST_NONE and
+       flowc_cgen_span_eq(src, arena.nodes[from].name_start, arena.nodes[from].name_end, arena.nodes[to].name_start, arena.nodes[to].name_end) == 1 and
+       flowc_cgen_try_same(w, arena, src, arena.nodes[from].a, arena.nodes[to].a) == 0 {
+        differs = 1
+        let mut i: i32 = arena.nodes[arena.nodes[from].a].next
+        let mut j: i32 = arena.nodes[arena.nodes[to].a].next
+        while i != AST_NONE and j != AST_NONE {
+            if flowc_cgen_try_same(w, arena, src, i, j) == 0 {
+                differs = 0
+            }
+            i = arena.nodes[i].next
+            j = arena.nodes[j].next
+        }
+    }
+    let st: i32 = if differs == 1 { flowc_cgen_generic_struct(arena, src, arena.nodes[to].name_start, arena.nodes[to].name_end) } else { AST_NONE }
+    if st == AST_NONE {
+        flowc_cgen_puts(w, "__flowc_try")
+        return
+    }
+    let mut from_niche: array<i32, 4> = [0, 0, 0, 0]
+    let mut to_niche: array<i32, 4> = [0, 0, 0, 0]
+    let was: i32 = flowc_cgen_niche_type(w, arena, src, from, &from_niche[0])
+    let is: i32 = flowc_cgen_niche_type(w, arena, src, to, &to_niche[0])
+    flowc_cgen_putc(w, 40)
+    flowc_cgen_emit_type(w, arena, src, to)
+    flowc_cgen_puts(w, "){ ")
+    if is == 1 {
+        flowc_cgen_putc(w, 46)
+        flowc_cgen_put_span(w, src, arena.nodes[to_niche[2]].name_start, arena.nodes[to_niche[2]].name_end)
+        flowc_cgen_puts(w, " = ")
+        flowc_cgen_put_i32(w, to_niche[0])
+        flowc_cgen_puts(w, " }")
+        return
+    }
+    let mut f: i32 = arena.nodes[st].a
+    while f != AST_NONE {
+        let fs: i32 = arena.nodes[f].name_start
+        let fe: i32 = arena.nodes[f].name_end
+        if arena.nodes[f].kind == AST_FIELD and flowc_cgen_span_is(src, fs, fe, "value") == 0 and flowc_cgen_span_is(src, fs, fe, "is_ok") == 0 {
+            flowc_cgen_putc(w, 46)
+            flowc_cgen_put_span(w, src, fs, fe)
+            flowc_cgen_puts(w, " = ")
+            if was == 1 {
+                # The operand is stored as its slot, so the tag is written out.
+                let tt: i32 = arena.nodes[from_niche[3]].a
+                flowc_cgen_putc(w, 40)
+                flowc_cgen_emit_type(w, arena, src, tt)
+                flowc_cgen_puts(w, "){ .tag = (")
+                flowc_cgen_emit_type(w, arena, src, tt)
+                flowc_cgen_puts(w, "_Tag)")
+                flowc_cgen_put_i32(w, from_niche[1])
+                flowc_cgen_puts(w, " }")
+            } else {
+                flowc_cgen_puts(w, "__flowc_try.")
+                flowc_cgen_put_span(w, src, fs, fe)
+            }
+            flowc_cgen_puts(w, ", ")
+        }
+        f = arena.nodes[f].next
+    }
+    flowc_cgen_puts(w, ".is_ok = false }")
+}
+
 function flowc_cgen_emit_expr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32)
 function flowc_cgen_put_field(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, end: i32)
 function flowc_cgen_put_ident(w: ptr<CgenBuf>, src: ptr<u8>, start: i32, end: i32)
@@ -12970,10 +13072,14 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         # A pointer-ABI sret function returns void: store the error through
         # the hidden destination (#732).
         if w[0].sret == 1 {
-            flowc_cgen_puts(w, "  *__flowc_sret = __flowc_try; return; } __flowc_try.value; })")
+            flowc_cgen_puts(w, "  *__flowc_sret = ")
+            flowc_cgen_emit_try_error(w, arena, src, tty)
+            flowc_cgen_puts(w, "; return; } __flowc_try.value; })")
             return
         }
-        flowc_cgen_puts(w, "  return __flowc_try; } __flowc_try.value; })")
+        flowc_cgen_puts(w, "  return ")
+        flowc_cgen_emit_try_error(w, arena, src, tty)
+        flowc_cgen_puts(w, "; } __flowc_try.value; })")
         return
     }
     # <a, b, c>: a GCC/Clang vector literal. The first element picks the
@@ -23134,6 +23240,26 @@ function flowc_cgen_unbind_bounded(arena: AstArena, saved: ptr<i32>) {
     free(saved)
 }
 
+# Instances are written ahead of the prototypes of the plain functions, so
+# those this body calls are declared here.
+function flowc_cgen_declare_called(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, fn_id: i32, hashes: ptr<i32>, count: ptr<i32>) {
+    let n0: i32 = w[0].mono_ntp
+    w[0].mono_ntp = 0
+    let mut none: array<i32, 1> = [0]
+    let mut k: i32 = 0
+    while k < arena.len {
+        if arena.nodes[k].kind == AST_CALL and arena.nodes[k].b == AST_NONE and arena.nodes[k].start >= arena.nodes[fn_id].start and arena.nodes[k].start < arena.nodes[fn_id].end {
+            let fn: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[k].name_start, arena.nodes[k].name_end)
+            if fn != AST_NONE and arena.nodes[fn].ival == 0 and arena.nodes[fn].c != AST_NONE and flowc_cgen_is_libc_fn(arena, src, fn) == 0 {
+                flowc_cgen_mono_fn_structs(w, arena, src, fn, &none[0], &none[0], &none[0], 0, hashes, count)
+                flowc_cgen_emit_fn_proto(w, arena, src, fn)
+            }
+        }
+        k = k + 1
+    }
+    w[0].mono_ntp = n0
+}
+
 # 1 when the body of `fn_id` has a call with type arguments.
 function flowc_cgen_calls_typed(arena: AstArena, fn_id: i32) -> i32 {
     let mut k: i32 = 0
@@ -23206,6 +23332,7 @@ function flowc_cgen_mono_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ns: 
     }
     # The body of an instance may call back into this one, so a function
     # that calls generics is declared before they are written.
+    flowc_cgen_declare_called(w, arena, src, fn_id, hashes, count)
     if flowc_cgen_calls_typed(arena, fn_id) == 1 {
         let n0: i32 = w[0].mono_ntp
         let s0: ptr<i32> = w[0].mono_tp_starts

@@ -23301,6 +23301,156 @@ function mfk_lower_choose(m: ptr<Mlg>, fk: ptr<Fork>, id: i32, can_hoist: i32) -
 
 # `r?`: `let __try_N = r` and `if !__try_N.is_ok { return __try_N }` ahead of
 # the statement, and `__try_N.value` in its place.
+# The return type of the plain function the call `v` names, in any module,
+# when one function has that name. A generic is left alone.
+function mfk_try_callee(m: ptr<Mlg>, v: i32) -> i32 {
+    if m[0].arena.nodes[v].b != AST_NONE {
+        return AST_NONE
+    }
+    let own: i32 = mfk_call_ret(m, v)
+    if own != AST_NONE {
+        return own
+    }
+    let mut found: i32 = AST_NONE
+    let mut count: i32 = 0
+    let mut i: i32 = 0
+    while i < m[0].arena.len {
+        if m[0].arena.nodes[i].kind == AST_FN and mlg_span_eq(m, mlg_ns(m, i), mlg_ne(m, i), mlg_ns(m, v), mlg_ne(m, v)) == 1 {
+            found = i
+            count = count + 1
+        }
+        i = i + 1
+    }
+    if count != 1 or m[0].arena.nodes[found].ival != 0 {
+        return AST_NONE
+    }
+    return m[0].arena.nodes[found].b
+}
+
+# The written type of the operand of a `?`: a call of a plain function, or a
+# name declared above with a type or with such a call.
+function mfk_try_type(m: ptr<Mlg>, v: i32) -> i32 {
+    if mlg_kind(m, v) == AST_CALL {
+        return mfk_try_callee(m, v)
+    }
+    if mlg_kind(m, v) != AST_IDENT {
+        return AST_NONE
+    }
+    let at: i32 = m[0].arena.nodes[v].start
+    let mut best: i32 = AST_NONE
+    let mut i: i32 = 0
+    while i < m[0].arena.len {
+        let k: i32 = m[0].arena.nodes[i].kind
+        if (k == AST_LET or k == AST_PARAM) and m[0].arena.nodes[i].start < at and mlg_span_eq(m, mlg_ns(m, i), mlg_ne(m, i), mlg_ns(m, v), mlg_ne(m, v)) == 1 {
+            if best == AST_NONE or m[0].arena.nodes[i].start > m[0].arena.nodes[best].start {
+                best = i
+            }
+        }
+        i = i + 1
+    }
+    if best == AST_NONE {
+        return AST_NONE
+    }
+    if m[0].arena.nodes[best].a != AST_NONE {
+        return m[0].arena.nodes[best].a
+    }
+    if m[0].arena.nodes[best].kind == AST_PARAM {
+        return m[0].arena.nodes[best].b
+    }
+    let init: i32 = m[0].arena.nodes[best].b
+    if init != AST_NONE and mlg_kind(m, init) == AST_CALL {
+        return mfk_try_callee(m, init)
+    }
+    return AST_NONE
+}
+
+function mfk_type_same(m: ptr<Mlg>, a: i32, b: i32) -> i32 {
+    if m[0].arena.nodes[a].ival != m[0].arena.nodes[b].ival or mlg_span_eq(m, mlg_ns(m, a), mlg_ne(m, a), mlg_ns(m, b), mlg_ne(m, b)) == 0 {
+        return 0
+    }
+    let mut i: i32 = m[0].arena.nodes[a].a
+    let mut j: i32 = m[0].arena.nodes[b].a
+    while i != AST_NONE and j != AST_NONE {
+        if mfk_type_same(m, i, j) == 0 {
+            return 0
+        }
+        i = m[0].arena.nodes[i].next
+        j = m[0].arena.nodes[j].next
+    }
+    return if i == j { 1 } else { 0 }
+}
+
+# The struct to rebuild the error in, when `from` and `to` are one
+# `Option` or `Result` with another success type and the same error type.
+function mfk_try_rewraps(m: ptr<Mlg>, from: i32, to: i32) -> i32 {
+    if from == AST_NONE or to == AST_NONE or m[0].arena.nodes[from].a == AST_NONE or m[0].arena.nodes[to].a == AST_NONE {
+        return AST_NONE
+    }
+    if mlg_span_eq(m, mlg_ns(m, from), mlg_ne(m, from), mlg_ns(m, to), mlg_ne(m, to)) == 0 {
+        return AST_NONE
+    }
+    let mut i: i32 = m[0].arena.nodes[from].a
+    let mut j: i32 = m[0].arena.nodes[to].a
+    if mfk_type_same(m, i, j) == 1 {
+        return AST_NONE
+    }
+    i = m[0].arena.nodes[i].next
+    j = m[0].arena.nodes[j].next
+    while i != AST_NONE and j != AST_NONE {
+        if mfk_type_same(m, i, j) == 0 {
+            return AST_NONE
+        }
+        i = m[0].arena.nodes[i].next
+        j = m[0].arena.nodes[j].next
+    }
+    let mut s: i32 = 0
+    while s < m[0].arena.len {
+        if m[0].arena.nodes[s].kind == AST_STRUCT and mlg_span_eq(m, mlg_ns(m, s), mlg_ne(m, s), mlg_ns(m, to), mlg_ne(m, to)) == 1 {
+            return s
+        }
+        s = s + 1
+    }
+    return AST_NONE
+}
+
+# `T { tag: __try.tag, is_ok: false, <error fields> }` in the function's type.
+function mfk_try_error(m: ptr<Mlg>, ts: i32, te: i32, st: i32, to: i32, at: i32) -> i32 {
+    let lit: i32 = mlg_new_node(m, AST_STRUCT_LIT, at)
+    m[0].arena.nodes[lit].name_start = m[0].arena.nodes[to].name_start
+    m[0].arena.nodes[lit].name_end = m[0].arena.nodes[to].name_end
+    m[0].arena.nodes[lit].b = m[0].arena.nodes[to].a
+    let mut tail: i32 = AST_NONE
+    let mut f: i32 = m[0].arena.nodes[st].a
+    while f != AST_NONE {
+        let fs: i32 = mlg_ns(m, f)
+        let fe: i32 = mlg_ne(m, f)
+        if m[0].arena.nodes[f].kind == AST_FIELD and mlg_span_is(m, fs, fe, "value") == 0 {
+            let nf: i32 = mlg_new_node(m, AST_FIELD, at)
+            m[0].arena.nodes[nf].name_start = fs
+            m[0].arena.nodes[nf].name_end = fe
+            if mlg_span_is(m, fs, fe, "is_ok") == 1 {
+                let no: i32 = mlg_new_node(m, AST_BOOL, at)
+                m[0].arena.nodes[no].ival = 0
+                m[0].arena.nodes[nf].a = no
+            } else {
+                let read: i32 = mlg_new_node(m, AST_FIELD_ACCESS, ts)
+                m[0].arena.nodes[read].a = mfk_ident(m, ts, te)
+                m[0].arena.nodes[read].name_start = fs
+                m[0].arena.nodes[read].name_end = fe
+                m[0].arena.nodes[nf].a = read
+            }
+            if tail == AST_NONE {
+                m[0].arena.nodes[lit].a = nf
+            } else {
+                m[0].arena.nodes[tail].next = nf
+            }
+            tail = nf
+        }
+        f = m[0].arena.nodes[f].next
+    }
+    return lit
+}
+
 function mfk_lower_try(m: ptr<Mlg>, fk: ptr<Fork>, e: i32) -> i32 {
     let operand: i32 = mfk_resolve(m, fk, m[0].arena.nodes[e].a, 1)
     if fk[0].maybe > 0 {
@@ -23315,10 +23465,12 @@ function mfk_lower_try(m: ptr<Mlg>, fk: ptr<Fork>, e: i32) -> i32 {
     let mut te: i32 = 0
     let ts: i32 = mfk_xname(m, "__try_", fk[0].ntry, &te)
     fk[0].ntry = fk[0].ntry + 1
+    let from: i32 = mfk_try_type(m, operand)
+    let rewrap: i32 = mfk_try_rewraps(m, from, fk[0].ret)
     let lt: i32 = mlg_new_node(m, AST_LET, at)
     m[0].arena.nodes[lt].name_start = ts
     m[0].arena.nodes[lt].name_end = te
-    m[0].arena.nodes[lt].a = fk[0].ret
+    m[0].arena.nodes[lt].a = if rewrap == AST_NONE { fk[0].ret } else { from }
     m[0].arena.nodes[lt].b = operand
     mfk_push_hoist(m, fk, lt)
 
@@ -23326,7 +23478,7 @@ function mfk_lower_try(m: ptr<Mlg>, fk: ptr<Fork>, e: i32) -> i32 {
     m[0].arena.nodes[failed].ival = TOK_BANG
     m[0].arena.nodes[failed].a = mfk_member(m, ts, te, "is_ok")
     let back: i32 = mlg_new_node(m, AST_RETURN, at)
-    m[0].arena.nodes[back].a = mfk_ident(m, ts, te)
+    m[0].arena.nodes[back].a = if rewrap == AST_NONE { mfk_ident(m, ts, te) } else { mfk_try_error(m, ts, te, rewrap, fk[0].ret, at) }
     let blk: i32 = mlg_new_node(m, AST_BLOCK, at)
     m[0].arena.nodes[blk].a = back
     let guard: i32 = mlg_new_node(m, AST_IF, at)

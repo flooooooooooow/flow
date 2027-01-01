@@ -21,6 +21,7 @@ function runs(name: string) -> i32 {
 function main() -> i32 {
     t_begin("mlir_generics")
     t_end("generic_calls_generic", runs("test_generic_calls_generic"))
+    t_end("try_other_success_type", runs("test_try_other_success_type"))
     t_done()
     return 0
 }

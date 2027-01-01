@@ -1,0 +1,51 @@
+# `?` on an operand whose success type differs from the function's, with the
+# same error type, returns the error in the function's own type (#2517).
+enum Result<T, E> { Ok(T), Err(E) }
+enum Option<T> { Some(T), None }
+type Small = i32 where self >= 0 and self < 100
+
+struct Big { a: i64, b: i64, c: i64, d: i64, e: i64 }
+
+function one(x: i32) -> Result<i32, i32> { if x > 0 { return Result.Ok(x) } return Result.Err(x - 7) }
+function wide(x: i32) -> Result<i64, i32> {
+    let v = one(x)?
+    return Result.Ok(v as i64 + 10000000000)
+}
+function held(x: i32) -> Result<Big, i32> {
+    let r: Result<i32, i32> = one(x)
+    let v = r?
+    return Result.Ok(Big { a: v as i64, b: 2, c: 3, d: 4, e: 5 })
+}
+function chained(x: i32) -> Result<bool, i32> {
+    let r = one(x)
+    return Result.Ok(r? > 1)
+}
+function some(x: i32) -> Option<i32> { if x > 0 { return Option.Some(x) } return Option.None }
+function big(x: i32) -> Option<i64> {
+    let v = some(x)?
+    return Option.Some(v as i64 + 10000000000)
+}
+function small(x: i32) -> Option<Small> { if x > 0 { return Option.Some(x as Small) } return Option.None }
+function from_small(x: i32) -> Option<i64> {
+    let v = small(x)?
+    return Option.Some(v as i64)
+}
+function to_small(x: i32) -> Option<Small> {
+    let v = some(x)?
+    return Option.Some(v as Small)
+}
+
+function main() -> i32 {
+    match wide(1) { Result.Ok(v) => { if v != 10000000001 { return 1 } }, Result.Err(e) => { return 2 } }
+    match wide(0) { Result.Ok(v) => { return 3 }, Result.Err(e) => { if e != -7 { return 4 } } }
+    match held(1) { Result.Ok(v) => { if v.a != 1 or v.e != 5 { return 5 } }, Result.Err(e) => { return 6 } }
+    match held(-1) { Result.Ok(v) => { return 7 }, Result.Err(e) => { if e != -8 { return 8 } } }
+    match chained(2) { Result.Ok(v) => { if not v { return 9 } }, Result.Err(e) => { return 10 } }
+    match chained(-2) { Result.Ok(v) => { return 11 }, Result.Err(e) => { if e != -9 { return 12 } } }
+    match big(1) { Option.Some(v) => { if v != 10000000001 { return 15 } }, Option.None => { return 16 } }
+    match big(0) { Option.Some(v) => { return 17 }, Option.None => { } }
+    match from_small(3) { Option.Some(v) => { if v != 3 { return 18 } }, Option.None => { return 19 } }
+    match from_small(0) { Option.Some(v) => { return 20 }, Option.None => { } }
+    match to_small(0) { Option.Some(v) => { return 21 }, Option.None => { } }
+    return 0
+}

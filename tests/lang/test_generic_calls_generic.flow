@@ -23,6 +23,9 @@ function odd<T>(x: T, n: i32) -> i32 {
     return even(x, n - 1)
 }
 
+function plain_pair(x: i32) -> i32 { return x * 2 }
+function uses_plain<T>(x: T) -> i32 { return plain_pair(3) }
+
 function main() -> i32 {
     if four(3) != 12 { return 1 }
     if four(1.5) != 6.0 { return 2 }
@@ -34,5 +37,6 @@ function main() -> i32 {
     if even(1, 4) != 1 or odd(1.5, 4) != 0 { return 8 }
     if twice(twice(2)) != 8 { return 9 }
     if four_of(5) != 20 or four_of(0.25) != 1.0 { return 10 }
+    if uses_plain(1.5) != 6 { return 11 }
     return 0
 }
