@@ -13,3 +13,7 @@ match assigns it.
    need the type of the arms before the program is parsed.
 
 **Recommendation:** option 1 until a program needs more.
+
+Later: a `match` is also taken as an operand of a `let` of a number type and as
+an argument of a function of the same file. It is evaluated before the rest of
+that line. Other places are still refused.

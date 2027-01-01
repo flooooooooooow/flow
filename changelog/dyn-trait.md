@@ -1,0 +1,1 @@
+- Language: `dyn Trait` with `&x as dyn Trait`, within one file.

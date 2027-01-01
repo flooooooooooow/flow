@@ -1,0 +1,30 @@
+# examples/database builds and prints its table (#2517).
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function runs() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if t_run_argv(s_words("./flow run examples/database/main.flow")) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), "ada 37\nalan 41\ngrace 45\nada is 37\nbob is -1\n") {
+        t_cat(t_out())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("database_example")
+    t_end("output", runs())
+    t_done()
+    return 0
+}

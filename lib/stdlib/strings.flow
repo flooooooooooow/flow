@@ -13,6 +13,7 @@
 # makes a new one, which the caller may free with `free(s as ptr<u8>)`.
 
 import .sum { Option }
+import .list { List, list_new }
 import .string { ParseF64, ParseI64, str_parse_f64, str_parse_i64 }
 
 extern {
@@ -147,6 +148,48 @@ export function compare(a: string, b: string) -> i32 {
     let m: i32 = length(b)
     let c: i32 = memcmp(a as ptr<u8>, b as ptr<u8>, (if n < m { n } else { m }) as i64)
     return if c != 0 { c } else { n - m }
+}
+
+# The parts of s between the separators, empty ones too. The list and its
+# strings are the caller's.
+export function split(s: string, by: string) -> List<string> {
+    let mut parts: List<string> = list_new<string>()
+    let m: i32 = length(by)
+    let mut start: i32 = 0
+    let mut at: i32 = if m > 0 { find(s, by) } else { -1 }
+    while at >= 0 {
+        parts.push(slice(s, start, at))
+        start = at + m
+        at = find_from(s, by, start)
+    }
+    parts.push(slice(s, start, length(s)))
+    return parts
+}
+
+# The lines of s, without their ends. A last newline starts no line.
+export function lines(s: string) -> List<string> {
+    let mut out: List<string> = list_new<string>()
+    let n: i32 = length(s)
+    let mut start: i32 = 0
+    while start < n {
+        let at: i32 = find_from(s, "\n", start)
+        let end: i32 = if at < 0 { n } else { at }
+        let cut: i32 = if end > start and byte_at(s, end - 1) == 13 { end - 1 } else { end }
+        out.push(slice(s, start, cut))
+        start = end + 1
+    }
+    return out
+}
+
+# The parts with `by` between each pair.
+export function join(parts: List<string>, by: string) -> string {
+    let mut out: Text = text_new()
+    defer text_release(&out)
+    for i in 0..parts.len {
+        if i > 0 { text_add(&out, by) }
+        text_add(&out, parts.get(i))
+    }
+    return text_copy(out)
 }
 
 export function repeat(s: string, times: i32) -> string {

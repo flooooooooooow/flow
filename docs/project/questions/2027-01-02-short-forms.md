@@ -19,5 +19,5 @@ A module's own `type` alias of an array or function type is written out where
 it is used. An exported one is left as before. An array or function type as a
 type argument of a generic (`B<array<i32, 2>>`) is still refused.
 
-`for x in xs[a..b]` is refused on both backends, because the C emitter cannot
-type an unnamed slice. Name it: `let s: &[T] = xs[a..b]`.
+`for x in xs[a..b]` needs the element type of `xs` to be written, as in
+`let xs: array<T, N>`. Else it is refused, and the slice takes a name and type.
