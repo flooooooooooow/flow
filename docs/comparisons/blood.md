@@ -1054,6 +1054,13 @@ JSON lines (0.86). The
 [receipt](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2027-01-01-x86-rows)
 has the machines, the inputs and the raw lines.
 
+A later run at Flow `f7c8b5eaa` measured the codecs again. Flow time over
+Blood time was 1.10 for deflate level 6, 0.96 for inflate, 1.72 for JPEG
+decode and 1.09 for the JSON walk. Built for x86-64-v3, as Blood is, Flow
+was at 1.07, 0.95, 1.30 and 1.07. Blood wrote 0.3 percent fewer bytes. The
+[receipt](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2027-01-01-x86-codecs)
+has the raw lines.
+
 ## Historical measurements
 
 These runs used selected best times. The raw samples and complete build

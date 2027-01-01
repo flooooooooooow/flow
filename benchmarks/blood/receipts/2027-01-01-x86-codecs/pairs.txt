@@ -1,0 +1,94 @@
+inputs and machine are in README.md
+level 6 bytes blood 11306547 flow 11342584
+m-zdriver same bytes
+v3-zdriver same bytes
+m pixels same
+v3 pixels same
+f796d55a1738966e035658222b182da48a4f0fcb3a5c488022fb44d8048e9476  /tmp/d/corpus
+c3489b7a20251ab497cde570e6e91a9a9f791483a51f0f0a24f620ef349cf2ee  /tmp/d/p.jpg
+Model name:                              Intel(R) Xeon(R) 6975P-C
+7.0.0-1018-aws
+Fri Jan  1 06:15:25 UTC 2027
+-- deflate6-c
+# flow f7c8b5eaa7769ab1e700ce991dfdca215e2b360b
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003, image driver 3834e19
+# harness 217caae158343c5a14d73a6933b22ecbf34b66d4
+# at 2027-01-01 06:15:27 UTC
+# instructions flow 3935447847 (callgrind), blood 3085094939 (callgrind)
+# flow 319.061 ms, blood 290.084 ms, ratio 1.101, 95% 1.097 to 1.103: blood ahead
+-- inflate-c
+# flow f7c8b5eaa7769ab1e700ce991dfdca215e2b360b
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003, image driver 3834e19
+# harness 217caae158343c5a14d73a6933b22ecbf34b66d4
+# at 2027-01-01 06:15:57 UTC
+# instructions flow 595514798 (callgrind), blood 526868472 (callgrind)
+# flow 123.567 ms, blood 129.258 ms, ratio 0.955, 95% 0.954 to 0.958: flow ahead
+-- jpeg10-c
+# flow f7c8b5eaa7769ab1e700ce991dfdca215e2b360b
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003, image driver 3834e19
+# harness 217caae158343c5a14d73a6933b22ecbf34b66d4
+# at 2027-01-01 06:16:06 UTC
+# instructions flow 4933783790 (callgrind), blood 2078449682 (callgrind)
+# flow 347.109 ms, blood 202.555 ms, ratio 1.715, 95% 1.702 to 1.733: blood ahead
+-- jsonwalk-c
+# flow f7c8b5eaa7769ab1e700ce991dfdca215e2b360b
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003, image driver 3834e19
+# harness 217caae158343c5a14d73a6933b22ecbf34b66d4
+# at 2027-01-01 06:16:35 UTC
+# instructions flow 29982700 (callgrind), blood 19781402 (callgrind)
+# flow 5.483 ms, blood 5.026 ms, ratio 1.089, 95% 1.083 to 1.094: blood ahead
+-- deflate6-m
+# flow f7c8b5eaa7769ab1e700ce991dfdca215e2b360b
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003, image driver 3834e19
+# harness 217caae158343c5a14d73a6933b22ecbf34b66d4
+# at 2027-01-01 06:16:36 UTC
+# instructions flow 4238872406 (callgrind), blood 3085094939 (callgrind)
+# flow 333.735 ms, blood 291.946 ms, ratio 1.143, 95% 1.141 to 1.145: blood ahead
+-- inflate-m
+# flow f7c8b5eaa7769ab1e700ce991dfdca215e2b360b
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003, image driver 3834e19
+# harness 217caae158343c5a14d73a6933b22ecbf34b66d4
+# at 2027-01-01 06:17:02 UTC
+# instructions flow 636612928 (callgrind), blood 526868472 (callgrind)
+# flow 126.077 ms, blood 131.054 ms, ratio 0.963, 95% 0.957 to 0.967: flow ahead
+-- jpeg10-m
+# flow f7c8b5eaa7769ab1e700ce991dfdca215e2b360b
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003, image driver 3834e19
+# harness 217caae158343c5a14d73a6933b22ecbf34b66d4
+# at 2027-01-01 06:17:11 UTC
+# instructions flow 5835431625 (callgrind), blood 2078449682 (callgrind)
+# flow 397.861 ms, blood 207.810 ms, ratio 1.915, 95% 1.898 to 1.927: blood ahead
+-- jsonwalk-m
+# flow f7c8b5eaa7769ab1e700ce991dfdca215e2b360b
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003, image driver 3834e19
+# harness 217caae158343c5a14d73a6933b22ecbf34b66d4
+# at 2027-01-01 06:17:42 UTC
+# instructions flow 30545999 (callgrind), blood 19781402 (callgrind)
+# flow 5.513 ms, blood 5.057 ms, ratio 1.089, 95% 1.081 to 1.096: blood ahead
+-- deflate6-v3
+# flow f7c8b5eaa7769ab1e700ce991dfdca215e2b360b
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003, image driver 3834e19
+# harness 217caae158343c5a14d73a6933b22ecbf34b66d4
+# at 2027-01-01 06:17:44 UTC
+# instructions flow 3755489001 (callgrind), blood 3085094939 (callgrind)
+# flow 311.507 ms, blood 292.251 ms, ratio 1.066, 95% 1.064 to 1.069: blood ahead
+-- inflate-v3
+# flow f7c8b5eaa7769ab1e700ce991dfdca215e2b360b
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003, image driver 3834e19
+# harness 217caae158343c5a14d73a6933b22ecbf34b66d4
+# at 2027-01-01 06:18:09 UTC
+# instructions flow 533442263 (callgrind), blood 526868472 (callgrind)
+# flow 123.166 ms, blood 129.639 ms, ratio 0.950, 95% 0.946 to 0.955: flow ahead
+-- jpeg10-v3
+# flow f7c8b5eaa7769ab1e700ce991dfdca215e2b360b
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003, image driver 3834e19
+# harness 217caae158343c5a14d73a6933b22ecbf34b66d4
+# at 2027-01-01 06:18:18 UTC
+# instructions flow 2654806283 (callgrind), blood 2078449682 (callgrind)
+# flow 260.111 ms, blood 199.568 ms, ratio 1.304, 95% 1.300 to 1.312: blood ahead
+-- jsonwalk-v3
+# flow f7c8b5eaa7769ab1e700ce991dfdca215e2b360b
+# blood 0.0.28, source c3b7430d1, benchmarks 063b003, image driver 3834e19
+# harness 217caae158343c5a14d73a6933b22ecbf34b66d4
+# at 2027-01-01 06:18:45 UTC
+# instructions flow 26532258 (callgrind), blood 19781402 (callgrind)
