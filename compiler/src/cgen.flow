@@ -6818,7 +6818,13 @@ const CC_CLASS: i32 = 4
 const CC_TYPED: i32 = 4
 const CC_BODY: i32 = 8
 
-# Before CcScan, which points to it: a module's header lists structs in order.
+# The aliases one scan has followed, 5 numbers each: the span of the name, its
+# levels and the two struct bits. Every alias adds its bits to the same scan,
+# so a second look at one has nothing to add. Without this a function with
+# many locals is read again for each path through them.
+const CC_SEEN_MAX: i32 = 256
+const CC_SEEN_BYTES: i32 = 5124
+
 struct CcSeen {
     len: i32,
     at: array<i32, 1280>
@@ -6838,13 +6844,6 @@ struct CcScan {
     up: ptr<CcScan>,
     seen: ptr<CcSeen>
 }
-
-# The aliases one scan has followed, 5 numbers each: the span of the name, its
-# levels and the two struct bits. Every alias adds its bits to the same scan,
-# so a second look at one has nothing to add. Without this a function with
-# many locals is read again for each path through them.
-const CC_SEEN_MAX: i32 = 256
-const CC_SEEN_BYTES: i32 = 5124
 
 # 1 when the scan followed this alias before, else 0 and it is noted. 2 when
 # there is no room left.
