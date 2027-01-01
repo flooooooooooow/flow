@@ -540,6 +540,12 @@ export function flowc_expand_for_mlir_at(path: string, src: ptr<u8>, n: i32, cap
     return flowc_append_range_helpers(src, m, cap)
 }
 
+# The short forms alone (#2517), for parse-only mode, which runs no other
+# expansion.
+export function flowc_expand_short_forms(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    return flowc_forms_expand_in_place(src, n, cap)
+}
+
 # The expansions of the module at `path` as a compile of it runs them, for
 # a caller that only parses the result (the formatter). Imports resolve
 # against FLOWC_DIR, else the working directory, as `flow run` has them.

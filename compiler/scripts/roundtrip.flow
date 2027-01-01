@@ -363,6 +363,7 @@ function main() -> i32 {
     # Prototypes for mutual-recursion forward declarations.
     need("compiler/build/parser_flowc.c", "int32_t flowc_parse_expr(Parser* p);", "FAIL compile_module parser: forward-decl prototype missing")
     outln("PASS compile_module parser greps")
+    hdrs(hdr, "parser")
     # String interpolation and tuples, which resolve calls. It parses the
     # text of a `${...}`.
     compile_module(host, "sugar", "token ast lexer parser")
