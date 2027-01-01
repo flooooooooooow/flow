@@ -516,14 +516,14 @@ function recognised(t: i32, shift: i32) -> i32 {
     let h: ptr<f32> = malloc(256) as ptr<f32>
     let z: ptr<f32> = malloc(256) as ptr<f32>
     let zr: ptr<f32> = malloc(256) as ptr<f32>
-    let a: ptr<f32> = malloc(2048) as ptr<f32>
-    let b: ptr<f32> = malloc(2048) as ptr<f32>
+    let a: ptr<f32> = malloc(4000) as ptr<f32>
+    let b: ptr<f32> = malloc(4000) as ptr<f32>
     for i in 0 to t {
         h[i] = sample(0)
         z[i] = sample(0)
         zr[i] = z[i]
     }
-    for i in 0 to 500 {
+    for i in 0 to 1000 {
         a[i] = sample(0)
         b[i] = a[i]
     }
@@ -534,7 +534,7 @@ function recognised(t: i32, shift: i32) -> i32 {
         seen2(h, z, a + 8, a + 8 + shift, 301)
         ref2(h, zr, b + 8, b + 8 + shift, 301)
     }
-    for i in 0 to 500 {
+    for i in 0 to 1000 {
         if not same(a[i], b[i]) {
             return 1
         }

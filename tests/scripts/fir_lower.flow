@@ -104,6 +104,8 @@ function sanitized(name: string) -> i32 {
         t_cat(t_err())
         return T_FAIL
     }
+    # The programs free nothing before they exit.
+    env_set("ASAN_OPTIONS", "detect_leaks=0")
     if t_run_argv(s_words(binary)) != 0 {
         outln(name + ": the sanitized program failed")
         t_cat(t_err())
