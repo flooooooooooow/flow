@@ -14,10 +14,10 @@ Umbrella + measured Go comparison:
 
 ## Intent
 
-```flow expect-error
+```flow
 import "stdlib/async.flow"
 
-function fetch_user(user_id: i32) -> i32 {
+function fetch_user(user_id: i32) -> i32 with Async {
     Async.delay(100)          # or async_delay(100)
     return user_id * 10
 }
@@ -30,6 +30,10 @@ function main() -> i32 {
     return result
 }
 ```
+
+`async_delay`, `async_spawn` and `async_join` declare `with Async`.
+`async_sleep_ms` and `async_poll_read` declare `with AsyncIO`. A caller
+handles the effect or declares it.
 
 Business logic depends only on the effect. Swap `SimulatedAsync`,
 `ThreadedAsync`, or `FiberAsync` without changing call sites. Swap

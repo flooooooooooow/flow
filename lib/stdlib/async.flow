@@ -270,22 +270,22 @@ export function cont_has_pending() -> i32 {
 # Thin helpers (same ops; clearer call sites)
 # ---------------------------------------------------------------------------
 
-export function async_delay(ms: i32) -> void {
+export function async_delay(ms: i32) -> void with Async {
     Async.delay(ms)
 }
 
-export function async_spawn(task_id: i32) -> void {
+export function async_spawn(task_id: i32) -> void with Async {
     Async.spawn(task_id)
 }
 
-export function async_join(task_id: i32) -> i32 {
+export function async_join(task_id: i32) -> i32 with Async {
     return Async.join(task_id)
 }
 
-export function async_sleep_ms(ms: i32) -> void {
+export function async_sleep_ms(ms: i32) -> void with AsyncIO {
     AsyncIO.sleep_ms(ms)
 }
 
-export function async_poll_read(fd: i32, timeout_ms: i32) -> i32 {
+export function async_poll_read(fd: i32, timeout_ms: i32) -> i32 with AsyncIO {
     return AsyncIO.poll_read(fd, timeout_ms)
 }

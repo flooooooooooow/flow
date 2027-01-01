@@ -114,6 +114,10 @@ Flow 2.1.0, with compiler 0.12.0.
   to 32 bits. The MLIR backend did the same with the `i64` index. Covered by
   `tests/lang/test_index_out_of_range.flow`, `tests/cgen/negative_index_span.flow` and
   `tests/cgen/negative_index_array.flow`.
+- `stdlib/async`: the helpers declare their effects (#2479). `async_delay`, `async_spawn` and
+  `async_join` are `with Async`. `async_sleep_ms` and `async_poll_read` are `with AsyncIO`. A strict
+  program can now import the module. A call with no handler has to declare the effect. Covered by
+  `tests/scripts/async_effects_declared.flow`.
 - `flow fmt`, `flow python` and the language server read a file with a refinement type or a checked
   conversion (`let m: Month = n else { ... }`). They stopped at `where` and at `else` (#2576).
 - Standard library: HTTPS. `std.https` runs the HTTP client and server over TLS 1.2 and 1.3, and
