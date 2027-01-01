@@ -506,6 +506,23 @@ export function flow_emit_mlir(args: ptr<ProcStrs>) -> i32 {
 # ---------------------------------------------------------------------------
 
 # Lower IN.mlir to OUT.ll. `args` are mlir-lower's arguments.
+# `passes` as mlir-opt arguments for `input`. The two vector passes walk the
+# whole module even when it has no vector, and took a quarter of the lowering
+# of the compiler's driver, so they run only for a module that names one.
+export function mlir_passes_for(input: string, passes: string) -> ptr<ProcStrs> {
+    let text: string = read_text(input)
+    let vectors: bool = s_contains(text, "vector.") or s_contains(text, "vector<")
+    let all: ptr<ProcStrs> = s_words(passes)
+    let kept: ptr<ProcStrs> = sl_new()
+    for i in 0..sl_len(all) {
+        let p: string = sl_get(all, i)
+        if vectors or not (s_eq(p, "--convert-vector-to-scf") or s_eq(p, "--convert-vector-to-llvm")) {
+            sl_push(kept, p)
+        }
+    }
+    return kept
+}
+
 export function mlir_lower(args: ptr<ProcStrs>) -> i32 {
     let opt: string = llvm_tool("mlir-opt", env("MLIR_OPT"))
     if s_len(opt) == 0 {
@@ -536,7 +553,7 @@ export function mlir_lower(args: ptr<ProcStrs>) -> i32 {
     # vector.transfer_* -> scf/vector.load-store must run before scf-to-cf,
     # and convert-vector-to-llvm before func-to-llvm (the mlir_jit.py order).
     let o: ptr<ProcStrs> = sl_of1(opt)
-    sl_extend(o, s_words("--convert-linalg-to-loops --convert-vector-to-scf --convert-math-to-llvm --convert-scf-to-cf --memref-expand --convert-vector-to-llvm --convert-arith-to-llvm --convert-index-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --finalize-memref-to-llvm --reconcile-unrealized-casts"))
+    sl_extend(o, mlir_passes_for(input, "--convert-linalg-to-loops --convert-vector-to-scf --convert-math-to-llvm --convert-scf-to-cf --memref-expand --convert-vector-to-llvm --convert-arith-to-llvm --convert-index-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --finalize-memref-to-llvm --reconcile-unrealized-casts"))
     sl_push(o, input)
     sl_push2(o, "-o", lowered)
     let rc1: i32 = run_quiet_in(cmd(o))

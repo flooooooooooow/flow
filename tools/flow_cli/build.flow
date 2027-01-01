@@ -1686,7 +1686,7 @@ export function mlir_lower_and_link(mlir_file: string, obj_file: string, exe_fil
     # mlir-opt ... | mlir-translate --mlir-to-llvmir | llc ... (pipefail):
     # each stage's output is the next one's input.
     let opt: ptr<ProcStrs> = sl_of2(lp + "/mlir-opt", mlir_file)
-    sl_extend(opt, s_words("--convert-vector-to-scf --convert-scf-to-cf --memref-expand --convert-vector-to-llvm --convert-arith-to-llvm --convert-index-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --finalize-memref-to-llvm --reconcile-unrealized-casts"))
+    sl_extend(opt, mlir_passes_for(mlir_file, "--convert-vector-to-scf --convert-scf-to-cf --memref-expand --convert-vector-to-llvm --convert-arith-to-llvm --convert-index-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --finalize-memref-to-llvm --reconcile-unrealized-casts"))
     let lowered: string = capture_raw(cmd(opt))
     let s1: i32 = last_status()
     let tr: ptr<ProcCmd> = cmd(sl_of2(lp + "/mlir-translate", "--mlir-to-llvmir"))

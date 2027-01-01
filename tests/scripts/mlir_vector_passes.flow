@@ -1,0 +1,30 @@
+# The vector passes run for a module that has vectors and not otherwise, and
+# both kinds of module still lower (#2593).
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/mlir_tools.flow"
+import "tests/scripts/harness.flow"
+
+const PASSES: string = "--convert-vector-to-scf --convert-scf-to-cf --convert-vector-to-llvm"
+
+function passes_of(name: string, body: string) -> i32 {
+    let src: string = t_tmp() + "/" + name + ".mlir"
+    if not write_text(src, body) { return 0 - 1 }
+    return sl_len(mlir_passes_for(src, PASSES))
+}
+
+function checks() -> i32 {
+    if passes_of("scalar", "func.func @f() { return }\n") != 1 { return T_FAIL }
+    if passes_of("typed", "func.func @f(%a: vector<4xf32>) { return }\n") != 3 { return T_FAIL }
+    if passes_of("op", "func.func @f() { vector.print }\n") != 3 { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("mlir_vector_passes")
+    t_start()
+    t_end("only_for_vectors", checks())
+    t_done()
+    return 0
+}
