@@ -31,6 +31,9 @@ function allowed() -> ptr<ProcStrs> {
         "FLOWC_SYMBOL_KEEP FLOWC_SYMBOL_KEY FLOWC_SYMBOL_MAP " +
         # About reuse and timing themselves. FLOW_CACHE_SALT is in the salt the
         # key starts from.
+        # Lint warnings, an unsaved text the key hashes, and the package manager.
+        "FLOWC_LINT FLOWC_TEXT FLOW_BUILD_ROOT FLOW_OPT_LEVEL " +
+        # About reuse and timing themselves.
         "FLOW_CACHE_SALT FLOWC_DEPS FLOWC_CHECK_REUSE FLOWC_CHECK_REUSE_STATS FLOWC_EMIT_REUSE_STATS FLOWC_EMIT_JOBS FLOWC_EMIT_JOBS_STATS")
 }
 
