@@ -357,8 +357,7 @@ function mlg_vector_op2(m: ptr<Mlg>, op: string, a: i32, b: i32, t: i32) -> i32 
 
 # vec_shuffle(table, index): lane k is table[index[k]] when index[k] is below
 # 16, else 0. wasm32 has the instruction with that rule. Elsewhere each lane
-# is read with its index cut to four bits, which LLVM turns into a byte
-# shuffle on x86, and the lanes with a larger index are then cleared.
+# is read with its index cut to four bits, and the lanes with a larger index are then cleared.
 export function mlg_vector_shuffle(m: ptr<Mlg>, table: i32, index: i32, t: i32, wasm: i32) -> i32 {
     if wasm == 1 {
         let s: i32 = mlg_new_val(m, t)

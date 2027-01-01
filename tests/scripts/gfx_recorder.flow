@@ -274,7 +274,7 @@ function check_record_hidpi() -> i32 {
 # first wrong byte.
 function program_input() -> string {
     let mut p: string = "\n"
-    p = p + "import "stdlib/widgets_window.flow"\n"
+    p = p + "import \"stdlib/widgets_window.flow\"\n"
     p = p + "\n"
     p = p + "export function main() -> i32 {\n"
     p = p + "    let g = gfx_open(320, 240, \"test\")\n"
