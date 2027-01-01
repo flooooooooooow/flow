@@ -17,13 +17,14 @@
 import .fir_lower {
     FirGen, fir_put, fir_puts, fir_span, fir_int, fir_num, fir_x, fir_y, fir_z, fir_n,
     fir_tpl, fir_skip, fir_word_end, fir_word_is, fir_items, fir_ptr_elem, fir_header,
-    fir_run, fir_newlines, fir_fail
+    fir_run, fir_newlines, fir_fail, fir_swap, fir_unit_literal, fir_dsp_note
 }
 
 extern {
     function malloc(size: i64) -> ptr<u8>
     function free(p: ptr<u8>) -> void
     function atof(s: string) -> f64
+    function sin(x: f64) -> f64
 }
 
 # Writes the attribute's line ends, the function's header and the guard.
@@ -70,6 +71,8 @@ function dsp_reset(g: ptr<FirGen>) {
     g.unrolled = 0
     g.target = 0
     g.narrow = 0
+    g.spans = 0
+    g.hz = 0
 }
 
 # The items after `@name(`. Returns the offset past `)`, or -1.
@@ -201,6 +204,7 @@ function bank_declaration(g: ptr<FirGen>, at: i32) -> i32 {
         return 0 - 1
     }
     dsp_open(g, at, head, body)
+    fir_dsp_note(g, 1)
     dsp_taps(g)
     let whole: i32 = g.channels / 4
     if whole > 0 {
@@ -331,6 +335,22 @@ function fixed_declaration(g: ptr<FirGen>, at: i32) -> i32 {
 # phase in cycles and x is the frequency in cycles a sample. `relaxed` takes
 # an odd polynomial of degree 11 on a quarter cycle in place of sin, within
 # 3e-7 of it for f32 and 6e-8 for f64.
+# One cycle of sine, computed by flowc, appended after the source.
+function osc_table(g: ptr<FirGen>) {
+    fir_swap(g)
+    fir_puts(g, "\nlet mut __fir_sin_")
+    fir_span(g, g.nm_s, g.nm_e)
+    fir_tpl(g, ": array<$e, 1025> = [")
+    for k in 0 to 1025 {
+        if k > 0 {
+            fir_puts(g, ", ")
+        }
+        fir_unit_literal(g, sin((k as f64) * 6.283185307179586 / 1024.0))
+    }
+    fir_puts(g, "]\n")
+    fir_swap(g)
+}
+
 function osc_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     dsp_reset(g)
     # `@oscillator` alone, or with `(relaxed)`.
@@ -340,9 +360,12 @@ function osc_declaration(g: ptr<FirGen>, at: i32) -> i32 {
         if k < g.n and fir_word_is(g, k, fir_word_end(g, k), "relaxed") == 1 {
             g.relaxed = 1
             k = fir_skip(g, fir_word_end(g, k))
+        } elif k < g.n and fir_word_is(g, k, fir_word_end(g, k), "table") == 1 {
+            g.form = 1
+            k = fir_skip(g, fir_word_end(g, k))
         }
         if k >= g.n or g.src[k] != 41 {
-            fir_fail(g, at, "oscillator", "the only option is relaxed")
+            fir_fail(g, at, "oscillator", "the option is relaxed or table")
             return 0 - 1
         }
         head = fir_skip(g, k + 1)
@@ -357,7 +380,18 @@ function osc_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     }
     dsp_open(g, at, head, body)
     fir_tpl(g, " let mut __ft: $e = $z[0] for __fi in 0 to $n { let __fw: $e = $x[__fi]")
-    if g.relaxed == 0 {
+    if g.form == 1 {
+        # Linear interpolation in 1024 points of a cycle: within
+        # (2*pi/1024)^2/8 = 4.8e-6 of sin.
+        fir_tpl(g, " let __fu: $e = __ft * 1024.0 let __fk: i32 = __fu as i32 let __ff: $e = __fu - (__fk as $e) let __fj: i32 = __fk & 1023 $y[__fi] = __fir_sin_")
+        fir_span(g, g.nm_s, g.nm_e)
+        fir_puts(g, "[__fj] + __ff * (__fir_sin_")
+        fir_span(g, g.nm_s, g.nm_e)
+        fir_puts(g, "[__fj + 1] - __fir_sin_")
+        fir_span(g, g.nm_s, g.nm_e)
+        fir_puts(g, "[__fj])")
+        osc_table(g)
+    } elif g.relaxed == 0 {
         fir_tpl(g, " $y[__fi] = sin((__ft as f64) * 6.283185307179586) as $e")
     } else {
         fir_tpl(g, " let mut __fu: $e = __ft if __fu > 0.5 { __fu = __fu - 1.0 } if __fu > 0.25 { __fu = 0.5 - __fu } if __fu < 0.0 - 0.25 { __fu = 0.0 - 0.5 - __fu }")
@@ -379,6 +413,37 @@ function osc_declaration(g: ptr<FirGen>, at: i32) -> i32 {
 # the stack, so no buffer of the block's length exists between them. Strict
 # filters give the same output for any cut of a block, so the result is that
 # of the two calls.
+# What `# __dsp NAME` says of the filter named src[s..e]: its hz, 0 when it
+# has no note, -1 when its buffers are uneven.
+function chain_note(g: ptr<FirGen>, s: i32, e: i32) -> i32 {
+    let want: string = "# __dsp "
+    let w: ptr<u8> = want as ptr<u8>
+    let len: i32 = e - s
+    let mut i: i32 = 0
+    while i + 8 + len < g.n {
+        let mut j: i32 = 0
+        while j < 8 and g.src[i + j] == w[j] {
+            j = j + 1
+        }
+        let mut k: i32 = 0
+        while j == 8 and k < len and g.src[i + 8 + k] == g.src[s + k] {
+            k = k + 1
+        }
+        if j == 8 and k == len and g.src[i + 8 + len] == 32 {
+            # ` hz=H uneven=U`
+            let mut p: i32 = i + 8 + len + 4
+            let mut hz: i32 = 0
+            while p < g.n and g.src[p] >= 48 and g.src[p] <= 57 {
+                hz = hz * 10 + (g.src[p] as i32 - 48)
+                p = p + 1
+            }
+            return if p + 8 < g.n and g.src[p + 8] == 49 { 0 - 1 } else { hz }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
 function chain_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     dsp_reset(g)
     let a: i32 = fir_skip(g, at + 7)
@@ -403,6 +468,16 @@ function chain_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     }
     if g.np != 5 or fir_ptr_elem(g, 0) != (if g.is_f64 == 1 { 64 } else { 32 }) {
         fir_fail(g, at, "chain", "the parameters are the two states, input, output and count")
+        return 0 - 1
+    }
+    let first_hz: i32 = chain_note(g, a, ae)
+    let second_hz: i32 = chain_note(g, b, be)
+    if first_hz < 0 or second_hz < 0 {
+        fir_fail(g, at, "chain", "a bank or a rate filter has other buffer lengths and cannot be chained")
+        return 0 - 1
+    }
+    if first_hz > 0 and second_hz > 0 and first_hz != second_hz {
+        fir_fail(g, at, "chain", "the two filters declare different hz=")
         return 0 - 1
     }
     let brace: i32 = dsp_empty(g, at, body, "chain")

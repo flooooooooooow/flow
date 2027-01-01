@@ -1,0 +1,104 @@
+# @module tools.dsp_validate
+# Translation validation of `@fir` (#1993): random filters, each generated
+# form against the plain form, bit for bit, on random signals cut into
+# random calls, on the C and the MLIR backend.
+#
+#     ./flow tool dsp_validate
+#
+# DSP_VALIDATE_SEED picks the filters (default 1), DSP_VALIDATE_ROUNDS how
+# many programs (default 2). A failure names the seed and keeps the program
+# in build/dsp_validate.
+
+import "tools/flow_cli/sys.flow"
+
+const CASES: i32 = 10
+
+let mut seed: i64 = 1
+
+function roll(limit: i32) -> i32 {
+    seed = (seed * 48271) % 2147483647
+    return (seed % (limit as i64)) as i32
+}
+
+function ptrs(t: string) -> string {
+    return "(h: ptr<" + t + ">, z: ptr<" + t + ">, x: ptr<" + t + ">, y: ptr<" + t + ">, n: i32) {}\n\n"
+}
+
+# One filter: its plain declaration, a random other form, and a function that
+# compares them.
+function one(k: i32) -> string {
+    let forms: ptr<ProcStrs> = s_words("ring split mirror mask block auto")
+    let taps: i32 = 1 + roll(if roll(4) == 0 { 300 } else { 40 })
+    let form: string = sl_get(forms, roll(6))
+    let t: string = if roll(3) == 0 { "f64" } else { "f32" }
+    let id: string = s_itoa(k)
+    let mut extra: string = ""
+    if s_eq(form, "block") {
+        extra = ", form=block, sums=" + s_itoa(1 + roll(4))
+    } elif not s_eq(form, "auto") {
+        extra = ", form=" + form
+    }
+    let head: string = "@fir(taps=h, count=" + s_itoa(taps)
+    let mut p: string = head + ", form=plain)\nfunction want" + id + ptrs(t)
+    p = p + head + extra + ")\nfunction got" + id + ptrs(t)
+    p = p + "function case" + id + "() -> i32 {\n    let mut h: array<" + t + ", 300> = [0.0; 300]\n    let mut zw: array<" + t + ", 300> = [0.0; 300]\n    let mut zg: array<" + t + ", 300> = [0.0; 300]\n    let mut x: array<" + t + ", 900> = [0.0; 900]\n    let mut w: array<" + t + ", 900> = [0.0; 900]\n    let mut g: array<" + t + ", 900> = [0.0; 900]\n"
+    p = p + "    for i in 0 to 300 { h[i] = (((i * " + s_itoa(1 + roll(97)) + ") % 89) as " + t + ") / 977.0 - 0.04 }\n"
+    p = p + "    for i in 0 to 900 {\n        x[i] = (((i * " + s_itoa(1 + roll(997)) + ") % 1009) as " + t + ") / 313.0 - 1.6\n        g[i] = x[i]\n    }\n"
+    p = p + "    want" + id + "(&h[0], &zw[0], &x[0], &w[0], 900)\n    let mut at: i32 = 0\n    let mut m: i32 = " + s_itoa(1 + roll(50)) + "\n    while at < 900 {\n        if m > 900 - at { m = 900 - at }\n"
+    # Half the cases run in place.
+    let from: string = if roll(2) == 0 { "g" } else { "x" }
+    p = p + "        got" + id + "(&h[0], &zg[0], &" + from + "[at], &g[at], m)\n        at = at + m\n        m = (m * " + s_itoa(3 + roll(20)) + " + " + s_itoa(1 + roll(30)) + ") % 257 + 1\n    }\n"
+    p = p + "    for i in 0 to 900 { if w[i] != g[i] { return " + s_itoa(k + 1) + " } }\n    for i in 0 to " + s_itoa(taps - 1) + " { if zw[i] != zg[i] { return " + s_itoa(k + 101) + " } }\n    return 0\n}\n\n"
+    return p
+}
+
+function runs(argv: ptr<ProcStrs>) -> bool {
+    let c: ptr<ProcCmd> = cmd(argv)
+    proc_stdout(c, PROC_CAPTURE)
+    proc_stderr(c, PROC_CAPTURE)
+    let r: ptr<ProcResult> = run_result(c)
+    if r.exit_code != 0 {
+        errln(sl_join(argv, " ") + ": exit " + s_itoa(r.exit_code))
+        errln(r.stdout)
+        errln(r.stderr)
+        return false
+    }
+    return true
+}
+
+function main() -> i32 {
+    let root: string = env_or("FLOW_REPO_ROOT", ".")
+    let dir: string = root + "/build/dsp_validate"
+    let _m: bool = runs(s_words("mkdir -p " + dir))
+    let rounds: i32 = s_atoi(env("DSP_VALIDATE_ROUNDS"), 2)
+    let first: i32 = s_atoi(env("DSP_VALIDATE_SEED"), 1)
+    let mut failed: i32 = 0
+    for r in 0 to rounds {
+        seed = ((first + r) as i64) * 2654435 + 1
+        let mut program: string = ""
+        let mut main_body: string = "function main() -> i32 {\n    let mut rc: i32 = 0\n"
+        for k in 0 to CASES {
+            program = program + one(k)
+            main_body = main_body + "    rc = case" + s_itoa(k) + "()\n    if rc != 0 { return rc }\n"
+        }
+        program = program + main_body + "    return 0\n}\n"
+        let path: string = dir + "/v" + s_itoa(first + r) + ".flow"
+        if not write_text(path, program) {
+            errln("dsp_validate: cannot write " + path)
+            return 1
+        }
+        for backend in 0 to 2 {
+            let argv: ptr<ProcStrs> = s_words(root + "/flow run")
+            if backend == 1 {
+                sl_push(argv, "--backend=mlir")
+            }
+            sl_push(argv, path)
+            if not runs(argv) {
+                errln("dsp_validate: seed " + s_itoa(first + r) + " failed")
+                failed = failed + 1
+            }
+        }
+    }
+    outln("dsp_validate: " + s_itoa(rounds * CASES) + " filters, " + s_itoa(failed) + " failed runs")
+    return if failed == 0 { 0 } else { 1 }
+}

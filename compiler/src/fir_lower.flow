@@ -150,7 +150,11 @@ export struct FirGen {
     # The target of the cost model: 0 not said, 1 x86-64, 2 AArch64.
     target: i32,
     # Calls shorter than this take the two vector kernel; 0 for one kernel.
-    narrow: i32
+    narrow: i32,
+    # 1 when the signal parameters are spans, checked once a call.
+    spans: i32,
+    # The declared sample rate, 0 when not given.
+    hz: i32
 }
 
 # ── Text ──────────────────────────────────────────────────────────
@@ -201,6 +205,10 @@ export function fir_num(g: ptr<FirGen>, a: string, v: i32, b: string) {
 }
 
 export function fir_param(g: ptr<FirGen>, p: i32) {
+    # The raw pointer taken from a checked span.
+    if g.spans == 1 and p >= g.np - 4 and p < g.np - 1 {
+        fir_puts(g, "__s_")
+    }
     fir_span(g, g.pn_s[p], g.pn_e[p])
 }
 
@@ -877,6 +885,9 @@ function fir_address(g: ptr<FirGen>, name: string, s: i32, e: i32) {
     fir_puts(g, " let ")
     fir_puts(g, name)
     fir_puts(g, ": i64 = ")
+    if g.spans == 1 and (s == g.pn_s[g.np - 4] or s == g.pn_s[g.np - 3] or s == g.pn_s[g.np - 2]) {
+        fir_puts(g, "__s_")
+    }
     fir_span(g, s, e)
     fir_puts(g, " as i64")
 }
@@ -960,7 +971,13 @@ function fir_helper_list(g: ptr<FirGen>, typed: i32) {
             fir_param(g, p)
             if typed == 1 {
                 fir_puts(g, ": ")
-                fir_span(g, g.pt_s[p], g.pt_e[p])
+                if g.spans == 1 and p >= g.np - 4 and p < g.np - 1 {
+                    fir_puts(g, "ptr<")
+                    fir_elem(g)
+                    fir_puts(g, ">")
+                } else {
+                    fir_span(g, g.pt_s[p], g.pt_e[p])
+                }
             }
         }
         p = p + 1
@@ -1279,7 +1296,7 @@ function fir_fft_len(g: ptr<FirGen>) -> i32 {
 }
 
 # `v`, in [-1, 1], as a decimal literal with 17 places.
-function fir_unit_literal(g: ptr<FirGen>, v: f64) {
+export function fir_unit_literal(g: ptr<FirGen>, v: f64) {
     let mut a: f64 = v
     if a < 0.0 {
         fir_puts(g, "-")
@@ -1833,6 +1850,14 @@ function fir_item(g: ptr<FirGen>, s: i32, e: i32) -> string {
         }
         return ""
     }
+    if fir_word_is(g, s, ke, "hz") == 1 {
+        let v: i32 = fir_number(g, vs, e, 100000000)
+        if v < 1 {
+            return "hz= is the sample rate of the input, an integer literal"
+        }
+        g.hz = v
+        return ""
+    }
     if fir_word_is(g, s, ke, "sums") == 1 {
         let v: i32 = fir_number(g, vs, e, 4)
         if v < 1 {
@@ -1878,7 +1903,7 @@ function fir_item(g: ptr<FirGen>, s: i32, e: i32) -> string {
         }
         return ""
     }
-    return "the options are taps=, count=, form=, sums=, decimate=, interpolate=, block=, memory=, target=, auto and relaxed"
+    return "the options are taps=, count=, form=, sums=, decimate=, interpolate=, block=, memory=, target=, hz=, auto and relaxed"
 }
 
 # The items of the attribute whose `(` is before `i`. Returns the offset
@@ -1949,6 +1974,55 @@ export function fir_ptr_elem(g: ptr<FirGen>, p: i32) -> i32 {
         return 64
     }
     return 0
+}
+
+# The element type of a `span<f32>` or `span<f64>` parameter: 32, 64 or 0.
+function fir_span_elem(g: ptr<FirGen>, p: i32) -> i32 {
+    if fir_word_is(g, g.pt_s[p], g.pt_e[p], "span<f32>") == 1 {
+        return 32
+    }
+    if fir_word_is(g, g.pt_s[p], g.pt_e[p], "span<f64>") == 1 {
+        return 64
+    }
+    return 0
+}
+
+# `assert(NAME.len >= count)` for parameter p, then its raw pointer.
+function fir_span_check(g: ptr<FirGen>, p: i32, per: i32, cells: i32) {
+    fir_puts(g, " assert((")
+    fir_span(g, g.pn_s[p], g.pn_e[p])
+    fir_puts(g, ".len as i64) >= ")
+    if per > 0 {
+        fir_puts(g, "(")
+        fir_n(g)
+        fir_num(g, " as i64) * (", per, " as i64))")
+    } else {
+        fir_num(g, "(", cells, " as i64))")
+    }
+}
+
+# The one check of a call on span signals: the state holds `cells`, the input
+# `xr` and the output `yr` elements a sample. The loops then use pointers.
+export function fir_span_guard(g: ptr<FirGen>, cells: i32, xr: i32, yr: i32) {
+    if g.spans == 0 {
+        return
+    }
+    fir_span_check(g, g.np - 4, 0, cells)
+    fir_span_check(g, g.np - 3, xr, 0)
+    fir_span_check(g, g.np - 2, yr, 0)
+    let mut p: i32 = g.np - 4
+    while p < g.np - 1 {
+        # A filter with no state never reads it.
+        let from: i32 = if p == g.np - 4 and cells == 0 { g.np - 3 } else { p }
+        fir_puts(g, " let __s_")
+        fir_span(g, g.pn_s[p], g.pn_e[p])
+        fir_puts(g, ": ptr<")
+        fir_elem(g)
+        fir_puts(g, "> = &")
+        fir_span(g, g.pn_s[from], g.pn_e[from])
+        fir_puts(g, "[0]")
+        p = p + 1
+    }
 }
 
 # The parameter list after `(`. Returns the offset past `)`, or -1.
@@ -2192,6 +2266,11 @@ export function fir_header(g: ptr<FirGen>, at: i32, head: i32, attr: string) -> 
         fir_fail(g, at, attr, "the parameters end with the state, input, output and count")
         return 0 - 1
     }
+    # `span<f32>` signals are checked by the filter; only @fir and @biquad.
+    g.spans = 0
+    if g.q == 0 and (strcmp(attr, "fir") == 0 or strcmp(attr, "biquad") == 0) and fir_span_elem(g, g.np - 3) != 0 {
+        g.spans = 1
+    }
     # A fixed point filter has integer signals.
     let mut elem: i32 = fir_ptr_elem(g, g.np - 4)
     if g.q > 0 {
@@ -2209,6 +2288,12 @@ export function fir_header(g: ptr<FirGen>, at: i32, head: i32, attr: string) -> 
             return 0 - 1
         }
         elem = 32
+    } elif g.spans == 1 {
+        elem = fir_span_elem(g, g.np - 3)
+        if fir_span_elem(g, g.np - 4) != elem or fir_span_elem(g, g.np - 2) != elem or fir_word_is(g, g.pt_s[g.np - 1], g.pt_e[g.np - 1], "i32") == 0 {
+            fir_fail(g, at, attr, "the last four parameters are three spans of one element type and an i32")
+            return 0 - 1
+        }
     } elif elem == 0 or fir_ptr_elem(g, g.np - 3) != elem or fir_ptr_elem(g, g.np - 2) != elem or fir_word_is(g, g.pt_s[g.np - 1], g.pt_e[g.np - 1], "i32") == 0 {
         fir_fail(g, at, attr, "the last four parameters are ptr<f32>, ptr<f32>, ptr<f32>, i32, or the same with f64")
         return 0 - 1
@@ -2263,6 +2348,7 @@ function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     g.memory = 0
     g.target = 0
     g.narrow = 0
+    g.hz = 0
     let why: ptr<string> = malloc(16) as ptr<string>
     why[0] = ""
     let after: i32 = fir_items(g, at + 5, why)
@@ -2342,6 +2428,7 @@ function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     }
     fir_choose(g)
     fir_remark(g)
+    fir_dsp_note(g, if g.rkind != 0 { 1 } else { 0 })
     # The line count stays what it was: the attribute and the old body leave
     # their line ends, and the new body is one line.
     fir_newlines(g, at, head)
@@ -2349,6 +2436,11 @@ function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     fir_puts(g, " if ")
     fir_n(g)
     fir_puts(g, " > 0 {")
+    if g.spans == 1 and g.recognized == 1 {
+        fir_fail(g, at, "fir", "a recognised loop takes pointers")
+        return 0 - 1
+    }
+    fir_span_guard(g, fir_state_cells(g), if g.rkind == 1 { g.rate } else { 1 }, if g.rkind == 2 { g.rate } else { 1 })
     if g.recognized == 1 {
         # A build that fuses a product with a sum rounds the loop as written
         # differently from any rewrite, so there the loop runs as written.
@@ -2397,6 +2489,20 @@ function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     return brace + 1
 }
 
+# A comment at the end of the source for `@chain`: the filter's sample rate,
+# and whether its buffers are not one element a sample.
+export function fir_dsp_note(g: ptr<FirGen>, uneven: i32) {
+    if g.hz == 0 and uneven == 0 {
+        return
+    }
+    fir_swap(g)
+    fir_puts(g, "\n# __dsp ")
+    fir_span(g, g.nm_s, g.nm_e)
+    fir_num(g, " hz=", g.hz, "")
+    fir_num(g, " uneven=", uneven, "\n")
+    fir_swap(g)
+}
+
 # ── The pass ──────────────────────────────────────────────────────
 
 # Expand every declaration that starts with `@name(` through `one`, then
@@ -2412,6 +2518,8 @@ export function fir_run(src: ptr<u8>, n: i32, cap: i32, name: string, one: (ptr<
     g.lanes = 1
     g.target = 0
     g.narrow = 0
+    g.spans = 0
+    g.hz = 0
     g.src = src
     g.n = n
     g.cap = cap
