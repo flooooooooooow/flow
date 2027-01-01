@@ -264,3 +264,26 @@ function main() -> i32 {
 
 Each instance of `doubled` calls the `area` of its own type. A struct with no
 such method is refused where the call writes the type argument.
+
+## `dyn Trait`
+
+```flow
+trait Shape {
+    function area(self) -> i32
+}
+
+struct Sq { s: i32 }
+
+impl Shape for Sq {
+    function area(self) -> i32 { return self.s * self.s }
+}
+
+function main() -> i32 {
+    let s: Sq = Sq { s: 3 }
+    let d: dyn Shape = &s as dyn Shape
+    return d.area() - 9
+}
+```
+
+`d` holds a pointer to `s` and which type it is. The trait, its impls and the
+`dyn` are in one file.

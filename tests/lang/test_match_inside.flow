@@ -1,0 +1,16 @@
+# A `match` inside a larger expression, and a loop over a slice (#2517).
+
+function twice(a: i32, k: i32) -> i32 { return a + k * 2 }
+
+function main() -> i32 {
+    let k: i32 = 2
+    let n: i32 = 10 + match k { 2 => 5, _ => 0 }
+    if n != 15 { return 1 }
+    let m: i32 = twice(1, match k { 2 => 7, _ => 0 })
+    if m != 15 { return 2 }
+    let xs: array<i32, 4> = [1, 2, 3, 4]
+    let mut sum: i32 = 0
+    for x in xs[1..] { sum = sum + x }
+    if sum != 9 { return 3 }
+    return 0
+}

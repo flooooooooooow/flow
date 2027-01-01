@@ -45,7 +45,8 @@ function main() -> i32 {
     t_end("enum_gap", refused("enum", "enum Door { Open, Shut }\n\nfunction main() -> i32 {\n    let d: Door = Door.Open\n    let v: i32 = match d { Door.Open => 0 }\n    return v\n}\n", "Non-exhaustive match"))
     t_end("no_value", refused("novalue", "function main() -> i32 {\n    let v: i32 = match 1 { 1 => { let a: i32 = 2 } _ => 0 }\n    return v\n}\n", "does not end in a value"))
     t_end("no_type", refused("notype", "function main() -> i32 {\n    let v = match 1 { 1 => 0, _ => 1 }\n    return v\n}\n", "needs its type"))
-    t_end("slice_loop", refused("slice", "function main() -> i32 {\n    let xs: array<i32, 3> = [1, 2, 3]\n    for v in xs[..2] {\n        println(v)\n    }\n    return 0\n}\n", "needs the slice named"))
+    t_end("slice_loop", refused("slice", "function make() -> i32 {\n    return 0\n}\n\nfunction main() -> i32 {\n    for v in make()[..2] {\n        println(v)\n    }\n    return 0\n}\n", "needs it named"))
+    t_end("dyn_missing", refused("dyn", "trait A {\n    function a(self) -> i32\n}\nstruct S { n: i32 }\nstruct T { n: i32 }\nimpl A for S {\n    function a(self) -> i32 { return self.n }\n}\n\nfunction main() -> i32 {\n    let t: T = T { n: 1 }\n    let d: dyn A = &t as dyn A\n    return d.a()\n}\n", "no `impl` of the trait"))
     t_done()
     return 0
 }
