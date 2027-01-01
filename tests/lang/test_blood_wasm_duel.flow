@@ -2,6 +2,12 @@
 # bench/wasm/expected.tsv, on the inputs its run.mjs generates.
 import "benchmarks/blood/wasm_duel.flow"
 
+# The SHA-256 module also declares the runtime's random bytes. A language
+# test links no runtime, and nothing here asks for random bytes.
+@cEmbed("#include <stdint.h>
+int32_t flow_rt_random_bytes(void *buf, int64_t len) { (void)buf; (void)len; return -1; }
+")
+
 extern {
     function malloc(size: i64) -> ptr<void>
     function snprintf(out: ptr<u8>, n: i64, fmt: string, ...) -> i32

@@ -173,9 +173,11 @@ jobs:
         run: |
           export FLOWC_BIN="$(./flow tool compiler/scripts/flowc_host.flow | tail -1)"
           ./flow flow-to-llvm --wasm32 benchmarks/blood/wasm_duel.flow "$RUNNER_TEMP/w/flow.ll"
+          # Unused prelude functions name libc. They are dropped from the module,
+          # and Blood's harness refuses a module with any import left.
           clang --target=wasm32-unknown-unknown -x ir -O3 -msimd128 -mbulk-memory -nostdlib "$RUNNER_TEMP/w/flow.ll" \
             -Wl,--no-entry -Wl,--export=flow_kit -Wl,--export=b_bench_sha256 -Wl,--export=b_bench_json_ndjson \
-            -Wl,--export-memory -Wl,--strip-all -Wl,--stack-first -Wl,-z,stack-size=1048576 \
+            -Wl,--export-memory -Wl,--strip-all -Wl,--allow-undefined -Wl,--stack-first -Wl,-z,stack-size=1048576 \
             -o "$RUNNER_TEMP/w/flow.wasm"
       - name: Check and time both with Blood's harness
         run: |
