@@ -1,0 +1,21 @@
+# A number, a bool, a string or a pointer that is given no value starts at zero.
+function dirty(n: i32) -> i32 {
+    let mut a: array<i32, 64> = [n; 64]
+    a[3] = n + 1
+    return a[3] + a[60]
+}
+function read() -> i32 {
+    let mut i: i32
+    let mut j: i64
+    let mut f: f64
+    let mut b: bool
+    let mut p: ptr<i32>
+    println(i, j, f, b, p == null)
+    i += 1
+    return i
+}
+function main() -> i32 {
+    println(dirty(77))
+    println(read())
+    return 0
+}

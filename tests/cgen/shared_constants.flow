@@ -1,0 +1,14 @@
+# Constants that lib/shared_constants_values.flow exports, used in each place a value goes.
+import .lib.shared_constants_values { START, NAMES, GRID, total }
+struct H { at: array<f64, 2> }
+function main() -> i32 {
+    let c: array<f64, 2> = START
+    let mut d: array<f64, 2> = START
+    d[1] = 9.0
+    println(c[1], d[1], START[1], total(d))
+    println(len(NAMES), NAMES[2])
+    println(GRID[1][0])
+    let h: H = H { at: START }
+    println(NAMES[0], h.at[1])
+    return 0
+}

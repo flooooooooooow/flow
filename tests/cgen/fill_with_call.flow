@@ -1,0 +1,11 @@
+# The value of `[v; N]` is worked out once, before the array.
+let mut made: i32 = 0
+function next() -> i32 { made += 1 return made }
+function main() -> i32 {
+    let mut g: array<i32, 3> = [next(); 3]
+    g[0] += 5
+    println(g[0], g[1], g[2], made)
+    g = [next() * 2; 3]
+    println(g[0], g[2], made)
+    return 0
+}

@@ -1,0 +1,25 @@
+# A local may take the name of a parameter or of an outer local, and its first
+# value may read that one.
+struct H { n: i32 }
+function count(v: i32, acc: i32) -> i32 {
+    if v == 0 { return acc }
+    let acc = acc + v
+    return count(v - 1, acc)
+}
+function inner(v: i32, acc: i32) -> i32 {
+    if v > 0 {
+        let acc = acc + 10
+        return inner(v - 1, acc)
+    }
+    return acc
+}
+function pt(p: H) -> i32 {
+    let p: H = H { n: p.n + 1 }
+    return p.n
+}
+function main() -> i32 {
+    println(count(4, 0), inner(3, 1))
+    let x: H = H { n: 1 }
+    println(pt(x))
+    return 0
+}

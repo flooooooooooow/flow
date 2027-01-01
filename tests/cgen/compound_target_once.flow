@@ -1,0 +1,21 @@
+# A call in the target of `+=` and its kin runs once.
+struct C { n: i32, xs: array<i32, 4> }
+let mut calls: i32 = 0
+function at() -> i32 { calls += 1 return 1 }
+function box(p: ptr<C>) -> ptr<C> { calls += 1 return p }
+function main() -> i32 {
+    let mut c: C = C { n: 0, xs: [0; 4] }
+    let mut h: array<i32, 4> = [0, 0, 0, 0]
+    h[at()] += 5
+    println(calls, h[1])
+    c.xs[at()] += 2
+    println(calls, c.xs[1])
+    box(&c).n += 10
+    println(calls, c.n)
+    let mut g: array<array<i32, 2>, 2> = [[1, 2], [3, 4]]
+    g[at()][at()] *= 5
+    println(calls, g[1][1])
+    h[at()] = at() + 6
+    println(calls, h[1])
+    return 0
+}
