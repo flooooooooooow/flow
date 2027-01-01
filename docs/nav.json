@@ -401,6 +401,10 @@
           "path": "language/functions.md"
         },
         {
+          "label": "Filters",
+          "path": "language/fir.md"
+        },
+        {
           "label": "Imports and exports",
           "path": "language/modules.md"
         },
@@ -937,6 +941,18 @@
         {
           "label": "Self-hosting",
           "path": "project/self-hosting.md"
+        },
+        {
+          "label": "DSP lowering inventory",
+          "path": "project/dsp-lowering-inventory.md"
+        },
+        {
+          "label": "Adding a DSP operation",
+          "path": "project/adding-a-dsp-operation.md"
+        },
+        {
+          "label": "DSP lowering benchmarks",
+          "path": "project/dsp-lowering-benchmarks.md"
         },
         {
           "label": "Bootstrap Regeneration",

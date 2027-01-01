@@ -9008,6 +9008,22 @@ function mlg_is_fmul_of(m: ptr<Mlg>, x: i32, t: i32) -> i32 {
     return 1
 }
 
+# 1 when `x` names an accumulator of a `@fir` block kernel.
+function mlg_is_fir_sum(m: ptr<Mlg>, x: i32) -> i32 {
+    if mlg_kind(m, x) != AST_IDENT or mlg_ne(m, x) - mlg_ns(m, x) < 7 {
+        return 0
+    }
+    let prefix: string = "__fir_a"
+    let pp: ptr<u8> = prefix as ptr<u8>
+    let ns: i32 = mlg_ns(m, x)
+    for i in 0 to 7 {
+        if m[0].src[ns + i] != pp[i] {
+            return 0
+        }
+    }
+    return 1
+}
+
 function mlg_emit_negf(m: ptr<Mlg>, v: i32, t: i32) -> i32 {
     let r: i32 = mlg_new_val(m, t)
     mlg_line(m)
@@ -9031,12 +9047,19 @@ function mlg_try_fma(m: ptr<Mlg>, e: i32) -> i32 {
     let r: i32 = m[0].arena.nodes[e].b
     let lt: i32 = mlg_expr_mt(m, l)
     let rt: i32 = mlg_expr_mt(m, r)
+    let mut t: i32 = V_NONE
     if mlg_is_vector_mt(lt) == 1 or mlg_is_vector_mt(rt) == 1 {
-        return V_NONE
-    }
-    let t: i32 = mlg_resolve_operand(lt, rt)
-    if t != MT_F32 and t != MT_F64 {
-        return V_NONE
+        # Vector sums stay unfused, except the ones `@fir` writes: their lanes
+        # must fuse as the scalar outputs of the same filter do.
+        if mlg_is_fir_sum(m, l) == 0 or lt != rt {
+            return V_NONE
+        }
+        t = lt
+    } else {
+        t = mlg_resolve_operand(lt, rt)
+        if t != MT_F32 and t != MT_F64 {
+            return V_NONE
+        }
     }
     let mut mul: i32 = AST_NONE
     let mut other: i32 = AST_NONE

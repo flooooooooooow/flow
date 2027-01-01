@@ -15,6 +15,8 @@ import "compiler/src/parser.flow"
 import "compiler/src/field_dsl.flow"
 import "compiler/src/dynamics_dsl.flow"
 import "compiler/src/flow_blocks.flow"
+import "compiler/src/fir_lower.flow"
+import "compiler/src/biquad_lower.flow"
 import "compiler/src/cap_state.flow"
 import "compiler/src/refine.flow"
 
@@ -743,6 +745,12 @@ function expand_dsls(buf: ptr<u8>, n: i32, cap: i32) -> i32 {
     }
     if m >= 0 {
         m = flowc_flow_blocks_expand_in_place(buf, m, cap)
+    }
+    if m >= 0 {
+        m = flowc_fir_expand_in_place(buf, m, cap)
+    }
+    if m >= 0 {
+        m = flowc_biquad_expand_in_place(buf, m, cap)
     }
     if m >= 0 {
         m = flowc_cap_state_expand_in_place(buf, m, cap)
