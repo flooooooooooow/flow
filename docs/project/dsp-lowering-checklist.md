@@ -10,7 +10,7 @@ Every line of the plan in issue #1993 and its state. `done`, `partial` or
 | --- | --- | --- |
 | A FIR is written without naming physical storage | done | [test_fir_lower](../../tests/lang/test_fir_lower.flow). The caller still allocates `T-1` elements of state |
 | The compiler chooses a legal form and emits code | done | [fir_lower](../../compiler/src/fir_lower.flow), [script tests](../../tests/scripts/fir_lower.flow) |
-| Less hot loop address arithmetic and a measured gain over generic, no correctness or real time regression | partial | The gain is measured, [benchmarks](dsp-lowering-benchmarks.md). The removal of address arithmetic is not yet shown in disassembly. [test_fir_property](../../tests/lang/test_fir_property.flow) |
+| Less hot loop address arithmetic and a measured gain over generic, no correctness or real time regression | done | Gain and AArch64 inner loops, [benchmarks](dsp-lowering-benchmarks.md). [test_fir_property](../../tests/lang/test_fir_property.flow) |
 | Selection is inspectable and deterministic, both backends tested | done | `FLOW_FIR_REMARKS`, [dsp.yml](../../.github/workflows/dsp.yml) |
 | Every checked item links to code, test and evidence | done | this page |
 | Nothing is complete on a design, prototype or library kernel alone | done | each `done` line names compiler code or a test |
@@ -98,7 +98,7 @@ Every line of the plan in issue #1993 and its state. `done`, `partial` or
 | Tap counts 8 to 1024 and larger, mono to multichannel, sample and block calls | partial | 8 to 1024 taps, mono, [benchmarks](dsp-lowering-benchmarks.md). No multichannel timings |
 | Ring, split, mirror, reversed, SIMD and FFT against C | done | [benchmarks](dsp-lowering-benchmarks.md) |
 | Cycles, throughput, latency distribution, size, memory, counters, spills | partial | nanoseconds, one sample latency and size, [benchmarks](dsp-lowering-benchmarks.md). No counters or distributions |
-| Disassembly showing wrap arithmetic removed | partial | instruction and branch counts for 64 taps, [benchmarks](dsp-lowering-benchmarks.md) |
+| Disassembly showing wrap arithmetic removed | done | inner loops for 64 taps on AArch64, [benchmarks](dsp-lowering-benchmarks.md) |
 | x86-64 and AArch64 hardware, recorded | done | [benchmarks](dsp-lowering-benchmarks.md) |
 | Regression thresholds, raw results | partial | `FIR_BENCH_CHECK` in [dsp.yml](../../.github/workflows/dsp.yml). Raw results are in the linked runs only |
 | Selection against the best measured candidate | done | regret columns, [benchmarks](dsp-lowering-benchmarks.md) |
