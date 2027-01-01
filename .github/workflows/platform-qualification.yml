@@ -23,6 +23,12 @@ on:
       - '.github/workflows/platform-qualification.yml'
       - 'PLATFORMS.md'
   workflow_dispatch:
+  # macos-qualification.yml runs the same steps on a Mac.
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
 
 concurrency:
   group: platform-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -37,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: ['${{ inputs.os || 'ubuntu-latest' }}']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

@@ -32,7 +32,7 @@ Flow 1.x platform compatibility promise unless promoted through qualification.
 | Platform | 1.0 target | Current qualification |
 |---|---|---|
 | Linux x86-64 | Tier 1 | continuously qualified; C11 toolchain contract is exercised; exact-tag release qualification blocks publication on failure |
-| macOS arm64 | Tier 1 | qualified on a maintainer Mac, since GitHub Actions does not run macOS; C11 toolchain contract is exercised there; exact-tag release qualification blocks publication on failure |
+| macOS arm64 | Tier 1 | qualified once a day on `main` by `macos-qualification.yml`; C11 toolchain contract is exercised there; exact-tag release qualification blocks publication on failure |
 | Linux arm64 | Tier 2 candidate | release qualification still to be added |
 | Windows x86-64 | Tier 2 candidate | runtime/gfx smoke and a native C/MLIR compiler qualification workflow; full platform qualification still required |
 | WASM / Emscripten | target-specific Beta/Stable decision pending | dedicated wasm workflow exists |
@@ -54,7 +54,7 @@ For each Tier 1 platform, CI must prove at least the following from a clean chec
 8. The complete Stable 1.0 conformance corpus runs on the platform once #641 reaches full Stable-core coverage.
 
 The workflow introduced by #658 proves the compiler/package portions on Linux
-x86-64 on every relevant pull request. The same steps run on macOS arm64 on a maintainer Mac, because GitHub Actions no longer runs macOS jobs for pull requests. The workflow also caught and fixed a
+x86-64 on every relevant pull request. The same steps run on macOS arm64 once a day on `main`. Pull requests run no macOS jobs. The workflow also caught and fixed a
 release-package contract bug: rebuilding the shipped compiler archive must preserve the
 documented `flowc <in.flow> <out.c>` positional interface rather than changing
 invocation mode.

@@ -229,8 +229,9 @@ function main() -> i32 {
     let head: string = field(info, 1)
     let url: string = field(info, 2)
     let title: string = TITLE + field(info, 4)
-    if not s_eq(field(info, 6), "push") or not s_eq(field(info, 7), "main") {
-        outln("main_trace: run " + run_id + " is not a push to main")
+    let event: string = field(info, 6)
+    if not (s_eq(event, "push") or s_eq(event, "schedule")) or not s_eq(field(info, 7), "main") {
+        outln("main_trace: run " + run_id + " is not a push to main or a scheduled run")
         return 0
     }
     if s_eq(conclusion, "success") {
@@ -262,7 +263,7 @@ function main() -> i32 {
 
     # Walk back through the earlier runs until every failed job has a pass.
     let earlier: ptr<ProcStrs> = sl_new()
-    let runs_path: string = api + "actions/workflows/" + field(info, 3) + "/runs?branch=main&event=push&status=completed&per_page=100"
+    let runs_path: string = api + "actions/workflows/" + field(info, 3) + "/runs?branch=main&event=" + event + "&status=completed&per_page=100"
     let earlier_jq: string = ".workflow_runs[] | select(.created_at < \"" + field(info, 5) + "\" and (.conclusion == \"success\" or .conclusion == \"failure\")) | [.id, .head_sha, .conclusion] | @tsv"
     let page: ptr<ProcStrs> = sl_of2("api", runs_path)
     sl_push2(page, "--jq", earlier_jq)

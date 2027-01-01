@@ -117,6 +117,16 @@ function check_nothing_written() -> i32 {
     return T_PASS
 }
 
+# A daily run is compared with the daily runs before it.
+function check_scheduled_run() -> i32 {
+    let dir: string = fake_gh("failure", "")
+    let _w: bool = write_text(dir + "/gh", s_replace(read_text(dir + "/gh"), "\\tpush\\t", "\\tschedule\\t"))
+    if trace(dir, sl_of2("--run", "900")) != 0 { return T_FAIL }
+    if not a_file_contains(dir + "/calls.log", "issue create") { return T_FAIL }
+    if not a_file_contains(dir + "/calls.log", "event=schedule&status=completed") { return T_FAIL }
+    return T_PASS
+}
+
 function check_errors() -> i32 {
     let dir: string = fake_gh("failure", "")
     if not a_eq_int(trace(dir, sl_of2("--run", "901")), 2, "a run that cannot be read") { return T_FAIL }
@@ -135,6 +145,8 @@ function main() -> i32 {
     t_end("green_run_closes_the_issue", check_green_run_closes_the_issue())
     t_start()
     t_end("nothing_written", check_nothing_written())
+    t_start()
+    t_end("scheduled_run", check_scheduled_run())
     t_start()
     t_end("errors", check_errors())
     t_done()
