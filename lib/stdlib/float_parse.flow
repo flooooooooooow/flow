@@ -757,8 +757,26 @@ function fp_load8(text: span<u8>, at: i64) -> u64 {
 # The number eight digit values spell, one a byte, first digit lowest.
 @always_inline
 function fp_eight(v: u64) -> u64 {
-    let a: u64 = (v * 10) + (v >> 8)
-    return (((a & 0x000000FF000000FF) * 0x000F424000000064) + (((a >> 16) & 0x000000FF000000FF) * 0x0000271000000001)) >> 32
+    let a1: u64 = ((v * 2561) >> 8) & 0x00FF00FF00FF00FF
+    let a2: u64 = (a1 * 6553601) >> 16
+    return (a2 & 0xFFFF) * 10000 + (a2 >> 32)
+}
+
+# The four bytes at text[at ..] as one word, first byte lowest. One load.
+@always_inline
+function fp_load4(text: span<u8>, at: i64) -> u32 {
+    let word: span<u8> = text[at..at + 4]
+    let mut v: u32 = 0
+    memcpy((&v) as ptr<void>, (&word[0]) as ptr<void>, 4)
+    return v
+}
+
+# Four decimal digits in a word, zero padded at the top, as their number.
+@always_inline
+function fp_four(d: u32) -> u64 {
+    let w: u64 = d as u64
+    let a1: u64 = (((w * 2561) & 0xFFFFFFFF) >> 8) & 0x00FF00FF
+    return ((a1 * 6553601) & 0xFFFFFFFF) >> 16
 }
 
 # float_bits_from_decimal: the bits of the double nearest w * 10^q, sign clear. w is at most 19
@@ -1125,10 +1143,10 @@ function fp_sign(v: f64, neg: bool) -> f64 {
 # point or the end of an integer, the second is the end of the fraction, and
 # the third is the end of the exponent. No loop looks for them.
 #
-# An integer of up to 15 digits is exact as it is. Up to 8 digits before the
-# point and 8 after it are 2^53 or less when there are 15 in all, and one
-# division rounds them. Longer numbers and exponents take the product with a
-# power of five.
+# An integer of up to 15 digits is exact as it is. A 16 digit integer rounds
+# in one conversion. Up to 8 digits before the point and 8 after it are 2^53
+# or less when there are 15 in all, and one division rounds them. Longer
+# numbers and exponents take the product with a power of five.
 @always_inline
 function fp_parse_32(p: span<u8>, out: ptr<f64>) -> i64 {
     let n: i64 = 32
@@ -1137,7 +1155,7 @@ function fp_parse_32(p: span<u8>, out: ptr<f64>) -> i64 {
     let marks: u64 = vec_mask((vec_load<vec32<u8>>(p, 0) - (48 as vec32<u8>)) > (9 as vec32<u8>)) >> (start as u64)
     let q: span<u8> = p[start..n]
     let k: i64 = bits_ctz64(marks) as i64
-    if k == 0 or k > 15 { return 0 }
+    if k == 0 or k > 16 { return 0 }
     let mut stop: i64 = k
     let mut w: u64 = 0
     let mut r: i64 = 0
@@ -1146,8 +1164,8 @@ function fp_parse_32(p: span<u8>, out: ptr<f64>) -> i64 {
         stop = bits_ctz64(marks & (marks - 1)) as i64
         r = stop - k - 1
         if r < 1 or r > 16 { return 0 }
-        let head: u64 = fp_digits(q, 0, k)
         if r <= 8 {
+            let head: u64 = fp_digits(q, 0, k)
             w = head * FP_TEN[r] + fp_digits(q, k + 1, r)
             if (q[stop] | 32) != 101 {
                 out[0] = fp_sign((w as f64) / FP_POW10[r], neg)
@@ -1155,6 +1173,7 @@ function fp_parse_32(p: span<u8>, out: ptr<f64>) -> i64 {
             }
         } else {
             if k > 3 { return 0 }
+            let head: u64 = fp_four((((fp_load4(q, 0) as u64) ^ 0x30303030) << ((32 - 8 * k) as u64)) as u32)
             w = (head * 100000000 + fp_digits(q, k + 1, 8)) * FP_TEN[r - 8] + fp_digits(q, k + 9, r - 8)
         }
     } else {
@@ -1180,7 +1199,7 @@ function fp_parse_32(p: span<u8>, out: ptr<f64>) -> i64 {
 
 # Reads the number at the start of p into out. Returns the
 # bytes used, or 0 when no number starts there.
-@always_inline
+@noinline
 export function float_parse(p: span<u8>, out: ptr<f64>) -> i64 {
     if p.len >= 32 {
         let used: i64 = fp_parse_32(p[0..32], out)
