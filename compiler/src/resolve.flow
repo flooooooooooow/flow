@@ -18,7 +18,7 @@ import .ast {
 import .proof_lower { flowc_proof_erase }
 import .jobs { flowc_jobs_budget, flowc_jobs_done }
 import .lexer { flowc_lexer_new, flowc_lexer_next, Lexer }
-import .token { TOK_MINUS, TOK_EQEQ, TOK_NE, TOK_EOF, TOK_STRING, Token }
+import .token { TOK_AMP, TOK_MINUS, TOK_EQEQ, TOK_NE, TOK_EOF, TOK_STRING, Token }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parse_patch_paths, flowc_parser_print_error, Parser
 }
@@ -46,7 +46,8 @@ import .cap_state { flowc_cap_state_expand_in_place }
 import .bytebuf { bb_has_text }
 import .sugar { flowc_interp_expand_in_place, flowc_tuple_expand_in_place }
 import .fails { flowc_fails_expand_in_place }
-import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads, flowc_cgen_is_libc_symbol }
+import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads }
+import .c_names { flowc_cgen_is_libc_symbol }
 import .ast_index { flowc_ast_index_build, flowc_ast_index_free }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
@@ -3051,6 +3052,19 @@ function mli_bind_borrow(arena: AstArena, src: ptr<u8>, pt: i32, at: i32, ts: i3
     return mli_bind(arena, src, arena.nodes[pt].a, arena.nodes[at].a, ts, te, 0)
 }
 
+# The argument `arg` is `&place`. Match what the pointer parameter type `pt`
+# points to against the type of the place (#2517).
+function mli_bind_address(arena: AstArena, src: ptr<u8>, fn: i32, pt: i32, arg: i32, ts: i32, te: i32) -> i32 {
+    if arena.nodes[arg].kind != AST_UNARY or arena.nodes[arg].ival != TOK_AMP or arena.nodes[pt].a == AST_NONE {
+        return AST_NONE
+    }
+    if mli_span_is(src, arena.nodes[pt].name_start, arena.nodes[pt].name_end, "ptr") == 0 {
+        return AST_NONE
+    }
+    let place: i32 = mli_expr_type_node(arena, src, fn, arena.nodes[arg].a, 0)
+    return mli_bind(arena, src, arena.nodes[pt].a, place, ts, te, 0)
+}
+
 # Append `<T0, T1>` for the call `call` of generic function `gf` to the
 # pool. Returns the new length, or -1 when some type argument is not known.
 function mli_infer_call_args(arena: AstArena, src: ptr<u8>, gf: i32, call: i32, pool: ptr<u8>, len: i32) -> i32 {
@@ -3097,6 +3111,9 @@ function mli_infer_call_args(arena: AstArena, src: ptr<u8>, gf: i32, call: i32, 
                     let mut bound: i32 = mli_bind(arena, src, pty, at, starts[k], ends[k], 0)
                     if bound == AST_NONE {
                         bound = mli_bind_borrow(arena, src, pty, at, starts[k], ends[k])
+                    }
+                    if bound == AST_NONE {
+                        bound = mli_bind_address(arena, src, fn, pty, arg, starts[k], ends[k])
                     }
                     if bound != AST_NONE and mli_plain_type(arena, bound) == 1 {
                         o3 = mli_pool_span(pool, o3, src, arena.nodes[bound].name_start, arena.nodes[bound].name_end)

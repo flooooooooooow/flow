@@ -47,6 +47,10 @@ import .effects {
 }
 import .proof_lower { flowc_proof_erase }
 import .deploy { flowc_deploy_member_where }
+import .c_names {
+    flowc_cgen_span_is, flowc_cgen_is_libc_clash, flowc_cgen_is_libc_symbol,
+    flowc_cgen_libc_arity, flowc_cgen_is_math_name, flowc_cgen_is_libc_fn
+}
 import .type_id {
     flowc_type_id_builtin_kind, flowc_type_family_id, flowc_type_schema_id,
     flowc_type_transport_safe, flowc_type_schema_revision, flowc_type_member_count,
@@ -540,23 +544,6 @@ function flowc_cgen_span_eq(src: ptr<u8>, a0: i32, a1: i32, b0: i32, b1: i32) ->
     return 1
 }
 
-# 1 if source span equals string literal `lit`.
-function flowc_cgen_span_is(src: ptr<u8>, start: i32, end: i32, lit: string) -> i32 {
-    let p: ptr<u8> = lit
-    let n: i32 = strlen(lit) as i32
-    if end - start != n {
-        return 0
-    }
-    let mut i: i32 = 0
-    while i < n {
-        if src[start + i] != p[i] {
-            return 0
-        }
-        i = i + 1
-    }
-    return 1
-}
-
 # 1 for an `array<T[, N]>` type node, or the `[T; N]` form (no name span,
 # AST_TYPE_FIXED_ARRAY in c).
 function flowc_cgen_ty_is_array(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
@@ -567,63 +554,6 @@ function flowc_cgen_ty_is_array(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
         return 1
     }
     return flowc_cgen_span_is(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, "array")
-}
-
-# 1 for libc names the preamble's headers declare that a Flow program may
-# define with its own signature.
-export function flowc_cgen_is_libc_clash(src: ptr<u8>, s: i32, e: i32) -> i32 {
-    if flowc_cgen_span_is(src, s, e, "heapsort") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "alloca") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "mergesort") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "radixsort") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "index") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "rindex") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "random") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "srandom") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "bcopy") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "bzero") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "gamma") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "y0") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "y1") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "j0") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "j1") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "abs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "div") == 1 { return 1 }
-    # POSIX functions <stdlib.h>, <stdio.h> and <sys/stat.h>
-    # declare on macOS and glibc (#1045): `function wait(...)` clashed
-    # with <sys/wait.h>, which <stdlib.h> pulls in.
-    if flowc_cgen_span_is(src, s, e, "wait") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "waitpid") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "wait3") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "wait4") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "chmod") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "umask") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "getline") == 1 { return 1 }
-    return 0
-}
-
-# 1 for a function of the C library or POSIX that the two tables above and
-# flowc_cgen_is_libc_fn leave out. A Flow definition of such a name takes the
-# symbol prefix __flowc_libc_ (#2610): with the plain name it clashes with the
-# header's declaration in C, and at link time it replaces the library's
-# function, for the library's own callers too.
-export function flowc_cgen_is_libc_symbol(src: ptr<u8>, s: i32, e: i32) -> i32 {
-    let names: string = "|accept|access|alarm|bind|brk|chdir|chown|chroot|close|closedir|closelog|connect|crypt|ctermid|daemon|dup|dup2|encrypt|execl|execle|execlp|execv|execve|execvp|fchdir|fchmod|fchown|fcntl|fdatasync|flock|fork|fpathconf|freeaddrinfo|fsync|ftruncate|getaddrinfo|getcwd|getegid|geteuid|getgid|getgroups|gethostbyaddr|gethostbyname|gethostid|gethostname|getlogin|getnameinfo|getopt|getpeername|getpgid|getpgrp|getpid|getppid|getpriority|getrlimit|getrusage|getsid|getsockname|getsockopt|getuid|glob|globfree|htonl|htons|ioctl|isatty|kill|killpg|lchown|link|listen|lockf|lseek|mkfifo|mknod|mlock|mmap|mprotect|msync|munlock|munmap|nice|ntohl|ntohs|open|openat|opendir|openlog|pathconf|pause|pipe|poll|posix_spawn|pread|pselect|pwrite|raise|read|readdir|readlink|readv|recv|recvfrom|recvmsg|rewinddir|rmdir|sbrk|seekdir|select|send|sendmsg|sendto|setegid|seteuid|setgid|setpgid|setpriority|setregid|setreuid|setrlimit|setsid|setsockopt|setuid|shutdown|sigaction|signal|sleep|socket|socketpair|statvfs|swab|symlink|sync|sysconf|syslog|tcgetpgrp|tcsetpgrp|telldir|truncate|ttyname|ualarm|uname|unlink|usleep|utime|utimes|vfork|write|writev|"
-    let nl: i32 = strlen(names) as i32
-    let mut i: i32 = 0
-    while i < nl {
-        if names[i] == 124 {
-            let mut j: i32 = 0
-            while s + j < e and i + 1 + j < nl and names[i + 1 + j] == src[s + j] {
-                j = j + 1
-            }
-            if s + j == e and i + 1 + j < nl and names[i + 1 + j] == 124 {
-                return 1
-            }
-        }
-        i = i + 1
-    }
-    return 0
 }
 
 # 1 when the definition `fn`, which has the name of a C library function, is the
@@ -6000,6 +5930,50 @@ function flowc_cgen_infer_value_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
     return ty
 }
 
+# True when the name at `id` is the variable of a `for` around it. `decl` is
+# the let or param of that name in scope; a later loop hides it.
+function flowc_cgen_is_loop_name(arena: AstArena, src: ptr<u8>, id: i32, decl: i32) -> bool {
+    let at: i32 = arena.nodes[id].name_start
+    for f in 0..arena.len {
+        if arena.nodes[f].kind == AST_FOR and at >= arena.nodes[f].start and at < arena.nodes[f].end and (decl == AST_NONE or arena.nodes[f].start > arena.nodes[decl].start) and flowc_cgen_span_eq(src, at, arena.nodes[id].name_end, arena.nodes[f].name_start, arena.nodes[f].name_end) == 1 {
+            return true
+        }
+    }
+    return false
+}
+
+# True when the value is known to be a float from its own scope. A variable
+# of the same name in another function does not count (#2808).
+function flowc_cgen_is_float_val(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, depth: i32) -> bool {
+    if id == AST_NONE or depth > 32 {
+        return false
+    }
+    let kind: i32 = arena.nodes[id].kind
+    if kind == AST_FLOAT {
+        return true
+    }
+    if kind == AST_UNARY {
+        return arena.nodes[id].ival == TOK_MINUS and flowc_cgen_is_float_val(w, arena, src, arena.nodes[id].a, depth + 1)
+    }
+    if kind == AST_BINOP {
+        return flowc_cgen_binop_is_arith(arena.nodes[id].ival) == 1 and (flowc_cgen_is_float_val(w, arena, src, arena.nodes[id].a, depth + 1) or flowc_cgen_is_float_val(w, arena, src, arena.nodes[id].b, depth + 1))
+    }
+    if kind == AST_IDENT {
+        let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
+        if flowc_cgen_is_loop_name(arena, src, id, decl) {
+            return false
+        }
+        if decl != AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
+            return flowc_cgen_is_float_val(w, arena, src, arena.nodes[decl].b, depth + 1)
+        }
+    }
+    if kind == AST_CALL and flowc_cgen_expr_prim(w, arena, src, id) == FLOWC_PRIM_F64 {
+        return true
+    }
+    let ty: i32 = flowc_cgen_infer_value_type(w, arena, src, id, 0)
+    return ty != AST_NONE and flowc_cgen_ty_is_float_name(arena, src, ty) == 1
+}
+
 # The base of a field read is a pointer: what flowc_cgen_expr_is_ptr
 # resolves, plus a cast to ptr<...> and a call of a function this module
 # defines that returns ptr<...> (#1065).
@@ -7009,51 +6983,6 @@ function flowc_cgen_sig_put_param_types(
     buf[n] = 0
     n = n + 1
     return n
-}
-
-# Parameter count of a fixed-arity C library function flowc_cgen_is_libc_fn
-# knows, or -1 for one this table leaves out.
-function flowc_cgen_libc_arity(src: ptr<u8>, s: i32, e: i32) -> i32 {
-    if flowc_cgen_span_is(src, s, e, "bsearch") == 1 { return 5 }
-    if flowc_cgen_span_is(src, s, e, "qsort") == 1 { return 4 }
-    if flowc_cgen_span_is(src, s, e, "strlen") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "strcmp") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "strncmp") == 1 { return 3 }
-    if flowc_cgen_span_is(src, s, e, "strcpy") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "strncpy") == 1 { return 3 }
-    if flowc_cgen_span_is(src, s, e, "strcat") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "strchr") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "strstr") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "memchr") == 1 { return 3 }
-    if flowc_cgen_span_is(src, s, e, "pow") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "atan2") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "time") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "fmod") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "cexp") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "csqrt") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "conj") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "clog") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "cabs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "carg") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "fmin") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "fmax") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "hypot") == 1 { return 2 }
-    if flowc_cgen_span_is(src, s, e, "abs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "labs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "atoi") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "atol") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "atof") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "rand") == 1 { return 0 }
-    if flowc_cgen_span_is(src, s, e, "srand") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "exit") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "clock") == 1 { return 0 }
-    if flowc_cgen_span_is(src, s, e, "getenv") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "puts") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "putchar") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "getchar") == 1 { return 0 }
-    if flowc_cgen_span_is(src, s, e, "remove") == 1 { return 1 }
-    if flowc_cgen_span_is(src, s, e, "rename") == 1 { return 2 }
-    return 0 - 1
 }
 
 # A Flow function named like a libc function that is not that function:
@@ -10294,15 +10223,15 @@ function flowc_cgen_put_env_init(w: ptr<CgenBuf>, src: ptr<u8>, lam_id: i32) {
 # `fname` is the closure typedef and `fcast` the cast of its fn slot.
 function flowc_cgen_emit_heap_closure(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, lam_id: i32, fname: string, fcast: string, var: i32) {
     flowc_cgen_puts(w, "(__extension__ ({ lambda_")
-    flowc_cgen_put_i32(w, lam_id)
+    flowc_cgen_put_lam(w, lam_id)
     flowc_cgen_puts(w, "_env* __flowc_fe = (lambda_")
-    flowc_cgen_put_i32(w, lam_id)
+    flowc_cgen_put_lam(w, lam_id)
     flowc_cgen_puts(w, "_env*)flow_mem_malloc(sizeof(lambda_")
-    flowc_cgen_put_i32(w, lam_id)
+    flowc_cgen_put_lam(w, lam_id)
     flowc_cgen_puts(w, "_env)); *__flowc_fe = ")
     if var == AST_NONE {
         flowc_cgen_puts(w, "(lambda_")
-        flowc_cgen_put_i32(w, lam_id)
+        flowc_cgen_put_lam(w, lam_id)
         flowc_cgen_puts(w, "_env){ ")
         flowc_cgen_put_env_init(w, src, lam_id)
         flowc_cgen_puts(w, " }")
@@ -10315,7 +10244,7 @@ function flowc_cgen_emit_heap_closure(w: ptr<CgenBuf>, arena: AstArena, src: ptr
     flowc_cgen_puts(w, "){ .fn = ")
     flowc_cgen_puts(w, fcast)
     flowc_cgen_puts(w, "&__flowc_lambda_")
-    flowc_cgen_put_i32(w, lam_id)
+    flowc_cgen_put_lam(w, lam_id)
     flowc_cgen_puts(w, ", .env = __flowc_fe }; }))")
 }
 
@@ -10330,7 +10259,7 @@ function flowc_cgen_emit_null_env_closure(w: ptr<CgenBuf>, src: ptr<u8>, fname: 
     if e > s {
         flowc_cgen_put_span(w, src, s, e)
     } else {
-        flowc_cgen_put_i32(w, s)
+        flowc_cgen_put_lam(w, s)
     }
     flowc_cgen_puts(w, suffix)
     flowc_cgen_puts(w, ", .env = NULL })")
@@ -10848,8 +10777,8 @@ function flowc_cgen_emit_fat_thunks(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
     while i < arena.len {
         let mut f: i32 = AST_NONE
         if which == 0 and arena.nodes[i].kind == AST_FN and arena.nodes[i].name_start < 0 {
-            if flowc_cgen_lam_caps(w, 0 - arena.nodes[i].name_start) == 0 {
-                f = i
+            if flowc_cgen_lam_caps(w, 0 - arena.nodes[i].name_start) == 0 and flowc_cgen_is_plain_lambda(arena, i) {
+                flowc_cgen_emit_lambda_bridge(w, arena, src, i)
             }
         }
         # An imported function used as a value takes the adapter its module
@@ -10900,24 +10829,10 @@ function flowc_cgen_emit_fat_thunks(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         if f != AST_NONE {
             let ret: i32 = arena.nodes[f].b
             flowc_cgen_puts(w, "static ")
-            if which == 1 {
-                flowc_cgen_emit_ret_type(w, arena, src, ret)
-            } else {
-                if ret == AST_NONE {
-                    flowc_cgen_puts(w, "void")
-                } else {
-                    flowc_cgen_emit_type(w, arena, src, ret)
-                }
-            }
-            if which == 0 {
-                flowc_cgen_puts(w, " __flowc_lambda_")
-                flowc_cgen_put_i32(w, 0 - arena.nodes[f].name_start)
-                flowc_cgen_puts(w, "_bridge(void* _env")
-            } else {
-                flowc_cgen_puts(w, " __flowc_fnadapt_")
-                flowc_cgen_put_span(w, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
-                flowc_cgen_puts(w, "(void* _env")
-            }
+            flowc_cgen_emit_ret_type(w, arena, src, ret)
+            flowc_cgen_puts(w, " __flowc_fnadapt_")
+            flowc_cgen_put_span(w, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
+            flowc_cgen_puts(w, "(void* _env")
             let mut p: i32 = arena.nodes[f].a
             while p != AST_NONE {
                 flowc_cgen_puts(w, ", ")
@@ -10929,16 +10844,11 @@ function flowc_cgen_emit_fat_thunks(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             if is_void == 0 {
                 flowc_cgen_puts(w, "return ")
             }
-            if which == 0 {
-                flowc_cgen_puts(w, "__flowc_lambda_")
-                flowc_cgen_put_i32(w, 0 - arena.nodes[f].name_start)
-            } else {
-                flowc_cgen_put_libc_prefix(w, arena, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
-                if flowc_cgen_is_libc_symbol(src, arena.nodes[f].name_start, arena.nodes[f].name_end) == 0 and flowc_cgen_user_libc_kind(arena, src, f) != AST_NONE {
-                    flowc_cgen_puts(w, "__flowc_libc_")
-                }
-                flowc_cgen_put_ident(w, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
+            flowc_cgen_put_libc_prefix(w, arena, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
+            if flowc_cgen_is_libc_symbol(src, arena.nodes[f].name_start, arena.nodes[f].name_end) == 0 and flowc_cgen_user_libc_kind(arena, src, f) != AST_NONE {
+                flowc_cgen_puts(w, "__flowc_libc_")
             }
+            flowc_cgen_put_ident(w, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
             flowc_cgen_putc(w, 40)
             p = arena.nodes[f].a
             let mut first: i32 = 1
@@ -12668,25 +12578,6 @@ function flowc_cgen_arg_is_f64(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e
     return 0
 }
 
-function flowc_cgen_is_math_name(src: ptr<u8>, ns: i32, ne: i32) -> i32 {
-    let names: string = "|sqrt|sin|cos|tan|asin|acos|atan|atan2|exp|exp2|log|log2|log10|sinh|cosh|tanh|cbrt|floor|ceil|round|trunc|fabs|fmod|fmin|fmax|pow|hypot|"
-    let nl: i32 = strlen(names) as i32
-    let mut i: i32 = 0
-    while i < nl {
-        if names[i] == 124 {
-            let mut j: i32 = 0
-            while ns + j < ne and i + 1 + j < nl and names[i + 1 + j] == src[ns + j] {
-                j = j + 1
-            }
-            if ns + j == ne and i + 1 + j < nl and names[i + 1 + j] == 124 {
-                return 1
-            }
-        }
-        i = i + 1
-    }
-    return 0
-}
-
 function flowc_cgen_any_f64_arg(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
     let mut arg: i32 = arena.nodes[call].a
     while arg != AST_NONE {
@@ -13836,16 +13727,16 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         
         if has_snap == 1 {
             flowc_cgen_puts(w, "((lambda_")
-            flowc_cgen_put_i32(w, lam_id)
+            flowc_cgen_put_lam(w, lam_id)
             flowc_cgen_puts(w, "_closure){ .fn = &__flowc_lambda_")
-            flowc_cgen_put_i32(w, lam_id)
+            flowc_cgen_put_lam(w, lam_id)
             flowc_cgen_puts(w, ", .env = { ")
             
             flowc_cgen_put_env_init(w, src, lam_id)
             flowc_cgen_puts(w, " } })")
         } else {
             flowc_cgen_puts(w, "&__flowc_lambda_")
-            flowc_cgen_put_i32(w, lam_id)
+            flowc_cgen_put_lam(w, lam_id)
         }
         return
     }
@@ -14055,7 +13946,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             let rt: i32 = flowc_cgen_infer_value_type(w, arena, src, ra, 0)
             let lf: i32 = flowc_cgen_ty_is_float_name(arena, src, lt)
             let rf: i32 = flowc_cgen_ty_is_float_name(arena, src, rt)
-            if lf == 1 or rf == 1 or flowc_cgen_expr_prim(w, arena, src, la) == FLOWC_PRIM_F64 or flowc_cgen_expr_prim(w, arena, src, ra) == FLOWC_PRIM_F64 {
+            if flowc_cgen_is_float_val(w, arena, src, la, 0) or flowc_cgen_is_float_val(w, arena, src, ra, 0) {
                 let single: bool = lf == 1 and rf == 1 and
                     flowc_cgen_span_is(src, arena.nodes[lt].name_start, arena.nodes[lt].name_end, "f32") == 1 and
                     flowc_cgen_span_is(src, arena.nodes[rt].name_start, arena.nodes[rt].name_end, "f32") == 1
@@ -18477,7 +18368,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                     }
                     if has_snap == 1 {
                         flowc_cgen_puts(w, "lambda_")
-                        flowc_cgen_put_i32(w, lam_id)
+                        flowc_cgen_put_lam(w, lam_id)
                         flowc_cgen_puts(w, "_closure ")
                         flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
                     } else {
@@ -18558,7 +18449,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                     if init != AST_NONE and arena.nodes[init].kind == AST_FN {
                         let lam_id: i32 = 0 - arena.nodes[init].name_start
                         flowc_cgen_puts(w, " = { .fn = (void*)&__flowc_lambda_")
-                        flowc_cgen_put_i32(w, lam_id)
+                        flowc_cgen_put_lam(w, lam_id)
                         flowc_cgen_puts(w, ", .env = NULL };\n")
                     } elif init == AST_NONE {
                         flowc_cgen_puts(w, " = {0};\n")
@@ -19466,237 +19357,6 @@ function flowc_cgen_is_cli_main(arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     if n == 2 {
         return 1
     }
-    return 0
-}
-
-# Check if a function name is a C standard library function already declared
-# by the included headers (stdio.h, stdlib.h, string.h, math.h).
-function flowc_cgen_is_libc_fn(arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
-    let ns: i32 = arena.nodes[id].name_start
-    let ne: i32 = arena.nodes[id].name_end
-    if flowc_cgen_span_is(src, ns, ne, "fopen") == 1 { return 1 }
-    # POSIX names stdio.h and stdlib.h declare (#1067).
-    if flowc_cgen_span_is(src, ns, ne, "fdopen") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fileno") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "realpath") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fclose") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fread") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fwrite") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fgets") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fputs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fputc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fgetc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "putc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "getc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "ungetc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fflush") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "feof") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "ferror") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clearerr") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "rename") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "remove") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "tmpfile") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fseek") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "ftell") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "printf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "snprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "vprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "vfprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "vsprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "vsnprintf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "puts") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "putchar") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "malloc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "calloc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "realloc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "free") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "aligned_alloc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "memmove") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strlen") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strcmp") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strncmp") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strcpy") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strncpy") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strcat") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strchr") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strrchr") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strstr") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "memcpy") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flow_mem_note_arena") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flow_mem_note_stack") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "memset") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "memcmp") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sin") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cos") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sqrt") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fabs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pow") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "exp") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cexp") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "csqrt") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "conj") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clog") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cabs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "carg") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cexpf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "csqrtf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "conjf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clogf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cabsf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cargf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fabsf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sqrtf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sinf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cosf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "tanf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "asinf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "acosf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atanf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atan2f") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "expf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "logf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "log2f") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "log10f") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sinhf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "coshf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "tanhf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cbrtf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "exp2f") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "floorf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "ceilf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "roundf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "truncf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fmodf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fminf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fmaxf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "powf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "hypotf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "log") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "log2") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "log10") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "floor") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "ceil") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atan2") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fmod") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "tanh") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "tan") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "asin") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "acos") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atan") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sinh") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cosh") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "exit") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "abort") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clock") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "time") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "qsort") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "rand") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "srand") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "getenv") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "putenv") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "setenv") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "unsetenv") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "system") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "abs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atoi") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atof") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtol") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtod") == 1 { return 1 }
-    # Rest of stdlib.h, string.h, math.h and time.h (#958, #969): a
-    # prototype built from Flow types would clash with the header's.
-    if flowc_cgen_span_is(src, ns, ne, "strtoll") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtoul") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtoull") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtof") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtold") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atol") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atoll") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "labs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "llabs") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "bsearch") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "atexit") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "memchr") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strncat") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strspn") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strcspn") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strpbrk") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strtok") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strerror") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strdup") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strndup") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "getchar") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "perror") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "round") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "trunc") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fmin") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fmax") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "hypot") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cbrt") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "exp2") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "log1p") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "expm1") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "copysign") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sinf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "cosf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sqrtf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "powf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "expf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "logf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fabsf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "floorf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "ceilf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "roundf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "difftime") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "mktime") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "gmtime") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "localtime") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "strftime") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "gmtime_r") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "localtime_r") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clock_gettime") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clock_getres") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "clock_gettime_nsec_np") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "nanosleep") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "popen") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pclose") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fscanf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "sscanf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "scanf") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_create") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_join") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_exit") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_mutex_init") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_mutex_destroy") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_mutex_lock") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_mutex_unlock") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_cond_init") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_cond_destroy") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_cond_wait") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_cond_signal") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_cond_broadcast") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "pthread_self") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "stat") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "fstat") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "lstat") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "mkdir") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_fopen") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_fclose") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_fread") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_fwrite") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_fseek") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_ftell") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_read_file") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_write_file") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_remove") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_mkdir") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_env_replace") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_stderr_write") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_exists") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_file_size") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_popen_read") == 1 { return 1 }
-    if flowc_cgen_span_is(src, ns, ne, "flowc_io_system") == 1 { return 1 }
     return 0
 }
 
@@ -23201,100 +22861,12 @@ while item != AST_NONE {
     # Pass 1.65: the remaining closure typedefs, after the types they name.
     flowc_cgen_emit_fat_typedefs(&w, arena, src, root, 1)
 
-    # Pass 1.7: lambda environment and closure structs.
+    # Pass 1.7: lambda environment and closure structs. A lambda inside a
+    # generic function is written with each instance of it.
     let mut li2: i32 = 0
     while li2 < arena.len {
-        if arena.nodes[li2].kind == AST_FN {
-            if arena.nodes[li2].name_start < 0 {
-                let lam_id: i32 = 0 - arena.nodes[li2].name_start
-                # Emit environment struct.
-                flowc_cgen_puts(&w, "typedef struct {\n")
-                let mut ci2: i32 = 0
-                let mut has_caps: i32 = 0
-                while ci2 < w.lambda_cap_count {
-                    if w.lambda_cap_lambda[ci2] == lam_id {
-                        let mut vty: i32 = AST_NONE
-                        let vns: i32 = w.lambda_cap_start[ci2]
-                        let vne: i32 = w.lambda_cap_end[ci2]
-                        # The type comes from the binding the scan found, never
-                        # from a same-spelling name in another function. A `let`
-                        # with no annotation is typed as its own declaration is.
-                        let decl: i32 = flowc_cgen_captured_decl(arena, src, vns, vne)
-                        let mut wrote: i32 = 0
-                        flowc_cgen_puts(&w, "  ")
-                        if decl != AST_NONE and (arena.nodes[decl].kind == AST_LET or arena.nodes[decl].kind == AST_PARAM) {
-                            vty = flowc_cgen_var_decl_ty(arena, decl)
-                            if vty == AST_NONE and arena.nodes[decl].kind == AST_LET {
-                                let dinit: i32 = arena.nodes[decl].b
-                                w.cur_fn = flowc_cgen_enclosing_fn(arena, vns)
-                                vty = flowc_cgen_infer_type_node(&w, arena, src, dinit)
-                                if vty == AST_NONE {
-                                    vty = flowc_cgen_infer_value_type(&w, arena, src, dinit, 0)
-                                }
-                                if vty == AST_NONE {
-                                    wrote = flowc_cgen_write_lit_type(&w, arena, src, dinit)
-                                }
-                                w.cur_fn = AST_NONE
-                            }
-                        }
-                        if vty != AST_NONE {
-                            flowc_cgen_emit_type(&w, arena, src, vty)
-                        } elif wrote == 0 {
-                            flowc_cgen_puts(&w, "int32_t")
-                        }
-                        flowc_cgen_putc(&w, 32)
-                        flowc_cgen_put_ident(&w, src, vns, vne)
-                        flowc_cgen_puts(&w, ";\n")
-                        has_caps = 1
-                    }
-                    ci2 = ci2 + 1
-                }
-                flowc_cgen_puts(&w, "} lambda_")
-                flowc_cgen_put_i32(&w, lam_id)
-                flowc_cgen_puts(&w, "_env;\n")
-
-                # Emit closure struct.
-                flowc_cgen_puts(&w, "typedef struct { ")
-                let ret_ty: i32 = arena.nodes[li2].b
-                if ret_ty == AST_NONE {
-                    flowc_cgen_puts(&w, "void")
-                } else {
-                    flowc_cgen_emit_type(&w, arena, src, ret_ty)
-                }
-                flowc_cgen_puts(&w, " (*fn)(")
-                
-                if has_caps == 1 {
-                    flowc_cgen_puts(&w, "lambda_")
-                    flowc_cgen_put_i32(&w, lam_id)
-                    flowc_cgen_puts(&w, "_env*")
-                }
-                let mut param: i32 = arena.nodes[li2].a
-                let mut first: i32 = 1
-                if has_caps == 1 {
-                    first = 0
-                }
-                if param == AST_NONE and has_caps == 0 {
-                    flowc_cgen_puts(&w, "void")
-                }
-                while param != AST_NONE {
-                    if first == 0 {
-                        flowc_cgen_puts(&w, ", ")
-                    }
-                    flowc_cgen_emit_type(&w, arena, src, arena.nodes[param].b)
-                    first = 0
-                    param = arena.nodes[param].next
-                }
-                flowc_cgen_puts(&w, "); ")
-                
-                if has_caps == 1 {
-                    flowc_cgen_puts(&w, "lambda_")
-                    flowc_cgen_put_i32(&w, lam_id)
-                    flowc_cgen_puts(&w, "_env env; ")
-                }
-                flowc_cgen_puts(&w, "} lambda_")
-                flowc_cgen_put_i32(&w, lam_id)
-                flowc_cgen_puts(&w, "_closure;\n\n")
-            }
+        if flowc_cgen_is_plain_lambda(arena, li2) {
+            flowc_cgen_emit_lambda_types(&w, arena, src, li2)
         }
         li2 = li2 + 1
     }
@@ -23431,38 +23003,9 @@ while item != AST_NONE {
     # Pass 2.7: forward declarations for lambda functions (negative name_start).
     let mut i: i32 = 0
     while i < arena.len {
-        if arena.nodes[i].kind == AST_FN {
-            if arena.nodes[i].name_start < 0 {
-                let lam_id: i32 = 0 - arena.nodes[i].name_start
-                let ret_ty: i32 = arena.nodes[i].b
-                if ret_ty == AST_NONE {
-                    flowc_cgen_puts(&w, "void")
-                } else {
-                    flowc_cgen_emit_type(&w, arena, src, ret_ty)
-                }
-                flowc_cgen_puts(&w, " __flowc_lambda_")
-                flowc_cgen_put_i32(&w, lam_id)
-                flowc_cgen_putc(&w, 40)
-                let mut param: i32 = arena.nodes[i].a
-                let mut first: i32 = 1
-                # A capturing lambda reads its captures through the
-                # environment the closure passes first (fn(&c.env, ...)).
-                if flowc_cgen_lambda_has_caps(&w, lam_id) == 1 {
-                    flowc_cgen_puts(&w, "lambda_")
-                    flowc_cgen_put_i32(&w, lam_id)
-                    flowc_cgen_puts(&w, "_env* _env")
-                    first = 0
-                }
-                while param != AST_NONE {
-                    if first == 0 {
-                        flowc_cgen_puts(&w, ", ")
-                    }
-                    first = 0
-                    flowc_cgen_emit_param(&w, arena, src, param)
-                    param = arena.nodes[param].next
-                }
-                flowc_cgen_puts(&w, ");\n")
-            }
+        if flowc_cgen_is_plain_lambda(arena, i) {
+            flowc_cgen_emit_lambda_head(&w, arena, src, i)
+            flowc_cgen_puts(&w, ");\n")
         }
         i = i + 1
     }
@@ -23539,50 +23082,8 @@ while item != AST_NONE {
     # name_start). Forward declarations were emitted in pass 2.7.
     i = 0
     while i < arena.len {
-        if arena.nodes[i].kind == AST_FN {
-            if arena.nodes[i].name_start < 0 {
-                # Emit the lambda function with its generated name.
-                let lam_id: i32 = 0 - arena.nodes[i].name_start
-                # Return type
-                let ret_ty: i32 = arena.nodes[i].b
-                if ret_ty == AST_NONE {
-                    flowc_cgen_puts(&w, "void")
-                } else {
-                    flowc_cgen_emit_type(&w, arena, src, ret_ty)
-                }
-                flowc_cgen_puts(&w, " __flowc_lambda_")
-                flowc_cgen_put_i32(&w, lam_id)
-                flowc_cgen_putc(&w, 40)
-                # Parameters
-                let mut param: i32 = arena.nodes[i].a
-                let mut first: i32 = 1
-                if flowc_cgen_lambda_has_caps(&w, lam_id) == 1 {
-                    flowc_cgen_puts(&w, "lambda_")
-                    flowc_cgen_put_i32(&w, lam_id)
-                    flowc_cgen_puts(&w, "_env* _env")
-                    first = 0
-                }
-                while param != AST_NONE {
-                    if first == 0 {
-                        flowc_cgen_puts(&w, ", ")
-                    }
-                    first = 0
-                    flowc_cgen_emit_param(&w, arena, src, param)
-                    param = arena.nodes[param].next
-                }
-                flowc_cgen_puts(&w, ") ")
-                # Emit the body with cur_fn set to this lambda so binding
-                # lookup (params, then captures via the enclosing scope)
-                # resolves correctly. in_lambda holds the lambda id so
-                # capture checks stay per-lambda.
-                let saved_fn: i32 = w.cur_fn
-                w.cur_fn = i
-                w.in_lambda = lam_id
-                flowc_cgen_emit_block(&w, arena, src, arena.nodes[i].c)
-                w.in_lambda = 0
-                w.cur_fn = saved_fn
-                flowc_cgen_putc(&w, 10)
-            }
+        if flowc_cgen_is_plain_lambda(arena, i) {
+            flowc_cgen_emit_lambda_body(&w, arena, src, i)
         }
         i = i + 1
     }
@@ -24138,6 +23639,227 @@ function flowc_cgen_calls_typed(arena: AstArena, fn_id: i32) -> i32 {
     return 0
 }
 
+# --- lambdas (#2517) --------------------------------------------------------
+# What a lambda's C names end in while an instance of a generic function is
+# written, `_dbl_i32` in `dbl<i32>`: each instance has its own lambda.
+let mut cgen_lam_suffix: ptr<u8> = null
+
+function flowc_cgen_put_lam(w: ptr<CgenBuf>, lam_id: i32) {
+    flowc_cgen_put_i32(w, lam_id)
+    if cgen_lam_suffix != null {
+        flowc_cgen_puts(w, cgen_lam_suffix as string)
+    }
+}
+
+# 1 for a lambda outside every generic function.
+function flowc_cgen_is_plain_lambda(arena: AstArena, id: i32) -> bool {
+    if arena.nodes[id].kind != AST_FN or arena.nodes[id].name_start >= 0 {
+        return false
+    }
+    let outer: i32 = flowc_cgen_enclosing_fn(arena, arena.nodes[id].start)
+    return outer == AST_NONE or arena.nodes[outer].ival == 0
+}
+
+# The environment and closure structs of lambda `id`.
+function flowc_cgen_emit_lambda_types(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    let lam_id: i32 = 0 - arena.nodes[id].name_start
+    # Emit environment struct.
+    flowc_cgen_puts(w, "typedef struct {\n")
+    let mut ci2: i32 = 0
+    let mut has_caps: i32 = 0
+    while ci2 < w[0].lambda_cap_count {
+        if w[0].lambda_cap_lambda[ci2] == lam_id {
+            let mut vty: i32 = AST_NONE
+            let vns: i32 = w[0].lambda_cap_start[ci2]
+            let vne: i32 = w[0].lambda_cap_end[ci2]
+            # The type comes from the binding the scan found, never
+            # from a same-spelling name in another function. A `let`
+            # with no annotation is typed as its own declaration is.
+            let decl: i32 = flowc_cgen_captured_decl(arena, src, vns, vne)
+            let mut wrote: i32 = 0
+            flowc_cgen_puts(w, "  ")
+            if decl != AST_NONE and (arena.nodes[decl].kind == AST_LET or arena.nodes[decl].kind == AST_PARAM) {
+                vty = flowc_cgen_var_decl_ty(arena, decl)
+                if vty == AST_NONE and arena.nodes[decl].kind == AST_LET {
+                    let dinit: i32 = arena.nodes[decl].b
+                    let held: i32 = w[0].cur_fn
+                    w[0].cur_fn = flowc_cgen_enclosing_fn(arena, vns)
+                    vty = flowc_cgen_infer_type_node(w, arena, src, dinit)
+                    if vty == AST_NONE {
+                        vty = flowc_cgen_infer_value_type(w, arena, src, dinit, 0)
+                    }
+                    if vty == AST_NONE {
+                        wrote = flowc_cgen_write_lit_type(w, arena, src, dinit)
+                    }
+                    w[0].cur_fn = held
+                }
+            }
+            if vty != AST_NONE {
+                flowc_cgen_emit_type(w, arena, src, vty)
+            } elif wrote == 0 {
+                flowc_cgen_puts(w, "int32_t")
+            }
+            flowc_cgen_putc(w, 32)
+            flowc_cgen_put_ident(w, src, vns, vne)
+            flowc_cgen_puts(w, ";\n")
+            has_caps = 1
+        }
+        ci2 = ci2 + 1
+    }
+    flowc_cgen_puts(w, "} lambda_")
+    flowc_cgen_put_lam(w, lam_id)
+    flowc_cgen_puts(w, "_env;\n")
+
+    # Emit closure struct.
+    flowc_cgen_puts(w, "typedef struct { ")
+    let ret_ty: i32 = arena.nodes[id].b
+    if ret_ty == AST_NONE {
+        flowc_cgen_puts(w, "void")
+    } else {
+        flowc_cgen_emit_type(w, arena, src, ret_ty)
+    }
+    flowc_cgen_puts(w, " (*fn)(")
+    if has_caps == 1 {
+        flowc_cgen_puts(w, "lambda_")
+        flowc_cgen_put_lam(w, lam_id)
+        flowc_cgen_puts(w, "_env*")
+    }
+    let mut param: i32 = arena.nodes[id].a
+    let mut first: i32 = 1
+    if has_caps == 1 {
+        first = 0
+    }
+    if param == AST_NONE and has_caps == 0 {
+        flowc_cgen_puts(w, "void")
+    }
+    while param != AST_NONE {
+        if first == 0 {
+            flowc_cgen_puts(w, ", ")
+        }
+        flowc_cgen_emit_type(w, arena, src, arena.nodes[param].b)
+        first = 0
+        param = arena.nodes[param].next
+    }
+    flowc_cgen_puts(w, "); ")
+    if has_caps == 1 {
+        flowc_cgen_puts(w, "lambda_")
+        flowc_cgen_put_lam(w, lam_id)
+        flowc_cgen_puts(w, "_env env; ")
+    }
+    flowc_cgen_puts(w, "} lambda_")
+    flowc_cgen_put_lam(w, lam_id)
+    flowc_cgen_puts(w, "_closure;\n\n")
+}
+
+# The head of lambda `id`'s function, up to its last parameter.
+function flowc_cgen_emit_lambda_head(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    let lam_id: i32 = 0 - arena.nodes[id].name_start
+    let ret_ty: i32 = arena.nodes[id].b
+    if ret_ty == AST_NONE {
+        flowc_cgen_puts(w, "void")
+    } else {
+        flowc_cgen_emit_type(w, arena, src, ret_ty)
+    }
+    flowc_cgen_puts(w, " __flowc_lambda_")
+    flowc_cgen_put_lam(w, lam_id)
+    flowc_cgen_putc(w, 40)
+    let mut param: i32 = arena.nodes[id].a
+    let mut first: i32 = 1
+    # A capturing lambda reads its captures through the
+    # environment the closure passes first (fn(&c.env, ...)).
+    if flowc_cgen_lambda_has_caps(w, lam_id) == 1 {
+        flowc_cgen_puts(w, "lambda_")
+        flowc_cgen_put_lam(w, lam_id)
+        flowc_cgen_puts(w, "_env* _env")
+        first = 0
+    }
+    while param != AST_NONE {
+        if first == 0 {
+            flowc_cgen_puts(w, ", ")
+        }
+        first = 0
+        flowc_cgen_emit_param(w, arena, src, param)
+        param = arena.nodes[param].next
+    }
+}
+
+# The body is written with cur_fn set to the lambda, so a name resolves to
+# its parameters and then to its captures. in_lambda holds the lambda's id,
+# so that capture checks are its own.
+function flowc_cgen_emit_lambda_body(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    flowc_cgen_emit_lambda_head(w, arena, src, id)
+    flowc_cgen_puts(w, ") ")
+    let saved_fn: i32 = w[0].cur_fn
+    w[0].cur_fn = id
+    w[0].in_lambda = 0 - arena.nodes[id].name_start
+    flowc_cgen_emit_block(w, arena, src, arena.nodes[id].c)
+    w[0].in_lambda = 0
+    w[0].cur_fn = saved_fn
+    flowc_cgen_putc(w, 10)
+}
+
+# The entry a closure value calls for a lambda with no captures.
+function flowc_cgen_emit_lambda_bridge(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    let ret: i32 = arena.nodes[id].b
+    let lam_id: i32 = 0 - arena.nodes[id].name_start
+    flowc_cgen_puts(w, "static ")
+    if ret == AST_NONE {
+        flowc_cgen_puts(w, "void")
+    } else {
+        flowc_cgen_emit_type(w, arena, src, ret)
+    }
+    flowc_cgen_puts(w, " __flowc_lambda_")
+    flowc_cgen_put_lam(w, lam_id)
+    flowc_cgen_puts(w, "_bridge(void* _env")
+    let mut p: i32 = arena.nodes[id].a
+    while p != AST_NONE {
+        flowc_cgen_puts(w, ", ")
+        flowc_cgen_emit_param(w, arena, src, p)
+        p = arena.nodes[p].next
+    }
+    flowc_cgen_puts(w, ") { (void)_env; ")
+    if flowc_cgen_ret_is_void(arena, src, ret) == 0 {
+        flowc_cgen_puts(w, "return ")
+    }
+    flowc_cgen_puts(w, "__flowc_lambda_")
+    flowc_cgen_put_lam(w, lam_id)
+    flowc_cgen_putc(w, 40)
+    p = arena.nodes[id].a
+    while p != AST_NONE {
+        flowc_cgen_put_ident(w, src, arena.nodes[p].name_start, arena.nodes[p].name_end)
+        p = arena.nodes[p].next
+        if p != AST_NONE {
+            flowc_cgen_puts(w, ", ")
+        }
+    }
+    flowc_cgen_puts(w, "); }\n")
+}
+
+# The lambdas of generic function `fn`, for the instance being written: what
+# its body needs with part 0, and the bodies with part 1.
+function flowc_cgen_emit_instance_lambdas(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, fn: i32, part: i32) {
+    for pass in 0..2 {
+        for id in 0..arena.len {
+            if arena.nodes[id].kind != AST_FN or arena.nodes[id].name_start >= 0 or flowc_cgen_enclosing_fn(arena, arena.nodes[id].start) != fn {
+                continue
+            }
+            if part == 1 {
+                if pass == 0 {
+                    flowc_cgen_emit_lambda_body(w, arena, src, id)
+                }
+            } elif pass == 0 {
+                flowc_cgen_emit_lambda_types(w, arena, src, id)
+            } else {
+                flowc_cgen_emit_lambda_head(w, arena, src, id)
+                flowc_cgen_puts(w, ");\n")
+                if flowc_cgen_uses_fat(arena) == 1 and flowc_cgen_lam_caps(w, 0 - arena.nodes[id].name_start) == 0 {
+                    flowc_cgen_emit_lambda_bridge(w, arena, src, id)
+                }
+            }
+        }
+    }
+}
+
 # Instantiate the generic function named [ns, ne) at the concrete types
 # conc[0..nconc) (type nodes), once per bundle (hash table `hashes`, and the
 # #ifndef guard across modules). Generic calls inside its body whose type
@@ -24269,7 +23991,24 @@ function flowc_cgen_mono_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ns: 
     # `x.m()` with x a type parameter calls the method of this instance.
     let bound_at: ptr<i32> = flowc_cgen_bind_bounded(w, arena, src, fn_id)
     flowc_cgen_emit_fn_proto(w, arena, src, fn_id)
+    let suffix: ptr<u8> = malloc(1024)
+    let mut side: CgenBuf = flowc_cgen_side_buf(w, suffix, 1023)
+    flowc_cgen_putc(&side, 95)
+    flowc_cgen_put_span(&side, src, ns, ne)
+    for at in 0..nconc {
+        flowc_cgen_putc(&side, 95)
+        flowc_cgen_put_type_mangle(&side, arena, src, conc[at])
+    }
+    suffix[side.len] = 0
+    if side.err != 0 {
+        w[0].err = 1
+    }
+    cgen_lam_suffix = suffix
+    flowc_cgen_emit_instance_lambdas(w, arena, src, fn_id, 0)
     flowc_cgen_emit_fn(w, arena, src, fn_id)
+    flowc_cgen_emit_instance_lambdas(w, arena, src, fn_id, 1)
+    cgen_lam_suffix = null
+    free(suffix)
     flowc_cgen_unbind_bounded(arena, bound_at)
     flowc_cgen_puts(w, "#endif\n")
     w[0].mono_ntp = save_ntp
