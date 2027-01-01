@@ -1,0 +1,100 @@
+# Proof for #2593: the runtime archive is built with any number of jobs into
+# the same members, a failing build leaves no archive, and a change compiles
+# only the objects it reaches. A header reaches all of them.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import "tools/flow_cli/toolchain.flow"
+
+function copy_dir(from: string, to: string) {
+    let _m: bool = mkdir_p(to)
+    let names: ptr<ProcStrs> = list_dir(from)
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        let p: string = from + "/" + sl_get(names, i)
+        if is_file(p) {
+            let _c: bool = copy_file(p, to + "/" + sl_get(names, i))
+        }
+        i = i + 1
+    }
+}
+
+function objects(root: string) -> i32 {
+    return sl_len(glob_suffix(root + "/build/flowc_runtime/obj", ".o"))
+}
+
+function build(root: string, driver: string, jobs: string) -> bool {
+    env_set("FLOW_RUNTIME_JOBS", jobs)
+    toolchain_init(root)
+    collect_cflags()
+    return flowc_runtime_archive(driver, "cc")
+}
+
+# The member list of the archive the last build named.
+function members() -> string {
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("ar", "t", rt_archive()))
+    let _r: i32 = t_run(c)
+    return read_text(t_out())
+}
+
+function runtime_objects() -> i32 {
+    if t_need_cc() != T_PASS {
+        return T_SKIP
+    }
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
+    let _r: i32 = t_run(c)
+    if t_rc() != 0 {
+        return T_FAIL
+    }
+    let host: string = s_chomp_all(read_text(t_out()))
+    let root: string = t_tmp() + "/rtroot"
+    copy_dir("runtime", root + "/runtime")
+    copy_dir("lib/runtime", root + "/lib/runtime")
+
+    # A driver that fails leaves no archive.
+    if build(root, "false", "4") { return T_FAIL }
+    if is_file(rt_archive()) { return T_FAIL }
+
+    if not build(root, host, "1") { return T_FAIL }
+    let one: string = members()
+    let count: i32 = objects(root)
+    if count < 2 { return T_FAIL }
+
+    # Eight jobs and no cache give the same members in the same order.
+    rm_rf(root + "/build")
+    if not build(root, host, "8") { return T_FAIL }
+    if not s_eq(members(), one) { return T_FAIL }
+    if objects(root) != count { return T_FAIL }
+
+    # A setting that is not a number means the default.
+    rm_rf(root + "/build")
+    if not build(root, host, "many") { return T_FAIL }
+    if not s_eq(members(), one) { return T_FAIL }
+
+    # One edited source adds one object.
+    let src: string = root + "/runtime/flow_concurrency.c"
+    let _e: bool = write_text(src, read_text(src) + "\nint flow_test_extra(void) { return 1; }\n")
+    if not build(root, host, "4") { return T_FAIL }
+    if objects(root) != count + 1 {
+        outln("objects after a source edit: " + s_itoa(objects(root)) + " from " + s_itoa(count))
+        return T_FAIL
+    }
+
+    # An edited header compiles every object again.
+    let header: string = root + "/runtime/flow_concurrency.h"
+    let _h: bool = write_text(header, read_text(header) + "\n/* edited */\n")
+    if not build(root, host, "4") { return T_FAIL }
+    if objects(root) != count + 1 + count {
+        outln("objects after a header edit: " + s_itoa(objects(root)) + " from " + s_itoa(count))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("runtime_objects")
+    t_start()
+    t_end("cached_by_source_and_header", runtime_objects())
+    t_done()
+    return 0
+}

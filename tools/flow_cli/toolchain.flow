@@ -922,6 +922,43 @@ function u32_str(v: u64) -> string {
     return s
 }
 
+# The native object cache of the runtime archive (#2593 phase 2). An object
+# is kept under a hash of its source (the C or assembly file, or the C that
+# flowc wrote for a Flow module), the compiler, the flags and every header
+# of runtime/, which is where all their local includes live. Beside it a
+# checksum, so a torn or damaged object is compiled again.
+function rt_obj_key(base: u64, source: string) -> string {
+    let f: ptr<Fnv> = malloc(8) as ptr<Fnv>
+    f.h = base
+    fnv_str(f, path_basename(source))
+    fnv_file(f, source)
+    return u32_str(f.h >> 32) + "-" + u32_str(f.h)
+}
+
+function rt_obj_sum(path: string) -> string {
+    let f: ptr<Fnv> = malloc(8) as ptr<Fnv>
+    f.h = 14695981039346656037
+    fnv_file(f, path)
+    return u32_str(f.h >> 32) + "-" + u32_str(f.h)
+}
+
+# Copy the cached object of `key` to `obj`. False when there is none whole.
+function rt_obj_take(store: string, key: string, obj: string) -> bool {
+    let kept: string = store + "/" + key + ".o"
+    if not is_file(kept) or not s_eq(read_text(kept + ".sum"), rt_obj_sum(kept)) {
+        return false
+    }
+    return copy_file(kept, obj)
+}
+
+function rt_obj_keep(store: string, key: string, obj: string) {
+    let kept: string = store + "/" + key + ".o"
+    let part: string = obj + ".keep"
+    if copy_file(obj, part) and move_file(part, kept) {
+        let _s: bool = write_text(kept + ".sum", rt_obj_sum(kept))
+    }
+}
+
 export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     concurrency_flags()
     gpu_link_flags()
@@ -965,6 +1002,16 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     # Apple's ld refuses the message stubs of LLVM's clang.
     fnv_str(fnv, "library\n" + cc_bin + "\n" + which(cc_bin) + "\n")
     fnv_str(fnv, sl_join(COLLECTED_CFLAGS, "\n") + "\n" + sl_join(CONC_CFLAGS, "\n") + "\n")
+    # The local includes of every source are the headers of runtime/.
+    let headers: ptr<ProcStrs> = glob_suffix(TC_ROOT + "/runtime", ".h")
+    sl_extend(headers, glob_suffix(TC_ROOT + "/runtime", ".inc"))
+    let mut hi: i32 = 0
+    while hi < sl_len(headers) {
+        fnv_str(fnv, path_basename(sl_get(headers, hi)))
+        fnv_file(fnv, sl_get(headers, hi))
+        hi = hi + 1
+    }
+    let obj_base: u64 = fnv.h
     fnv_str(fnv, sl_join(c_srcs, "\n") + "\n" + sl_join(flow_srcs, "\n") + "\n")
     let mut k: i32 = 0
     while k < sl_len(c_srcs) {
@@ -1052,9 +1099,42 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         sl_push(objs, tmp + "/c_" + base + ".o")
         m = m + 1
     }
-    if not runtime_jobs(emit, emit_logs, jobs, sl_of2("FLOWC_BUNDLE", "FLOWC_EXPORT")) or not runtime_jobs(native, cc_logs, jobs, sl_new()) {
+    if not runtime_jobs(emit, emit_logs, jobs, sl_of2("FLOWC_BUNDLE", "FLOWC_EXPORT")) {
         rm_rf(tmp)
         return false
+    }
+    # Only the objects the cache does not hold are compiled.
+    let store: string = rootdir + "/obj"
+    let keep: bool = mkdir_p(store)
+    let missed: ptr<ptr<ProcCmd>> = malloc(((count + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let missed_logs: ptr<ProcStrs> = sl_new()
+    let missed_keys: ptr<ProcStrs> = sl_new()
+    let missed_objs: ptr<ProcStrs> = sl_new()
+    let nflow: i32 = sl_len(flow_srcs)
+    let mut o: i32 = 0
+    while o < count {
+        let obj: string = sl_get(objs, o)
+        let mut source: string = path_drop_ext(obj) + ".c"
+        if o >= nflow {
+            source = sl_get(c_srcs, o - nflow)
+        }
+        let ok_key: string = rt_obj_key(obj_base, source)
+        if not (keep and rt_obj_take(store, ok_key, obj)) {
+            missed[sl_len(missed_objs)] = native[o]
+            sl_push(missed_logs, sl_get(cc_logs, o))
+            sl_push(missed_keys, ok_key)
+            sl_push(missed_objs, obj)
+        }
+        o = o + 1
+    }
+    if not runtime_jobs(missed, missed_logs, jobs, sl_new()) {
+        rm_rf(tmp)
+        return false
+    }
+    let mut q: i32 = 0
+    while keep and q < sl_len(missed_objs) {
+        rt_obj_keep(store, sl_get(missed_keys, q), sl_get(missed_objs, q))
+        q = q + 1
     }
     rm_f(tmp + "/libflowrt.a")
     let ar: ptr<ProcStrs> = sl_of3("ar", "rcs", tmp + "/libflowrt.a")
