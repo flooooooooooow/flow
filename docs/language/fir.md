@@ -57,6 +57,7 @@ sums `h[p+k*L]*x[j-k]` over `k`. No gain is applied. The state has
 | `mirror` | Doubled circular state read as one contiguous span. |
 | `block` | Taps read `x` directly. No delay line. |
 | `mask` | Circular state of a power of two length, the index masked. Never chosen. |
+| `reversed` | `block` with the taps copied in reverse. Strict adds in the plain order. `relaxed` walks both arrays upward. Never chosen. |
 | `fft` | Overlap-save on real input, two blocks to a transform. `relaxed` only, up to 1024 taps. |
 | `ola` | Overlap-add. `relaxed` only, up to 1024 taps. Never chosen. |
 | `transposed` | The state of the loop is the partial sums. `relaxed` only. Never chosen. |
@@ -88,14 +89,14 @@ The choice depends only on the tap count and the options. The compiler reads
 no information about the target. `form=` forces a form and `form=plain` opts
 out.
 
-From 16 taps a step holds four vectors. Below 128 taps the kernel also has a
-two vector copy, taken when a call has fewer than 64 samples. The bits are
-the same.
+A call of fewer than 65 samples lays the history and the input in one window
+and runs the same kernels over it, in a helper of its own. The bits are the
+same.
 
 The constants of the choice have a column for x86-64 and one for AArch64,
 equal today. `target=x86_64` or `target=aarch64`, or `FLOW_FIR_TARGET`, picks
 the column. `FLOW_FIR_COSTS=name=value,...` replaces a constant while
-calibrating: `wide_taps`, `narrow_max_taps`, `narrow_call`, `fft_taps`,
+calibrating: `wide_taps`, `narrow_call` (the short call limit), `fft_taps`,
 `fft_long_taps`, `fft_call`.
 
 Two options describe the program's use, and change the choice:
@@ -206,10 +207,12 @@ interpolates in 1024 points of a cycle, within `4.8e-6`.
 function both(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 ```
 
-The result is `second(first(x))`, computed 256 samples at a time through a
-stack buffer, so no buffer of the block's length lies between them. Both are
-filters of the shape `(z, x, y, n)`. With strict filters the bits are those of
-the two calls. The filters are still two loops.
+The result is `second(first(x))`. Both are filters of the shape
+`(z, x, y, n)`. With strict filters the bits are those of the two calls.
+
+Two `@biquad` filters of one literal section each, with the same `form=`, are
+written as one loop. `x` and `y` are then the same buffer or apart. Any other
+chain runs 256 samples at a time through a stack buffer.
 
 `@fir` and `@biquad` take `hz=`, the sample rate of the input. A chain of two
 different declared rates is refused, and so is a chain with a bank or a
@@ -233,16 +236,38 @@ tests hold the `transposed` form within `T * 1.2e-7 * sum|h|` of `plain`, and
 `fft` and `ola` within `64 * 1.2e-7 * sum|h|`, for `f32` at 33 taps. These are
 measured budgets for that case and are no proof for other lengths.
 
-`relaxed` allows more to a FIR filter. Equal or opposite mirrored
+`relaxed` allows more to a FIR filter, the phases of an interpolator included. Equal or opposite mirrored
 literal taps share one multiply, and zero taps are dropped (straight line
 kernels, up to 64 taps). `fft` becomes available. Results may differ in
 rounding, and for NaN, infinity and signed zero. An `fft` filter spreads a
 non-finite input over its whole transform.
 
-## Limits
+## Capability matrix
 
-No FFT as an operation of its own. Banks have one form. Fixed point has one
-form and FIR only. Filters use raw pointers, so nothing checks the length of a
-buffer, and no alignment is assumed.
-See `docs/project/dsp-lowering-inventory.md`, and
-`docs/project/adding-a-dsp-operation.md` to add a form.
+Implemented and tested:
+
+- `@fir` forms `plain`, `ring`, `split`, `mirror`, `block`, `mask`,
+  `reversed`, `fft`, `ola`, `transposed`, on C and MLIR.
+- Decimation and interpolation, `@biquad` cascades, banks, fixed point FIR,
+  oscillators, span signatures.
+- A recognised loop, automatic choice, remarks, opt out.
+
+Experimental:
+
+- `@chain`: one loop for two literal biquad sections only.
+- Per target cost columns: equal today.
+- The FIR-G graph tools: analysis only, they rewrite nothing.
+
+Unsupported:
+
+- Typed sample rates and channels: they are integers on a declaration, and the
+  type system has no place for them yet.
+- Domain operations in the production IR: filters are expanded to source
+  before parsing.
+- Dead channel removal: it needs every use of an output, which no pass tracks.
+- Instruction, register and cache model: the choice uses measured thresholds.
+- Alignment metadata: Flow source cannot state an alignment.
+- Proofs: equivalence is checked by test.
+- Memory and hardware counters: the harness reads time and symbol size.
+
+To add a form, see `docs/project/adding-a-dsp-operation.md`.

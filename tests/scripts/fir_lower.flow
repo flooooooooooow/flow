@@ -90,11 +90,16 @@ function traps(name: string, source: string) -> i32 {
 # The representation reaches the C the production compiler writes: the block
 # form has two vectors of sums, and split has no wrap test.
 function emitted(name: string, attr: string, wanted: string) -> i32 {
+    return emitted_source(name, program(attr, ""), wanted, true)
+}
+
+# The C of `source` holds `wanted`, or does not when `has` is false.
+function emitted_source(name: string, source: string, wanted: string, has: bool) -> i32 {
     let need: i32 = t_need_cc()
     if need != T_PASS {
         return need
     }
-    if compile_program(name, program(attr, "")) != 0 {
+    if compile_program(name, source) != 0 {
         t_cat(t_out())
         t_cat(t_err())
         forget(name)
@@ -102,8 +107,8 @@ function emitted(name: string, attr: string, wanted: string) -> i32 {
     }
     let c: string = read_text("build/fir_lower_probe_" + name + ".c")
     forget(name)
-    if not a_contains(c, wanted) {
-        outln(name + ": the generated C does not hold: " + wanted)
+    if a_contains(c, wanted) != has {
+        outln(name + ": the generated C and this text disagree: " + wanted)
         return T_FAIL
     }
     return T_PASS
@@ -200,7 +205,7 @@ function main() -> i32 {
     t_end("mirror_buffer", emitted("mirror", "@fir(0.25, 0.5, 0.25, form=mirror)", "__fb["))
     t_end("body_not_empty", refused("body", program("@fir(0.5)", " return "), "the body is empty"))
     t_end("not_a_float", refused("literal", program("@fir(half)", ""), "a tap is a float literal"))
-    t_end("unknown_form", refused("form", program("@fir(0.5, form=warp)", ""), "form= is plain, ring, split, mirror, block, fft, transposed, ola or mask"))
+    t_end("unknown_form", refused("form", program("@fir(0.5, form=warp)", ""), "form= is plain, ring, split, mirror, block, reversed, fft, transposed, ola or mask"))
     t_end("count_missing", refused("count", program("@fir(taps=x)", ""), "taps= with count="))
     t_end("wrong_signature", refused("signature", "@fir(0.5)\nfunction f(x: ptr<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    return 0\n}\n", "the parameters end with the state, input, output and count"))
     t_end("fft_needs_relaxed", refused("fft", program("@fir(0.5, 0.5, form=fft)", ""), "it needs relaxed"))
@@ -218,6 +223,9 @@ function main() -> i32 {
     t_end("cost_narrow_call", choice("narrow", "@fir(taps=x, count=64)", "narrow_call=77", "< 77", true))
     t_end("cost_fft_taps", choice("fft_taps", "@fir(taps=x, count=512, relaxed)", "fft_taps=512", "__fir_fft_f", true))
     t_end("chain_rates_differ", refused("rates", "@biquad(0.2, 0.4, 0.2, -0.5, 0.25, hz=48000)\nfunction a(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\n@biquad(0.2, 0.4, 0.2, -0.5, 0.25, hz=44100)\nfunction b(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\n@chain(a, b)\nfunction c(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    return 0\n}\n", "different hz="))
+    t_end("chain_is_one_loop", emitted_source("fused_c", "@biquad(0.2, 0.4, 0.2, -0.5, 0.25)\nfunction a(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\n@chain(a, a)\nfunction f(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    return 0\n}\n", "__chain_f", true))
+    t_end("halfband_strict_keeps_taps", emitted_source("halfband_c", program("@fir(0.25, 0.0, 0.5, 0.0, 0.25, interpolate=2)", ""), "__fh[4]", true))
+    t_end("halfband_folds", emitted_source("folded_c", program("@fir(0.25, 0.0, 0.5, 0.0, 0.25, interpolate=2, relaxed)", ""), "__fh[4]", false))
     t_end("short_span_traps", traps("span", "@fir(0.5, 0.5)\nfunction f(z: span<f32>, x: span<f32>, y: span<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    let mut z: array<f32, 1> = [0.0]\n    let mut x: array<f32, 4> = [0.0; 4]\n    let mut y: array<f32, 4> = [0.0; 4]\n    f(z, x, y, 5)\n    return 0\n}\n"))
     t_end("long_strict_is_direct", emitted("direct_c", "@fir(taps=x, count=256)", "__fir_blk_f"))
     t_end("block_pointers_restrict", emitted("restrict_c", "@fir(0.5, 0.5)", "restrict"))

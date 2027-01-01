@@ -55,7 +55,514 @@ function rounded() -> i32 {
     return 0
 }
 
+@fir(taps=h, count=5, form=plain)
+function want_f32_5(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=5, form=reversed)
+function rev_f32_5(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=5, form=reversed, relaxed)
+function fwd_f32_5(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=40, form=plain)
+function want_f32_40(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=40, form=reversed)
+function rev_f32_40(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=40, form=reversed, relaxed)
+function fwd_f32_40(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=200, form=plain)
+function want_f32_200(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=200, form=reversed)
+function rev_f32_200(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=200, form=reversed, relaxed)
+function fwd_f32_200(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=40, form=plain)
+function want_f64_40(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=40, form=reversed)
+function rev_f64_40(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(taps=h, count=40, form=reversed, relaxed)
+function fwd_f64_40(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(0.01, 0.0, -0.05, 0.0, 0.29, 0.5, 0.29, 0.0, -0.05, 0.0, 0.01, interpolate=2, form=plain)
+function want_interpolate(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(0.01, 0.0, -0.05, 0.0, 0.29, 0.5, 0.29, 0.0, -0.05, 0.0, 0.01, decimate=2, form=plain)
+function want_decimate(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(0.01, 0.0, -0.05, 0.0, 0.29, 0.5, 0.29, 0.0, -0.05, 0.0, 0.01, interpolate=2)
+function strict_interpolate(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(0.01, 0.0, -0.05, 0.0, 0.29, 0.5, 0.29, 0.0, -0.05, 0.0, 0.01, decimate=2)
+function strict_decimate(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(0.01, 0.0, -0.05, 0.0, 0.29, 0.5, 0.29, 0.0, -0.05, 0.0, 0.01, interpolate=2, relaxed)
+function relaxed_interpolate(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(0.01, 0.0, -0.05, 0.0, 0.29, 0.5, 0.29, 0.0, -0.05, 0.0, 0.01, decimate=2, relaxed)
+function relaxed_decimate(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad(0.2, 0.4, 0.2, -0.5, 0.25, form=df2t)
+function one_df2t(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad(0.3, -0.1, 0.05, 0.2, 0.1, form=df2t)
+function two_df2t(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@chain(one_df2t, two_df2t)
+function both_df2t(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad(0.2, 0.4, 0.2, -0.5, 0.25, form=df1)
+function one_df1(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad(0.3, -0.1, 0.05, 0.2, 0.1, form=df1)
+function two_df1(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@chain(one_df1, two_df1)
+function both_df1(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad(0.2, 0.4, 0.2, -0.5, 0.25, form=df2)
+function one_df2(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad(0.3, -0.1, 0.05, 0.2, 0.1, form=df2)
+function two_df2(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@chain(one_df2, two_df2)
+function both_df2(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+# Calls of these lengths, most of them short.
+function piece(k: i32) -> i32 {
+    let sizes: array<i32, 10> = [1, 2, 3, 5, 8, 31, 64, 65, 7, 90]
+    return sizes[k % 10]
+}
+
+function reversed_0() -> i32 {
+    let mut h: array<f32, 200> = [0.0; 200]
+    let mut zw: array<f32, 200> = [0.0; 200]
+    let mut zr: array<f32, 200> = [0.0; 200]
+    let mut zf: array<f32, 200> = [0.0; 200]
+    let mut x: array<f32, 600> = [0.0; 600]
+    let mut w: array<f32, 600> = [0.0; 600]
+    let mut r: array<f32, 600> = [0.0; 600]
+    let mut f: array<f32, 600> = [0.0; 600]
+    for i in 0 to 200 {
+        h[i] = (((i * 31) % 89) as f32) / 977.0 - 0.04
+    }
+    for i in 0 to 600 {
+        x[i] = (((i * 577) % 1009) as f32) / 313.0 - 1.6
+    }
+    want_f32_5(&h[0], &zw[0], &x[0], &w[0], 600)
+    let mut at: i32 = 0
+    let mut k: i32 = 0
+    while at < 600 {
+        let mut m: i32 = piece(k)
+        if m > 600 - at {
+            m = 600 - at
+        }
+        rev_f32_5(&h[0], &zr[0], &x[at], &r[at], m)
+        fwd_f32_5(&h[0], &zf[0], &x[at], &f[at], m)
+        at = at + m
+        k = k + 1
+    }
+    for i in 0 to 600 {
+        if r[i] != w[i] {
+            return 10
+        }
+        let d: f32 = f[i] - w[i]
+        if d > 0.001 or d < -0.001 {
+            return 11
+        }
+    }
+    for i in 0 to 4 {
+        if zr[i] != zw[i] or zf[i] != zw[i] {
+            return 12
+        }
+    }
+    return 0
+}
+
+function reversed_1() -> i32 {
+    let mut h: array<f32, 200> = [0.0; 200]
+    let mut zw: array<f32, 200> = [0.0; 200]
+    let mut zr: array<f32, 200> = [0.0; 200]
+    let mut zf: array<f32, 200> = [0.0; 200]
+    let mut x: array<f32, 600> = [0.0; 600]
+    let mut w: array<f32, 600> = [0.0; 600]
+    let mut r: array<f32, 600> = [0.0; 600]
+    let mut f: array<f32, 600> = [0.0; 600]
+    for i in 0 to 200 {
+        h[i] = (((i * 31) % 89) as f32) / 977.0 - 0.04
+    }
+    for i in 0 to 600 {
+        x[i] = (((i * 577) % 1009) as f32) / 313.0 - 1.6
+    }
+    want_f32_40(&h[0], &zw[0], &x[0], &w[0], 600)
+    let mut at: i32 = 0
+    let mut k: i32 = 0
+    while at < 600 {
+        let mut m: i32 = piece(k)
+        if m > 600 - at {
+            m = 600 - at
+        }
+        rev_f32_40(&h[0], &zr[0], &x[at], &r[at], m)
+        fwd_f32_40(&h[0], &zf[0], &x[at], &f[at], m)
+        at = at + m
+        k = k + 1
+    }
+    for i in 0 to 600 {
+        if r[i] != w[i] {
+            return 13
+        }
+        let d: f32 = f[i] - w[i]
+        if d > 0.001 or d < -0.001 {
+            return 14
+        }
+    }
+    for i in 0 to 39 {
+        if zr[i] != zw[i] or zf[i] != zw[i] {
+            return 15
+        }
+    }
+    return 0
+}
+
+function reversed_2() -> i32 {
+    let mut h: array<f32, 200> = [0.0; 200]
+    let mut zw: array<f32, 200> = [0.0; 200]
+    let mut zr: array<f32, 200> = [0.0; 200]
+    let mut zf: array<f32, 200> = [0.0; 200]
+    let mut x: array<f32, 600> = [0.0; 600]
+    let mut w: array<f32, 600> = [0.0; 600]
+    let mut r: array<f32, 600> = [0.0; 600]
+    let mut f: array<f32, 600> = [0.0; 600]
+    for i in 0 to 200 {
+        h[i] = (((i * 31) % 89) as f32) / 977.0 - 0.04
+    }
+    for i in 0 to 600 {
+        x[i] = (((i * 577) % 1009) as f32) / 313.0 - 1.6
+    }
+    want_f32_200(&h[0], &zw[0], &x[0], &w[0], 600)
+    let mut at: i32 = 0
+    let mut k: i32 = 0
+    while at < 600 {
+        let mut m: i32 = piece(k)
+        if m > 600 - at {
+            m = 600 - at
+        }
+        rev_f32_200(&h[0], &zr[0], &x[at], &r[at], m)
+        fwd_f32_200(&h[0], &zf[0], &x[at], &f[at], m)
+        at = at + m
+        k = k + 1
+    }
+    for i in 0 to 600 {
+        if r[i] != w[i] {
+            return 16
+        }
+        let d: f32 = f[i] - w[i]
+        if d > 0.001 or d < -0.001 {
+            return 17
+        }
+    }
+    for i in 0 to 199 {
+        if zr[i] != zw[i] or zf[i] != zw[i] {
+            return 18
+        }
+    }
+    return 0
+}
+
+function reversed_3() -> i32 {
+    let mut h: array<f64, 200> = [0.0; 200]
+    let mut zw: array<f64, 200> = [0.0; 200]
+    let mut zr: array<f64, 200> = [0.0; 200]
+    let mut zf: array<f64, 200> = [0.0; 200]
+    let mut x: array<f64, 600> = [0.0; 600]
+    let mut w: array<f64, 600> = [0.0; 600]
+    let mut r: array<f64, 600> = [0.0; 600]
+    let mut f: array<f64, 600> = [0.0; 600]
+    for i in 0 to 200 {
+        h[i] = (((i * 31) % 89) as f64) / 977.0 - 0.04
+    }
+    for i in 0 to 600 {
+        x[i] = (((i * 577) % 1009) as f64) / 313.0 - 1.6
+    }
+    want_f64_40(&h[0], &zw[0], &x[0], &w[0], 600)
+    let mut at: i32 = 0
+    let mut k: i32 = 0
+    while at < 600 {
+        let mut m: i32 = piece(k)
+        if m > 600 - at {
+            m = 600 - at
+        }
+        rev_f64_40(&h[0], &zr[0], &x[at], &r[at], m)
+        fwd_f64_40(&h[0], &zf[0], &x[at], &f[at], m)
+        at = at + m
+        k = k + 1
+    }
+    for i in 0 to 600 {
+        if r[i] != w[i] {
+            return 19
+        }
+        let d: f64 = f[i] - w[i]
+        if d > 0.001 or d < -0.001 {
+            return 20
+        }
+    }
+    for i in 0 to 39 {
+        if zr[i] != zw[i] or zf[i] != zw[i] {
+            return 21
+        }
+    }
+    return 0
+}
+
+function halfband_interpolate() -> i32 {
+    let mut zw: array<f32, 10> = [0.0; 10]
+    let mut zs: array<f32, 10> = [0.0; 10]
+    let mut zr: array<f32, 10> = [0.0; 10]
+    let mut x: array<f32, 300> = [0.0; 300]
+    let mut w: array<f32, 600> = [0.0; 600]
+    let mut s: array<f32, 600> = [0.0; 600]
+    let mut y: array<f32, 600> = [0.0; 600]
+    for i in 0 to 300 {
+        x[i] = (((i * 577) % 1009) as f32) / 313.0 - 1.6
+    }
+    want_interpolate(&zw[0], &x[0], &w[0], 300)
+    let mut at: i32 = 0
+    let mut k: i32 = 0
+    while at < 300 {
+        let mut m: i32 = piece(k)
+        if m > 300 - at {
+            m = 300 - at
+        }
+        strict_interpolate(&zs[0], &x[at], &s[at * 2], m)
+        relaxed_interpolate(&zr[0], &x[at], &y[at * 2], m)
+        at = at + m
+        k = k + 1
+    }
+    for i in 0 to 600 {
+        if s[i] != w[i] {
+            return 30
+        }
+        let d: f32 = y[i] - w[i]
+        if d > 0.00001 or d < -0.00001 {
+            return 31
+        }
+    }
+    return 0
+}
+
+function halfband_decimate() -> i32 {
+    let mut zw: array<f32, 10> = [0.0; 10]
+    let mut zs: array<f32, 10> = [0.0; 10]
+    let mut zr: array<f32, 10> = [0.0; 10]
+    let mut x: array<f32, 600> = [0.0; 600]
+    let mut w: array<f32, 300> = [0.0; 300]
+    let mut s: array<f32, 300> = [0.0; 300]
+    let mut y: array<f32, 300> = [0.0; 300]
+    for i in 0 to 600 {
+        x[i] = (((i * 577) % 1009) as f32) / 313.0 - 1.6
+    }
+    want_decimate(&zw[0], &x[0], &w[0], 300)
+    let mut at: i32 = 0
+    let mut k: i32 = 0
+    while at < 300 {
+        let mut m: i32 = piece(k)
+        if m > 300 - at {
+            m = 300 - at
+        }
+        strict_decimate(&zs[0], &x[at * 2], &s[at], m)
+        relaxed_decimate(&zr[0], &x[at * 2], &y[at], m)
+        at = at + m
+        k = k + 1
+    }
+    for i in 0 to 300 {
+        if s[i] != w[i] {
+            return 32
+        }
+        let d: f32 = y[i] - w[i]
+        if d > 0.00001 or d < -0.00001 {
+            return 33
+        }
+    }
+    return 0
+}
+
+function fused_df2t() -> i32 {
+    let mut za: array<f32, 4> = [0.0; 4]
+    let mut zb: array<f32, 8> = [0.0; 8]
+    let mut ya: array<f32, 4> = [0.0; 4]
+    let mut yb: array<f32, 8> = [0.0; 8]
+    let mut x: array<f32, 600> = [0.0; 600]
+    let mut t: array<f32, 600> = [0.0; 600]
+    let mut w: array<f32, 600> = [0.0; 600]
+    let mut y: array<f32, 600> = [0.0; 600]
+    for i in 0 to 600 {
+        x[i] = (((i * 577) % 1009) as f32) / 313.0 - 1.6
+        y[i] = x[i]
+    }
+    one_df2t(&ya[0], &x[0], &t[0], 600)
+    two_df2t(&yb[0], &t[0], &w[0], 600)
+    let mut at: i32 = 0
+    let mut k: i32 = 0
+    while at < 600 {
+        let mut m: i32 = piece(k)
+        if m > 600 - at {
+            m = 600 - at
+        }
+        both_df2t(&za[0], &zb[0], &y[at], &y[at], m)
+        at = at + m
+        k = k + 1
+    }
+    for i in 0 to 600 {
+        if y[i] != w[i] {
+            return 40
+        }
+    }
+    for i in 0 to 2 {
+        if za[i] != ya[i] {
+            return 41
+        }
+    }
+    for i in 0 to 4 {
+        if zb[i] != yb[i] {
+            return 42
+        }
+    }
+    return 0
+}
+
+function fused_df1() -> i32 {
+    let mut za: array<f32, 4> = [0.0; 4]
+    let mut zb: array<f32, 8> = [0.0; 8]
+    let mut ya: array<f32, 4> = [0.0; 4]
+    let mut yb: array<f32, 8> = [0.0; 8]
+    let mut x: array<f32, 600> = [0.0; 600]
+    let mut t: array<f32, 600> = [0.0; 600]
+    let mut w: array<f32, 600> = [0.0; 600]
+    let mut y: array<f32, 600> = [0.0; 600]
+    for i in 0 to 600 {
+        x[i] = (((i * 577) % 1009) as f32) / 313.0 - 1.6
+        y[i] = x[i]
+    }
+    one_df1(&ya[0], &x[0], &t[0], 600)
+    two_df1(&yb[0], &t[0], &w[0], 600)
+    let mut at: i32 = 0
+    let mut k: i32 = 0
+    while at < 600 {
+        let mut m: i32 = piece(k)
+        if m > 600 - at {
+            m = 600 - at
+        }
+        both_df1(&za[0], &zb[0], &y[at], &y[at], m)
+        at = at + m
+        k = k + 1
+    }
+    for i in 0 to 600 {
+        if y[i] != w[i] {
+            return 43
+        }
+    }
+    for i in 0 to 4 {
+        if za[i] != ya[i] {
+            return 44
+        }
+    }
+    for i in 0 to 8 {
+        if zb[i] != yb[i] {
+            return 45
+        }
+    }
+    return 0
+}
+
+function fused_df2() -> i32 {
+    let mut za: array<f32, 4> = [0.0; 4]
+    let mut zb: array<f32, 8> = [0.0; 8]
+    let mut ya: array<f32, 4> = [0.0; 4]
+    let mut yb: array<f32, 8> = [0.0; 8]
+    let mut x: array<f32, 600> = [0.0; 600]
+    let mut t: array<f32, 600> = [0.0; 600]
+    let mut w: array<f32, 600> = [0.0; 600]
+    let mut y: array<f32, 600> = [0.0; 600]
+    for i in 0 to 600 {
+        x[i] = (((i * 577) % 1009) as f32) / 313.0 - 1.6
+        y[i] = x[i]
+    }
+    one_df2(&ya[0], &x[0], &t[0], 600)
+    two_df2(&yb[0], &t[0], &w[0], 600)
+    let mut at: i32 = 0
+    let mut k: i32 = 0
+    while at < 600 {
+        let mut m: i32 = piece(k)
+        if m > 600 - at {
+            m = 600 - at
+        }
+        both_df2(&za[0], &zb[0], &y[at], &y[at], m)
+        at = at + m
+        k = k + 1
+    }
+    for i in 0 to 600 {
+        if y[i] != w[i] {
+            return 46
+        }
+    }
+    for i in 0 to 2 {
+        if za[i] != ya[i] {
+            return 47
+        }
+    }
+    for i in 0 to 4 {
+        if zb[i] != yb[i] {
+            return 48
+        }
+    }
+    return 0
+}
+
 function main() -> i32 {
+    let r_reversed_0: i32 = reversed_0()
+    if r_reversed_0 != 0 {
+        return r_reversed_0
+    }
+    let r_reversed_1: i32 = reversed_1()
+    if r_reversed_1 != 0 {
+        return r_reversed_1
+    }
+    let r_reversed_2: i32 = reversed_2()
+    if r_reversed_2 != 0 {
+        return r_reversed_2
+    }
+    let r_reversed_3: i32 = reversed_3()
+    if r_reversed_3 != 0 {
+        return r_reversed_3
+    }
+    let r_halfband_interpolate: i32 = halfband_interpolate()
+    if r_halfband_interpolate != 0 {
+        return r_halfband_interpolate
+    }
+    let r_halfband_decimate: i32 = halfband_decimate()
+    if r_halfband_decimate != 0 {
+        return r_halfband_decimate
+    }
+    let r_fused_df2t: i32 = fused_df2t()
+    if r_fused_df2t != 0 {
+        return r_fused_df2t
+    }
+    let r_fused_df1: i32 = fused_df1()
+    if r_fused_df1 != 0 {
+        return r_fused_df1
+    }
+    let r_fused_df2: i32 = fused_df2()
+    if r_fused_df2 != 0 {
+        return r_fused_df2
+    }
     if rounded() != 0 {
         return rounded()
     }

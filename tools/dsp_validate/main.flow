@@ -27,9 +27,9 @@ function ptrs(t: string) -> string {
 # One filter: its plain declaration, a random other form, and a function that
 # compares them.
 function one(k: i32) -> string {
-    let forms: ptr<ProcStrs> = s_words("ring split mirror mask block auto")
+    let forms: ptr<ProcStrs> = s_words("ring split mirror mask block reversed auto")
     let taps: i32 = 1 + roll(if roll(4) == 0 { 300 } else { 40 })
-    let form: string = sl_get(forms, roll(6))
+    let form: string = sl_get(forms, roll(7))
     let t: string = if roll(3) == 0 { "f64" } else { "f32" }
     let id: string = s_itoa(k)
     let mut extra: string = ""

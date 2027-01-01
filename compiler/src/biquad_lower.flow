@@ -27,7 +27,7 @@
 import .fir_lower {
     FirGen, fir_put, fir_puts, fir_span, fir_int, fir_num, fir_param, fir_x, fir_y, fir_z, fir_n,
     fir_elem, fir_skip, fir_word_end, fir_word_is, fir_is_literal, fir_number, fir_param_named,
-    fir_ptr_elem, fir_header, fir_run, fir_newlines, fir_fail, fir_remarks_on, fir_note, fir_note_name, fir_tpl, fir_span_guard, fir_dsp_note
+    fir_ptr_elem, fir_header, fir_run, fir_newlines, fir_swap, fir_fail, fir_remarks_on, fir_note, fir_note_name, fir_tpl, fir_span_guard, fir_dsp_note, fir_find
 }
 
 extern {
@@ -42,6 +42,10 @@ const BQ_MAX_SECTIONS: i32 = 64
 # 4, 8 and 16 sections tools/fir_bench measured the section order equal or
 # slower, so it is chosen only by order=section.
 const BQ_SAMPLE_SECTIONS: i32 = 64
+# A chain is written as one loop up to this many sections in all. At 2 it is
+# ahead on AArch64 from 64 samples a call and mixed on x86-64, see
+# docs/project/dsp-lowering-benchmarks.md.
+const BQ_FUSE_SECTIONS: i32 = 2
 
 const BQ_DF2T: i32 = 0
 const BQ_DF1: i32 = 1
@@ -559,6 +563,7 @@ function bq_expand(g: ptr<FirGen>, at: i32, bank: i32) -> i32 {
     g.unstable = 0
     g.lanes = 1
     g.hz = 0
+    g.reversed = 0
     g.taps = 0
     g.np = 0
     g.form = BQ_DF2T
@@ -649,10 +654,223 @@ function bq_expand(g: ptr<FirGen>, at: i32, bank: i32) -> i32 {
     return brace + 1
 }
 
+# ── A chain of two cascades in one loop ───────────────────────────
+#
+# `@chain(a, b)` of two `@biquad` filters of literal coefficients is one
+# cascade: the sections of a, then those of b, the same operations in the
+# same order for every sample, so the bits are those of the two calls. The
+# later pass lowers the synthetic filter. Any other chain is left alone, for
+# the pass that runs the two through a buffer.
+
+# The offset past the `(` of the @biquad above `function NAME`, or -1.
+function bq_attribute(g: ptr<FirGen>, s: i32, e: i32) -> i32 {
+    let mut at: i32 = fir_find(g, 0, "biquad")
+    while at >= 0 {
+        let mut k: i32 = at + 7
+        while k < g.n and g.src[k] != 41 {
+            k = k + 1
+        }
+        let mut h: i32 = fir_skip(g, k + 1)
+        if h < g.n and fir_word_is(g, h, fir_word_end(g, h), "export") == 1 {
+            h = fir_skip(g, fir_word_end(g, h))
+        }
+        if h < g.n and fir_word_is(g, h, fir_word_end(g, h), "function") == 1 {
+            let nm: i32 = fir_skip(g, fir_word_end(g, h))
+            if fir_word_end(g, nm) - nm == e - s {
+                let mut j: i32 = 0
+                while j < e - s and g.src[nm + j] == g.src[s + j] {
+                    j = j + 1
+                }
+                if j == e - s {
+                    return at + 8
+                }
+            }
+        }
+        at = fir_find(g, at + 1, "biquad")
+    }
+    return 0 - 1
+}
+
+# Appends the literal coefficients of the attribute at i to lit_s and lit_e,
+# from g.taps on. `form` gets the form and `hz` the rate. 0 when the filter
+# is anything a plain cascade is not.
+function bq_literals(g: ptr<FirGen>, i: i32, form: ptr<i32>, hz: ptr<i32>) -> i32 {
+    let first: i32 = g.taps
+    let mut k: i32 = i
+    form[0] = BQ_DF2T
+    hz[0] = 0
+    while k < g.n {
+        k = fir_skip(g, k)
+        let s: i32 = k
+        while k < g.n and g.src[k] != 44 and g.src[k] != 41 and g.src[k] != 35 {
+            k = k + 1
+        }
+        let mut e: i32 = k
+        while e > s and (g.src[e - 1] == 32 or g.src[e - 1] == 9 or g.src[e - 1] == 10 or g.src[e - 1] == 13) {
+            e = e - 1
+        }
+        k = fir_skip(g, k)
+        if e > s {
+            let c: i32 = g.src[s] as i32
+            if c == 45 or c == 46 or (c >= 48 and c <= 57) {
+                if g.taps >= BQ_MAX_SECTIONS * 5 {
+                    return 0
+                }
+                g.lit_s[g.taps] = s
+                g.lit_e[g.taps] = e
+                g.taps = g.taps + 1
+            } elif fir_word_is(g, s, fir_word_end(g, s), "form") == 1 {
+                let v: i32 = fir_skip(g, fir_skip(g, fir_word_end(g, s)) + 1)
+                if fir_word_is(g, v, e, "df1") == 1 {
+                    form[0] = BQ_DF1
+                } elif fir_word_is(g, v, e, "df2") == 1 {
+                    form[0] = BQ_DF2
+                } elif fir_word_is(g, v, e, "df2t") == 0 {
+                    return 0
+                }
+            } elif fir_word_is(g, s, fir_word_end(g, s), "hz") == 1 {
+                let v: i32 = fir_skip(g, fir_skip(g, fir_word_end(g, s)) + 1)
+                hz[0] = fir_number(g, v, e, 100000000)
+            } else {
+                return 0
+            }
+        }
+        if k >= g.n or g.src[k] != 44 {
+            break
+        }
+        k = k + 1
+    }
+    return if g.taps > first and (g.taps - first) % 5 == 0 { 1 } else { 0 }
+}
+
+# The element type of the filter whose attribute items start at i: 32, 64,
+# or 0 for one with spans.
+function bq_element(g: ptr<FirGen>, i: i32) -> i32 {
+    let mut k: i32 = i
+    while k < g.n and g.src[k] != 41 {
+        k = k + 1
+    }
+    if fir_header(g, i, fir_skip(g, k + 1), "biquad") < 0 or g.spans == 1 or g.np != 4 {
+        return 0
+    }
+    return if g.is_f64 == 1 { 64 } else { 32 }
+}
+
+# 1 and the expansion when the chain at `at` fuses, else 0.
+function bq_fuse(g: ptr<FirGen>, at: i32, end: ptr<i32>) -> i32 {
+    let a: i32 = fir_skip(g, at + 7)
+    let ae: i32 = fir_word_end(g, a)
+    let comma: i32 = fir_skip(g, ae)
+    if ae == a or comma >= g.n or g.src[comma] != 44 {
+        return 0
+    }
+    let b: i32 = fir_skip(g, comma + 1)
+    let be: i32 = fir_word_end(g, b)
+    let close: i32 = fir_skip(g, be)
+    if be == b or close >= g.n or g.src[close] != 41 {
+        return 0
+    }
+    let ia: i32 = bq_attribute(g, a, ae)
+    let ib: i32 = bq_attribute(g, b, be)
+    if ia < 0 or ib < 0 {
+        return 0
+    }
+    let form: ptr<i32> = malloc(8) as ptr<i32>
+    let hz: ptr<i32> = malloc(8) as ptr<i32>
+    g.taps = 0
+    let mut ok: i32 = bq_literals(g, ia, &form[0], &hz[0])
+    let first: i32 = g.taps / 5
+    if ok == 1 {
+        ok = bq_literals(g, ib, &form[1], &hz[1])
+    }
+    let total: i32 = g.taps / 5
+    let shape: i32 = form[0]
+    if ok == 1 and (form[0] != form[1] or total > BQ_FUSE_SECTIONS or (hz[0] > 0 and hz[1] > 0 and hz[0] != hz[1])) {
+        ok = 0
+    }
+    free(form as ptr<u8>)
+    free(hz as ptr<u8>)
+    if ok == 0 {
+        return 0
+    }
+    let ea: i32 = bq_element(g, ia)
+    let eb: i32 = bq_element(g, ib)
+    let head: i32 = fir_skip(g, close + 1)
+    if ea == 0 or ea != eb {
+        return 0
+    }
+    let body: i32 = fir_header(g, at, head, "chain")
+    if body < 0 or g.np != 5 or (if g.is_f64 == 1 { 64 } else { 32 }) != ea or fir_ptr_elem(g, 0) != ea {
+        return 0
+    }
+    let brace: i32 = fir_skip(g, body + 1)
+    if brace >= g.n or g.src[brace] != 125 {
+        return 0
+    }
+    let each: i32 = if shape == BQ_DF1 { 4 } else { 2 }
+    let c1: i32 = first * each
+    let c2: i32 = (total - first) * each
+    fir_newlines(g, at, head)
+    fir_span(g, head, body + 1)
+    fir_tpl(g, " if $n > 0 { let mut __cz: array<$e, ")
+    fir_num(g, "", c1 + c2, ">")
+    fir_num(g, " for __fj in 0 to ", c1, " { __cz[__fj] = ")
+    fir_param(g, 0)
+    fir_num(g, "[__fj] } for __fj in 0 to ", c2, " { ")
+    fir_num(g, "__cz[", c1, " + __fj] = ")
+    fir_z(g)
+    fir_puts(g, "[__fj] } __chain_")
+    fir_span(g, g.nm_s, g.nm_e)
+    fir_tpl(g, "(&__cz[0], $x, $y, $n)")
+    fir_num(g, " for __fj in 0 to ", c1, " { ")
+    fir_param(g, 0)
+    fir_num(g, "[__fj] = __cz[__fj] } for __fj in 0 to ", c2, " { ")
+    fir_z(g)
+    fir_num(g, "[__fj] = __cz[", c1, " + __fj] } } ")
+    fir_newlines(g, body + 1, brace)
+    fir_put(g, 125)
+    fir_swap(g)
+    fir_puts(g, "\n@biquad(")
+    for j in 0 to total * 5 {
+        fir_span(g, g.lit_s[j], g.lit_e[j])
+        fir_puts(g, ", ")
+    }
+    if shape == BQ_DF1 {
+        fir_puts(g, "form=df1")
+    } elif shape == BQ_DF2 {
+        fir_puts(g, "form=df2")
+    } else {
+        fir_puts(g, "form=df2t")
+    }
+    fir_puts(g, ")\nfunction __chain_")
+    fir_span(g, g.nm_s, g.nm_e)
+    fir_tpl(g, "(z: ptr<$e>, x: ptr<$e>, y: ptr<$e>, n: i32) {}\n")
+    fir_swap(g)
+    end[0] = brace + 1
+    return 1
+}
+
+function bq_chain(g: ptr<FirGen>, at: i32) -> i32 {
+    let end: ptr<i32> = malloc(4) as ptr<i32>
+    let done: i32 = bq_fuse(g, at, end)
+    let next: i32 = end[0]
+    free(end as ptr<u8>)
+    if done == 1 {
+        return next
+    }
+    fir_span(g, at, at + 1)
+    return at + 1
+}
+
 export function flowc_biquad_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let fuse: (ptr<FirGen>, i32) -> i32 = bq_chain
+    let m0: i32 = fir_run(src, n, cap, "chain", fuse)
+    if m0 < 0 {
+        return m0
+    }
     # Typed here, so that this module compiles on its own.
     let one: (ptr<FirGen>, i32) -> i32 = bq_declaration
-    let m: i32 = fir_run(src, n, cap, "biquad", one)
+    let m: i32 = fir_run(src, m0, cap, "biquad", one)
     if m < 0 {
         return m
     }
