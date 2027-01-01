@@ -27,8 +27,9 @@ gh workflow run ci.yml --ref BRANCH -R flooooooooooow/flow
 
 ## The two pools
 
-- **ubuntu-24.04**, GitHub-hosted. Pull requests and `main`. The free plan
-  allows 20 of these at a time for the whole repository.
+- **ubuntu-24.04**, GitHub-hosted. Pull requests, `main`, and the larger
+  jobs of a merge queue batch. The free plan allows 20 of these at a time for
+  the whole repository.
 - **flow-vps-1 and flow-vps-2**, self-hosted, labels `self-hosted`, `linux`,
   `x64` and `flow-vps`. Merge queue batches, so a batch never waits for the
   hosted pool.

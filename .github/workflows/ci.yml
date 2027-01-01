@@ -62,13 +62,14 @@ permissions:
   # Detect changes reads which run on main was the last green one.
   actions: read
 
-# What runs when. The same job list serves three levels:
-#   - merge queue: the checks job, Language tests with Runtime tests, and
-#     Smoke. This decides what lands.
-#   - pull request: those, and Doc examples, tier-2, the goldens with the MLIR
-#     digests, and the parity gates. Native tools runs when tools/ changed,
-#     and the seed check when the Stage-A snapshot changed.
-#   - push to main, or a run started by hand: everything.
+# What runs when:
+#   - pull request: the checks job, Language tests with Runtime tests, Smoke,
+#     Doc examples, tier-2, the goldens with the MLIR digests and the parity
+#     gates. Native tools runs when tools/ changed, and the seed check when the
+#     Stage-A snapshot changed.
+#   - merge queue, push to main, or a run started by hand: everything, gated by
+#     path. The queue decides what lands, so it runs what main runs. Benchmarks
+#     run on main only.
 # A job left out at a level is skipped, and a skipped job counts as passing
 # for a required check. A job that fails on main is traced to the merges since
 # it last passed by .github/workflows/main-trace.yml. For everything on a
@@ -126,7 +127,7 @@ jobs:
     runs-on: &flow-runner ${{ vars.FLOW_VPS_RUNNERS != 'off' && github.event_name == 'merge_group' && fromJSON('["self-hosted","flow-vps"]') || 'ubuntu-24.04' }}
     timeout-minutes: 25
     outputs:
-      full: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+      full: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' }}
       snapshot: ${{ steps.filter.outputs.snapshot || 'false' }}
       src: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.src || 'true' }}
       compiler: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.compiler || 'true' }}
@@ -442,11 +443,11 @@ jobs:
   # cleanly (#594).
   doc-examples:
     name: Doc examples
-    runs-on: *flow-runner
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     needs: changes
     if: |
-      github.event_name != 'merge_group' && (
+      (
         needs.changes.outputs.compiler == 'true' ||
         needs.changes.outputs.libs == 'true' ||
         needs.changes.outputs.tools == 'true' ||
@@ -480,7 +481,7 @@ jobs:
     runs-on: ubuntu-24.04
     needs: changes
     if: |
-      github.event_name != 'merge_group' && (
+      (
         needs.changes.outputs.src == 'true' ||
         needs.changes.outputs.tests == 'true' ||
         needs.changes.outputs.examples == 'true' ||
@@ -719,7 +720,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     needs: changes
-    if: github.event_name != 'merge_group' && needs.changes.outputs.goldens == 'true'
+    if: needs.changes.outputs.goldens == 'true'
     # Two halves of about five minutes. In a row they were the longest job
     # of a pull request that touches the compiler.
     strategy:
@@ -977,7 +978,7 @@ jobs:
     runs-on: ubuntu-24.04
     needs: changes
     if: |
-      github.event_name != 'merge_group' && (
+      (
         needs.changes.outputs.compiler == 'true' ||
         needs.changes.outputs.tests == 'true' ||
         needs.changes.outputs.examples == 'true' ||
@@ -1161,7 +1162,6 @@ jobs:
     timeout-minutes: 30
     needs: changes
     if: |
-      github.event_name != 'merge_group' &&
       needs.changes.outputs.examples == 'true' &&
       !(
         needs.changes.outputs.full == 'true' && (
@@ -1362,7 +1362,7 @@ jobs:
           if [ "$event" = "pull_request" ] && [ "$script_sources" = "true" ]; then script_req=true; fi
           smoke_req=false; if [ "$src" = "true" ] || [ "$tests" = "true" ] || [ "$examples" = "true" ] || [ "$plugins" = "true" ] || [ "$workflow" = "true" ]; then smoke_req=true; fi
           docex_req=false; if [ "$compiler" = "true" ] || [ "$libs" = "true" ] || [ "$tools" = "true" ] || [ "$docs" = "true" ]; then docex_req=true; fi
-          bio_req=false; if [ "$event" != "merge_group" ] && [ "$examples" = "true" ] && [ "$script_req" != "true" ]; then bio_req=true; fi
+          bio_req=false; if [ "$examples" = "true" ] && [ "$script_req" != "true" ]; then bio_req=true; fi
           goldens_req=false; if [ "$goldens" = "true" ]; then goldens_req=true; fi
           # The checks job is ungated; its steps report one by one.
           add checks            '${{ needs.checks.result }}'            true
