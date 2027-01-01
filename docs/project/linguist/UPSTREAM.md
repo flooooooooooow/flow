@@ -20,9 +20,9 @@ This document outlines the steps a maintainer needs to follow in order to regist
 2. **Add the TextMate Grammar as a Submodule**
    Linguist uses TextMate grammars to highlight syntax. Flow's grammar should be added as a submodule to the `linguist` repository:
    ```bash
-   script/add-grammar https://github.com/flooooooooooow/flow-tmLanguage
+   script/add-grammar https://github.com/flooooooooooow/flow-textmate
    ```
-   *(Note: Ensure that `https://github.com/flooooooooooow/flow-tmLanguage` is a standalone repository holding `flow.tmLanguage.json` and a `package.json` according to Linguist's grammar submodule requirements.)*
+   *(Note: Ensure that `https://github.com/flooooooooooow/flow-textmate` is a standalone repository holding `flow.tmLanguage.json` and a `package.json` according to Linguist's grammar submodule requirements.)*
 
 3. **Update `lib/linguist/languages.yml`**
    Add the following entry for Flow under the alphabetical "F" section:

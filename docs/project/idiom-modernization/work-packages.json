@@ -1116,7 +1116,7 @@
       "phase": "P5",
       "priority": 1,
       "title": "Modernize Flow Idiomatics corpus and claims",
-      "repository": "flooooooooooow/flow-idiomatics",
+      "repository": "flooooooooooow/flow-idioms",
       "depends_on": [
         "FM-022",
         "FM-053"
@@ -1256,12 +1256,12 @@
         "test/corpus/",
         "README.md"
       ],
-      "scope": "Sync current syntax categories, units, equations, flow/evolves, handlers, patterns, contextual keywords and doc status without claiming grammar handles semantic lowering. Coordinate a distinct tracking issue for flow-tmLanguage (separate repository) and record it as a downstream continuation, not a same-PR edit.",
+      "scope": "Sync current syntax categories, units, equations, flow/evolves, handlers, patterns, contextual keywords and doc status without claiming grammar handles semantic lowering. Coordinate a distinct tracking issue for flow-textmate (separate repository) and record it as a downstream continuation, not a same-PR edit.",
       "acceptance": [
         "Grammar corpus accepts supported source forms",
         "Editor highlight examples crosscheck",
         "No syntax invented ahead of compiler",
-        "Separate flow-tmLanguage grammar consumer issue has exact path and tests, and is linked from this packet"
+        "Separate flow-textmate grammar consumer issue has exact path and tests, and is linked from this packet"
       ],
       "verification": [],
       "decision_gate": "none"

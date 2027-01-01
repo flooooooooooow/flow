@@ -377,13 +377,13 @@
     },
     {
       "id": "flow-idiomatics",
-      "title": "Flow Idiomatics",
-      "page": "https://github.com/flooooooooooow/flow-idiomatics",
+      "title": "Flow Idioms",
+      "page": "https://github.com/flooooooooooow/flow-idioms",
       "section": "Language",
       "count": "repository",
       "runtime": "for humans and agents",
       "cta": "View the source →",
-      "description": "What Flow looks like when the problem is hard enough that the language starts paying rent."
+      "description": "Run a motor controller or trace ownership of a borrowed signal."
     },
     {
       "id": "flow-kernel",
@@ -417,8 +417,8 @@
     },
     {
       "id": "flow-tmLanguage",
-      "title": "flow-tmLanguage",
-      "page": "https://github.com/flooooooooooow/flow-tmLanguage",
+      "title": "Flow TextMate Grammar",
+      "page": "https://github.com/flooooooooooow/flow-textmate",
       "section": "Editor support",
       "count": "repository",
       "runtime": "grammar",
