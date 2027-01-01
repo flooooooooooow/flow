@@ -20,6 +20,40 @@ let mut bio_shard: i32 = 0
 # check that the slices cover the corpus once.
 let mut bio_list: string = ""
 
+# FLOW_BIO_JOBS=N splits this slice into N parts and runs them beside each
+# other. Example i is in slice S of T when i mod T is S, so the parts
+# S, S + T, ... of T * N are that slice. Each part is this same program.
+function run_parts(jobs: i32) -> i32 {
+    let cmds: ptr<ptr<ProcCmd>> = malloc((jobs * 8) as i64) as ptr<ptr<ProcCmd>>
+    let logs: ptr<ProcStrs> = sl_new()
+    let mut k: i32 = 0
+    while k < jobs {
+        let c: ptr<ProcCmd> = cmd(sl_of3("./flow", "tool", "tests/scripts/biology_corpus.flow"))
+        cmd_env(c, "FLOW_BIO_JOBS", "1")
+        cmd_env(c, "FLOW_SHARDS", s_itoa(bio_shards * jobs))
+        cmd_env(c, "FLOW_SHARD", s_itoa(bio_shard + bio_shards * k))
+        cmds[k] = c
+        sl_push(logs, t_tmp() + "/part-" + s_itoa(k) + ".log")
+        k = k + 1
+    }
+    let status: ptr<i32> = run_pool(cmds, logs, jobs)
+    let mut bad: i32 = 0
+    k = 0
+    while k < jobs {
+        t_cat(sl_get(logs, k))
+        if status[k] != 0 or not s_contains(read_text(sl_get(logs, k)), "PASS biology_corpus/headless_corpus") {
+            outln("part " + s_itoa(k) + " of " + s_itoa(jobs) + " failed with status " + s_itoa(status[k]))
+            bad = bad + 1
+        }
+        k = k + 1
+    }
+    if bad > 0 {
+        return T_FAIL
+    }
+    outln("ran slice " + s_itoa(bio_shard) + " of " + s_itoa(bio_shards) + " in " + s_itoa(jobs) + " parts")
+    return T_PASS
+}
+
 function audit_row_count(audit: string) -> i32 {
     let rows: ptr<ProcStrs> = s_lines(audit)
     let mut count: i32 = 0
@@ -143,6 +177,10 @@ function check_corpus() -> i32 {
     if bio_shards < 1 or bio_shard < 0 or bio_shard >= bio_shards {
         outln("FLOW_SHARD needs 0 <= FLOW_SHARD < FLOW_SHARDS")
         return T_FAIL
+    }
+    let jobs: i32 = s_atoi(env("FLOW_BIO_JOBS"), 1)
+    if jobs > 1 and s_len(bio_list) == 0 {
+        return run_parts(jobs)
     }
     if not check_group("examples/evoleco", 25, audit) {
         return T_FAIL

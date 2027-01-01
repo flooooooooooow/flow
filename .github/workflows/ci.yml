@@ -918,7 +918,7 @@ jobs:
       - name: Flow tests (tests/scripts)
         run: |
           chmod +x ./flow compiler/scripts/*.sh
-          ./flow test-scripts --shards 4 --shard ${{ matrix.shard }}
+          FLOW_BIO_JOBS=4 ./flow test-scripts --shards 4 --shard ${{ matrix.shard }}
 
   # Non-regression gates for the Flow ports. Each runs in golden mode against
   # outputs recorded from the Python reference, so it needs only a C
@@ -1142,6 +1142,7 @@ jobs:
         env:
           FLOW_SHARDS: '4'
           FLOW_SHARD: ${{ matrix.shard }}
+          FLOW_BIO_JOBS: '4'
         run: ./flow tool tests/scripts/biology_corpus.flow
 
   windows-gfx-stub:
