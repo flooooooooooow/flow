@@ -1,0 +1,34 @@
+# One test numbers at most 1048576 values of a type, and `every` runs at most
+# that many cases (#2527).
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function check(name: string, source: string, said: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    let dir: string = t_tmp() + "/test_cap_" + name
+    let _d: bool = mkdir_p(dir + "/tests")
+    let _t: bool = write_text(dir + "/flow.toml", "[project]\nname = \"cap\"\n")
+    let _w: bool = write_text(dir + "/tests/test_cap_" + name + ".flow", source)
+    let c: ptr<ProcCmd> = cmd(sl_of2(t_root() + "/flow", "test"))
+    cmd_cwd(c, dir)
+    let rc: i32 = t_run(c)
+    if rc == 0 or (not a_file_contains(t_out(), said) and not a_file_contains(t_err(), said)) {
+        outln(name + ": expected a failure saying: " + said)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("test_cap")
+    t_end("one_type", check("type", "type Big = u32 where self <= 2000000\n\ntest \"too many\" (every n: Big) { expect true }\n", "the most a test can number"))
+    t_end("product", check("product", "type Wide = u32 where self <= 2000\n\ntest \"too many\" (every a: Wide, every b: Wide) { expect true }\n", "1048576"))
+    t_done()
+    return 0
+}

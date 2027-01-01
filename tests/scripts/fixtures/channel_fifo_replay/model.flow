@@ -8,6 +8,11 @@ const LAYOUT_HASH: string = "a18094017869acff5b1e1b37575998017888693acbe1222bcd5
 const TAIL_ADVANCE: string = "  ch->tail = FLOW_CHECKED_MOD(((ch->tail + 1)), (ch->capacity));"
 const STALLED_TAIL: string = "  ch->tail = ch->tail;"
 
+function replay_flags() -> string {
+    let gc: string = if s_eq(uname_s(), "Darwin") { "-Wl,-dead_strip,-reproducible" } else { "-Wl,--gc-sections" }
+    return "-std=c11 -D_DEFAULT_SOURCE -O0 -ffunction-sections -fdata-sections " + gc + " -pthread"
+}
+
 function bounded_file(path: string, limit: i64) -> Bytes {
     let size: i64 = file_size(path)
     if size <= 0 or size > limit { return Bytes { data: null, len: -1 } }
@@ -195,21 +200,24 @@ function fresh_producer(route: string) -> bool {
             "  if (ch->closed || ch->size == 0) {" + s_from(clean, site + s_len("  if (ch->size == 0) {"))) { return false }
     }
     if not same_bytes(dir + "/" + source, proc_argv(3)) { return false }
+    # Darwin embeds the output basename in the executable signature.
+    let producer: string = route + "-observe"
+    let program: string = route + "-legacy"
     let args: ptr<ProcStrs> = sl_of1(proc_argv(12))
-    sl_extend(args, s_words("-std=c11 -D_DEFAULT_SOURCE -O0 -ffunction-sections -fdata-sections -Wl,--gc-sections -pthread"))
+    sl_extend(args, s_words(replay_flags()))
     sl_push2(args, "-DREPLAY_C=\"" + source + "\"", "observe.c")
     sl_push2(args, "runtime.c", "runtime.a")
-    sl_push2(args, "-o", "producer")
+    sl_push2(args, "-o", producer)
     sl_push(args, "-lm")
     let legacy: ptr<ProcStrs> = sl_of1(proc_argv(12))
-    sl_extend(legacy, s_words("-std=c11 -D_DEFAULT_SOURCE -O0 -ffunction-sections -fdata-sections -Wl,--gc-sections -pthread"))
+    sl_extend(legacy, s_words(replay_flags()))
     sl_push2(legacy, source, "runtime.c")
     sl_push2(legacy, "runtime.a", "-o")
-    sl_push2(legacy, "legacy", "-lm")
+    sl_push2(legacy, program, "-lm")
     return fresh_run(args, dir) and fresh_run(legacy, dir) and
-        same_bytes(dir + "/producer", proc_argv(5)) and same_bytes(dir + "/legacy", proc_argv(6)) and
-        fresh_run(sl_of1(dir + "/legacy"), dir) and
-        fresh_run(sl_of2(dir + "/producer", dir + "/fresh.trace"), dir) and
+        same_bytes(dir + "/" + producer, proc_argv(5)) and same_bytes(dir + "/" + program, proc_argv(6)) and
+        fresh_run(sl_of1(dir + "/" + program), dir) and
+        fresh_run(sl_of2(dir + "/" + producer, dir + "/fresh.trace"), dir) and
         same_bytes(dir + "/fresh.trace", proc_argv(14))
 }
 
@@ -222,11 +230,16 @@ function main() -> i32 {
     let trusted: string = exact_text(bounded_file(proc_argv(15), 16384))
     let offered: string = exact_text(bounded_file(proc_argv(16), 16384))
     if trusted == "" or offered != trusted or trusted != actual_record(route, emitted, raw) { return 4 }
+    let plan_hash: string = if s_eq(uname_s(), "Darwin") {
+        "8c0136cfea52f482ddcce43f4af716a8925383e1393666364d0ff26cd350bdd4"
+    } else {
+        "bba5bc529b962f5286d1382da50769925db56375c9847d5e235cda613e32899b"
+    }
     if file_digest(proc_argv(2)) != "e2a68298896e8939eb87ee2d54ad8dc01eabf2fb6cc46f70be2157b93c99d24d" or
         file_digest(path_dirname(proc_argv(2)) + "/dependency.flow") != "e8395e940571cfc4dc776444526ac16667a7eb02e6278b4958f1be9a35c8858e" or
         file_digest(proc_argv(4)) != "4a0d87db4be65c3f2da6f9668614369c2acef24f51618b60fe9682616c15fd38" or
         file_digest(proc_argv(7)) != "0788dd97eb974593932ae4e161a0423f0d6d56001936e2e74e5e220f937ade11" or
-        file_digest(proc_argv(8)) != "bba5bc529b962f5286d1382da50769925db56375c9847d5e235cda613e32899b" { return 2 }
+        file_digest(proc_argv(8)) != plan_hash { return 2 }
     if not admitted_layout(emitted, route) { return 2 }
     if not fresh_producer(route) { return 2 }
     return replay_rows(raw)

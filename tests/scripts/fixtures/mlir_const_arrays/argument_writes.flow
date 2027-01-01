@@ -1,6 +1,5 @@
-# Uses of a whole const array that only the MLIR backend can run here. The C
-# backend passes the `static const` array itself, so a callee that writes it
-# is undefined there, and it cannot pass one to a span parameter.
+# Uses of a whole const array that give the callee a copy it may write. Both
+# backends run it (#2642).
 const SMALL: array<i32, 4> = [1, 2, 3, 4]
 const ROWS: array<array<i32, 4>, 2> = [[1, 2, 3, 4], [5, 6, 7, 8]]
 

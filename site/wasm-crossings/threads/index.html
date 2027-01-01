@@ -52,8 +52,8 @@ the job inline.
 <h2>Flow source</h2>
 <pre class="source"># Coarse-grained data-parallel reduction, built for the WASM threads crossing.
 #
-#   ./flow run examples/wasm/parallel_sum.flow
-#   ./flow wasm examples/wasm/parallel_sum.flow --threads
+#   flow run examples/wasm/parallel_sum.flow
+#   flow wasm examples/wasm/parallel_sum.flow --threads
 #
 # SHARDS disjoint slices of one sum. Each shard writes only its own slot in
 # `partial`, so there is no sharing to synchronise; the reduction runs serially
@@ -215,7 +215,7 @@ function main() -&gt; i32 {
 </pre>
 
 <footer>
-Built by <code>./flow tool wasm_crossings threads</code>. Mechanism and constraints:
+Built by <code>flow tool wasm_crossings threads</code>. Mechanism and constraints:
 <code>docs/language/wasm-crossings.md</code>.
 </footer>
 </main>

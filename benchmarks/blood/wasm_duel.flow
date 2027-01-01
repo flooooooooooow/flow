@@ -3,12 +3,18 @@
 #
 # Every export takes (ptr, len, seed, iters) and returns the checksum that
 # Blood's run.mjs expects, so that harness checks and times both modules.
-# The regular expression row is not here. It wants the start, length and
-# pattern of each match, and std.byte_dfa gives lines.
+# The regular expression row is sixteen literal strings, found with the
+# literal sets of std.byte_dfa. Its export name is the one Blood's harness
+# asks for. Flow has no Teddy prefilter: it tests two bytes in a table.
 import "lib/runtime/crypto.flow"
 import "stdlib/json_pull.flow"
 import "stdlib/csv.flow"
 import "stdlib/blake3.flow"
+import "stdlib/byte_dfa.flow"
+
+extern {
+    function strlen(s: string) -> i64
+}
 
 const DUEL_PRIME: u64 = 0x100000001b3
 const DUEL_BASIS: u64 = 0xcbf29ce484222325
@@ -73,6 +79,44 @@ function duel_csv_count(text: span<u8>) -> u64 {
     let c: CsvCount = csv_count(text, 44)
     if not c.ok { return DUEL_REJECTED }
     return duel_mix((c.rows as u64) * 1000003 + (c.fields as u64), c.rows as u64)
+}
+
+function duel_needle(set: ptr<ByteLits>, s: string) {
+    let p: ptr<u8> = s as ptr<u8>
+    let _id: i32 = bd_lits_add(set, p[0..(strlen(s) as i32)])
+}
+
+# The start, length and number of every match of sixteen strings, leftmost
+# and longest, not overlapping.
+function duel_regex(text: span<u8>) -> u64 {
+    let mut set: ByteLits = bd_lits_new()
+    duel_needle(&set, "GET /api/v1/users")
+    duel_needle(&set, "POST /api/v1/orders")
+    duel_needle(&set, "401 Unauthorized")
+    duel_needle(&set, "500 Internal Server Error")
+    duel_needle(&set, "timeout after")
+    duel_needle(&set, "connection reset")
+    duel_needle(&set, "cache miss")
+    duel_needle(&set, "TLS handshake")
+    duel_needle(&set, "rate limit")
+    duel_needle(&set, "permission denied")
+    duel_needle(&set, "not found")
+    duel_needle(&set, "invalid token")
+    duel_needle(&set, "cold start")
+    duel_needle(&set, "queue depth")
+    duel_needle(&set, "heap grow")
+    duel_needle(&set, "checksum mismatch")
+    let mut h: u64 = DUEL_BASIS
+    let mut count: u64 = 0
+    let mut at: i32 = 0
+    while true {
+        let m: ByteMatch = bd_lits_find(&set, text, at)
+        if m.at < 0 { break }
+        h = duel_mix(duel_mix(duel_mix(h, m.at as u64), m.len as u64), m.pattern as u64)
+        count = count + 1
+        at = m.at + m.len
+    }
+    return duel_mix(duel_mix(h, count), text.len as u64)
 }
 
 # 1 for id, 2 for ts, 4 for level, 8 for msg, 16 for lat, 0 for another key.
@@ -224,6 +268,17 @@ export function b_bench_blake3(data: ptr<u8>, len: i32, seed: u32, iters: u32) -
     let mut i: u32 = 0
     while i < iters {
         h = h * DUEL_PRIME ^ (duel_blake3(text) ^ (seed as u64) ^ (i as u64))
+        i = i + 1
+    }
+    return h
+}
+
+export function b_bench_regex_teddy(data: ptr<u8>, len: i32, seed: u32, iters: u32) -> u64 {
+    let text: span<u8> = data[0..len]
+    let mut h: u64 = 0
+    let mut i: u32 = 0
+    while i < iters {
+        h = h * DUEL_PRIME ^ (duel_regex(text) ^ (seed as u64) ^ (i as u64))
         i = i + 1
     }
     return h

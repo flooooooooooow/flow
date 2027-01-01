@@ -31,9 +31,7 @@ See [Install and run Flow](getting-started.md).
 
 ### How do I get the `flow` command?
 
-Homebrew puts `flow` on your PATH. In a source checkout, run
-`./flow install --path` once. It links `flow` into a directory on your PATH,
-and every command after that is `flow`. See
+Homebrew puts `flow` on your PATH. For a source checkout, see
 [Put `flow` on your PATH](getting-started.md#put-flow-on-your-path).
 
 ### Why does it say my file has no `main()`?

@@ -1,0 +1,7 @@
+function main() -> i32 {
+    let mut total: i32 = 0
+    for i in 0 to 3 {
+        total = total + i
+    }
+    return total - 3
+}

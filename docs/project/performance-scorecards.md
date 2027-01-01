@@ -44,3 +44,53 @@ safety or the RT callable contracts. The respective epics remain open.
 Before making any headline performance claim, inspect correctness,
 measurement settings, hardware identity, and the raw per-workload result
 file. Run and validate all performance data locally as required by #727.
+
+## Build time trials, 2027-01-01 (#2593)
+
+Raw rows are in `performance-data/2027-01-01-build-trials.csv`.
+
+* base: Flow `e13ed33f9` (`mega/open-issues-2`), compiler and CLI built
+  from that commit.
+* new: Flow `35b022fc077c2730a83ac5c4c7ceb4046b223bde`, compiler and CLI
+  built from that commit.
+* Each side had its own tree and caches. Trials alternated base and new.
+* Harness: an uncommitted probe on a temporary CI branch, described below.
+  It has no commit of its own, so treat these rows as branch evidence and
+  measure again with a committed harness before quoting them.
+* No rival compiler was timed. There are no Apple Silicon trials.
+
+| Workload | Host (ubuntu-24.04, 4 cpus, cc 13.3.0) | Time |
+|---|---|---|
+| hello | AMD EPYC 7763 | 05:29:31Z |
+| audio | Intel Xeon 6975P-C | 05:44:32Z |
+| compiler | Intel Xeon Platinum 8573C | 05:42:40Z |
+
+`hello` is a print in `main`. `audio` is `examples/audio/evening_piece.flow`.
+Both time `./flow compile`. `compiler` is a copy of the new commit's
+`compiler/src`, compiled to C by each side's `flowc` with
+`FLOWC_BUILD_ID` set. It does not include the C compiler.
+
+Cold removes the caches and the built runtime first. Warm rebuilds with no
+change. Leaf appends a function and changes its body on each trial.
+Signature appends an exported function with a new name on each trial.
+
+Milliseconds, median and 95th percentile:
+
+| Workload | State | Trials per side | base | new |
+|---|---|---|---|---|
+| hello | cold | 20 | 4746 / 4787 | 2338 / 2368 |
+| hello | warm | 20 | 589 / 591 | 483 / 494 |
+| hello | leaf | 20 | 588 / 593 | 482 / 487 |
+| hello | signature | 20 | 587 / 591 | 481 / 487 |
+| audio | cold | 20 | 3733 / 3771 | 2017 / 2035 |
+| audio | warm | 20 | 992 / 1004 | 916 / 925 |
+| audio | leaf | 20 | 997 / 1005 | 926 / 936 |
+| audio | signature | 20 | 1006 / 1020 | 934 / 947 |
+| compiler | warm | 20 | 15604 / 16056 | 9936 / 10021 |
+| compiler | leaf | 14 | 15760 / 16209 | 9987 / 18696 |
+
+The compiler cold and signature states were not run: the job's time limit
+was reached. The one slow `new` leaf row is the first trial, which adds a
+function. That changes the signature table, so every module is emitted
+again, and it took 18696 ms against a base median of 15760 ms. It is one
+observation of the cost of a signature change.

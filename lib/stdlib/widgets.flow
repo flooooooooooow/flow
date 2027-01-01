@@ -1,0 +1,182 @@
+# std.widgets: labels, buttons, sliders, text fields and lists for a native
+# window, on the rectangles of std.ui_layout.
+#
+# The widgets hold no window. A frame takes the input, each widget takes a
+# rectangle and answers what happened to it, and what to paint is left in a
+# list. std.widgets_window reads the input from a gfx window and paints that
+# list, so layout and input can be tested with no window.
+#
+#   let mut ui: Widgets = widgets_new()
+#   widgets_begin(&ui, input)
+#   if widgets_button(&ui, 1, rect, "Save") { save() }
+#   widgets_end(&ui)
+#
+# An id is any number from 1 that stays with one widget across frames.
+
+import "stdlib/ui_layout.flow"
+
+export const WIDGET_RECT: i32 = 1
+export const WIDGET_TEXT: i32 = 2
+
+# The key that removes the byte before the end of a text field.
+export const WIDGET_BACKSPACE: i32 = 8
+
+const WIDGET_DRAWS: i32 = 256
+const WIDGET_TEXT_SIZE: i32 = 14
+
+# The pointer and the key typed in this frame: a printable ASCII byte,
+# WIDGET_BACKSPACE, or 0.
+export struct WidgetInput {
+    x: i32,
+    y: i32,
+    down: bool,
+    key: i32
+}
+
+# One thing to paint. Colour is 0xRRGGBB. For text, x is its left edge and y
+# its baseline.
+export struct WidgetDraw {
+    kind: i32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    color: i32,
+    text: string
+}
+
+export struct Widgets {
+    input: WidgetInput,
+    was_down: bool,
+    # The widget the pointer was pressed on, and the one that takes keys.
+    active: i32,
+    focus: i32,
+    count: i32,
+    draws: [WidgetDraw; 256]
+}
+
+export function widgets_new() -> Widgets {
+    let mut ui: Widgets
+    ui.input = WidgetInput { x: 0, y: 0, down: false, key: 0 }
+    ui.was_down = false
+    ui.active = 0
+    ui.focus = 0
+    ui.count = 0
+    return ui
+}
+
+export function widgets_begin(ui: ptr<Widgets>, input: WidgetInput) {
+    ui.input = input
+    ui.count = 0
+    # A press on no widget takes the keys away from a text field.
+    if input.down and not ui.was_down {
+        ui.active = 0
+        ui.focus = 0
+    }
+}
+
+export function widgets_end(ui: ptr<Widgets>) {
+    ui.was_down = ui.input.down
+    if not ui.input.down { ui.active = 0 }
+}
+
+# True when (x, y) is in the rectangle.
+export function widgets_inside(r: UiRect, x: i32, y: i32) -> bool {
+    return x >= r.x and y >= r.y and x < r.x + r.w and y < r.y + r.h
+}
+
+function widgets_put(ui: ptr<Widgets>, kind: i32, r: UiRect, color: i32, text: string) {
+    let n: i32 = ui.count
+    if n >= WIDGET_DRAWS { return }
+    ui.draws[n] = WidgetDraw { kind: kind, x: r.x, y: r.y, w: r.w, h: r.h, color: color, text: text }
+    ui.count = n + 1
+}
+
+function widgets_text(ui: ptr<Widgets>, r: UiRect, text: string) {
+    let line: UiRect = UiRect { x: r.x + 6, y: r.y + (r.h + WIDGET_TEXT_SIZE) / 2 - 2, w: r.w - 12, h: WIDGET_TEXT_SIZE }
+    widgets_put(ui, WIDGET_TEXT, line, 0xF0F0F0, text)
+}
+
+# Takes the press when it starts in the rectangle. True while this widget
+# holds it.
+function widgets_grab(ui: ptr<Widgets>, id: i32, r: UiRect) -> bool {
+    if ui.input.down and not ui.was_down and widgets_inside(r, ui.input.x, ui.input.y) { ui.active = id }
+    return ui.active == id
+}
+
+export function widgets_label(ui: ptr<Widgets>, r: UiRect, text: string) {
+    widgets_text(ui, r, text)
+}
+
+# True in the frame the pointer is let go over the button it was pressed on.
+export function widgets_button(ui: ptr<Widgets>, id: i32, r: UiRect, label: string) -> bool {
+    let held: bool = widgets_grab(ui, id, r)
+    let clicked: bool = held and ui.was_down and not ui.input.down and widgets_inside(r, ui.input.x, ui.input.y)
+    widgets_put(ui, WIDGET_RECT, r, if held and ui.input.down { 0x2F5F9F } else { 0x3A3A44 }, "")
+    widgets_text(ui, r, label)
+    return clicked
+}
+
+# A value from 0 to 1, set by a press and a drag. True when it changed.
+export function widgets_slider(ui: ptr<Widgets>, id: i32, r: UiRect, value: ptr<f32>) -> bool {
+    let mut changed: bool = false
+    if widgets_grab(ui, id, r) and ui.input.down and r.w > 1 {
+        let mut at: i32 = ui.input.x - r.x
+        if at < 0 { at = 0 }
+        if at > r.w - 1 { at = r.w - 1 }
+        let v: f32 = (at as f32) / ((r.w - 1) as f32)
+        changed = v != value[0]
+        value[0] = v
+    }
+    widgets_put(ui, WIDGET_RECT, r, 0x2A2A32, "")
+    let filled: i32 = (value[0] * (r.w as f32)) as i32
+    widgets_put(ui, WIDGET_RECT, UiRect { x: r.x, y: r.y, w: filled, h: r.h }, 0x2F5F9F, "")
+    return changed
+}
+
+# A line of ASCII text in `buf`, which is kept ended by a zero byte. A press
+# in the rectangle gives it the keys. True when the text changed.
+export function widgets_field(ui: ptr<Widgets>, id: i32, r: UiRect, buf: span<mut u8>) -> bool {
+    if widgets_grab(ui, id, r) and ui.input.down { ui.focus = id }
+    let mut n: i32 = 0
+    while n < buf.len - 1 and buf[n] != 0 {
+        n = n + 1
+    }
+    let mut changed: bool = false
+    let key: i32 = ui.input.key
+    if ui.focus == id {
+        if key == WIDGET_BACKSPACE and n > 0 {
+            n = n - 1
+            changed = true
+        } elif key >= 32 and key < 127 and n < buf.len - 1 {
+            buf[n] = key as u8
+            n = n + 1
+            changed = true
+        }
+    }
+    buf[n] = 0
+    widgets_put(ui, WIDGET_RECT, r, if ui.focus == id { 0x454552 } else { 0x2A2A32 }, "")
+    widgets_text(ui, r, (&buf[0]) as string)
+    return changed
+}
+
+# Rows of `row` pixels, one for each item that fits. A press on a row selects
+# it. True when the selection changed.
+export function widgets_list(ui: ptr<Widgets>, id: i32, r: UiRect, items: ptr<string>, count: i32, row: i32, selected: ptr<i32>) -> bool {
+    let mut changed: bool = false
+    if widgets_grab(ui, id, r) and ui.input.down and row > 0 {
+        let at: i32 = (ui.input.y - r.y) / row
+        if ui.input.y >= r.y and at < count and at != selected[0] {
+            selected[0] = at
+            changed = true
+        }
+    }
+    widgets_put(ui, WIDGET_RECT, r, 0x202028, "")
+    for i in 0 to count {
+        if row <= 0 or (i + 1) * row > r.h { break }
+        let line: UiRect = UiRect { x: r.x, y: r.y + i * row, w: r.w, h: row }
+        if i == selected[0] { widgets_put(ui, WIDGET_RECT, line, 0x2F5F9F, "") }
+        widgets_text(ui, line, items[i])
+    }
+    return changed
+}

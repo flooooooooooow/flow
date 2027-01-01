@@ -22,28 +22,56 @@ function flow_sha256_rotr(x: u32, n: u32) -> u32 {
     return (x >> n) | (x << (32 - n))
 }
 
+@always_inline
+function flow_sha256_word(p: ptr<u8>, j: i32) -> u32 {
+    return ((p[j] as u32) << 24) | ((p[j + 1] as u32) << 16) | ((p[j + 2] as u32) << 8) | (p[j + 3] as u32)
+}
+
+@always_inline
+function flow_sha256_s0(x: u32) -> u32 {
+    return flow_sha256_rotr(x, 7) ^ flow_sha256_rotr(x, 18) ^ (x >> 3)
+}
+
+@always_inline
+function flow_sha256_s1(x: u32) -> u32 {
+    return flow_sha256_rotr(x, 17) ^ flow_sha256_rotr(x, 19) ^ (x >> 10)
+}
+
+# The sums of one round. `hk` is h plus the constant and the message word.
+@always_inline
+function flow_sha256_t1(e: u32, f: u32, g: u32, hk: u32) -> u32 {
+    let ep1: u32 = flow_sha256_rotr(e, 6) ^ flow_sha256_rotr(e, 11) ^ flow_sha256_rotr(e, 25)
+    return hk + ep1 + (g ^ (e & (f ^ g)))
+}
+
+@always_inline
+function flow_sha256_t2(a: u32, b: u32, c: u32) -> u32 {
+    let ep0: u32 = flow_sha256_rotr(a, 2) ^ flow_sha256_rotr(a, 13) ^ flow_sha256_rotr(a, 22)
+    return ep0 + ((a & b) | (c & (a | b)))
+}
+
 # One 64-byte block. `state` holds 8 words, `block` 64 bytes.
+#
+# The message schedule is sixteen words that are rewritten in place, and the
+# rounds are written out sixteen at a time, each naming the eight state words
+# one place further on. No round moves a state word or indexes the schedule.
 function flow_sha256_transform(state: ptr<u32>, block: ptr<u8>) -> void {
-    let m: array<u32, 64> = [
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-    ]
-    let mp: ptr<u32> = m
-    let mut i: i32 = 0
-    while i < 16 {
-        let j: i32 = i * 4
-        mp[i] = ((block[j] as u32) << 24) | ((block[j + 1] as u32) << 16)
-              | ((block[j + 2] as u32) << 8) | (block[j + 3] as u32)
-        i = i + 1
-    }
-    while i < 64 {
-        let s0: u32 = flow_sha256_rotr(mp[i - 15], 7) ^ flow_sha256_rotr(mp[i - 15], 18) ^ (mp[i - 15] >> 3)
-        let s1: u32 = flow_sha256_rotr(mp[i - 2], 17) ^ flow_sha256_rotr(mp[i - 2], 19) ^ (mp[i - 2] >> 10)
-        mp[i] = s1 + mp[i - 7] + s0 + mp[i - 16]
-        i = i + 1
-    }
+    let mut w0: u32 = flow_sha256_word(block, 0)
+    let mut w1: u32 = flow_sha256_word(block, 4)
+    let mut w2: u32 = flow_sha256_word(block, 8)
+    let mut w3: u32 = flow_sha256_word(block, 12)
+    let mut w4: u32 = flow_sha256_word(block, 16)
+    let mut w5: u32 = flow_sha256_word(block, 20)
+    let mut w6: u32 = flow_sha256_word(block, 24)
+    let mut w7: u32 = flow_sha256_word(block, 28)
+    let mut w8: u32 = flow_sha256_word(block, 32)
+    let mut w9: u32 = flow_sha256_word(block, 36)
+    let mut w10: u32 = flow_sha256_word(block, 40)
+    let mut w11: u32 = flow_sha256_word(block, 44)
+    let mut w12: u32 = flow_sha256_word(block, 48)
+    let mut w13: u32 = flow_sha256_word(block, 52)
+    let mut w14: u32 = flow_sha256_word(block, 56)
+    let mut w15: u32 = flow_sha256_word(block, 60)
     let mut a: u32 = state[0]
     let mut b: u32 = state[1]
     let mut c: u32 = state[2]
@@ -52,23 +80,75 @@ function flow_sha256_transform(state: ptr<u32>, block: ptr<u8>) -> void {
     let mut f: u32 = state[5]
     let mut g: u32 = state[6]
     let mut h: u32 = state[7]
-    i = 0
-    while i < 64 {
-        let ep1: u32 = flow_sha256_rotr(e, 6) ^ flow_sha256_rotr(e, 11) ^ flow_sha256_rotr(e, 25)
-        let ch: u32 = (e & f) ^ ((~e) & g)
-        let t1: u32 = h + ep1 + ch + SHA256_K[i] + mp[i]
-        let ep0: u32 = flow_sha256_rotr(a, 2) ^ flow_sha256_rotr(a, 13) ^ flow_sha256_rotr(a, 22)
-        let maj: u32 = (a & b) ^ (a & c) ^ (b & c)
-        let t2: u32 = ep0 + maj
-        h = g
-        g = f
-        f = e
-        e = d + t1
-        d = c
-        c = b
-        b = a
-        a = t1 + t2
-        i = i + 1
+    let mut t: i32 = 0
+    while t < 64 {
+        if t > 0 {
+            w0 = w0 + flow_sha256_s0(w1) + w9 + flow_sha256_s1(w14)
+            w1 = w1 + flow_sha256_s0(w2) + w10 + flow_sha256_s1(w15)
+            w2 = w2 + flow_sha256_s0(w3) + w11 + flow_sha256_s1(w0)
+            w3 = w3 + flow_sha256_s0(w4) + w12 + flow_sha256_s1(w1)
+            w4 = w4 + flow_sha256_s0(w5) + w13 + flow_sha256_s1(w2)
+            w5 = w5 + flow_sha256_s0(w6) + w14 + flow_sha256_s1(w3)
+            w6 = w6 + flow_sha256_s0(w7) + w15 + flow_sha256_s1(w4)
+            w7 = w7 + flow_sha256_s0(w8) + w0 + flow_sha256_s1(w5)
+            w8 = w8 + flow_sha256_s0(w9) + w1 + flow_sha256_s1(w6)
+            w9 = w9 + flow_sha256_s0(w10) + w2 + flow_sha256_s1(w7)
+            w10 = w10 + flow_sha256_s0(w11) + w3 + flow_sha256_s1(w8)
+            w11 = w11 + flow_sha256_s0(w12) + w4 + flow_sha256_s1(w9)
+            w12 = w12 + flow_sha256_s0(w13) + w5 + flow_sha256_s1(w10)
+            w13 = w13 + flow_sha256_s0(w14) + w6 + flow_sha256_s1(w11)
+            w14 = w14 + flow_sha256_s0(w15) + w7 + flow_sha256_s1(w12)
+            w15 = w15 + flow_sha256_s0(w0) + w8 + flow_sha256_s1(w13)
+        }
+        h = flow_sha256_t1(e, f, g, h + SHA256_K[t] + w0)
+        d = d + h
+        h = h + flow_sha256_t2(a, b, c)
+        g = flow_sha256_t1(d, e, f, g + SHA256_K[t + 1] + w1)
+        c = c + g
+        g = g + flow_sha256_t2(h, a, b)
+        f = flow_sha256_t1(c, d, e, f + SHA256_K[t + 2] + w2)
+        b = b + f
+        f = f + flow_sha256_t2(g, h, a)
+        e = flow_sha256_t1(b, c, d, e + SHA256_K[t + 3] + w3)
+        a = a + e
+        e = e + flow_sha256_t2(f, g, h)
+        d = flow_sha256_t1(a, b, c, d + SHA256_K[t + 4] + w4)
+        h = h + d
+        d = d + flow_sha256_t2(e, f, g)
+        c = flow_sha256_t1(h, a, b, c + SHA256_K[t + 5] + w5)
+        g = g + c
+        c = c + flow_sha256_t2(d, e, f)
+        b = flow_sha256_t1(g, h, a, b + SHA256_K[t + 6] + w6)
+        f = f + b
+        b = b + flow_sha256_t2(c, d, e)
+        a = flow_sha256_t1(f, g, h, a + SHA256_K[t + 7] + w7)
+        e = e + a
+        a = a + flow_sha256_t2(b, c, d)
+        h = flow_sha256_t1(e, f, g, h + SHA256_K[t + 8] + w8)
+        d = d + h
+        h = h + flow_sha256_t2(a, b, c)
+        g = flow_sha256_t1(d, e, f, g + SHA256_K[t + 9] + w9)
+        c = c + g
+        g = g + flow_sha256_t2(h, a, b)
+        f = flow_sha256_t1(c, d, e, f + SHA256_K[t + 10] + w10)
+        b = b + f
+        f = f + flow_sha256_t2(g, h, a)
+        e = flow_sha256_t1(b, c, d, e + SHA256_K[t + 11] + w11)
+        a = a + e
+        e = e + flow_sha256_t2(f, g, h)
+        d = flow_sha256_t1(a, b, c, d + SHA256_K[t + 12] + w12)
+        h = h + d
+        d = d + flow_sha256_t2(e, f, g)
+        c = flow_sha256_t1(h, a, b, c + SHA256_K[t + 13] + w13)
+        g = g + c
+        c = c + flow_sha256_t2(d, e, f)
+        b = flow_sha256_t1(g, h, a, b + SHA256_K[t + 14] + w14)
+        f = f + b
+        b = b + flow_sha256_t2(c, d, e)
+        a = flow_sha256_t1(f, g, h, a + SHA256_K[t + 15] + w15)
+        e = e + a
+        a = a + flow_sha256_t2(b, c, d)
+        t = t + 16
     }
     state[0] = state[0] + a
     state[1] = state[1] + b

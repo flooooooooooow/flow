@@ -1,0 +1,46 @@
+# A failure is handled or passed on (#2199).
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const HEAD: string = "import std.sum\n\nstruct IoError { code: i32 }\nstruct Usage { at: i32 }\n\nfunction read(n: i32) -> i32 fails { IoError } {\n    if n < 0 { fail IoError { code: n } }\n    return n\n}\n\n"
+
+function refused(name: string, body: string, said: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let stem: string = "typed_failures_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, HEAD + body) {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    if rc == 0 or (not a_file_contains(t_out(), said) and not a_file_contains(t_err(), said)) {
+        outln(name + ": expected a refusal saying: " + said)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("typed_failures")
+    t_end("dropped", refused("dropped", "function main() -> i32 {\n    read(1)\n    return 0\n}\n", "can fail: add `?`"))
+    t_end("outside", refused("outside", "function main() -> i32 {\n    let v: i32 = read(1)?\n    return 0\n}\n", "passes a failure on"))
+    t_end("unlisted", refused("unlisted", "function f() -> i32 fails { Usage } {\n    let v: i32 = read(1)?\n    return v\n}\n\nfunction main() -> i32 {\n    return 0\n}\n", "is not in the `fails` of"))
+    t_end("no_arm", refused("no_arm", "function main() -> i32 {\n    try {\n        read(1)?\n    } catch { }\n    return 0\n}\n", "has no arm for"))
+    t_end("extra_arm", refused("extra_arm", "function main() -> i32 {\n    try {\n        read(1)?\n    } catch {\n        IoError => { }\n        Usage => { }\n    }\n    return 0\n}\n", "which nothing in the `try` fails with"))
+    t_end("inside_a_value", refused("value", "function f() -> i32 fails { IoError } {\n    let v: i32 = read(1)? + 1\n    return v\n}\n\nfunction main() -> i32 {\n    return 0\n}\n", "goes at the end of"))
+    t_end("nested_in_try", refused("nested", "function main() -> i32 {\n    try {\n        if true {\n            read(1)?\n        }\n    } catch { IoError => { } }\n    return 0\n}\n", "top level of the block"))
+    t_done()
+    return 0
+}

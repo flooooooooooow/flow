@@ -35,6 +35,7 @@ import .token {
     TOK_BAR, TOK_CARET, TOK_SHL, TOK_SHR, TOK_IN, KW_DBG, KW_EXPECT
 }
 import .parser { Parser, flowc_parser_new, flowc_parse_expr }
+import .sem_lint { sem_lint_on, sem_lint_program }
 import .sem_cheader { sem_header_names }
 import .sem_util {
     SemIntVec, SemStrVec, SemStrMap, SemPtrVec,
@@ -5682,7 +5683,7 @@ function sem_record_rt_safe_binding(c: ptr<Sem>, expr: i32, actual: i32, expecte
 # ---------------------------------------------------------------------------
 
 # --- Use after free (#2660) ------------------------------------------------
-# `free(p)` and then `p[0]` or `p.field` further down the same block is an
+# A second `free(p)` is an error too. `free(p)` and then `p[0]` or `p.field` further down the same block is an
 # error, and so is a read through a name that views p: `let s = p[0..n]` or
 # `let q = p`. Only straight line code is judged. The scan stops at the first
 # statement that branches or loops, and a name that is assigned, or whose
@@ -5884,6 +5885,14 @@ function sem_uaf_after(c: ptr<Sem>, first: i32, freed: i32, name: string) {
     while s != AST_NONE {
         if not sem_uaf_simple(c, s) {
             return
+        }
+        let again: i32 = sem_uaf_freed(c, s)
+        for i in 0 to count {
+            if again >= 0 and live[i] and not is_view[i] and sem_nname_is(c, again, names[i]) {
+                sem_set_pos(c, s)
+                sem_err(c, "double free: `" + names[i] + "` was already freed" + sem_location_suffix(c, s))
+                return
+            }
         }
         for i in 0 to count {
             if live[i] and sem_uaf_stmt_reads(c, s, names[i], is_view[i]) {
@@ -8863,6 +8872,7 @@ export function sem_check_program(c: ptr<Sem>) {
     if c.flight_profile {
         sem_verify_flight_profile(c)
     }
+    sem_lint_program(c)
 }
 
 function sem_verify_flight_profile(c: ptr<Sem>) {
@@ -8955,6 +8965,10 @@ function sem_warning_shown(c: ptr<Sem>, i: i32) -> bool {
     let m: i32 = sem_iv_get(c.warn_mod, i)
     if m < 0 {
         return true
+    }
+    # `flow lint` reads one file at a time, so it shows only that file's.
+    if sem_lint_on() {
+        return m == c.root_mod
     }
     let v: string = getenv("FLOWC_WARNINGS")
     if v as ptr<u8> != null and sem_s_eq(v, "all") {

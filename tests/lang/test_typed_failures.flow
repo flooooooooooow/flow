@@ -1,0 +1,78 @@
+# `fails { A, B }`, `fail`, `?` and `try` / `catch` (#2199).
+#
+# Returns 0, or the number of the failing check.
+
+import std.sum
+
+struct IoError { code: i32 }
+struct Usage { at: i32 }
+
+function read(n: i32) -> i32 fails { IoError } {
+    if n < 0 { fail IoError { code: n } }
+    return n * 2
+}
+
+function parse(n: i32) -> i32 fails { IoError, Usage } {
+    if n == 0 { fail Usage { at: 7 } }
+    let v = read(n)?
+    let mut w: i32 = 0
+    w = read(v)?
+    return w
+}
+
+function both(a: i32, b: i32) -> i32 fails { Usage, IoError } {
+    let x: i32 = parse(a)?
+    return parse(x + b)?
+}
+
+let mut seen: i32 = 0
+
+function note(n: i32) fails { IoError } {
+    read(n)?
+    if n == 5 { return }
+    seen = seen + n
+}
+
+function run(a: i32, b: i32) -> i32 {
+    let mut got: i32 = 0
+    try {
+        let v: i32 = both(a, b)?
+        got = v
+    } catch {
+        IoError(e) => { got = e.code }
+        Usage(u) => { got = u.at + 100 }
+    }
+    return got
+}
+
+function rest(n: i32) -> i32 {
+    try {
+        note(n)?
+        return 1
+    } catch { _ => { return 2 } }
+    return 3
+}
+
+# A `catch` that names one type passes the other one on.
+function some(n: i32) -> i32 fails { Usage, IoError } {
+    try {
+        return parse(n)?
+    } catch { IoError => { return 50 } }
+    return 0
+}
+
+function main() -> i32 {
+    if run(1, 0) != 16 { return 1 }
+    if run(0, 0) != 107 { return 2 }
+    if run(0 - 3, 0) != 0 - 3 { return 3 }
+    if run(1, 0 - 4) != 107 { return 4 }
+    if rest(4) != 1 or rest(5) != 1 or seen != 4 { return 5 }
+    if rest(0 - 1) != 2 { return 6 }
+    match read(3) {
+        Result.Ok(v) => { if v != 6 { return 7 } }
+        Result.Err(e) => { return 8 }
+    }
+    if some(0 - 2).value != 50 { return 9 }
+    if some(0).is_ok { return 10 }
+    return 0
+}

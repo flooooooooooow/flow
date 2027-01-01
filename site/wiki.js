@@ -4,8 +4,10 @@ let navData = null;
 let searchIndex = [];
 let versionsData = null;
 let currentPath = null;
+let documentRequest = 0;
 let activeTab = 'start';
 let flatNav = [];
+const sectionState = new Map();
 let selectedVersion = null;
 let searchFilter = 'all';
 let pagefindApi = null;
@@ -35,7 +37,7 @@ function getPreferredTheme() {
         const stored = localStorage.getItem(THEME_STORAGE_KEY);
         if (stored === 'light' || stored === 'dark') return stored;
     } catch (_) { /* ignore */ }
-    return 'light';
+    return 'dark';
 }
 
 function applyTheme(theme) {
@@ -188,7 +190,7 @@ function renderVersionPicker() {
         li.dataset.version = v.id;
         // Only the latest version has full docs here. The others open their
         // release notes, and the row says so.
-        const note = v.latest ? 'latest' : 'release notes';
+        const note = v.latest ? 'current docs' : 'release notes';
         li.innerHTML = `<span class="version-row-label">${escapeHtml(v.label)}</span>`
             + `<span class="version-row-date">${escapeHtml(v.date || '')}</span>`
             + `<span class="version-row-note${v.latest ? ' is-latest' : ''}">${note}</span>`;
@@ -206,7 +208,7 @@ function syncVersionPicker() {
     document.getElementById('versionCurrent').textContent = current.label;
     const chip = document.getElementById('versionChip');
     chip.hidden = !current.latest;
-    chip.textContent = current.latest ? 'latest' : '';
+    chip.textContent = current.latest ? 'docs' : '';
     document.querySelectorAll('#versionList [role="option"]').forEach((li) => {
         li.setAttribute('aria-selected', li.dataset.version === current.id ? 'true' : 'false');
     });
@@ -276,6 +278,7 @@ function bindVersionPicker() {
     });
     picker.querySelectorAll('[data-version-link]').forEach((a) => {
         a.addEventListener('click', (e) => {
+            if (!plainClick(e)) return;
             e.preventDefault();
             closeVersionMenu(false);
             loadDoc(a.dataset.versionLink);
@@ -330,9 +333,12 @@ function setVersion(versionId) {
 
 function buildFlatNav() {
     flatNav = [];
+    const seen = new Set();
     for (const section of navData.sections) {
         for (const item of section.items) {
-            if (!item.external) flatNav.push({ ...item, section: section.title });
+            if (item.external || seen.has(item.path) || section.tab !== tabForPath(item.path)) continue;
+            seen.add(item.path);
+            flatNav.push(item);
         }
     }
 }
@@ -346,6 +352,7 @@ function renderTabs() {
         btn.className = 'tab-btn' + (tab.id === activeTab ? ' active' : '');
         btn.textContent = tab.label;
         btn.dataset.tab = tab.id;
+        if (tab.id === activeTab) btn.setAttribute('aria-current', 'page');
         btn.addEventListener('click', () => setTab(tab.id));
         bar.appendChild(btn);
     }
@@ -389,31 +396,48 @@ function syncTabToPath(path) {
     }
 }
 
-function sectionVisible(section) {
-    return section.tab === activeTab;
+function plainClick(event) {
+    return !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+}
+
+function docHash(path) {
+    return '#' + encodeURIComponent(path);
 }
 
 function renderSidebar() {
     const nav = document.getElementById('sidebarNav');
     nav.innerHTML = '';
+    const query = document.getElementById('pageFilter').value.trim().toLowerCase();
 
     for (const section of navData.sections) {
-        if (!sectionVisible(section)) continue;
+        if (!query && section.tab !== activeTab) continue;
+        const items = query ? section.items.filter(item => {
+            const text = [section.title, item.label, item.path].join(' ').toLowerCase();
+            return query.split(/\s+/).every(word => text.includes(word));
+        }) : section.items;
+        if (!items.length) continue;
 
         const wrap = document.createElement('div');
-        wrap.className = 'sidebar-section' + (section.collapsed ? ' collapsed' : '');
+        const active = items.some(item => item.path === currentPath);
+        const collapsed = !query && !active && (sectionState.get(section) ?? section.collapsed);
+        wrap.className = 'sidebar-section' + (collapsed ? ' collapsed' : '');
 
         const header = document.createElement('button');
         header.type = 'button';
         header.className = 'sidebar-section-header';
         header.innerHTML = `<span>${section.title}</span><span class="chevron">▼</span>`;
-        header.addEventListener('click', () => wrap.classList.toggle('collapsed'));
+        header.setAttribute('aria-expanded', String(!collapsed));
+        header.addEventListener('click', () => {
+            const closed = wrap.classList.toggle('collapsed');
+            header.setAttribute('aria-expanded', String(!closed));
+            if (!query) sectionState.set(section, closed);
+        });
         wrap.appendChild(header);
 
         const ul = document.createElement('ul');
         ul.className = 'sidebar-items';
 
-        for (const item of section.items) {
+        for (const item of items) {
             const li = document.createElement('li');
             const a = document.createElement('a');
             const label = document.createElement('span');
@@ -430,9 +454,13 @@ function renderSidebar() {
             if (item.external) {
                 a.href = item.path;
             } else {
-                a.href = '#';
-                if (item.path === currentPath) a.classList.add('active');
+                a.href = docHash(item.path);
+                if (item.path === currentPath) {
+                    a.classList.add('active');
+                    a.setAttribute('aria-current', 'page');
+                }
                 a.addEventListener('click', (e) => {
+                    if (!plainClick(e)) return;
                     e.preventDefault();
                     loadDoc(item.path);
                     closeMobileSidebar();
@@ -448,6 +476,9 @@ function renderSidebar() {
         wrap.appendChild(ul);
         nav.appendChild(wrap);
     }
+    if (!nav.childElementCount) nav.textContent = 'No matching pages.';
+    const selected = nav.querySelector('a.active');
+    if (!query && selected) selected.scrollIntoView({ block: 'nearest' });
 }
 
 // Where a page sits in the menu: its tab, section and label. A page the Start
@@ -473,7 +504,9 @@ function setBreadcrumb(path) {
 
     if (place && place.tab) {
         crumbs.push(`<span class="sep">/</span><a href="#" data-crumb="tab">${escapeHtml(place.tab.label)}</a>`);
-        crumbs.push(`<span class="sep">/</span><span>${escapeHtml(place.section.title)}</span>`);
+        if (place.section.title !== place.tab.label) {
+            crumbs.push(`<span class="sep">/</span><span>${escapeHtml(place.section.title)}</span>`);
+        }
         crumbs.push(`<span class="sep">/</span><span>${escapeHtml(place.item.label)}</span>`);
     } else {
         // A page outside the menu (a proof, an unlisted page): show its path.
@@ -524,9 +557,10 @@ function renderPager(path) {
 function makePagerLink(item, dir) {
     const a = document.createElement('a');
     a.className = `pager-link ${dir}`;
-    a.href = '#';
+    a.href = docHash(item.path);
     a.innerHTML = `<span class="pager-label">${dir === 'prev' ? 'Previous' : 'Next'}</span><span class="pager-title">${item.label}</span>`;
     a.addEventListener('click', (e) => {
+        if (!plainClick(e)) return;
         e.preventDefault();
         loadDoc(item.path);
     });
@@ -575,8 +609,7 @@ function buildPageToc(container) {
     const tocCol = document.getElementById('tocColumn');
     const tocNav = document.getElementById('pageToc');
     assignHeadingIds(container);
-    const headingSelector = container.querySelector('.comparison-menu') ? 'h2' : 'h2, h3';
-    const headings = [...container.querySelectorAll(headingSelector)];
+    const headings = [...container.querySelectorAll('h2, h3, [data-toc-label]')].filter(h => !h.closest('[hidden]'));
 
     tocObserver?.disconnect();
     tocObserver = null;
@@ -587,17 +620,28 @@ function buildPageToc(container) {
     }
 
     tocCol.hidden = false;
+    const outline = document.getElementById('pageOutline');
+    outline.hidden = false;
+    outline.open = false;
+    const mobileLinks = outline.querySelector('nav');
+    mobileLinks.replaceChildren();
     tocNav.innerHTML = '';
 
     const links = new Map();
     headings.forEach((h) => {
         const li = document.createElement('li');
-        if (h.tagName === 'H3') li.className = 'toc-h3';
+        if (h.tagName === 'H3' || h.dataset.tocLabel) li.className = 'toc-h3';
         const a = document.createElement('a');
-        a.href = `#${h.id}`;
-        a.textContent = h.textContent;
-        a.addEventListener('click', (e) => {
+        a.href = docHash(currentPath + "#" + h.id);
+        a.textContent = h.dataset.tocLabel || h.textContent;
+        const mobile = a.cloneNode(true);
+        mobile.className = li.className;
+        mobileLinks.appendChild(mobile);
+        for (const link of [a, mobile]) link.addEventListener('click', (e) => {
+            if (!plainClick(e)) return;
             e.preventDefault();
+            outline.open = false;
+            if (location.hash !== a.hash) history.pushState(null, '', a.hash);
             h.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
         li.appendChild(a);
@@ -720,8 +764,15 @@ function isRunnablePage(path) {
 function wireInternalLinks(container, basePath) {
     container.querySelectorAll('a[href]').forEach((a) => {
         const href = a.getAttribute('href');
-        if (!href || href.startsWith('http') || href.startsWith('#') || href.startsWith('mailto:')) return;
-        const resolved = resolveRelative(basePath, href);
+        if (!href || href.startsWith('http') || href.startsWith('mailto:')) return;
+        if (href.startsWith('#')) {
+            const id = href.slice(1);
+            if (id && container.querySelector('#' + CSS.escape(id))) {
+                a.href = docHash(basePath + href);
+            }
+            return;
+        }
+        const resolved = comparisonRoute(resolveRelative(basePath, href));
         const sourceUrl = repoSourceUrl(resolved);
         if (sourceUrl) {
             a.setAttribute('href', sourceUrl);
@@ -734,6 +785,7 @@ function wireInternalLinks(container, basePath) {
         const docPath = resolved.split('#')[0];
         if (/\.(md|proof\.md|ebnf)$/.test(docPath)) {
             a.addEventListener('click', (e) => {
+                if (!plainClick(e)) return;
                 e.preventDefault();
                 loadDoc(resolved);
             });
@@ -769,7 +821,177 @@ function looksLikeHtmlDocument(text) {
     return head.startsWith('<!doctype html') || head.startsWith('<html');
 }
 
-async function loadDoc(path) {
+// Keep the published study URLs usable alongside the comparison index.
+function comparisonRoute(path) {
+    return path.replace(/^comparisons\/(blood|mojo)\.md(?:#(.+))?$/, (_, study, section) =>
+        'comparison.md#' + study + (section ? '-' + section : ''));
+}
+
+function comparisonView(content, anchor) {
+    assignHeadingIds(content);
+    const menu = content.querySelector('.comparison-menu');
+    const links = [...menu.querySelectorAll('a')];
+    const ids = links.map(a => decodeURIComponent(a.hash.slice(1)).split('#')[1] || '');
+    const groups = new Map();
+    let group;
+    for (const node of [...content.children]) {
+        if (!(menu.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+        const boundary = node.tagName === 'H2' && ids.includes(node.id);
+        if (!group || boundary) {
+            group = document.createElement('section');
+            groups.set(boundary ? node.id : '', group);
+            node.before(group);
+        }
+        group.appendChild(node);
+    }
+    const target = document.getElementById(anchor);
+    const selected = [...groups].find(([id, block]) =>
+        (target && block.contains(target)) || (id && anchor.startsWith(id + '-')))?.[0] || '';
+    for (const [id, block] of groups) block.hidden = id !== selected;
+    groups.get('')?.querySelector('table')?.classList.add('language-guide');
+    const active = links[ids.indexOf(selected)];
+    active.setAttribute('aria-current', 'page');
+    menu.scrollLeft = active.offsetLeft - (menu.clientWidth - active.offsetWidth) / 2;
+    return selected;
+}
+
+function insertStudy(content, study, source) {
+    const article = document.createElement('section');
+    const file = 'comparisons/' + study + '.md';
+    article.innerHTML = marked.parse(source);
+    article.querySelector('h1')?.remove();
+    rewriteMediaUrls(article, file);
+    wireInternalLinks(article, file);
+    assignHeadingIds(article);
+    for (const h of article.querySelectorAll('h2,h3')) h.id = study + '-' + h.id;
+    const index = document.createElement('nav');
+    index.className = 'study-index';
+    index.setAttribute('aria-label', 'Study sections');
+    const headings = [...article.querySelectorAll('h2')];
+    const shortcuts = study === 'blood' ? {
+        'paired-runs-on-x86-64': 'Paired results',
+        'where-the-lines-went': 'Feature comparison',
+        'metaprogramming': 'Code examples',
+        'when-blood-is-the-better-choice': 'When to use Blood',
+    } : {
+        'cpu-results': 'CPU results',
+        'one-equation-two-programs': 'Code examples',
+        'choosing-a-language': 'Choosing a language',
+        'measurement-record': 'Method',
+    };
+    const jump = document.createElement('select');
+    jump.setAttribute('aria-label', 'Jump to a study section');
+    jump.add(new Option('All sections', ''));
+    for (const h of headings) jump.add(new Option(h.textContent, h.id));
+    function visit(id) {
+        if (!id) return;
+        const hash = docHash('comparison.md#' + id);
+        if (location.hash !== hash) history.pushState(null, '', hash);
+        document.getElementById(id).scrollIntoView({behavior: 'instant'});
+    }
+    jump.addEventListener('change', () => { visit(jump.value); jump.selectedIndex = 0; });
+    if (headings.length > 5) index.appendChild(jump);
+    for (const [slug, label] of Object.entries(shortcuts)) {
+        const id = study + '-' + slug;
+        if (!article.querySelector('#' + id)) continue;
+        const link = document.createElement('a');
+        link.href = docHash('comparison.md#' + id);
+        link.textContent = label;
+        link.addEventListener('click', event => {
+            if (!plainClick(event)) return;
+            event.preventDefault();
+            visit(id);
+        });
+        index.appendChild(link);
+    }
+    article.prepend(index);
+    const heading = content.querySelector('#' + study);
+    heading.textContent = 'Flow vs ' + heading.textContent;
+    if (study === 'blood') heading.nextElementSibling?.remove();
+    heading.after(article);
+}
+
+// Draw one workload at a time. The table remains the source of values and units.
+function workloadChart(table, unit) {
+    const original = table.previousElementSibling;
+    const image = original?.querySelector('img[src*="assets/comparisons/"]');
+    if (image) {
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'Original chart for all workloads';
+        details.appendChild(summary);
+        details.appendChild(original);
+        table.after(details);
+    }
+    const labels = [...table.tHead.rows[0].cells].slice(1).map(c => c.textContent.replace(/,? seconds$/, ''));
+    const rows = [...table.tBodies[0].rows];
+    const panel = document.createElement('div');
+    panel.className = 'workload-chart';
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', labels[0].includes('clang') ? 'Build workload' : 'Runtime workload');
+    rows.forEach((row, i) => select.add(new Option(row.cells[0].textContent, i)));
+    const bars = document.createElement('div');
+    bars.setAttribute('aria-live', 'polite');
+    const python = document.createElement('input');
+    python.type = 'checkbox';
+    python.checked = true;
+    function draw() {
+        const cells = [...rows[select.selectedIndex].cells].slice(1);
+        if (!python.checked) cells.pop();
+        const values = cells.map(cell => Number(cell.textContent.replaceAll(',', '')));
+        const max = Math.max(...values);
+        bars.replaceChildren();
+        cells.forEach((cell, i) => {
+            const line = document.createElement('div');
+            line.className = 'workload-line';
+            const name = document.createElement('span');
+            name.textContent = labels[i];
+            const bar = document.createElement('span');
+            bar.className = 'workload-bar';
+            if (labels[i].startsWith('Flow')) bar.classList.add('flow-series');
+            bar.style.width = (100 * values[i] / max) + '%';
+            const value = document.createElement('span');
+            value.textContent = cell.textContent + ' ' + unit;
+            line.append(name, bar, value);
+            bars.appendChild(line);
+        });
+    }
+    select.addEventListener('change', draw);
+    panel.append(select, ' Lower is faster.');
+    if (labels.at(-1) === 'CPython') {
+        const toggle = document.createElement('label');
+        toggle.append(python, 'Include CPython');
+        python.addEventListener('change', draw);
+        panel.append(toggle);
+    }
+    panel.append(bars);
+    table.before(panel);
+    draw();
+}
+
+function showMeasurements(content) {
+    for (const table of content.querySelectorAll('table')) {
+        if (table.closest('[hidden]') || !table.tHead) continue;
+        const column = table.tHead.rows[0].cells[1]?.textContent;
+        if (column === 'Flow seconds' || column === 'Flow transpile + clang, seconds') workloadChart(table, 's');
+        if (table.tHead.rows[0].cells[0].textContent === 'Float64 workload') workloadChart(table, 'µs');
+        if (column?.startsWith('Through C (')) {
+            for (const cell of table.querySelectorAll('td:not(:first-child)')) {
+                if (/faster$/.test(cell.textContent)) cell.classList.add('result-faster');
+                if (/slower$/.test(cell.textContent)) cell.classList.add('result-slower');
+            }
+        }
+    }
+}
+
+async function loadDoc(path, fromRoute = false) {
+    const request = ++documentRequest;
+    path = comparisonRoute(path);
+    closeMobileSidebar();
+    const filter = document.getElementById('pageFilter');
+    filter.blur();
+    filter.value = '';
+    document.getElementById('pageOutline').hidden = true;
     let anchor = '';
     const hashIdx = path.indexOf('#');
     if (hashIdx >= 0) {
@@ -803,7 +1025,7 @@ async function loadDoc(path) {
         // is visible immediately instead of after the Pages max-age window.
         const text = await fetchPageText(path);
         // A slower earlier request must not overwrite the page asked for since.
-        if (path !== currentPath) return;
+        if (request !== documentRequest) return;
         // nginx try_files falls back to index.html with HTTP 200. Never render that as a doc.
         if (looksLikeHtmlDocument(text)) {
             throw new Error('Not found (got site shell HTML instead of the document)');
@@ -819,16 +1041,51 @@ async function loadDoc(path) {
             content.innerHTML = `<pre class="code-panel"><code class="language-yaml">${escapeHtml(text)}</code></pre>`;
             highlightCode(content);
         } else {
-            content.innerHTML = marked.parse(text);
+            if (['language/README.md', 'library/stdlib-api.md', 'LANGUAGE_SPEC.md',
+                'book/appendix-c-command-reference.md'].includes(path)) {
+                const { renderReference } = await import('./assets/reference.js');
+                if (request !== documentRequest) return;
+                const draft = document.createElement('div');
+                if (path !== 'library/stdlib-api.md') draft.innerHTML = marked.parse(text);
+                await renderReference(draft, path, anchor);
+                if (request !== documentRequest) return;
+                content.replaceChildren(...draft.childNodes);
+            } else {
+                content.innerHTML = marked.parse(text);
+            }
+            assignHeadingIds(content);
             transformAdmonitions(content);
-            annotateChangelogHeadings(content);
+            if (path === 'project/CHANGELOG.md' || path === 'ecosystem.md') {
+                const draft = document.createElement('div');
+                draft.append(...content.childNodes);
+                if (path === 'project/CHANGELOG.md') {
+                    annotateChangelogHeadings(draft);
+                    const {showRelease} = await import('./assets/releases.js');
+                    await showRelease(draft, anchor);
+                } else {
+                    const {showMap} = await import('./assets/ecosystem.js');
+                    await showMap(draft, anchor);
+                }
+                if (request !== documentRequest) return;
+                content.replaceChildren(...draft.childNodes);
+            }
             rewriteMediaUrls(content, path);
             wireInternalLinks(content, path);
+            if (path === 'comparison.md') {
+                const selected = comparisonView(content, anchor);
+                if (selected === 'blood' || selected === 'mojo') {
+                    const source = await fetchPageText('comparisons/' + selected + '.md');
+                    if (request !== documentRequest) return;
+                    insertStudy(content, selected, source);
+                }
+                showMeasurements(content);
+                document.getElementById('docPager').hidden = true;
+            }
             renderMath(content);
             highlightCode(content);
             if (isRunnablePage(path)) {
                 await ensureRunner();
-                if (path !== currentPath) return;
+                if (request !== documentRequest) return;
                 initTutorialRunners(content, { autoMain: true });
             }
             // After the runners claim their blocks, so interactive embeds keep
@@ -840,7 +1097,12 @@ async function loadDoc(path) {
             addHeadingAnchors(content);
             if (anchor) {
                 const target = document.getElementById(anchor);
-                if (target) setTimeout(() => target.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+                if (target?.matches('h1')) window.scrollTo({ top: 0, behavior: 'instant' });
+                else if (target) requestAnimationFrame(() => {
+                    if (request === documentRequest) target.scrollIntoView({
+                        behavior: path === 'comparison.md' || activeTab === 'reference' ? 'instant' : 'smooth', block: 'start'
+                    });
+                });
             }
         }
 
@@ -864,19 +1126,16 @@ async function loadDoc(path) {
         addStatusBadges(titleEl, path);
 
         if (!path.endsWith('.ebnf')) {
-            const firstP = content.querySelector('blockquote, p');
-            if (firstP && firstP.textContent.length < 220) {
-                leadEl.textContent = firstP.textContent;
+            const lead = [...content.children].find(el => !el.matches('h1, a[id]:empty, .ref-lookup'));
+            if (lead?.matches('p, blockquote') && lead.textContent.length < 220) {
+                leadEl.replaceChildren(...lead.childNodes);
                 leadEl.hidden = false;
-                // Only a leading subtitle gets promoted into the header; drop
-                // the original so it does not read twice.
-                const lead = [...content.children].find((el) => el.tagName !== 'H1');
-                if (lead === firstP) firstP.remove();
+                lead.remove();
             }
         }
 
         document.body.classList.toggle('page-home', path === 'wiki-home.md');
-        document.body.classList.toggle('page-wide', path.endsWith('.ebnf'));
+        document.body.classList.toggle('page-wide', path.endsWith('.ebnf') || path === 'ecosystem.md');
         if (path === 'wiki-home.md') {
             // The home page's only H1 is the hero headline: keep it. Any
             // stray H1 outside the hero would duplicate .doc-title, so drop it.
@@ -886,11 +1145,16 @@ async function loadDoc(path) {
         }
 
         const loc = anchor ? `${path}#${anchor}` : path;
-        history.replaceState(null, '', `#${encodeURIComponent(loc)}`);
+        const hash = docHash(loc);
+        if (location.hash !== hash) {
+            if (fromRoute) history.replaceState(null, '', hash);
+            else history.pushState(null, '', hash);
+        }
         document.title = `${displayTitle} · Flow Docs`;
         if (!anchor) window.scrollTo({ top: 0, behavior: 'instant' });
         updateReadProgress();
     } catch (err) {
+        if (request !== documentRequest) return;
         document.body.classList.remove('page-home', 'page-wide');
         content.innerHTML = renderNotFound(path, err.message);
     }
@@ -1069,10 +1333,11 @@ function addHeadingAnchors(container) {
         if (h.querySelector('.heading-anchor')) return;
         const a = document.createElement('a');
         a.className = 'heading-anchor';
-        a.href = `#${encodeURIComponent(currentPath)}`;
+        a.href = docHash(currentPath + "#" + h.id);
         a.textContent = '#';
         a.setAttribute('aria-label', `Link to "${h.textContent.trim()}"`);
         a.addEventListener('click', (e) => {
+            if (!plainClick(e)) return;
             e.preventDefault();
             const loc = `#${encodeURIComponent(`${currentPath}#${h.id}`)}`;
             history.replaceState(null, '', loc);
@@ -1177,7 +1442,10 @@ function addStatusBadges(titleEl, path) {
 function annotateChangelogHeadings(container) {
     container.querySelectorAll('h2').forEach((h2) => {
         const m = h2.textContent.match(/\[([^\]]+)\]/);
-        if (m) h2.id = `v-${versionSlug(m[1])}`;
+        if (m) {
+            const id = `v-${versionSlug(m[1])}`;
+            if (!container.querySelector('#' + id)) h2.id = id;
+        }
     });
 }
 
@@ -1186,10 +1454,10 @@ function routeFromHash() {
     const hash = raw ? decodeURIComponent(raw) : '';
     // Legacy /flow/#viewer bookmark from the old Umbra docs shell
     if (!hash || hash === 'viewer') {
-        loadDoc(navData.default || 'wiki-home.md');
+        loadDoc(navData.default || 'wiki-home.md', true);
         return;
     }
-    loadDoc(hash);
+    loadDoc(hash, true);
 }
 
 /* ── Search ── */
@@ -1393,6 +1661,9 @@ function setMobileSidebar(open) {
     const sidebar = document.getElementById('sidebar');
     const backdrop = document.getElementById('sidebarBackdrop');
     const toggle = document.getElementById('sidebarToggle');
+    if (!open && sidebar.contains(document.activeElement)) {
+        toggle.focus({ preventScroll: true });
+    }
     sidebar.classList.toggle('open', open);
     document.body.classList.toggle('sidebar-open', open);
     if (backdrop) backdrop.hidden = !open;
@@ -1453,15 +1724,33 @@ function bindEvents() {
         else if (e.key === 'ArrowUp') { e.preventDefault(); moveSearchFocus(-1); }
         else if (e.key === 'Enter') { e.preventDefault(); activateSearchFocus(); }
     });
+    const filter = document.getElementById('pageFilter');
+    filter.addEventListener('input', renderSidebar);
+    filter.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.isComposing && filter.value.trim()) {
+            event.preventDefault();
+            document.querySelector('#sidebarNav .sidebar-section:not(.collapsed) a')?.click();
+        }
+        if (event.key === 'Escape' && filter.value) {
+            event.preventDefault();
+            event.stopPropagation();
+            filter.value = '';
+            renderSidebar();
+        }
+    });
     document.getElementById('sidebarToggle').addEventListener('click', () => {
         const open = !document.getElementById('sidebar').classList.contains('open');
         setMobileSidebar(open);
+    });
+    document.querySelector('.resources')?.addEventListener('click', (event) => {
+        if (event.target.closest('a')) closeMobileSidebar();
     });
     document.getElementById('sidebarBackdrop')?.addEventListener('click', closeMobileSidebar);
 
     document.querySelectorAll('[data-path]').forEach((a) => {
         if (a.closest('.markdown-body')) return;
         a.addEventListener('click', (e) => {
+            if (!plainClick(e)) return;
             e.preventDefault();
             loadDoc(a.dataset.path);
         });

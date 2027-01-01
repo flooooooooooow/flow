@@ -1,0 +1,5 @@
+# A generic function another module calls.
+export function pick<T>(a: T, b: T) -> T {
+    let chosen: T = a
+    return chosen
+}

@@ -1,0 +1,33 @@
+# `flow lint` reports dead code in a file, and nothing else in a clean one.
+
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, ProcStrs }
+
+function main() -> i32 {
+    let dir: string = "tests/scripts/fixtures/lint_findings/"
+    let c: ptr<ProcCmd> = cmd(sl_of3("./flow", "lint", dir + "main.flow"))
+    let said: string = capture_merged(c)
+    if last_status() != 1 {
+        errln(said)
+        return 1
+    }
+    let want: ptr<ProcStrs> = sl_of3("'unread' is never used [unused-local]", "'spare' is imported and never used [unused-import]", "function 'forgotten' is never called")
+    sl_push2(want, "'fixed' never changes", "this is never reached [unreachable]")
+    for i in 0 to sl_len(want) {
+        if not s_contains(said, sl_get(want, i)) {
+            errln("missing: " + sl_get(want, i))
+            errln(said)
+            return 2
+        }
+    }
+    if s_contains(said, "'quiet'") or s_contains(said, "'_meant'") or s_contains(said, "'counted'") {
+        errln(said)
+        return 3
+    }
+    let ok: string = capture_merged(cmd(sl_of3("./flow", "lint", dir + "clean.flow")))
+    if last_status() != 0 {
+        errln(ok)
+        return 4
+    }
+    return 0
+}

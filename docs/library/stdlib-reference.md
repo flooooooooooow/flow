@@ -1,13 +1,8 @@
-# FLOW Standard Library Reference
+# Standard library guides
 
-Core API reference for commonly used standard library modules.
-There are ~48 top-level modules under `lib/stdlib/` (plus audio/, ui/, …);
-this page covers the subset below. See also [strings.md](strings.md),
-[memory.md](memory.md),
-[gpu-memory.md](gpu-memory.md), [autodiff.md](autodiff.md),
-[rt-safety.md](rt-safety.md), and [async-effects.md](../language/async-effects.md).
+These guides cover selected modules. Use the [standard library API](stdlib-api.md) to look up all generated signatures.
 
-## Table of Contents
+## Modules
 
 1. [math.flow](#mathflow)
 2. [string.flow](#stringflow)
@@ -25,10 +20,23 @@ this page covers the subset below. See also [strings.md](strings.md),
 
 ## math.flow
 
-Mathematical helpers in `lib/stdlib/math.flow` (mostly **`f32`**).
-Bare C `math.h` names (`sin`, `cos`, `floor`, …) are also available via the
-C backend as FFI/passthrough. Those are **not** the same as the Flow exports
-below.
+Import individual functions from `std.math` to make the names available in your program. Many of the floating-point helpers take `f32` arguments. Check the [module signatures](stdlib-api.md#mathflow) when calling them from code that uses `f64`.
+
+### Reduce a fraction
+
+```flow
+import std.math { gcd }
+
+function main() -> i32 {
+    let numerator: i32 = 18
+    let denominator: i32 = 24
+    let divisor: i32 = gcd(numerator, denominator)
+    printf("%d/%d\n", numerator / divisor, denominator / divisor)
+    return 0
+}
+```
+
+The greatest common divisor is 6. Dividing both integers by 6 gives `3/4`.
 
 ### Arithmetic
 
@@ -68,7 +76,23 @@ below.
 
 ## string.flow
 
-String manipulation.
+See [strings and text I/O](strings.md) for encoding and allocation rules. The [module signatures](stdlib-api.md#stringflow) list the parsing and formatting functions.
+
+### Parse a number
+
+```flow
+import std.string { ParseF64, str_parse_f64 }
+
+function main() -> i32 {
+    let parsed: ParseF64 = str_parse_f64("2.5e1")
+    if parsed.ok == false { return 1 }
+    printf("%.1f\n", parsed.value)
+    if str_parse_f64("25ms").ok { return 2 }
+    return 0
+}
+```
+
+The first input prints `25.0`. The second fails because `str_parse_f64` expects the entire input to represent a number. Check `ok` before using `value`. See the [parser tests](../../tests/lang/test_parse_float.flow) for more inputs.
 
 ### C String Functions
 
