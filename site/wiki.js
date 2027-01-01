@@ -473,7 +473,9 @@ function setBreadcrumb(path) {
 
     if (place && place.tab) {
         crumbs.push(`<span class="sep">/</span><a href="#" data-crumb="tab">${escapeHtml(place.tab.label)}</a>`);
-        crumbs.push(`<span class="sep">/</span><span>${escapeHtml(place.section.title)}</span>`);
+        if (place.section.title !== place.tab.label) {
+            crumbs.push(`<span class="sep">/</span><span>${escapeHtml(place.section.title)}</span>`);
+        }
         crumbs.push(`<span class="sep">/</span><span>${escapeHtml(place.item.label)}</span>`);
     } else {
         // A page outside the menu (a proof, an unlisted page): show its path.
@@ -1456,6 +1458,9 @@ function bindEvents() {
     document.getElementById('sidebarToggle').addEventListener('click', () => {
         const open = !document.getElementById('sidebar').classList.contains('open');
         setMobileSidebar(open);
+    });
+    document.querySelector('.resources')?.addEventListener('click', (event) => {
+        if (event.target.closest('a')) closeMobileSidebar();
     });
     document.getElementById('sidebarBackdrop')?.addEventListener('click', closeMobileSidebar);
 
