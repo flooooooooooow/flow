@@ -1,0 +1,21 @@
+# Every operand with a call is worked out once.
+let mut n: i32 = 0
+function one() -> i32 { n += 1 return 1 }
+function name() -> string { n += 1 return "ab" }
+function said(what: string) { println(what, n) n = 0 }
+function main() -> i32 {
+    let a: array<i32, 3> = [10, 20, 30]
+    let v = a[one()] said("read")
+    println(v)
+    let s: &[i32] = a[one()..3]
+    println(s.len) said("slice bound")
+    for i in 0..one() + 2 { print(i, "") } said("range end")
+    for i in one()..4 { print(i, "") } said("range start")
+    println(name() + name() + "c") said("concat")
+    println(one(), one()) said("args")
+    let mut g: array<i32, 3> = [0, 0, 0]
+    g[one()] = one() + 5 said("store")
+    println(g[1])
+    if one() < 2 and one() > 0 or one() == 5 { said("and or") }
+    return 0
+}

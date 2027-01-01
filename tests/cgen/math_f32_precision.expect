@@ -1,0 +1,6 @@
+# The arguments choose between the float and the double function.
++ sinf((v).phase)
++ sinf(scaled)
++ sin(half)
++ pow((v).gain, wide)
+- powf((v).gain, wide)

@@ -1,0 +1,23 @@
+# A table of strings or structs is one block, and a copy of it is its own.
+struct P { x: i32, s: string }
+function m(i: i32) -> string { return "m" + i }
+function first(g: array<array<string, 2>, 2>) -> string { return g[0][0] + g[1][1] }
+function main() -> i32 {
+    let mut g: array<array<string, 2>, 2> = [["x", m(3)], ["y", m(4)]]
+    let h: array<array<string, 2>, 2> = g
+    g[0][0] = "new"
+    g[1] = ["whole", "row"]
+    println(g[0][0], h[0][0], g[1][1], h[1][1], first(g), first(h))
+    let mut row: array<string, 2> = g[1]
+    row[0] = "copy"
+    println(row[0], g[1][0])
+    let mut ps: array<array<P, 2>, 2> = [[P { x: 1, s: "a" }, P { x: 2, s: "b" }], [P { x: 3, s: "c" }, P { x: 4, s: "d" }]]
+    ps[1][0].x += 10
+    let q: array<P, 2> = ps[1]
+    ps[1][0].x += 100
+    println(q[0].x, ps[1][0].x, q[1].s, len(ps), len(ps[0]))
+    let mut z: array<array<string, 3>, 2> = [["", "", ""], ["", "", ""]]
+    for i in 0..2 { for j in 0..3 { z[i][j] = m(i * 3 + j) } }
+    println(z[1][2], z[0][1])
+    return 0
+}

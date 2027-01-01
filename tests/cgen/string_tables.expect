@@ -1,0 +1,5 @@
+exit 0
+stdout new x row m4 newrow xm4
+stdout copy whole
+stdout 13 113 d 2 2
+stdout m5 m1

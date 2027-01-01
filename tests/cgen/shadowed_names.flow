@@ -1,0 +1,66 @@
+# A local may take the name of a parameter or of an outer local, and its first
+# value may read that one. Arrays are assigned by value.
+struct H { n: i32 }
+function count(v: i32, acc: i32) -> i32 {
+    if v == 0 { return acc }
+    let acc = acc + v
+    return count(v - 1, acc)
+}
+function inner(v: i32, acc: i32) -> i32 {
+    if v > 0 {
+        let acc = acc + 10
+        return inner(v - 1, acc)
+    }
+    return acc
+}
+function name(s: string) -> string {
+    let s = s + "!"
+    let t = s
+    if t == s {
+        let s = [s, t]
+        println(s[0], s[1])
+    }
+    return s
+}
+function arrs() -> i32 {
+    let mut xs: array<i32, 3> = [1, 2, 3]
+    if xs[0] == 1 {
+        let mut xs = xs
+        xs[0] = 50
+        println(xs[0], xs[2])
+    }
+    return xs[0]
+}
+function pt(p: H) -> i32 {
+    let p = H { ..p, n: p.n + 1 }
+    return p.n
+}
+function lp(v: i32) -> i32 {
+    let mut b: array<i32, 2> = [0, 0]
+    for i in 0..3 { b = [i, b[0] + v] }
+    return b[0] * 100 + b[1]
+}
+function alias() -> i32 {
+    let mut a: array<i32, 3>
+    let mut b: array<i32, 3>
+    a = [1, 2, 3]
+    b = a
+    b[0] = 9
+    let mut i = 0
+    while i < 3 {
+        let t = a
+        a = b
+        b = t
+        i = i + 1
+    }
+    return a[0] * 10 + b[0]
+}
+function main() -> i32 {
+    let said: string = name("ab")
+    let first: i32 = arrs()
+    println(count(4, 0), inner(3, 1))
+    println(said, first, lp(5), alias())
+    let x: H = H { n: 1 }
+    println(pt(x))
+    return 0
+}

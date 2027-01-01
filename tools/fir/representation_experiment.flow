@@ -1,4 +1,6 @@
 # @module tools.fir.representation_experiment
+# @status Prototype. The compiler does not run this. FIR here means the Flow
+#         IR graph. `@fir` filters are lowered by compiler/src/fir_lower.flow.
 # Bounded recurrence candidate-selection experiment for compiler research
 # tracker #1668. This tool does not modify production compiler IR.
 

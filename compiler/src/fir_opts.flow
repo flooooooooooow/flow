@@ -1,4 +1,6 @@
 # @module flowc.fir_opts
+# @status Prototype. The compiler does not run this. FIR here means the Flow
+#         IR graph. `@fir` filters are lowered by compiler/src/fir_lower.flow.
 # @means  FIR-G optimization candidate scoring (Phase 4).
 #         Port of the cost model from src/flow/fir_opts.py.
 #         The Python original scans the FirG graph object; this port

@@ -1,0 +1,45 @@
+# std.math declares its functions f32. An f64 argument keeps its precision:
+# the C backend used to call sinf on it, which left about eight digits.
+
+import std.math { sin, cos, sqrt, fabs, pow, fmax, exp }
+
+struct Point {
+    x: f64,
+    y: f64,
+}
+
+const THIRD: f64 = 0.3333333333333333
+
+function show(v: f64) {
+    printf("%.15g\n", v)
+}
+
+function total(xs: ptr<f64>, n: i32) -> f64 {
+    let mut sum: f64 = 0.0
+    for i in 0 to n {
+        sum = sum + fabs(xs[i] - THIRD)
+    }
+    return sum
+}
+
+function main() -> i32 {
+    let x: f64 = 0.1
+    let p: Point = Point { x: 0.7, y: 2.3 }
+    let mut xs: array<f64, 3> = [0.1, 0.2, 0.7]
+    let narrow: f32 = 0.1
+    let guess = x * 3.0
+    show(sin(x))
+    show(cos(x * 2.0 + THIRD))
+    show(sqrt(p.x * p.x + p.y * p.y))
+    show(pow(p.y, THIRD))
+    show(fmax(THIRD, 0.0))
+    show(sin(cos(x)))
+    show(exp(-x))
+    show(sin(guess))
+    show(sqrt(2 as f64))
+    show(total(&xs[0], 3))
+    # f32 stays f32.
+    let wave: f32 = sin(narrow)
+    if wave < 0.0998 or wave > 0.0999 { return 1 }
+    return 0
+}

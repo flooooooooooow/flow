@@ -278,11 +278,15 @@ function reference(form: i32, sections: i32, c: ptr<f32>, z: ptr<f32>, x: ptr<f3
             if form == 0 {
                 let s0: f32 = z[s * 2]
                 let s1: f32 = z[s * 2 + 1]
-                let out_v: f32 = s0 + b0 * v
-                let t: f32 = s1 + b1 * v
-                z[s * 2] = t - a1 * out_v
+                let pm11 = b0 * v
+                let out_v: f32 = s0 + pm11
+                let pm12 = b1 * v
+                let t: f32 = s1 + pm12
+                let pm13 = a1 * out_v
+                z[s * 2] = t - pm13
                 let u: f32 = b2 * v
-                z[s * 2 + 1] = u - a2 * out_v
+                let pm14 = a2 * out_v
+                z[s * 2 + 1] = u - pm14
                 v = out_v
             }
             if form == 1 {
@@ -291,10 +295,14 @@ function reference(form: i32, sections: i32, c: ptr<f32>, z: ptr<f32>, x: ptr<f3
                 let y1: f32 = z[s * 4 + 2]
                 let y2: f32 = z[s * 4 + 3]
                 let mut acc: f32 = b0 * v
-                acc = acc + b1 * x1
-                acc = acc + b2 * x2
-                acc = acc - a1 * y1
-                acc = acc - a2 * y2
+                let pm15 = b1 * x1
+                acc = acc + pm15
+                let pm16 = b2 * x2
+                acc = acc + pm16
+                let pm17 = a1 * y1
+                acc = acc - pm17
+                let pm18 = a2 * y2
+                acc = acc - pm18
                 z[s * 4 + 1] = x1
                 z[s * 4] = v
                 z[s * 4 + 3] = y1
@@ -305,11 +313,15 @@ function reference(form: i32, sections: i32, c: ptr<f32>, z: ptr<f32>, x: ptr<f3
                 let w1: f32 = z[s * 2]
                 let w2: f32 = z[s * 2 + 1]
                 let mut w: f32 = v
-                w = w - a1 * w1
-                w = w - a2 * w2
+                let pm19 = a1 * w1
+                w = w - pm19
+                let pm20 = a2 * w2
+                w = w - pm20
                 let mut acc: f32 = b0 * w
-                acc = acc + b1 * w1
-                acc = acc + b2 * w2
+                let pm21 = b1 * w1
+                acc = acc + pm21
+                let pm22 = b2 * w2
+                acc = acc + pm22
                 z[s * 2 + 1] = w1
                 z[s * 2] = w
                 v = acc
@@ -418,11 +430,15 @@ function reference64(form: i32, sections: i32, c: ptr<f64>, z: ptr<f64>, x: ptr<
             if form == 0 {
                 let s0: f64 = z[s * 2]
                 let s1: f64 = z[s * 2 + 1]
-                let out_v: f64 = s0 + b0 * v
-                let t: f64 = s1 + b1 * v
-                z[s * 2] = t - a1 * out_v
+                let pm23 = b0 * v
+                let out_v: f64 = s0 + pm23
+                let pm24 = b1 * v
+                let t: f64 = s1 + pm24
+                let pm25 = a1 * out_v
+                z[s * 2] = t - pm25
                 let u: f64 = b2 * v
-                z[s * 2 + 1] = u - a2 * out_v
+                let pm26 = a2 * out_v
+                z[s * 2 + 1] = u - pm26
                 v = out_v
             }
             if form == 1 {
@@ -431,10 +447,14 @@ function reference64(form: i32, sections: i32, c: ptr<f64>, z: ptr<f64>, x: ptr<
                 let y1: f64 = z[s * 4 + 2]
                 let y2: f64 = z[s * 4 + 3]
                 let mut acc: f64 = b0 * v
-                acc = acc + b1 * x1
-                acc = acc + b2 * x2
-                acc = acc - a1 * y1
-                acc = acc - a2 * y2
+                let pm27 = b1 * x1
+                acc = acc + pm27
+                let pm28 = b2 * x2
+                acc = acc + pm28
+                let pm29 = a1 * y1
+                acc = acc - pm29
+                let pm30 = a2 * y2
+                acc = acc - pm30
                 z[s * 4 + 1] = x1
                 z[s * 4] = v
                 z[s * 4 + 3] = y1
@@ -445,11 +465,15 @@ function reference64(form: i32, sections: i32, c: ptr<f64>, z: ptr<f64>, x: ptr<
                 let w1: f64 = z[s * 2]
                 let w2: f64 = z[s * 2 + 1]
                 let mut w: f64 = v
-                w = w - a1 * w1
-                w = w - a2 * w2
+                let pm31 = a1 * w1
+                w = w - pm31
+                let pm32 = a2 * w2
+                w = w - pm32
                 let mut acc: f64 = b0 * w
-                acc = acc + b1 * w1
-                acc = acc + b2 * w2
+                let pm33 = b1 * w1
+                acc = acc + pm33
+                let pm34 = b2 * w2
+                acc = acc + pm34
                 z[s * 2 + 1] = w1
                 z[s * 2] = w
                 v = acc
