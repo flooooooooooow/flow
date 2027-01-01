@@ -7,7 +7,10 @@
 #include <time.h>
 #include <unistd.h>
 
-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+/* FLOW_NETPOLL_FALLBACK can be set on the command line, so that the test
+ * builds the portable path on any POSIX host. */
+#if defined(FLOW_NETPOLL_FALLBACK)
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
 #define FLOW_NETPOLL_KQUEUE 1
 #include <sys/event.h>
 #include <sys/time.h>
@@ -17,6 +20,10 @@
 #include <sys/timerfd.h>
 #else
 #define FLOW_NETPOLL_FALLBACK 1
+#endif
+
+#if defined(FLOW_NETPOLL_FALLBACK) && !defined(_WIN32)
+#include <poll.h>
 #endif
 
 static int g_np_fd = -1;
@@ -132,16 +139,32 @@ void flow_netpoll_sleep_ms(int32_t ms) {
 
 #else
 
-int32_t flow_netpoll_poll_read(int32_t fd, int32_t timeout_ms) {
+/* Neither kqueue nor epoll: ask poll(2). Where there is no poll(2) the
+ * answer is an error, because readiness is unknown. */
+static int32_t fallback_wait(int32_t fd, int want_write, int32_t timeout_ms) {
+#if defined(_WIN32)
     (void)fd;
-    if (timeout_ms > 0) usleep((useconds_t)timeout_ms * 1000u);
-    return 1;
+    (void)want_write;
+    (void)timeout_ms;
+    return -1;
+#else
+    struct pollfd p;
+    p.fd = fd;
+    p.events = want_write ? POLLOUT : POLLIN;
+    p.revents = 0;
+    int n = poll(&p, 1, timeout_ms < 0 ? -1 : timeout_ms);
+    if (n < 0) return -1;
+    if (n == 0) return 0;
+    return (p.revents & POLLNVAL) ? -1 : 1;
+#endif
+}
+
+int32_t flow_netpoll_poll_read(int32_t fd, int32_t timeout_ms) {
+    return fallback_wait(fd, 0, timeout_ms);
 }
 
 int32_t flow_netpoll_poll_write(int32_t fd, int32_t timeout_ms) {
-    (void)fd;
-    if (timeout_ms > 0) usleep((useconds_t)timeout_ms * 1000u);
-    return 1;
+    return fallback_wait(fd, 1, timeout_ms);
 }
 
 void flow_netpoll_sleep_ms(int32_t ms) {
