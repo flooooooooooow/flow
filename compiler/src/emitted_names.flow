@@ -10,9 +10,10 @@
 # identity, so they share the name.
 #
 # A declaration keeps its name when C or a person may need it (extern, main,
-# @flow_api, flow_ and __ names, C library names, FLOWC_SYMBOL_KEEP), when it
-# is generic, or when the same spelling also names something else (a local, a
-# field, a type). The map says which and why.
+# @flow_api, flow_ and __ names, C library names, FLOWC_SYMBOL_KEEP, a name
+# written in @cEmbed C), or when the same spelling also names something else
+# (a local, a field, a type). The map says which and why. Each specialization
+# of a generic gets its own opaque name.
 
 import .ast { AstArena, AST_NONE, AST_FN, AST_CALL, AST_IDENT, AST_EXPORT, AST_LET, AST_CONST, AST_ASSIGN, AST_ATTR }
 import .parser { flowc_parser_new, flowc_parser_free, flowc_parse_program, Parser }
@@ -43,7 +44,7 @@ const EN_MAIN: i32 = 2
 const EN_FLOW_API: i32 = 3
 const EN_RUNTIME: i32 = 4
 const EN_LIBC: i32 = 5
-const EN_GENERIC: i32 = 6
+const EN_CEMBED: i32 = 6
 const EN_KEPT: i32 = 7
 const EN_SHARED: i32 = 8
 const EN_GPU: i32 = 9
@@ -73,6 +74,8 @@ struct EnState {
     taken: EnSet,
     # module statics and constants
     vars: EnSet,
+    # names of generic functions
+    generics: EnSet,
     key: ptr<u8>,
     key_len: i32,
     map: ptr<u8>,
@@ -384,6 +387,101 @@ function en_mangled(st: ptr<EnState>, arena: AstArena, src: ptr<u8>, f: i32, mli
     return at
 }
 
+# Every identifier in the string of an `@cEmbed(` keeps its name: C written
+# by hand calls Flow functions by it, and the MLIR route compiles that C on
+# its own.
+function en_cembed(st: ptr<EnState>, src: ptr<u8>, n: i32) {
+    let mut i: i32 = 0
+    while i + 8 < n {
+        if src[i] == 64 and en_starts(src + i, n - i, "@cEmbed(") {
+            let mut j: i32 = i + 8
+            while j < n and (src[j] == 32 or src[j] == 10) {
+                j = j + 1
+            }
+            if j < n and src[j] == 34 {
+                j = j + 1
+                while j < n and src[j] != 34 {
+                    if src[j] == 92 {
+                        j = j + 2
+                    } elif en_ident_char(src[j]) {
+                        let from: i32 = j
+                        while j < n and en_ident_char(src[j]) {
+                            j = j + 1
+                        }
+                        en_mark(st, src + from, j - from, EN_CEMBED)
+                    } else {
+                        j = j + 1
+                    }
+                }
+            }
+            i = j
+        }
+        i = i + 1
+    }
+}
+
+# Register the specialization s[0..n) when it is a generic's name, `_` and
+# its type arguments, and no declared function has that spelling.
+function en_special(st: ptr<EnState>, s: ptr<u8>, n: i32) {
+    let cut: i32 = en_prefix(s, n)
+    let core: ptr<u8> = s + cut
+    let len: i32 = n - cut
+    if en_find(st, &st[0].syms, core, len, 0) >= 0 {
+        return
+    }
+    let mut i: i32 = len - 2
+    while i > 0 {
+        if core[i] == 95 and en_find(st, &st[0].generics, core, i, 0) >= 0 {
+            if en_find(st, &st[0].keep, core, i, 0) < 0 {
+                let e: i32 = en_find(st, &st[0].syms, core, len, 1)
+                if e >= 0 {
+                    st[0].syms.val[e] = st[0].syms.off[e]
+                }
+            }
+            return
+        }
+        i = i - 1
+    }
+}
+
+# The specializations in the emitted text: C guards each one with
+# `FLOWC_MONO_fn_NAME`, MLIR defines it with a `func.func ... @NAME(` line.
+function en_specials(st: ptr<EnState>, src: ptr<u8>, n: i32, mlir: bool) {
+    let mut i: i32 = 0
+    while i < n {
+        let mut end: i32 = i
+        while end < n and src[end] != 10 {
+            end = end + 1
+        }
+        let line: ptr<u8> = src + i
+        let len: i32 = end - i
+        if not mlir {
+            if en_starts(line, len, "#ifndef FLOWC_MONO_fn_") {
+                en_special(st, line + 22, len - 22)
+            }
+        } elif len > 2 and line[len - 1] == 123 {
+            let mut j: i32 = 0
+            while j < len and line[j] == 32 {
+                j = j + 1
+            }
+            if en_starts(line + j, len - j, "func.func ") {
+                while j < len and line[j] != 64 {
+                    j = j + 1
+                }
+                let from: i32 = j + 1
+                let mut k: i32 = from
+                while k < len and en_ident_char(line[k]) {
+                    k = k + 1
+                }
+                if k > from {
+                    en_special(st, line + from, k - from)
+                }
+            }
+        }
+        i = end + 1
+    }
+}
+
 function en_module(st: ptr<EnState>, path: string) -> i32 {
     let cap: i32 = flowc_src_cap(path, 1048576)
     let src: ptr<u8> = malloc(cap as i64)
@@ -393,6 +491,7 @@ function en_module(st: ptr<EnState>, path: string) -> i32 {
         return 1
     }
     src[n] = 0
+    en_cembed(st, src, n)
     n = flowc_expand_all_in_place(src, n, cap)
     if n < 0 {
         free(src as ptr<void>)
@@ -456,7 +555,7 @@ function en_module(st: ptr<EnState>, path: string) -> i32 {
                 } elif flowc_cgen_is_libc_symbol(src, ns, ne) == 1 {
                     en_mark(st, name, len, EN_LIBC)
                 } elif arena.nodes[id].ival != 0 {
-                    en_mark(st, name, len, EN_GENERIC)
+                    let _g: i32 = en_find(st, &st[0].generics, name, len, 1)
                 } elif e >= 0 and st[0].ndef < EN_MAX {
                     st[0].defs.val[e] = st[0].defs.val[e] + 1
                     let d: i32 = st[0].ndef
@@ -559,9 +658,13 @@ function en_keep_list(st: ptr<EnState>, list: string) {
 # Renaming
 # ---------------------------------------------------------------------------
 
-# The bytes of `__flowc_m<i>_`, `__flowc_fnadapt_` or `__flowc_na_` before
+# The bytes of `__flowc_m<i>_`, `__flowc_fnadapt_`, `__flowc_na_` or
+# `FLOWC_MONO_fn_` before
 # the function's own spelling in s[0..n).
 function en_prefix(s: ptr<u8>, n: i32) -> i32 {
+    if en_starts(s, n, "FLOWC_MONO_fn_") {
+        return 14
+    }
     if en_starts(s, n, "__flowc_fnadapt_") {
         return 16
     }
@@ -714,9 +817,18 @@ function en_scan(st: ptr<EnState>, src: ptr<u8>, n: i32, dst: ptr<u8>, cap: i32,
                 end = end + 1
             }
             end = end + 2
-        } elif c == 35 and not mlir and en_starts(src + i, n - i, "#include") {
-            while end < n and src[end] != 10 {
+        } elif c == 35 and not mlir {
+            while end < n and src[end] == 32 {
                 end = end + 1
+            }
+            if en_starts(src + end, n - end, "include") {
+                while end < n and src[end] != 10 {
+                    end = end + 1
+                }
+            } else {
+                while end < n and en_ident_char(src[end]) {
+                    end = end + 1
+                }
             }
         } elif en_ident_char(c) {
             while end < n and en_ident_char(src[end]) {
@@ -784,8 +896,8 @@ function en_reason(why: i32) -> string {
     if why == EN_LIBC {
         return " c-library-name\n"
     }
-    if why == EN_GENERIC {
-        return " generic\n"
+    if why == EN_CEMBED {
+        return " c-embed\n"
     }
     return " requested\n"
 }
@@ -825,7 +937,7 @@ export function flowc_opaque_apply(in_path: string, out_path: string, text: ptr<
     }
     let mut st: EnState = EnState {
         pool: malloc(EN_POOL as i64), used: 0, err: 0,
-        keep: en_set(), defs: en_set(), syms: en_set(), done: en_set(), taken: en_set(), vars: en_set(),
+        keep: en_set(), defs: en_set(), syms: en_set(), done: en_set(), taken: en_set(), vars: en_set(), generics: en_set(),
         key: key, key_len: key_len, map: malloc(EN_MAP as i64), map_len: 0,
         dn: en_ints(EN_MAX, 0), dc: en_ints(EN_MAX, 0), dm: en_ints(EN_MAX, 0), ndef: 0
     }
@@ -843,6 +955,7 @@ export function flowc_opaque_apply(in_path: string, out_path: string, text: ptr<
     }
     let cap: i32 = n * 4 + 65536
     let out: ptr<u8> = malloc(cap as i64)
+    en_specials(s, text, n, mlir == 1)
     en_put(s, "flow-symbol-map 1\n")
     let _seen: i32 = en_scan(s, text, n, null, 0, mlir == 1)
     let m: i32 = en_scan(s, text, n, out, cap, mlir == 1)

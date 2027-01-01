@@ -1,5 +1,5 @@
 {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {"textDocumentSync": {"openClose": true, "change": 1}, "completionProvider": {"triggerCharacters": [".", ":", "<"], "resolveProvider": false}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "referencesProvider": true, "renameProvider": {"prepareProvider": true}, "documentFormattingProvider": true, "documentRangeFormattingProvider": true, "documentHighlightProvider": true, "codeActionProvider": true}, "serverInfo": {"name": "flow-lsp", "version": "0.3.0"}}}
-{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/compl_an.flow", "diagnostics": [{"range": {"start": {"line": 2, "character": 11}, "end": {"line": 2, "character": 13}}, "severity": 2, "source": "flow-typecheck", "message": "unbound ident 'an'"}]}}
+{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/compl_an.flow", "diagnostics": [{"range": {"start": {"line": 2, "character": 11}, "end": {"line": 2, "character": 13}}, "severity": 1, "source": "flowc", "message": "Undefined variable 'an'"}]}}
 {"jsonrpc": "2.0", "id": 2, "result": [
 2 item {"label": "dyn.analyze", "kind": 15, "detail": "dynamics DSL", "documentation": "**`analyze`** - one-shot GA + controllability + Gramian report.\n\n```flow\ndyn.analyze plant ga k1 k2 over rollout -> report { full }\n```\nBinds a `GAAnalysisReport` and assigns `k1`/`k2`.", "insertText": "dyn.analyze ${1:plant} ga ${2:k1} ${3:k2} over ${4:rollout} -> ${5:report} {\n    full\n}", "insertTextFormat": 2}
 2 item {"label": "analyze", "kind": 15, "detail": "dynamics DSL", "documentation": "**`analyze`** - one-shot GA + controllability + Gramian report.\n\n```flow\ndyn.analyze plant ga k1 k2 over rollout -> report { full }\n```\nBinds a `GAAnalysisReport` and assigns `k1`/`k2`.", "insertText": "analyze ${1:plant} ga ${2:k1} ${3:k2} over ${4:rollout} -> ${5:report} {\n    full\n}", "insertTextFormat": 2}
@@ -142,7 +142,7 @@
 3 item {"label": "answer", "kind": 6, "detail": "f32", "documentation": "variable in `main`"}
 3 item {"label": "main", "kind": 3, "detail": "() -> f32"}
 3 end ]}
-{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/compl_ad.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 13}}, "severity": 2, "source": "flow-typecheck", "message": "unbound ident 'ad'"}]}}
+{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/compl_ad.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 13}}, "severity": 1, "source": "flowc", "message": "Undefined variable 'ad'"}]}}
 {"jsonrpc": "2.0", "id": 4, "result": [
 4 item {"label": "adsr_new", "kind": 3, "detail": "(attack: Seconds, decay: Seconds, sustain: f32, release: Seconds, rate: SampleRate) -> ADSR", "documentation": "Create ADSR from time values\n\nstdlib: lib/stdlib/audio/envelopes.flow"}
 4 item {"label": "adsr_new_ms", "kind": 3, "detail": "(attack_ms: f32, decay_ms: f32, sustain: f32, release_ms: f32, rate: SampleRate) -> ADSR", "documentation": "Create ADSR with millisecond times (convenience)\n\nstdlib: lib/stdlib/audio/envelopes.flow"}
@@ -569,6 +569,9 @@
 9 item {"label": "str_utf8_at", "kind": 3, "detail": "(s: string, i: i32) -> i32", "documentation": "The code point of the UTF-8 sequence at `s[i]`, or -1 when the bytes\nthere are not valid UTF-8.\n\nstdlib: lib/stdlib/string.flow"}
 9 item {"label": "str_is_unicode_ws", "kind": 3, "detail": "(c: i32) -> bool", "documentation": "True for the 25 code points that Unicode gives the White_Space property.\n\nstdlib: lib/stdlib/string.flow"}
 9 item {"label": "str_next_word", "kind": 3, "detail": "(s: string, from: i32) -> Word", "documentation": "The first word at or after byte `from`. Words are separated by Unicode\nwhite space. Bytes that are not valid UTF-8 belong to a word.\n\n    let mut w: Word = str_next_word(line, 0)\n    while w.found {\n        use(line, w.start, w.end)\n        w = str_next_word(line, w.end)\n    }\n\nstdlib: lib/stdlib/string.flow"}
+9 item {"label": "slice", "kind": 3, "detail": "(s: string, start: i32, end: i32) -> string", "documentation": "The bytes from `start` up to `end`. Positions outside s mean its ends.\n\nstdlib: lib/stdlib/strings.flow"}
+9 item {"label": "starts_with", "kind": 3, "detail": "(s: string, part: string) -> bool", "documentation": "stdlib: lib/stdlib/strings.flow"}
+9 item {"label": "same_word", "kind": 3, "detail": "(a: string, b: string) -> bool", "documentation": "True when a and b differ at most in the case of ASCII letters.\n\nstdlib: lib/stdlib/strings.flow"}
 9 item {"label": "stdio_captured", "kind": 3, "detail": "() -> string", "documentation": "Everything written through the CaptureStdio that is installed.\n\nstdlib: lib/stdlib/sys.flow"}
 9 end ]}
 {"jsonrpc": "2.0", "id": 10, "result": [
@@ -688,6 +691,8 @@
 11 item {"label": "fanout2_f32", "kind": 3, "detail": "(f: (f32) -> f32, g: (f32) -> f32, a: f32) -> Fanout2_f32", "documentation": "stdlib: lib/stdlib/orchestrate.flow"}
 11 item {"label": "fanout3_f32", "kind": 3, "detail": "(f: (f32) -> f32, g: (f32) -> f32, h: (f32) -> f32, a: f32) -> Fanout3_f32", "documentation": "stdlib: lib/stdlib/orchestrate.flow"}
 11 item {"label": "fanout2_result_i32", "kind": 3, "detail": "(f: (i32) -> Result_i32_string, g: (i32) -> Result_i32_string, a: i32) -> Fanout2_Result_i32", "documentation": "Runs both branches and keeps both results; the caller picks a join.\n\nstdlib: lib/stdlib/orchestrate.flow"}
+11 item {"label": "find_from", "kind": 3, "detail": "(s: string, part: string, start: i32) -> i32", "documentation": "Where `part` first starts at or after `start`, or -1.\n\nstdlib: lib/stdlib/strings.flow"}
+11 item {"label": "find", "kind": 3, "detail": "(s: string, part: string) -> i32", "documentation": "stdlib: lib/stdlib/strings.flow"}
 11 end ]}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/const_effect.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "id": 12, "result": [

@@ -4,3 +4,7 @@
   of one exact shape. The C and MLIR backends compile the same loops. Results
   are those of the plain loop unless the attribute says `relaxed`. See
   `docs/language/fir.md`.
+- Language: `@fir_bank`, `@biquad_bank`, `@fir_fixed`, `@oscillator` and
+  `@chain`, the `transposed` and `ola` forms, and the `block=` and `memory=`
+  options. Strict filters round every product, so x86-64 and AArch64 give the
+  same bits. A literal biquad section that is unstable needs `unstable`.

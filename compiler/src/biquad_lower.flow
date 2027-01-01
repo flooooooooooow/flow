@@ -27,13 +27,14 @@
 import .fir_lower {
     FirGen, fir_put, fir_puts, fir_span, fir_int, fir_num, fir_param, fir_x, fir_y, fir_z, fir_n,
     fir_elem, fir_skip, fir_word_end, fir_word_is, fir_is_literal, fir_number, fir_param_named,
-    fir_ptr_elem, fir_header, fir_run, fir_newlines, fir_fail, fir_remarks_on, fir_note, fir_note_name
+    fir_ptr_elem, fir_header, fir_run, fir_newlines, fir_fail, fir_remarks_on, fir_note, fir_note_name, fir_tpl
 }
 
 extern {
     function malloc(size: i64) -> ptr<u8>
     function free(p: ptr<u8>) -> void
     function strlen(s: string) -> i64
+    function atof(s: string) -> f64
 }
 
 const BQ_MAX_SECTIONS: i32 = 64
@@ -50,12 +51,53 @@ const BQ_AUTO: i32 = 0
 const BQ_SAMPLE: i32 = 1
 const BQ_SECTION: i32 = 2
 
+# The type of a section's values: the element, or four channels of it.
+function bq_type(g: ptr<FirGen>) {
+    if g.lanes == 4 {
+        fir_tpl(g, "vec4<$e>")
+    } else {
+        fir_elem(g)
+    }
+}
+
+# A section is stable when both poles are inside the unit circle.
+function bq_stable(g: ptr<FirGen>) -> i32 {
+    for s in 0 to g.taps {
+        let a1: f64 = bq_value(g, s * 5 + 3)
+        let a2: f64 = bq_value(g, s * 5 + 4)
+        let m1: f64 = if a1 < 0.0 { 0.0 - a1 } else { a1 }
+        let m2: f64 = if a2 < 0.0 { 0.0 - a2 } else { a2 }
+        if m2 >= 1.0 or m1 >= 1.0 + a2 {
+            return 0
+        }
+    }
+    return 1
+}
+
+function bq_value(g: ptr<FirGen>, k: i32) -> f64 {
+    let m: i32 = g.lit_e[k] - g.lit_s[k]
+    let buf: ptr<u8> = malloc((m + 1) as i64)
+    let mut j: i32 = 0
+    while j < m {
+        buf[j] = g.src[g.lit_s[k] + j]
+        j = j + 1
+    }
+    buf[m] = 0
+    let v: f64 = atof(buf as string)
+    free(buf)
+    return v
+}
+
 function bq_item(g: ptr<FirGen>, s: i32, e: i32) -> string {
     let mut eq: i32 = s
     while eq < e and g.src[eq] != 61 {
         eq = eq + 1
     }
     if eq == e {
+        if fir_word_is(g, s, e, "unstable") == 1 {
+            g.unstable = 1
+            return ""
+        }
         if fir_is_literal(g, s, e) == 0 {
             return "a coefficient is a float literal such as 0.5"
         }
@@ -92,6 +134,14 @@ function bq_item(g: ptr<FirGen>, s: i32, e: i32) -> string {
         g.taps = v
         return ""
     }
+    if fir_word_is(g, s, ke, "channels") == 1 {
+        let v: i32 = fir_number(g, vs, e, 64)
+        if v < 2 {
+            return "channels= is an integer literal from 2 to 64"
+        }
+        g.channels = v
+        return ""
+    }
     if fir_word_is(g, s, ke, "form") == 1 {
         if fir_word_is(g, vs, e, "df2t") == 1 {
             g.form = BQ_DF2T
@@ -114,7 +164,7 @@ function bq_item(g: ptr<FirGen>, s: i32, e: i32) -> string {
         }
         return ""
     }
-    return "the options are coeffs=, sections=, form= and order="
+    return "the options are coeffs=, sections=, form=, order= and unstable"
 }
 
 # The items after `(` at i. Returns the offset past `)`, or -1.
@@ -201,7 +251,7 @@ function bq_coeffs(g: ptr<FirGen>) {
 function bq_load(g: ptr<FirGen>, s: i32) {
     for j in 0 to bq_cells(g) {
         fir_puts(g, " let mut ")
-        bq_name(g, "__s", s, j)
+        bq_name(g, "__bqs", s, j)
         fir_puts(g, ": ")
         fir_elem(g)
         fir_puts(g, " = ")
@@ -215,110 +265,136 @@ function bq_save(g: ptr<FirGen>, s: i32) {
         fir_puts(g, " ")
         fir_z(g)
         fir_num(g, "[", s * bq_cells(g) + j, "] = ")
-        bq_name(g, "__s", s, j)
+        bq_name(g, "__bqs", s, j)
     }
 }
 
 # One section on __fv.
+# `__bqm<s>_<k> = COEFF * FACTOR`, a product of section s. It is named so
+# that no compiler fuses it with a sum: every structure, order and target
+# then rounds alike.
+function bq_product(g: ptr<FirGen>, s: i32, k: i32) {
+    fir_num(g, " let __bqm", s, "_")
+    fir_int(g, k)
+    fir_puts(g, ": ")
+    bq_type(g)
+    fir_puts(g, " = ")
+    bq_name(g, "__c", s, k)
+    fir_puts(g, " * ")
+}
+
+# The name of that product.
+function bq_made(g: ptr<FirGen>, s: i32, k: i32) {
+    fir_num(g, "__bqm", s, "_")
+    fir_int(g, k)
+}
+
+# ` NAME<s> = NAME<s> OP __bqm<s>_<k>`
+function bq_add(g: ptr<FirGen>, name: string, s: i32, op: string, k: i32) {
+    fir_puts(g, " ")
+    fir_puts(g, name)
+    fir_num(g, "", s, " = ")
+    fir_puts(g, name)
+    fir_int(g, s)
+    fir_puts(g, op)
+    bq_made(g, s, k)
+}
+
+function bq_declare(g: ptr<FirGen>, word: string, name: string, s: i32) {
+    fir_puts(g, word)
+    fir_puts(g, name)
+    fir_num(g, "", s, ": ")
+    bq_type(g)
+    fir_puts(g, " = ")
+}
+
+# ` __bqs<s>_<j> = __bqs<s>_<i>` and the like, ending in `from`.
+function bq_set(g: ptr<FirGen>, s: i32, j: i32) {
+    fir_puts(g, " ")
+    bq_name(g, "__bqs", s, j)
+    fir_puts(g, " = ")
+}
+
 function bq_section(g: ptr<FirGen>, s: i32) {
     if g.form == BQ_DF1 {
-        fir_num(g, " let mut __fy", s, ": ")
-        fir_elem(g)
-        fir_puts(g, " = ")
-        bq_name(g, "__c", s, 0)
-        fir_puts(g, " * __fv")
+        bq_product(g, s, 0)
+        fir_puts(g, "__bqv")
+        bq_declare(g, " let mut ", "__bqy", s)
+        bq_made(g, s, 0)
         for j in 0 to 4 {
-            fir_num(g, " __fy", s, " = ")
-            fir_num(g, "__fy", s, if j < 2 { " + " } else { " - " })
-            bq_name(g, "__c", s, j + 1)
-            fir_puts(g, " * ")
-            bq_name(g, "__s", s, j)
+            bq_product(g, s, j + 1)
+            bq_name(g, "__bqs", s, j)
+            bq_add(g, "__bqy", s, if j < 2 { " + " } else { " - " }, j + 1)
         }
-        fir_puts(g, " ")
-        bq_name(g, "__s", s, 1)
-        fir_puts(g, " = ")
-        bq_name(g, "__s", s, 0)
-        fir_puts(g, " ")
-        bq_name(g, "__s", s, 0)
-        fir_puts(g, " = __fv ")
-        bq_name(g, "__s", s, 3)
-        fir_puts(g, " = ")
-        bq_name(g, "__s", s, 2)
-        fir_puts(g, " ")
-        bq_name(g, "__s", s, 2)
-        fir_num(g, " = __fy", s, "")
-        fir_num(g, " __fv = __fy", s, "")
+        bq_set(g, s, 1)
+        bq_name(g, "__bqs", s, 0)
+        bq_set(g, s, 0)
+        fir_puts(g, "__bqv")
+        bq_set(g, s, 3)
+        bq_name(g, "__bqs", s, 2)
+        bq_set(g, s, 2)
+        fir_num(g, "__bqy", s, "")
+        fir_num(g, " __bqv = __bqy", s, "")
         return
     }
     if g.form == BQ_DF2 {
-        fir_num(g, " let mut __fw", s, ": ")
-        fir_elem(g)
-        fir_puts(g, " = __fv")
+        bq_declare(g, " let mut ", "__bqw", s)
+        fir_puts(g, "__bqv")
         for j in 0 to 2 {
-            fir_num(g, " __fw", s, " = ")
-            fir_num(g, "__fw", s, " - ")
-            bq_name(g, "__c", s, 3 + j)
-            fir_puts(g, " * ")
-            bq_name(g, "__s", s, j)
+            bq_product(g, s, 3 + j)
+            bq_name(g, "__bqs", s, j)
+            bq_add(g, "__bqw", s, " - ", 3 + j)
         }
-        fir_num(g, " let mut __fy", s, ": ")
-        fir_elem(g)
-        fir_puts(g, " = ")
-        bq_name(g, "__c", s, 0)
-        fir_num(g, " * __fw", s, "")
+        bq_product(g, s, 0)
+        fir_num(g, "__bqw", s, "")
+        bq_declare(g, " let mut ", "__bqy", s)
+        bq_made(g, s, 0)
         for j in 0 to 2 {
-            fir_num(g, " __fy", s, " = ")
-            fir_num(g, "__fy", s, " + ")
-            bq_name(g, "__c", s, 1 + j)
-            fir_puts(g, " * ")
-            bq_name(g, "__s", s, j)
+            bq_product(g, s, 1 + j)
+            bq_name(g, "__bqs", s, j)
+            bq_add(g, "__bqy", s, " + ", 1 + j)
         }
-        fir_puts(g, " ")
-        bq_name(g, "__s", s, 1)
-        fir_puts(g, " = ")
-        bq_name(g, "__s", s, 0)
-        fir_puts(g, " ")
-        bq_name(g, "__s", s, 0)
-        fir_num(g, " = __fw", s, "")
-        fir_num(g, " __fv = __fy", s, "")
+        bq_set(g, s, 1)
+        bq_name(g, "__bqs", s, 0)
+        bq_set(g, s, 0)
+        fir_num(g, "__bqw", s, "")
+        fir_num(g, " __bqv = __bqy", s, "")
         return
     }
-    fir_num(g, " let __fy", s, ": ")
-    fir_elem(g)
-    fir_puts(g, " = ")
-    bq_name(g, "__s", s, 0)
+    bq_product(g, s, 0)
+    fir_puts(g, "__bqv")
+    bq_declare(g, " let ", "__bqy", s)
+    bq_name(g, "__bqs", s, 0)
     fir_puts(g, " + ")
-    bq_name(g, "__c", s, 0)
-    fir_puts(g, " * __fv")
-    fir_num(g, " let __ft", s, ": ")
-    fir_elem(g)
-    fir_puts(g, " = ")
-    bq_name(g, "__s", s, 1)
+    bq_made(g, s, 0)
+    bq_product(g, s, 1)
+    fir_puts(g, "__bqv")
+    bq_declare(g, " let ", "__bqt", s)
+    bq_name(g, "__bqs", s, 1)
     fir_puts(g, " + ")
-    bq_name(g, "__c", s, 1)
-    fir_puts(g, " * __fv ")
-    bq_name(g, "__s", s, 0)
-    fir_num(g, " = __ft", s, " - ")
-    bq_name(g, "__c", s, 3)
-    fir_num(g, " * __fy", s, "")
-    fir_num(g, " let __fu", s, ": ")
-    fir_elem(g)
-    fir_puts(g, " = ")
-    bq_name(g, "__c", s, 2)
-    fir_puts(g, " * __fv ")
-    bq_name(g, "__s", s, 1)
-    fir_num(g, " = __fu", s, " - ")
-    bq_name(g, "__c", s, 4)
-    fir_num(g, " * __fy", s, "")
-    fir_num(g, " __fv = __fy", s, "")
+    bq_made(g, s, 1)
+    bq_product(g, s, 3)
+    fir_num(g, "__bqy", s, "")
+    bq_set(g, s, 0)
+    fir_num(g, "__bqt", s, " - ")
+    bq_made(g, s, 3)
+    bq_product(g, s, 2)
+    fir_puts(g, "__bqv")
+    bq_product(g, s, 4)
+    fir_num(g, "__bqy", s, "")
+    bq_set(g, s, 1)
+    bq_made(g, s, 2)
+    fir_puts(g, " - ")
+    bq_made(g, s, 4)
+    fir_num(g, " __bqv = __bqy", s, "")
 }
 
 # The loop over the block for sections [from, to), reading `input`.
 function bq_loop(g: ptr<FirGen>, first_s: i32, end_s: i32, reads_y: i32) {
     fir_puts(g, " for __fi in 0 to ")
     fir_n(g)
-    fir_puts(g, " { let mut __fv: ")
-    fir_elem(g)
+    fir_puts(g, " { let mut __bqv: ")
+    bq_type(g)
     fir_puts(g, " = ")
     if reads_y == 1 {
         fir_y(g)
@@ -333,7 +409,7 @@ function bq_loop(g: ptr<FirGen>, first_s: i32, end_s: i32, reads_y: i32) {
     }
     fir_puts(g, " ")
     fir_y(g)
-    fir_puts(g, "[__fi] = __fv }")
+    fir_puts(g, "[__fi] = __bqv }")
 }
 
 function bq_by_sample(g: ptr<FirGen>) {
@@ -354,7 +430,126 @@ function bq_by_section(g: ptr<FirGen>) {
     }
 }
 
+# The filter on interleaved channels: x[i*C + c]. Four channels are the lanes
+# of one vector and the rest run alone. Every lane does the operations of the
+# mono filter in the same order. z holds state element j of section s for
+# channel c at (s*cells + j)*C + c.
+function bq_bank_state(g: ptr<FirGen>, save: i32) {
+    let cells: i32 = bq_cells(g)
+    for s in 0 to g.taps {
+        for j in 0 to cells {
+            let at: i32 = (s * cells + j) * g.channels
+            if g.lanes == 4 {
+                if save == 1 {
+                    fir_puts(g, " vec_store(&")
+                    fir_z(g)
+                    fir_num(g, "[", at, " + __fo], ")
+                    bq_name(g, "__bqs", s, j)
+                    fir_puts(g, ")")
+                } else {
+                    fir_puts(g, " let mut ")
+                    bq_name(g, "__bqs", s, j)
+                    fir_tpl(g, ": vec4<$e> = vec_load<vec4<$e>>(&$z[")
+                    fir_num(g, "", at, " + __fo])")
+                }
+            } elif save == 1 {
+                fir_puts(g, " ")
+                fir_z(g)
+                fir_num(g, "[", at, " + __fo] = ")
+                bq_name(g, "__bqs", s, j)
+            } else {
+                fir_puts(g, " let mut ")
+                bq_name(g, "__bqs", s, j)
+                fir_tpl(g, ": $e = $z[")
+                fir_num(g, "", at, " + __fo]")
+            }
+        }
+    }
+}
+
+function bq_bank_group(g: ptr<FirGen>) {
+    bq_bank_state(g, 0)
+    fir_tpl(g, " for __fi in 0 to $n {")
+    let c: i32 = g.channels
+    if g.lanes == 4 {
+        fir_tpl(g, " let mut __bqv: vec4<$e> = vec_load<vec4<$e>>(&$x[__fi * ")
+        fir_num(g, "", c, " + __fo])")
+    } else {
+        fir_tpl(g, " let mut __bqv: $e = $x[__fi * ")
+        fir_num(g, "", c, " + __fo]")
+    }
+    for s in 0 to g.taps {
+        bq_section(g, s)
+    }
+    if g.lanes == 4 {
+        fir_tpl(g, " vec_store(&$y[__fi * ")
+        fir_num(g, "", c, " + __fo], __bqv) }")
+    } else {
+        fir_tpl(g, " $y[__fi * ")
+        fir_num(g, "", c, " + __fo] = __bqv }")
+    }
+    bq_bank_state(g, 1)
+}
+
+function bq_bank_coeffs(g: ptr<FirGen>) {
+    for s in 0 to g.taps {
+        for c in 0 to 5 {
+            fir_puts(g, " let ")
+            bq_name(g, "__c", s, c)
+            fir_puts(g, ": ")
+            bq_type(g)
+            fir_puts(g, " = ")
+            if g.lanes == 4 {
+                fir_puts(g, "(")
+            }
+            if g.constant == 1 {
+                fir_puts(g, "(")
+                fir_span(g, g.lit_s[s * 5 + c], g.lit_e[s * 5 + c])
+                fir_tpl(g, " as $e)")
+            } else {
+                fir_span(g, g.tap_s, g.tap_e)
+                fir_num(g, "[", s * 5 + c, "]")
+            }
+            if g.lanes == 4 {
+                fir_tpl(g, ") as vec4<$e>")
+            }
+        }
+    }
+}
+
+function bq_bank(g: ptr<FirGen>) {
+    let whole: i32 = g.channels / 4
+    if whole > 0 {
+        g.lanes = 4
+        fir_num(g, " for __fg in 0 to ", whole, " { let __fo: i32 = __fg * 4")
+        bq_bank_coeffs(g)
+        bq_bank_group(g)
+        fir_puts(g, " }")
+    }
+    if whole * 4 < g.channels {
+        g.lanes = 1
+        fir_num(g, " for __fo in ", whole * 4, "")
+        fir_num(g, " to ", g.channels, " {")
+        bq_bank_coeffs(g)
+        bq_bank_group(g)
+        fir_puts(g, " }")
+    }
+    g.lanes = 1
+}
+
 function bq_declaration(g: ptr<FirGen>, at: i32) -> i32 {
+    return bq_expand(g, at, 0)
+}
+
+function bq_bank_declaration(g: ptr<FirGen>, at: i32) -> i32 {
+    return bq_expand(g, at, 1)
+}
+
+function bq_expand(g: ptr<FirGen>, at: i32, bank: i32) -> i32 {
+    let name: string = if bank == 1 { "biquad_bank" } else { "biquad" }
+    g.channels = 0
+    g.unstable = 0
+    g.lanes = 1
     g.taps = 0
     g.np = 0
     g.form = BQ_DF2T
@@ -364,16 +559,24 @@ function bq_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     g.tap_e = 0
     let why: ptr<string> = malloc(16) as ptr<string>
     why[0] = ""
-    # `@biquad(` is eight bytes. np counts literals until the header is read.
-    let after: i32 = bq_items(g, at + 8, why)
+    # Past `@name(`. np counts literals until the header is read.
+    let after: i32 = bq_items(g, at + 2 + strlen(name) as i32, why)
     let reason: string = why[0]
     free(why as ptr<u8>)
     if after < 0 {
-        fir_fail(g, at, "biquad", reason)
+        fir_fail(g, at, name, reason)
+        return 0 - 1
+    }
+    if (bank == 1) != (g.channels > 0) {
+        fir_fail(g, at, name, "@biquad_bank takes channels=, and @biquad does not")
+        return 0 - 1
+    }
+    if g.constant == 1 and g.unstable == 0 and bq_stable(g) == 0 {
+        fir_fail(g, at, name, "a section has a pole on or outside the unit circle: write `unstable` to keep it")
         return 0 - 1
     }
     let head: i32 = fir_skip(g, after)
-    let body: i32 = fir_header(g, at, head, "biquad")
+    let body: i32 = fir_header(g, at, head, name)
     if body < 0 {
         return 0 - 1
     }
@@ -408,8 +611,12 @@ function bq_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     fir_puts(g, " if ")
     fir_n(g)
     fir_puts(g, " > 0 {")
-    bq_coeffs(g)
-    if order == BQ_SECTION and g.taps > 1 {
+    if bank == 0 {
+        bq_coeffs(g)
+    }
+    if bank == 1 {
+        bq_bank(g)
+    } elif order == BQ_SECTION and g.taps > 1 {
         fir_puts(g, " let __fxa: i64 = ")
         fir_x(g)
         fir_puts(g, " as i64 let __fya: i64 = ")
@@ -431,5 +638,13 @@ function bq_declaration(g: ptr<FirGen>, at: i32) -> i32 {
 }
 
 export function flowc_biquad_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    return fir_run(src, n, cap, "biquad", bq_declaration)
+    # Typed here, so that this module compiles on its own.
+    let one: (ptr<FirGen>, i32) -> i32 = bq_declaration
+    let m: i32 = fir_run(src, n, cap, "biquad", one)
+    if m < 0 {
+        return m
+    }
+    let bank: (ptr<FirGen>, i32) -> i32 = bq_bank_declaration
+    return fir_run(src, m, cap, "biquad_bank", bank)
 }
+

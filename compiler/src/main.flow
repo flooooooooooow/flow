@@ -18,7 +18,7 @@ import .ast {
     flowc_ast_count_kind, flowc_ast_chain_len
 }
 import .parser { flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser }
-import .fileio { flowc_env_replace, flowc_stderr_write, flowc_read_file, flowc_write_file, flowc_io_file_size, flowc_src_cap, flowc_ast_cap }
+import .fileio { flowc_env_replace, flowc_stderr_write, flowc_read_file, flowc_write_file, flowc_io_file_size, flowc_src_cap, flowc_source_file, flowc_ast_cap }
 import .pipeline_fusion { flowc_fuse_pipelines }
 import .proof_doc { flowc_proof_doc_mode }
 import .cgen { flowc_cgen_emit }
@@ -52,7 +52,7 @@ import .resolve {
     flowc_resolve_sibling_path, flowc_bundle_emit, flowc_bundle_typecheck, flowc_bundle_typecheck_fatal,
     flowc_resolve_dirname, flowc_expand_all_in_place, flowc_expand_stages_in_place,
     flowc_semcheck_imports, flowc_expand_for_mlir_in_place, flowc_sem_reuse_open, flowc_sem_reuse_close,
-    flowc_expand_for_parse
+    flowc_expand_for_parse, flowc_expand_short_forms
 }
 import .type_id {
     flowc_type_family_id, flowc_type_schema_id, flowc_type_transport_safe,
@@ -485,7 +485,7 @@ function flowc_emit_body() -> i32 {
             zi = zi + 1
         }
         let t_read: i64 = flowc_prof_span_begin()
-        let mut nsrc: i32 = flowc_read_file(in_path, src, src_cap - 1)
+        let mut nsrc: i32 = flowc_read_file(flowc_source_file(in_path), src, src_cap - 1)
         flowc_prof_span_end(FLOWC_PROF_SOURCE_READ, t_read)
         # An empty file is an empty program, as on the Python host.
         if nsrc < 0 {
@@ -884,7 +884,7 @@ function flowc_parse_only_mode() -> i32 {
         return 2
     }
     let t_read: i64 = flowc_prof_span_begin()
-    let nsrc: i32 = flowc_read_file(in_path, src, src_cap - 1)
+    let mut nsrc: i32 = flowc_read_file(in_path, src, src_cap - 1)
     flowc_prof_span_end(FLOWC_PROF_SOURCE_READ, t_read)
     if nsrc < 0 {
         puts("flowc parse: read FLOWC_IN failed")
@@ -893,6 +893,12 @@ function flowc_parse_only_mode() -> i32 {
         return 2
     }
     src[nsrc] = 0
+    nsrc = flowc_expand_short_forms(src, nsrc, src_cap - 1)
+    if nsrc < 0 {
+        free(src)
+        flowc_prof_emit()
+        return 1
+    }
     # One node per source byte is more than any Flow program needs.
     let t_parse: i64 = flowc_prof_span_begin()
     let mut p: Parser = flowc_parser_new(src, nsrc, nsrc + 4096)

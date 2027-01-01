@@ -1,0 +1,1 @@
+reject block_scope_ends.flow:4:13: error: Undefined variable 'y'

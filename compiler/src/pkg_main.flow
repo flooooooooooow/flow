@@ -9,7 +9,7 @@
 # command that reports an error exits 1: add, install, sync, info and the
 # project commands. search exits 0.
 
-import .fileio { flowc_stderr_write }
+import .fileio { flowc_stderr_write, flowc_env_replace }
 import .pkg {
     Pm, AddOpts,
     pm_new, pm_install, pm_sync_for_program, pm_add, pm_search, pm_info,
@@ -307,6 +307,9 @@ function cmd_project(argc: i32, argv: ptr<ptr<u8>>, cmd: string) -> i32 {
         ok = pm_publish(pm, git, tag, path, dry_run)
     }
     if str_eq(cmd, "build") {
+        if release {
+            let _o: i32 = flowc_env_replace("FLOW_OPT_LEVEL", "3")
+        }
         ok = pm_build(pm)
     }
     if str_eq(cmd, "run") {

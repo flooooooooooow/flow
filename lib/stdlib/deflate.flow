@@ -27,7 +27,13 @@
 # levels 4 and 5 also look one byte ahead. Level 6 and up choose the parse
 # of each part by price, with costs from the code lengths of the block
 # before. Each block is written with the cheapest of stored, fixed and
-# dynamic Huffman codes.
+# dynamic Huffman codes. At level 6 and up the key of a position is 3 or 5
+# bytes: 3 when the literals of the last block cost much, as in binary
+# data, and 5 otherwise.
+#
+# The fast decode loops and the match loops of the encoder test a span once
+# a turn, over everything the turn reads or writes, and use words inside
+# it.
 
 extern {
     function calloc(n: i64, size: i64) -> ptr<void>
@@ -64,6 +70,8 @@ const E_LIT: u32 = 0x8000
 const E_END: u32 = 0x4000
 const E_SUB: u32 = 0x2000
 
+# The longest span a decoder loop takes. The careful loop goes on past it.
+const DF_SPAN_MAX: i64 = 2147000000
 const LIT_ROOT: i32 = 11
 const DIST_ROOT: i32 = 8
 const LIT_TABLE: i32 = 8192
@@ -531,8 +539,12 @@ function df_fixed(t: ptr<DfTables>) -> void {
 # from the state left in `r`.
 function df_block_fast(r: ptr<DfIn>, lit: ptr<u32>, dist: ptr<u32>, dst: ptr<u8>, op0: i64, cap: i64) -> i64 {
     let src: ptr<u8> = r.src
-    let in_safe: i64 = r.n - 32
-    let out_safe: i64 = cap - 320
+    # The loop stops where these spans do. One test a turn on each covers
+    # every byte the turn loads and stores.
+    let input: span<u8> = src[0..(if r.n > DF_SPAN_MAX { DF_SPAN_MAX } else { r.n }) as i32]
+    let output: span<u8> = dst[0..(if cap > DF_SPAN_MAX { DF_SPAN_MAX } else { if cap < 0 { 0 } else { cap } }) as i32]
+    let in_safe: i64 = (input.len as i64) - 32
+    let out_safe: i64 = (output.len as i64) - 320
     let mut bits: u64 = r.bits
     let mut count: u64 = r.count
     let mut at: i64 = r.at
@@ -547,6 +559,9 @@ function df_block_fast(r: ptr<DfIn>, lit: ptr<u32>, dist: ptr<u32>, dst: ptr<u8>
         e = lit[(bits & 2047) as i64]
     }
     while at <= in_safe and op <= out_safe {
+        # A turn reads under 32 bytes of input and writes under 320.
+        let _in: span<u8> = input[at..at + 32]
+        let _out: span<u8> = output[op..op + 320]
         # Here `e` is the entry for the bits at hand and 56 of them are real.
         saved = bits
         bits = bits >> ((e & 63) as u64)
@@ -1063,8 +1078,10 @@ function df_run_step(dst: ptr<u8>, pos: i64, s: u64, word: u64) -> i64 {
 # Anomaly).
 function df_block_steps(r: ptr<DfIn>, totals: ptr<u8>, steps: ptr<u64>, dst: ptr<u8>, op0: i64, cap: i64) -> i64 {
     let src: ptr<u8> = r.src
-    let in_safe: i64 = r.n - 32
-    let out_safe: i64 = cap - STEP_SLACK
+    let input: span<u8> = src[0..(if r.n > DF_SPAN_MAX { DF_SPAN_MAX } else { r.n }) as i32]
+    let output: span<u8> = dst[0..(if cap > DF_SPAN_MAX { DF_SPAN_MAX } else { if cap < 0 { 0 } else { cap } }) as i32]
+    let in_safe: i64 = (input.len as i64) - 32
+    let out_safe: i64 = (output.len as i64) - STEP_SLACK
     let mut bits: u64 = r.bits
     let mut count: u64 = r.count & 63
     let mut at: i64 = r.at
@@ -1080,6 +1097,10 @@ function df_block_steps(r: ptr<DfIn>, totals: ptr<u8>, steps: ptr<u64>, dst: ptr
     let mut i1: i64 = (bits & mask) as i64
     let mut t1: u64 = totals[i1] as u64
     while op <= out_safe and at <= in_safe {
+        # A turn reads under 32 bytes of input. It copies from 32768 bytes
+        # back at most and writes under STEP_SLACK bytes.
+        let _in: span<u8> = input[at..at + 32]
+        let _out: span<u8> = output[op - STEP_AWAY..op + STEP_SLACK]
         # All 64 bits of `word` are input, and a turn takes 50 at most, so
         # the index carried to the next turn is made of real bits.
         let word: u64 = bits | (df_word(src, at) << (count & 63))
@@ -1752,7 +1773,12 @@ export function deflate_bound(n: i64) -> i64 {
 @always_inline
 function df_extend(src: ptr<u8>, p: i64, d: i64, end: i64) -> i64 {
     let mut len: i64 = 8
+    # The earlier string and the later one, in one span.
+    let base: ptr<u8> = src + (p - d)
+    let reach: i64 = if end - p > 266 { 266 } else { end - p }
+    let both: span<u8> = base[0..(d + reach) as i32]
     while len <= 250 and p + len + 8 <= end {
+        let _w: span<u8> = both[len..d + len + 8]
         let diff: u64 = df_word_once(src, p + len) ^ df_word_once(src, p + len - d)
         if diff != 0 {
             return len + ((bits_ctz64(diff) >> 3) as i64)
@@ -1776,6 +1802,10 @@ function df_quick(e: ptr<DfEnc>, skip: i64, final: bool, lv: i32) -> i64 {
     let mut start: i64 = skip
     let mut ns: i32 = 0
     let mut mark: i64 = skip + 4096
+    # The bytes from 32768 behind p to well ahead of it.
+    let mut origin: i64 = 0
+    let mut until: i64 = 0
+    let mut around: span<u8> = src[0..0]
     let mut last: array<i32, 16> = [0, 0, 0, 0]
     if n - skip >= 4096 {
         let _init: bool = df_changed(src, skip, &last[0])
@@ -1794,6 +1824,12 @@ function df_quick(e: ptr<DfEnc>, skip: i64, final: bool, lv: i32) -> i64 {
         let mut len: i64 = 0
         let mut d: i64 = 0
         if p + 8 <= n {
+            if p + 8 > until {
+                origin = if p > 32768 { p - 32768 } else { 0 }
+                until = if n - p > 65536 { p + 65536 } else { n }
+                let base: ptr<u8> = src + origin
+                around = base[0..(until - origin) as i32]
+            }
             let w: u64 = df_word_once(src, p)
             let h: i64 = df_hash(w)
             d = ((p - (head[h] as i64) - 1) & 32767) + 1
@@ -1811,6 +1847,7 @@ function df_quick(e: ptr<DfEnc>, skip: i64, final: bool, lv: i32) -> i64 {
                 continue
             }
             if d <= p {
+                let _w: span<u8> = around[p - d - origin..p + 8 - origin]
                 let x: u64 = w ^ df_word_once(src, p - d)
                 if x == 0 {
                     len = df_extend(src, p, d, n)
@@ -1944,11 +1981,17 @@ function df_plan(e: ptr<DfEnc>, begin: i64, count: i64, price: ptr<u64>, cost: p
     for z in 0 to 259 {
         cost[count + (z as i64)] = 0
     }
+    # The part and the 32768 bytes behind it.
+    let origin: i64 = if begin > 32768 { begin - 32768 } else { 0 }
+    let until: i64 = if begin + count + 8 > e.n { e.n } else { begin + count + 8 }
+    let base: ptr<u8> = src + origin
+    let part: span<u8> = base[0..(until - origin) as i32]
     while begin + i > 1 and i > 0 {
         i = i - 1
         let p: i64 = begin + i
-        let w: u64 = df_word_once(src, p)
         let d: i64 = (links[i] as i64) + 1
+        let _w: span<u8> = part[p - d - origin..p + 8 - origin]
+        let w: u64 = df_word_once(src, p)
         let x: u64 = w ^ df_word_once(src, p - d)
         let mut len: i64 = (bits_ctz64(x) >> 3) as i64
         # The next position's match may extend one byte to the left.
@@ -2010,7 +2053,7 @@ function df_plan(e: ptr<DfEnc>, begin: i64, count: i64, price: ptr<u64>, cost: p
     }
 }
 
-# A second pass can replace the four-byte candidate with a longer
+# A second pass can replace the head candidate with a longer
 # prefix. The tag filters collisions. The parser verifies every byte.
 function df_long_links(src: ptr<u8>, begin: i64, count: i64, links: ptr<i16>, long: ptr<u32>, factor: u64) -> void {
     let mut k: i64 = 0
@@ -2028,14 +2071,38 @@ function df_long_links(src: ptr<u8>, begin: i64, count: i64, links: ptr<i16>, lo
     }
 }
 
+# The head table's hash of the low bytes of w: three of them when `shift` is
+# 40 and five when it is 24.
 @always_inline
-function df_wide(w: u64) -> i64 {
-    return ((((w & 0xFFFFFFFF) * 0x9E3779B1) >> 15) & 131071) as i64
+function df_wide(w: u64, shift: u64) -> i64 {
+    return (((w << shift) * 0x9E3779B185EBCA87) >> 47) as i64
+}
+
+# Literals that cost much make short matches pay. The head table's key is
+# three bytes when the order-0 entropy of the literal counts is above
+# DF_DEAR sixteenths of a bit and five when it is below. With under 1024
+# literals the key stays as it was.
+const DF_DEAR: i32 = 100
+
+function df_key(freq: span<i32>, was: u64) -> u64 {
+    let mut total: i32 = 0
+    let mut sum: i64 = 0
+    for j in 0 to 256 {
+        let f: i32 = freq[j]
+        if f != 0 {
+            total = total + f
+            sum = sum + (f as i64) * (df_log(f) as i64)
+        }
+    }
+    if total < 1024 {
+        return was
+    }
+    return if df_log(total) - ((sum / (total as i64)) as i32) > DF_DEAR { 40 } else { 24 }
 }
 
 @always_inline
-function df_link(src: ptr<u8>, head: ptr<i16>, at: i64) -> i16 {
-    let h: i64 = df_wide(df_word_once(src, at))
+function df_link(src: ptr<u8>, head: ptr<i16>, at: i64, shift: u64) -> i16 {
+    let h: i64 = df_wide(df_word_once(src, at), shift)
     let prev: i64 = head[h] as i64
     head[h] = at as i16
     return ((at - prev - 1) & 32767) as i16
@@ -2089,9 +2156,21 @@ function df_planned(e: ptr<DfEnc>, skip: i64, final: bool, lv: i32) -> i64 {
     let mut ns: i32 = 0
     let mut rc: i64 = 0
     let mut last: array<i32, 16> = [0, 0, 0, 0]
+    # Four bytes until there is a sample. The first one is 1024 bytes of the
+    # first 7168, and later ones are the literals of each block.
+    let mut shift: u64 = 32
+    if n - skip >= 7168 {
+        let mut sample: array<i32, 256> = [0, 0, 0, 0]
+        for i in 0 to 1024 {
+            let b: i32 = src[skip + ((i * 7) as i64)] as i32
+            sample[b] = sample[b] + 1
+        }
+        shift = df_key(sample[0..256], 32)
+    }
+    let mut want: u64 = shift
     let mut seed: i64 = if skip > 32768 { skip - 32768 } else { 0 }
     while seed < skip and seed + 8 <= n {
-        head[df_wide(df_word_once(src, seed))] = seed as i16
+        head[df_wide(df_word_once(src, seed), shift)] = seed as i16
         seed = seed + 1
     }
     df_prices(e, price, true)
@@ -2101,6 +2180,7 @@ function df_planned(e: ptr<DfEnc>, skip: i64, final: bool, lv: i32) -> i64 {
         let end: i64 = p + count
         if count == 4096 and df_changed(src, p, &last[0]) and ns >= 2048 {
             e.nsyms = ns
+            want = df_key(e.lfreq[0..256], want)
             rc = df_write_block(e, start, p, false)
             if rc != 0 { break }
             df_prices(e, price, true)
@@ -2108,16 +2188,29 @@ function df_planned(e: ptr<DfEnc>, skip: i64, final: bool, lv: i32) -> i64 {
             ns = 0
             start = p
         }
+        if count == 4096 and want != shift {
+            # The heads were filed under the old key: file the window
+            # again.
+            shift = want
+            let mut at: i64 = if p > 32768 { p - 32768 } else { 0 }
+            while at < p {
+                head[df_wide(df_word_once(src, at), shift)] = at as i16
+                at = at + 1
+            }
+        }
+        let base: ptr<u8> = src + begin
+        let ahead: span<u8> = base[0..(if count == 0 { 0 } else { count + 7 }) as i32]
         let mut k: i64 = 0
         while k + 4 <= count {
-            links[k] = df_link(src, head, begin + k)
-            links[k + 1] = df_link(src, head, begin + k + 1)
-            links[k + 2] = df_link(src, head, begin + k + 2)
-            links[k + 3] = df_link(src, head, begin + k + 3)
+            let _w: span<u8> = ahead[k..k + 11]
+            links[k] = df_link(src, head, begin + k, shift)
+            links[k + 1] = df_link(src, head, begin + k + 1, shift)
+            links[k + 2] = df_link(src, head, begin + k + 2, shift)
+            links[k + 3] = df_link(src, head, begin + k + 3, shift)
             k = k + 4
         }
         while k < count {
-            links[k] = df_link(src, head, begin + k)
+            links[k] = df_link(src, head, begin + k, shift)
             k = k + 1
         }
         if lv >= 9 { df_long_links(src, begin, count, links, &extra[131072], 0xCF1BBCDCBB000000) }
@@ -2141,9 +2234,9 @@ function df_planned(e: ptr<DfEnc>, skip: i64, final: bool, lv: i32) -> i64 {
             let mut stop: i64 = end
             while stop + 4096 <= n and df_noise(src, stop) {
                 let mut probe: i64 = stop
-                while probe < stop + 4092 {
+                while probe < stop + 4092 and probe + 8 <= n {
                     let word: u32 = df_word4(src, probe)
-                    let h: i64 = df_wide(word as u64)
+                    let h: i64 = df_wide(df_word_once(src, probe), shift)
                     let d: i64 = ((probe - (head[h] as i64) - 1) & 32767) + 1
                     if df_word4(src, probe - d) == word { break }
                     head[h] = probe as i16
@@ -2208,6 +2301,7 @@ function df_planned(e: ptr<DfEnc>, skip: i64, final: bool, lv: i32) -> i64 {
         }
         if ns > SYM_MAX - 4096 or p == n {
             e.nsyms = ns
+            want = df_key(e.lfreq[0..256], want)
             rc = df_write_block(e, start, p, final and p == n)
             if rc != 0 { break }
             df_prices(e, price, false)

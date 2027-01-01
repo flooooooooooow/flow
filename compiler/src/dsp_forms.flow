@@ -1,0 +1,442 @@
+# @module flowc.dsp_forms
+# @means  Lower the other signal declarations of #1993 as source expansions
+#         before parse, on the text helpers of fir_lower.
+#
+#     @fir_bank(channels=8, 0.25, 0.5, 0.25)
+#     function f(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+#
+#     @fir_fixed(q=15, 0.25, 0.5, 0.25)
+#     function f(z: ptr<i16>, x: ptr<i16>, y: ptr<i16>, n: i32) {}
+#
+#     @oscillator                      x is the frequency in cycles a sample
+#     function f(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+#
+#     @chain(first, second)            y = second(first(x))
+#     function f(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+import .fir_lower {
+    FirGen, fir_put, fir_puts, fir_span, fir_int, fir_num, fir_x, fir_y, fir_z, fir_n,
+    fir_tpl, fir_skip, fir_word_end, fir_word_is, fir_items, fir_ptr_elem, fir_header,
+    fir_run, fir_newlines, fir_fail
+}
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function atof(s: string) -> f64
+}
+
+# Writes the attribute's line ends, the function's header and the guard.
+function dsp_open(g: ptr<FirGen>, at: i32, head: i32, body: i32) {
+    fir_newlines(g, at, head)
+    fir_span(g, head, body + 1)
+    fir_tpl(g, " if $n > 0 {")
+}
+
+# The closing brace of an empty body, or -1 after the diagnostic.
+function dsp_empty(g: ptr<FirGen>, at: i32, body: i32, name: string) -> i32 {
+    let brace: i32 = fir_skip(g, body + 1)
+    if brace >= g.n or g.src[brace] != 125 {
+        fir_fail(g, at, name, "the body is empty: the compiler writes it")
+        return 0 - 1
+    }
+    return brace
+}
+
+function dsp_close(g: ptr<FirGen>, body: i32, brace: i32) -> i32 {
+    fir_puts(g, " } ")
+    fir_newlines(g, body + 1, brace)
+    fir_put(g, 125)
+    return brace + 1
+}
+
+function dsp_reset(g: ptr<FirGen>) {
+    g.taps = 0
+    g.form = 0
+    g.relaxed = 0
+    g.constant = 0
+    g.tap_s = 0
+    g.tap_e = 0
+    g.np = 0
+    g.sums = 0
+    g.head = 0
+    g.rate = 1
+    g.rkind = 0
+    g.recognized = 0
+    g.channels = 0
+    g.q = 0
+    g.block = 0
+    g.memory = 0
+    g.unrolled = 0
+}
+
+# The items after `@name(`. Returns the offset past `)`, or -1.
+function dsp_items(g: ptr<FirGen>, at: i32, name: string, len: i32) -> i32 {
+    let why: ptr<string> = malloc(16) as ptr<string>
+    why[0] = ""
+    let after: i32 = fir_items(g, at + len + 2, why)
+    let reason: string = why[0]
+    free(why as ptr<u8>)
+    if after < 0 {
+        fir_fail(g, at, name, reason)
+        return 0 - 1
+    }
+    if g.form != 0 or g.rkind != 0 or g.sums != 0 or g.recognized == 1 or g.relaxed == 1 or g.block != 0 or g.memory != 0 {
+        fir_fail(g, at, name, "the options are the taps, and channels= or q=")
+        return 0 - 1
+    }
+    return after
+}
+
+# ── Channels ──────────────────────────────────────────────────────
+
+# Tap k, in the lane type: `w` is 4 or 1.
+function bank_tap(g: ptr<FirGen>, k: i32, w: i32) {
+    if w == 4 {
+        fir_puts(g, "(")
+    }
+    if g.constant == 1 {
+        fir_puts(g, "__fh")
+    } else {
+        fir_span(g, g.tap_s, g.tap_e)
+    }
+    if k < 0 {
+        fir_puts(g, "[__fk]")
+    } else {
+        fir_num(g, "[", k, "]")
+    }
+    if w == 4 {
+        fir_tpl(g, ") as vec4<$e>")
+    }
+}
+
+# A doubled delay line of `w` channels, newest sample at __fp. The taps are
+# added in the order of the mono filter, so every channel has its bits.
+function bank_group(g: ptr<FirGen>, w: i32) {
+    let t: i32 = g.taps
+    let c: i32 = g.channels
+    fir_puts(g, " let mut __fb: array<")
+    fir_tpl(g, "$e")
+    fir_num(g, ", ", t * 2 * w, "> = [0.0; ")
+    fir_num(g, "", t * 2 * w, "]")
+    fir_num(g, " for __fj in 0 to ", t - 1, " { for __fl in 0 to ")
+    fir_num(g, "", w, " {")
+    fir_puts(g, " let __fz: ")
+    fir_tpl(g, "$e = $z[__fj * ")
+    fir_num(g, "", c, " + __fo + __fl]")
+    fir_num(g, " __fb[__fj * ", w, " + __fl] = __fz")
+    fir_num(g, " __fb[(__fj + ", t, ") * ")
+    fir_num(g, "", w, " + __fl] = __fz } }")
+    fir_tpl(g, " let mut __fp: i32 = 0 for __fi in 0 to $n {")
+    fir_num(g, " __fp = __fp - 1 if __fp < 0 { __fp = ", t - 1, " }")
+    if w == 4 {
+        fir_tpl(g, " let __fs: vec4<$e> = vec_load<vec4<$e>>(&$x[__fi * ")
+        fir_num(g, "", c, " + __fo])")
+        fir_puts(g, " vec_store(&__fb[__fp * 4], __fs)")
+        fir_num(g, " vec_store(&__fb[(__fp + ", t, ") * 4], __fs)")
+        fir_tpl(g, " let mut __fir_a0: vec4<$e> = ")
+    } else {
+        fir_tpl(g, " let __fs: $e = $x[__fi * ")
+        fir_num(g, "", c, " + __fo]")
+        fir_num(g, " __fb[__fp] = __fs __fb[__fp + ", t, "] = __fs")
+        fir_tpl(g, " let mut __fir_a0: $e = ")
+    }
+    bank_tap(g, 0, w)
+    fir_puts(g, " * __fs")
+    # The product is named, so no compiler fuses it with the sum.
+    let lane: string = if w == 4 { "vec4<$e>" } else { "$e" }
+    fir_num(g, " for __fk in 1 to ", t, " { let __fmul: ")
+    fir_tpl(g, lane)
+    fir_puts(g, " = ")
+    bank_tap(g, 0 - 1, w)
+    if w == 4 {
+        fir_tpl(g, " * vec_load<vec4<$e>>(&__fb[(__fp + __fk) * 4]) __fir_a0 = __fir_a0 + __fmul }")
+        fir_tpl(g, " vec_store(&$y[__fi * ")
+        fir_num(g, "", c, " + __fo], __fir_a0) }")
+    } else {
+        fir_tpl(g, " * __fb[__fp + __fk] __fir_a0 = __fir_a0 + __fmul } $y[__fi * ")
+        fir_num(g, "", c, " + __fo] = __fir_a0 }")
+    }
+    fir_num(g, " for __fj in 0 to ", t - 1, " { for __fl in 0 to ")
+    fir_num(g, "", w, " { ")
+    fir_z(g)
+    fir_num(g, "[__fj * ", c, " + __fo + __fl] = __fb[(__fp + __fj) * ")
+    fir_num(g, "", w, " + __fl] } }")
+}
+
+# The taps of the attribute as a local table.
+function dsp_taps(g: ptr<FirGen>) {
+    if g.constant == 0 {
+        return
+    }
+    fir_tpl(g, " let __fh: array<$e, $T> = [")
+    for k in 0 to g.taps {
+        if k > 0 {
+            fir_puts(g, ", ")
+        }
+        fir_span(g, g.lit_s[k], g.lit_e[k])
+    }
+    fir_puts(g, "]")
+}
+
+function bank_declaration(g: ptr<FirGen>, at: i32) -> i32 {
+    dsp_reset(g)
+    let after: i32 = dsp_items(g, at, "fir_bank", 8)
+    if after < 0 {
+        return 0 - 1
+    }
+    if g.channels == 0 or g.q != 0 {
+        fir_fail(g, at, "fir_bank", "give channels= and the taps")
+        return 0 - 1
+    }
+    let head: i32 = fir_skip(g, after)
+    let body: i32 = fir_header(g, at, head, "fir_bank")
+    if body < 0 {
+        return 0 - 1
+    }
+    let brace: i32 = dsp_empty(g, at, body, "fir_bank")
+    if brace < 0 {
+        return 0 - 1
+    }
+    dsp_open(g, at, head, body)
+    dsp_taps(g)
+    let whole: i32 = g.channels / 4
+    if whole > 0 {
+        fir_num(g, " for __fg in 0 to ", whole, " { let __fo: i32 = __fg * 4")
+        bank_group(g, 4)
+        fir_puts(g, " }")
+    }
+    if whole * 4 < g.channels {
+        fir_num(g, " for __fo in ", whole * 4, "")
+        fir_num(g, " to ", g.channels, " {")
+        bank_group(g, 1)
+        fir_puts(g, " }")
+    }
+    return dsp_close(g, body, brace)
+}
+
+# ── Fixed point ───────────────────────────────────────────────────
+
+# Tap k in units of 2^-q, to the nearest. Sets *ok to 0 past [-1, 1].
+function fixed_tap(g: ptr<FirGen>, k: i32, ok: ptr<i32>) -> i64 {
+    let m: i32 = g.lit_e[k] - g.lit_s[k]
+    let buf: ptr<u8> = malloc((m + 1) as i64)
+    let mut j: i32 = 0
+    while j < m {
+        buf[j] = g.src[g.lit_s[k] + j]
+        j = j + 1
+    }
+    buf[m] = 0
+    let v: f64 = atof(buf as string)
+    free(buf)
+    if v > 1.0 or v < 0.0 - 1.0 {
+        ok[0] = 0
+    }
+    let scale: f64 = if g.q == 15 { 32768.0 } else { 2147483648.0 }
+    let scaled: f64 = v * scale
+    return if scaled < 0.0 { 0 as i64 - ((0.5 - scaled) as i64) } else { (scaled + 0.5) as i64 }
+}
+
+# The product of tap k and its sample, shifted so 4096 of them fit in i64:
+# q=15 is exact and q=31 drops 16 bits of each. Tap 0 reads the input.
+function fixed_term(g: ptr<FirGen>, k: i32) {
+    if g.q == 31 {
+        fir_puts(g, "(")
+    }
+    fir_num(g, "(__fh[", k, "] * (")
+    if k == 0 {
+        fir_puts(g, "__fs")
+    } else {
+        fir_z(g)
+        fir_num(g, "[", k - 1, "]")
+    }
+    fir_puts(g, " as i64))")
+    if g.q == 31 {
+        fir_puts(g, " >> (16 as i64))")
+    }
+}
+
+function fixed_declaration(g: ptr<FirGen>, at: i32) -> i32 {
+    dsp_reset(g)
+    let after: i32 = dsp_items(g, at, "fir_fixed", 9)
+    if after < 0 {
+        return 0 - 1
+    }
+    if g.q == 0 or g.constant == 0 or g.channels != 0 {
+        fir_fail(g, at, "fir_fixed", "give q=15 or q=31 and the taps as literals")
+        return 0 - 1
+    }
+    let head: i32 = fir_skip(g, after)
+    let body: i32 = fir_header(g, at, head, "fir_fixed")
+    if body < 0 {
+        return 0 - 1
+    }
+    let brace: i32 = dsp_empty(g, at, body, "fir_fixed")
+    if brace < 0 {
+        return 0 - 1
+    }
+    dsp_open(g, at, head, body)
+    let ok: ptr<i32> = malloc(4) as ptr<i32>
+    ok[0] = 1
+    fir_tpl(g, " let __fh: array<i64, $T> = [")
+    for k in 0 to g.taps {
+        if k > 0 {
+            fir_puts(g, ", ")
+        }
+        let v: i64 = fixed_tap(g, k, ok)
+        if v < (0 as i64) {
+            fir_num(g, "(0 - ", (0 as i64 - v - (1 as i64)) as i32, " - 1) as i64")
+        } else {
+            # 2^31 does not fit an i32 literal.
+            fir_num(g, "(", (v - (1 as i64)) as i32, " as i64) + (1 as i64)")
+        }
+    }
+    fir_puts(g, "]")
+    let good: i32 = ok[0]
+    free(ok as ptr<u8>)
+    if good == 0 {
+        fir_fail(g, at, "fir_fixed", "a fixed point tap is from -1.0 to 1.0")
+        return 0 - 1
+    }
+    let width: string = if g.q == 15 { "i16" } else { "i32" }
+    let most: string = if g.q == 15 { "32767" } else { "2147483647" }
+    fir_tpl(g, " for __fi in 0 to $n { let __fs: ")
+    fir_puts(g, width)
+    fir_tpl(g, " = $x[__fi] let mut __fa: i64 = ")
+    fixed_term(g, 0)
+    for k in 1 to g.taps {
+        fir_puts(g, " __fa = __fa + ")
+        fixed_term(g, k)
+    }
+    # The sum is in units of 2^-(q+15): round to nearest, then saturate.
+    fir_puts(g, " let mut __fv: i64 = (__fa + (16384 as i64)) >> (15 as i64)")
+    fir_puts(g, " let __fmax: i64 = ")
+    fir_puts(g, most)
+    fir_puts(g, " as i64 if __fv > __fmax { __fv = __fmax } if __fv < (0 as i64) - __fmax - (1 as i64) { __fv = (0 as i64) - __fmax - (1 as i64) }")
+    if g.taps > 1 {
+        fir_num(g, " let mut __fj: i32 = ", g.taps - 2, " while __fj > 0 { ")
+        fir_tpl(g, "$z[__fj] = $z[__fj - 1] __fj = __fj - 1 } $z[0] = __fs")
+    }
+    fir_tpl(g, " $y[__fi] = __fv as ")
+    fir_puts(g, width)
+    fir_puts(g, " }")
+    return dsp_close(g, body, brace)
+}
+
+# ── Oscillator ────────────────────────────────────────────────────
+
+# y[i] = sin(2*pi*phase), then phase = frac(phase + x[i]). z[0] holds the
+# phase in cycles and x is the frequency in cycles a sample. `relaxed` takes
+# an odd polynomial of degree 11 on a quarter cycle in place of sin, within
+# 3e-7 of it for f32 and 6e-8 for f64.
+function osc_declaration(g: ptr<FirGen>, at: i32) -> i32 {
+    dsp_reset(g)
+    # `@oscillator` alone, or with `(relaxed)`.
+    let mut head: i32 = fir_skip(g, at + 11)
+    if at + 11 < g.n and g.src[at + 11] == 40 {
+        let mut k: i32 = fir_skip(g, at + 12)
+        if k < g.n and fir_word_is(g, k, fir_word_end(g, k), "relaxed") == 1 {
+            g.relaxed = 1
+            k = fir_skip(g, fir_word_end(g, k))
+        }
+        if k >= g.n or g.src[k] != 41 {
+            fir_fail(g, at, "oscillator", "the only option is relaxed")
+            return 0 - 1
+        }
+        head = fir_skip(g, k + 1)
+    }
+    let body: i32 = fir_header(g, at, head, "oscillator")
+    if body < 0 {
+        return 0 - 1
+    }
+    let brace: i32 = dsp_empty(g, at, body, "oscillator")
+    if brace < 0 {
+        return 0 - 1
+    }
+    dsp_open(g, at, head, body)
+    fir_tpl(g, " let mut __ft: $e = $z[0] for __fi in 0 to $n { let __fw: $e = $x[__fi]")
+    if g.relaxed == 0 {
+        fir_tpl(g, " $y[__fi] = sin((__ft as f64) * 6.283185307179586) as $e")
+    } else {
+        fir_tpl(g, " let mut __fu: $e = __ft if __fu > 0.5 { __fu = __fu - 1.0 } if __fu > 0.25 { __fu = 0.5 - __fu } if __fu < 0.0 - 0.25 { __fu = 0.0 - 0.5 - __fu }")
+        fir_tpl(g, " let __fr: $e = __fu * 6.283185307179586 let __fq: $e = __fr * __fr")
+        fir_tpl(g, " let mut __fp: $e = 0.0 - 0.000000025052108385441720")
+        fir_puts(g, " __fp = __fp * __fq + 0.0000027557319223985893")
+        fir_puts(g, " __fp = __fp * __fq - 0.00019841269841269841")
+        fir_puts(g, " __fp = __fp * __fq + 0.0083333333333333333")
+        fir_puts(g, " __fp = __fp * __fq - 0.16666666666666667")
+        fir_tpl(g, " $y[__fi] = __fr + __fr * __fq * __fp")
+    }
+    fir_tpl(g, " __ft = __ft + __fw __ft = __ft - ((__ft as i64) as $e) if __ft < 0.0 { __ft = __ft + 1.0 } } $z[0] = __ft")
+    return dsp_close(g, body, brace)
+}
+
+# ── Chain ─────────────────────────────────────────────────────────
+
+# y = second(first(x)), a piece of 256 samples at a time through a buffer on
+# the stack, so no buffer of the block's length exists between them. Strict
+# filters give the same output for any cut of a block, so the result is that
+# of the two calls.
+function chain_declaration(g: ptr<FirGen>, at: i32) -> i32 {
+    dsp_reset(g)
+    let a: i32 = fir_skip(g, at + 7)
+    let ae: i32 = fir_word_end(g, a)
+    let comma: i32 = fir_skip(g, ae)
+    let mut b: i32 = comma
+    let mut be: i32 = comma
+    let mut close: i32 = comma
+    if comma < g.n and g.src[comma] == 44 {
+        b = fir_skip(g, comma + 1)
+        be = fir_word_end(g, b)
+        close = fir_skip(g, be)
+    }
+    if ae == a or be == b or close >= g.n or g.src[close] != 41 {
+        fir_fail(g, at, "chain", "name two filters: @chain(first, second)")
+        return 0 - 1
+    }
+    let head: i32 = fir_skip(g, close + 1)
+    let body: i32 = fir_header(g, at, head, "chain")
+    if body < 0 {
+        return 0 - 1
+    }
+    if g.np != 5 or fir_ptr_elem(g, 0) != (if g.is_f64 == 1 { 64 } else { 32 }) {
+        fir_fail(g, at, "chain", "the parameters are the two states, input, output and count")
+        return 0 - 1
+    }
+    let brace: i32 = dsp_empty(g, at, body, "chain")
+    if brace < 0 {
+        return 0 - 1
+    }
+    dsp_open(g, at, head, body)
+    fir_tpl(g, " let mut __ft: array<$e, 256> = [0.0; 256] let mut __fat: i32 = 0 while __fat < $n { let mut __fm: i32 = 256 if __fm > $n - __fat { __fm = $n - __fat } ")
+    fir_span(g, a, ae)
+    fir_puts(g, "(")
+    fir_span(g, g.pn_s[0], g.pn_e[0])
+    fir_tpl(g, ", &$x[__fat], &__ft[0], __fm) ")
+    fir_span(g, b, be)
+    fir_tpl(g, "($z, &__ft[0], &$y[__fat], __fm) __fat = __fat + __fm }")
+    return dsp_close(g, body, brace)
+}
+
+# ── The pass ──────────────────────────────────────────────────────
+
+export function flowc_dsp_forms_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    # Typed here, so that this module compiles on its own.
+    let bank: (ptr<FirGen>, i32) -> i32 = bank_declaration
+    let fixed: (ptr<FirGen>, i32) -> i32 = fixed_declaration
+    let osc: (ptr<FirGen>, i32) -> i32 = osc_declaration
+    let chain: (ptr<FirGen>, i32) -> i32 = chain_declaration
+    let mut m: i32 = fir_run(src, n, cap, "fir_bank", bank)
+    if m < 0 {
+        return m
+    }
+    m = fir_run(src, m, cap, "fir_fixed", fixed)
+    if m < 0 {
+        return m
+    }
+    m = fir_run(src, m, cap, "oscillator", osc)
+    if m < 0 {
+        return m
+    }
+    return fir_run(src, m, cap, "chain", chain)
+}

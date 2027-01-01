@@ -1,0 +1,59 @@
+# ACTIONS-INTENDED: public repository; the `@fir` and DSP gate (#1993).
+name: DSP
+
+on:
+  pull_request:
+    paths:
+      - 'compiler/src/**'
+      - 'tests/lang/test_fir_*.flow'
+      - 'tests/lang/test_biquad.flow'
+      - 'tests/lang/test_dsp_forms.flow'
+      - 'tests/scripts/fir_lower.flow'
+      - 'tools/fir_bench/**'
+      - '.github/workflows/dsp.yml'
+  merge_group:
+  workflow_dispatch:
+    inputs:
+      benchmark:
+        description: Run tools/fir_bench on both architectures
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  filters:
+    name: Filters (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/flow-bin-cache
+      - uses: ./.github/actions/install-toolchain
+        with:
+          mlir: 'true'
+      - name: Filter tests on the C backend
+        run: |
+          FLOWC_BIN="$(./flow tool compiler/scripts/flowc_host.flow | tail -1)"
+          echo "FLOWC_BIN=$FLOWC_BIN" >> "$GITHUB_ENV"
+          export FLOWC_BIN
+          for t in test_fir_lower test_fir_property test_fir_rates test_biquad test_dsp_forms; do
+            ./flow test-lang "tests/lang/$t.flow"
+          done
+      - name: Filter tests on the MLIR backend
+        run: |
+          for t in test_fir_lower test_fir_property test_fir_rates test_biquad test_dsp_forms; do
+            ./flow run --backend=mlir "tests/lang/$t.flow"
+          done
+      - name: Emitted C, refusals and sanitizers
+        run: ./flow tool tests/scripts/fir_lower.flow
+      - name: Benchmark
+        if: github.event_name == 'workflow_dispatch' && inputs.benchmark
+        run: |
+          lscpu
+          ./flow tool fir_bench

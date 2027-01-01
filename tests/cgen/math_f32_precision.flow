@@ -1,0 +1,34 @@
+# f32 math runs in float on both backends (#734). MLIR ran it in double, so
+# the last digits differed. One f64 argument makes the call a double call.
+
+import std.math { sin, cos, pow, sqrt, exp, log, fmax }
+
+struct Voice {
+    phase: f32,
+    gain: f32,
+}
+
+function show(v: f64) {
+    printf("%.15g\n", v)
+}
+
+function main() -> i32 {
+    let v: Voice = Voice { phase: 0.1, gain: 0.7 }
+    let wide: f64 = 0.1
+    let product = v.phase * v.gain
+    let scaled = v.phase * 2.5
+    let half = 0.5
+    show(sin(v.phase) as f64)
+    show(cos(v.phase * v.gain) as f64)
+    show(pow(v.gain, 2.5) as f64)
+    show(sqrt(v.gain) as f64)
+    show(exp(-v.gain) as f64)
+    show(log(sin(v.phase)) as f64)
+    show(sin(product) as f64)
+    show(sin(scaled) as f64)
+    show(sin(half))
+    show(sin(0.3) as f64)
+    show(pow(v.gain, wide))
+    show(fmax(v.gain, wide))
+    return 0
+}

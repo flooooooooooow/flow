@@ -1,0 +1,4 @@
+exit 0
+stdout 6 2 3 cy c
+stdout 10 1
+stdout 5

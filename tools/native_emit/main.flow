@@ -1,0 +1,608 @@
+# Native emission without a C compiler, the smallest slice (#2593 phase 6).
+#
+#   ./flow tool native_emit program.flow out
+#
+# Writes a static x86-64 Linux executable straight from the parsed program.
+# No C compiler, assembler or linker runs for the program, and no library is
+# linked. The exit status of the executable is what `main` returns.
+#
+# The language it takes: functions whose parameters and result are i32, `let`
+# and `let mut` of i32, assignment, `if`, `while`, `return`, calls, integer
+# literals, `+ - *` and the six comparisons as conditions. Anything else is
+# refused before a byte is written, with status 2: there is no fallback inside
+# one program. This tool does its own checks for that subset only.
+
+import "tools/flow_cli/sys.flow"
+import "compiler/src/ast.flow"
+import "compiler/src/token.flow"
+import "compiler/src/parser.flow"
+import std.process { proc_argc, proc_argv }
+
+extern {
+    function calloc(n: i64, size: i64) -> ptr<void>
+}
+
+struct Emit {
+    code: ptr<u8>,
+    n: i32,
+    cap: i32,
+    arena: AstArena,
+    src: ptr<u8>,
+    # The visible locals: a stack of declaring nodes and their frame offsets.
+    names: ptr<i32>,
+    slots: ptr<i32>,
+    writable: ptr<i32>,
+    depth: i32,
+    next_slot: i32,
+    # The functions, their code offsets, and the calls to patch.
+    fns: ptr<i32>,
+    at: ptr<i32>,
+    nfns: i32,
+    patch_at: ptr<i32>,
+    patch_fn: ptr<i32>,
+    npatch: i32,
+    failed: bool
+}
+
+const NE_MAX_FNS: i32 = 1024
+const NE_MAX_LOCALS: i32 = 1024
+const NE_MAX_CALLS: i32 = 16384
+const NE_CODE_CAP: i32 = 4194304
+
+function ne_refuse(e: ptr<Emit>, what: string) {
+    if not e.failed {
+        errln("native_emit: not supported: " + what)
+    }
+    e.failed = true
+}
+
+function ne_byte(e: ptr<Emit>, b: i32) {
+    if e.n >= e.cap {
+        ne_refuse(e, "a program this large")
+        return
+    }
+    e.code[e.n] = b as u8
+    e.n = e.n + 1
+}
+
+function ne_two(e: ptr<Emit>, a: i32, b: i32) {
+    ne_byte(e, a)
+    ne_byte(e, b)
+}
+
+function ne_three(e: ptr<Emit>, a: i32, b: i32, c: i32) {
+    ne_two(e, a, b)
+    ne_byte(e, c)
+}
+
+function ne_put32(e: ptr<Emit>, at: i32, v: i32) {
+    let u: u32 = v as u32
+    e.code[at] = (u & 255) as u8
+    e.code[at + 1] = ((u >> 8) & 255) as u8
+    e.code[at + 2] = ((u >> 16) & 255) as u8
+    e.code[at + 3] = ((u >> 24) & 255) as u8
+}
+
+function ne_word(e: ptr<Emit>, v: i32) {
+    if e.n + 4 > e.cap {
+        ne_refuse(e, "a program this large")
+        return
+    }
+    ne_put32(e, e.n, v)
+    e.n = e.n + 4
+}
+
+# A jump with its target unknown; the offset of the field to patch.
+function ne_jump(e: ptr<Emit>, conditional: bool) -> i32 {
+    if conditional {
+        ne_two(e, 133, 192)
+        ne_two(e, 15, 132)
+    } else {
+        ne_byte(e, 233)
+    }
+    let field: i32 = e.n
+    ne_word(e, 0)
+    return field
+}
+
+# Point the field at `target`.
+function ne_land(e: ptr<Emit>, field: i32, target: i32) {
+    if not e.failed {
+        ne_put32(e, field, target - (field + 4))
+    }
+}
+
+function ne_same_name(e: ptr<Emit>, a: i32, b: i32) -> bool {
+    let s: i32 = e.arena.nodes[a].name_start
+    let t: i32 = e.arena.nodes[b].name_start
+    let n: i32 = e.arena.nodes[a].name_end - s
+    if e.arena.nodes[b].name_end - t != n {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < n {
+        if e.src[s + i] != e.src[t + i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function ne_name_is(e: ptr<Emit>, node: i32, word: string) -> bool {
+    let s: i32 = e.arena.nodes[node].name_start
+    let n: i32 = e.arena.nodes[node].name_end - s
+    let w: ptr<u8> = word as ptr<u8>
+    let mut i: i32 = 0
+    while i < n {
+        if w[i] == 0 or w[i] != e.src[s + i] {
+            return false
+        }
+        i = i + 1
+    }
+    return w[n] == 0
+}
+
+# The newest visible local named as `node` is, or -1.
+function ne_local(e: ptr<Emit>, node: i32) -> i32 {
+    let mut i: i32 = e.depth - 1
+    while i >= 0 {
+        if ne_same_name(e, e.names[i], node) {
+            return i
+        }
+        i = i - 1
+    }
+    return 0 - 1
+}
+
+function ne_declare(e: ptr<Emit>, node: i32, slot: i32, writable: i32) {
+    if ne_local(e, node) >= 0 {
+        ne_refuse(e, "a name declared twice")
+    }
+    if e.depth >= NE_MAX_LOCALS {
+        ne_refuse(e, "this many locals")
+        return
+    }
+    e.names[e.depth] = node
+    e.slots[e.depth] = slot
+    e.writable[e.depth] = writable
+    e.depth = e.depth + 1
+}
+
+# 1 when `ty` is the plain type i32.
+function ne_is_i32(e: ptr<Emit>, ty: i32) -> bool {
+    return ty != AST_NONE and e.arena.nodes[ty].kind == AST_TYPE and e.arena.nodes[ty].a == AST_NONE and ne_name_is(e, ty, "i32")
+}
+
+function ne_count(e: ptr<Emit>, first: i32) -> i32 {
+    let mut n: i32 = 0
+    let mut id: i32 = first
+    while id != AST_NONE {
+        n = n + 1
+        id = e.arena.nodes[id].next
+    }
+    return n
+}
+
+# Leave the i32 value of `id` in eax.
+function ne_value(e: ptr<Emit>, id: i32) {
+    if e.failed or id == AST_NONE {
+        ne_refuse(e, "a missing value")
+        return
+    }
+    let kind: i32 = e.arena.nodes[id].kind
+    if kind == AST_INT {
+        let s: i32 = e.arena.nodes[id].name_start
+        let end: i32 = e.arena.nodes[id].name_end
+        let mut v: i64 = 0
+        let mut i: i32 = s
+        while i < end {
+            let c: i32 = e.src[i] as i32
+            if c < 48 or c > 57 or v > 2147483647 {
+                ne_refuse(e, "a literal that is not a decimal i32")
+                return
+            }
+            v = v * 10 + ((c - 48) as i64)
+            i = i + 1
+        }
+        if v > 2147483647 or end <= s {
+            ne_refuse(e, "a literal that is not a decimal i32")
+            return
+        }
+        ne_byte(e, 184)
+        ne_word(e, v as i32)
+    } elif kind == AST_IDENT {
+        let l: i32 = ne_local(e, id)
+        if l < 0 {
+            ne_refuse(e, "a name that is not a local")
+            return
+        }
+        ne_two(e, 139, 133)
+        ne_word(e, e.slots[l])
+    } elif kind == AST_BINOP {
+        let op: i32 = e.arena.nodes[id].ival
+        if op != TOK_PLUS and op != TOK_MINUS and op != TOK_STAR {
+            ne_refuse(e, "this operator in a value")
+            return
+        }
+        ne_operands(e, id)
+        # eax is the left operand and ecx the right one; i32 wraps.
+        if op == TOK_PLUS {
+            ne_two(e, 1, 200)
+        } elif op == TOK_MINUS {
+            ne_two(e, 41, 200)
+        } else {
+            ne_three(e, 15, 175, 193)
+        }
+    } elif kind == AST_UNARY and e.arena.nodes[id].ival == TOK_MINUS {
+        ne_value(e, e.arena.nodes[id].a)
+        ne_two(e, 247, 216)
+    } elif kind == AST_CALL {
+        ne_call(e, id)
+    } else {
+        ne_refuse(e, "this expression")
+    }
+}
+
+function ne_operands(e: ptr<Emit>, id: i32) {
+    ne_value(e, e.arena.nodes[id].a)
+    ne_byte(e, 80)
+    ne_value(e, e.arena.nodes[id].b)
+    ne_two(e, 137, 193)
+    ne_byte(e, 88)
+}
+
+# Leave 1 or 0 in eax. A condition is one comparison.
+function ne_condition(e: ptr<Emit>, id: i32) {
+    if id == AST_NONE or e.arena.nodes[id].kind != AST_BINOP {
+        ne_refuse(e, "a condition that is not a comparison")
+        return
+    }
+    let op: i32 = e.arena.nodes[id].ival
+    let mut set: i32 = 0
+    if op == TOK_EQEQ { set = 148 }
+    if op == TOK_NE { set = 149 }
+    if op == TOK_LT { set = 156 }
+    if op == TOK_LE { set = 158 }
+    if op == TOK_GT { set = 159 }
+    if op == TOK_GE { set = 157 }
+    if set == 0 {
+        ne_refuse(e, "a condition that is not a comparison")
+        return
+    }
+    ne_operands(e, id)
+    ne_two(e, 57, 200)
+    ne_three(e, 15, set, 192)
+    ne_three(e, 15, 182, 192)
+}
+
+# Arguments go on the stack, left to right; the caller drops them.
+function ne_call(e: ptr<Emit>, id: i32) {
+    if e.arena.nodes[id].b != AST_NONE or e.arena.nodes[id].ival != 0 {
+        ne_refuse(e, "this kind of call")
+        return
+    }
+    let mut f: i32 = 0 - 1
+    let mut i: i32 = 0
+    while i < e.nfns {
+        if ne_same_name(e, e.fns[i], id) {
+            f = i
+        }
+        i = i + 1
+    }
+    if f < 0 {
+        ne_refuse(e, "a call of a function this file does not define")
+        return
+    }
+    let args: i32 = ne_count(e, e.arena.nodes[id].a)
+    if args != ne_count(e, e.arena.nodes[e.fns[f]].a) {
+        ne_refuse(e, "a call with the wrong number of arguments")
+        return
+    }
+    let mut a: i32 = e.arena.nodes[id].a
+    while a != AST_NONE and not e.failed {
+        ne_value(e, a)
+        ne_byte(e, 80)
+        a = e.arena.nodes[a].next
+    }
+    ne_byte(e, 232)
+    if e.npatch >= NE_MAX_CALLS {
+        ne_refuse(e, "this many calls")
+        return
+    }
+    e.patch_at[e.npatch] = e.n
+    e.patch_fn[e.npatch] = f
+    e.npatch = e.npatch + 1
+    ne_word(e, 0)
+    if args > 0 {
+        ne_three(e, 72, 129, 196)
+        ne_word(e, args * 8)
+    }
+}
+
+# 1 when control cannot run past the statements from `first`.
+function ne_returns(e: ptr<Emit>, first: i32) -> bool {
+    let mut id: i32 = first
+    while id != AST_NONE {
+        let kind: i32 = e.arena.nodes[id].kind
+        if kind == AST_RETURN {
+            return true
+        }
+        if kind == AST_IF and e.arena.nodes[id].c != AST_NONE and ne_returns(e, e.arena.nodes[e.arena.nodes[id].b].a) and ne_returns(e, e.arena.nodes[e.arena.nodes[id].c].a) {
+            return true
+        }
+        id = e.arena.nodes[id].next
+    }
+    return false
+}
+
+function ne_block(e: ptr<Emit>, block: i32) {
+    if block == AST_NONE or e.arena.nodes[block].kind != AST_BLOCK {
+        ne_refuse(e, "a body that is not a block")
+        return
+    }
+    let mark: i32 = e.depth
+    let mut id: i32 = e.arena.nodes[block].a
+    while id != AST_NONE and not e.failed {
+        ne_statement(e, id)
+        id = e.arena.nodes[id].next
+    }
+    e.depth = mark
+}
+
+function ne_store(e: ptr<Emit>, slot: i32) {
+    ne_two(e, 137, 133)
+    ne_word(e, slot)
+}
+
+function ne_statement(e: ptr<Emit>, id: i32) {
+    let kind: i32 = e.arena.nodes[id].kind
+    let a: i32 = e.arena.nodes[id].a
+    let b: i32 = e.arena.nodes[id].b
+    if kind == AST_LET {
+        if (a != AST_NONE and not ne_is_i32(e, a)) or b == AST_NONE {
+            ne_refuse(e, "a let that is not an initialised i32")
+            return
+        }
+        ne_value(e, b)
+        e.next_slot = e.next_slot - 8
+        ne_declare(e, id, e.next_slot, e.arena.nodes[id].ival)
+        ne_store(e, e.next_slot)
+    } elif kind == AST_ASSIGN {
+        if a == AST_NONE or e.arena.nodes[a].kind != AST_IDENT {
+            ne_refuse(e, "an assignment to something that is not a local")
+            return
+        }
+        let l: i32 = ne_local(e, a)
+        if l < 0 or e.writable[l] == 0 {
+            ne_refuse(e, "an assignment to a name that is not `let mut`")
+            return
+        }
+        ne_value(e, b)
+        ne_store(e, e.slots[l])
+    } elif kind == AST_RETURN {
+        ne_value(e, a)
+        ne_two(e, 201, 195)
+    } elif kind == AST_IF {
+        ne_condition(e, a)
+        let other: i32 = ne_jump(e, true)
+        ne_block(e, b)
+        let done: i32 = ne_jump(e, false)
+        ne_land(e, other, e.n)
+        if e.arena.nodes[id].c != AST_NONE {
+            ne_block(e, e.arena.nodes[id].c)
+        }
+        ne_land(e, done, e.n)
+    } elif kind == AST_WHILE {
+        let top: i32 = e.n
+        ne_condition(e, a)
+        let out: i32 = ne_jump(e, true)
+        ne_block(e, b)
+        let again: i32 = ne_jump(e, false)
+        ne_land(e, again, top)
+        ne_land(e, out, e.n)
+    } elif kind == AST_EXPR_STMT and a != AST_NONE and e.arena.nodes[a].kind == AST_CALL {
+        ne_call(e, a)
+    } else {
+        ne_refuse(e, "this statement")
+    }
+}
+
+function ne_function(e: ptr<Emit>, f: i32) {
+    let fn: i32 = e.fns[f]
+    e.at[f] = e.n
+    e.depth = 0
+    e.next_slot = 0
+    # push rbp; mov rbp, rsp; sub rsp, N: N is patched once the locals of the
+    # body are counted.
+    ne_byte(e, 85)
+    ne_three(e, 72, 137, 229)
+    ne_three(e, 72, 129, 236)
+    let frame: i32 = e.n
+    ne_word(e, 0)
+    let n: i32 = ne_count(e, e.arena.nodes[fn].a)
+    let mut p: i32 = e.arena.nodes[fn].a
+    let mut k: i32 = 0
+    while p != AST_NONE and not e.failed {
+        if not ne_is_i32(e, e.arena.nodes[p].a) {
+            ne_refuse(e, "a parameter that is not i32")
+            return
+        }
+        ne_declare(e, p, 16 + 8 * (n - 1 - k), 0)
+        p = e.arena.nodes[p].next
+        k = k + 1
+    }
+    let body: i32 = e.arena.nodes[fn].c
+    if body == AST_NONE or not ne_returns(e, e.arena.nodes[body].a) {
+        ne_refuse(e, "a function that can end without a return")
+        return
+    }
+    ne_block(e, body)
+    if not e.failed {
+        ne_put32(e, frame, 0 - e.next_slot)
+    }
+}
+
+function ne_le(out: ptr<u8>, at: i32, v: i64, bytes: i32) {
+    let mut x: u64 = v as u64
+    let mut i: i32 = 0
+    while i < bytes {
+        out[at + i] = (x & 255) as u8
+        x = x >> 8
+        i = i + 1
+    }
+}
+
+# An ELF64 file of one segment: the header, one program header and the code.
+function ne_write(e: ptr<Emit>, path: string) -> bool {
+    let head: i32 = 120
+    let total: i32 = head + e.n
+    let out: ptr<u8> = calloc(total as i64, 1) as ptr<u8>
+    out[0] = 127
+    out[1] = 69
+    out[2] = 76
+    out[3] = 70
+    out[4] = 2
+    out[5] = 1
+    out[6] = 1
+    ne_le(out, 16, 2, 2)
+    ne_le(out, 18, 62, 2)
+    ne_le(out, 20, 1, 4)
+    ne_le(out, 24, 4194424, 8)
+    ne_le(out, 32, 64, 8)
+    ne_le(out, 52, 64, 2)
+    ne_le(out, 54, 56, 2)
+    ne_le(out, 56, 1, 2)
+    ne_le(out, 64, 1, 4)
+    ne_le(out, 68, 5, 4)
+    ne_le(out, 80, 4194304, 8)
+    ne_le(out, 88, 4194304, 8)
+    ne_le(out, 96, total as i64, 8)
+    ne_le(out, 104, total as i64, 8)
+    ne_le(out, 112, 4096, 8)
+    let mut i: i32 = 0
+    while i < e.n {
+        out[head + i] = e.code[i]
+        i = i + 1
+    }
+    return write_bytes(path, out, total as i64)
+}
+
+# The program's code: _start, then every function.
+function ne_program(e: ptr<Emit>, root: i32) {
+    let mut item: i32 = e.arena.nodes[root].a
+    let mut entry: i32 = 0 - 1
+    while item != AST_NONE {
+        let mut fn: i32 = item
+        if e.arena.nodes[item].kind == AST_EXPORT {
+            fn = e.arena.nodes[item].a
+        }
+        if fn == AST_NONE or e.arena.nodes[fn].kind != AST_FN or e.arena.nodes[fn].ival != 0 {
+            ne_refuse(e, "a top-level item that is not a plain function")
+            return
+        }
+        if not ne_is_i32(e, e.arena.nodes[fn].b) or e.nfns >= NE_MAX_FNS {
+            ne_refuse(e, "a function whose result is not i32")
+            return
+        }
+        let mut i: i32 = 0
+        while i < e.nfns {
+            if ne_same_name(e, e.fns[i], fn) {
+                ne_refuse(e, "two functions of one name")
+                return
+            }
+            i = i + 1
+        }
+        if ne_name_is(e, fn, "main") and e.arena.nodes[fn].a == AST_NONE {
+            entry = e.nfns
+        }
+        e.fns[e.nfns] = fn
+        e.nfns = e.nfns + 1
+        item = e.arena.nodes[item].next
+    }
+    if entry < 0 {
+        ne_refuse(e, "a program without `function main() -> i32`")
+        return
+    }
+    # call main; mov edi, eax; mov eax, 60; syscall
+    ne_byte(e, 232)
+    let first: i32 = e.n
+    ne_word(e, 0)
+    ne_two(e, 137, 199)
+    ne_byte(e, 184)
+    ne_word(e, 60)
+    ne_two(e, 15, 5)
+    let mut f: i32 = 0
+    while f < e.nfns and not e.failed {
+        ne_function(e, f)
+        f = f + 1
+    }
+    if e.failed {
+        return
+    }
+    ne_land(e, first, e.at[entry])
+    let mut p: i32 = 0
+    while p < e.npatch {
+        ne_land(e, e.patch_at[p], e.at[e.patch_fn[p]])
+        p = p + 1
+    }
+}
+
+# Whether the arena holds anything outside the subset, such as an attribute or
+# an effect row, which are not chained into the program.
+function ne_only_known(e: ptr<Emit>) -> bool {
+    let mut i: i32 = 0
+    while i < e.arena.len {
+        let k: i32 = e.arena.nodes[i].kind
+        if k == AST_ATTR or k == AST_EFFECT_ROW {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+function main() -> i32 {
+    if proc_argc() != 3 {
+        errln("usage: ./flow tool native_emit program.flow out")
+        return 1
+    }
+    let path: string = proc_argv(1)
+    let text: Bytes = read_bytes(path)
+    if text.len <= 0 or text.len > 1048576 {
+        errln("native_emit: cannot read " + path)
+        return 1
+    }
+    let len: i32 = text.len as i32
+    let mut parser: Parser = flowc_parser_new(text.data, len, len + 4096)
+    let root: i32 = flowc_parse_program(&parser)
+    if root < 0 or parser.err != 0 {
+        errln("native_emit: " + path + " does not parse")
+        return 1
+    }
+    let e: ptr<Emit> = calloc(1, 512) as ptr<Emit>
+    e.code = calloc(NE_CODE_CAP as i64, 1) as ptr<u8>
+    e.cap = NE_CODE_CAP
+    e.arena = parser.arena
+    e.src = text.data
+    e.names = calloc(NE_MAX_LOCALS as i64, 4) as ptr<i32>
+    e.slots = calloc(NE_MAX_LOCALS as i64, 4) as ptr<i32>
+    e.writable = calloc(NE_MAX_LOCALS as i64, 4) as ptr<i32>
+    e.fns = calloc(NE_MAX_FNS as i64, 4) as ptr<i32>
+    e.at = calloc(NE_MAX_FNS as i64, 4) as ptr<i32>
+    e.patch_at = calloc(NE_MAX_CALLS as i64, 4) as ptr<i32>
+    e.patch_fn = calloc(NE_MAX_CALLS as i64, 4) as ptr<i32>
+    if not ne_only_known(e) {
+        ne_refuse(e, "attributes and effect rows")
+    } else {
+        ne_program(e, root)
+    }
+    if e.failed {
+        return 2
+    }
+    if not ne_write(e, proc_argv(2)) or not set_mode(proc_argv(2), 493) {
+        errln("native_emit: cannot write " + proc_argv(2))
+        return 1
+    }
+    return 0
+}
