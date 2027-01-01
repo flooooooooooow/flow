@@ -9,6 +9,8 @@ Changes since the last release are also in `changelog/` in the repository, one f
 - MLIR backend: a pointer into a const array that comes back from a function value stays valid (#2722).
   The array was copied to the caller's frame. It is now copied to static storage when the result can
   carry a pointer.
+- MLIR backend: adding to an address expression such as `&a[0] + n` moves `n` elements (#2702). It moved
+  `n` bytes.
 - Compiler: in a program of several modules, a call is typed by the function it calls (#2636). `mk(7).v`
   had the type it has in the first overload declared, and a call of a function had the result type of a
   function of the same name in another file. A bundle build of one
