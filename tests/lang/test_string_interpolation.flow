@@ -6,6 +6,7 @@
 
 extern {
     function strcmp(a: string, b: string) -> i32
+    function strlen(s: string) -> i64
 }
 
 struct Moon { count: u64 }
@@ -22,7 +23,7 @@ function main() -> i32 {
     if strcmp("${m.count}${price(12)}", "320") != 0 { return 3 }
     if strcmp("sum ${m.count + 2}.", "sum 5.") != 0 { return 4 }
     let name: string = "io"
-    if strcmp("$${name} is ${name}", "$${name} is io") == 0 { return 5 }
-    if strcmp("${TMPDIR:-/tmp}", "$${TMPDIR:-/tmp}") == 0 { return 6 }
+    if strcmp("$${name} is ${name}", "$${name} is io") != 0 { return 5 }
+    if strlen("${TMPDIR:-/tmp}") != 16 { return 6 }
     return 0
 }

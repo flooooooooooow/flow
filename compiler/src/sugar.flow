@@ -530,34 +530,38 @@ function sg_destructure(s: ptr<Sg>, k: i32) -> i32 {
     let end: i32 = sg_expr_end(s, close + 2)
     let id: i32 = s.temps
     s.temps = s.temps + 1
+    let start: i32 = close + 2
+    let inner_close: i32 = if sg_is(s, start, TOK_LPAREN) { sg_match(s, start) } else { 0 - 1 }
+    # A tuple written out is bound value by value, with no `Tuple` at all.
+    let literal: bool = inner_close > 0 and inner_close + 1 == end and sg_classify(s, start, inner_close, false) == 1
+    if literal and sg_arity(s, start, inner_close, false) != arity {
+        puts("flowc: `let (...)` takes as many names as the tuple has values")
+        s.bad = 1
+        return s.count
+    }
     sg_gap(s, k)
-    sg_puts(s, "let tup__")
-    sg_int(s, id)
-    # The count of names is checked: `tuple2_of` takes a Tuple2 only.
-    sg_puts(s, " = ")
-    sg_name(s, "tuple", arity)
-    sg_puts(s, "_of(")
     let mut i: i32 = k + 1
     while i <= close + 1 {
         sg_newlines(s, i)
         i = i + 1
     }
-    let start: i32 = close + 2
-    let inner_close: i32 = if sg_is(s, start, TOK_LPAREN) { sg_match(s, start) } else { 0 - 1 }
-    let mut rest: i32 = start + 1
-    if inner_close > 0 and sg_classify(s, start, inner_close, false) == 1 {
-        sg_tuple(s, start, inner_close, false, 0 - 1)
-        rest = inner_close + 1
-    } else {
+    if not literal {
+        sg_puts(s, "let tup__")
+        sg_int(s, id)
+        # The count of names is checked: `tuple2_of` takes a Tuple2 only.
+        sg_puts(s, " = ")
+        sg_name(s, "tuple", arity)
+        sg_puts(s, "_of(")
         sg_newlines(s, start)
         sg_span(s, s.ts[start], s.te[start])
+        if start + 1 < end {
+            sg_gap(s, start + 1)
+            sg_emit(s, start + 1, end, false, 0 - 1)
+        }
+        sg_puts(s, ") ")
     }
-    if rest < end {
-        sg_gap(s, rest)
-        sg_emit(s, rest, end, false, 0 - 1)
-    }
-    sg_put(s, 41)
     let mut at: i32 = lp + 1
+    let mut value_at: i32 = start + 1
     let mut field: i32 = 0
     while at < close {
         let stop: i32 = sg_element_end(s, at, close, true)
@@ -566,10 +570,36 @@ function sg_destructure(s: ptr<Sg>, k: i32) -> i32 {
             s.bad = 1
             return s.count
         }
+        let typed: bool = sg_is(s, at + 1, TOK_COLON)
+        if literal {
+            let value_end: i32 = sg_element_end(s, value_at, inner_close, false)
+            let flat: i32 = s.flat
+            s.flat = 1
+            sg_puts(s, " let tup__")
+            sg_int(s, id)
+            sg_puts(s, "_")
+            sg_int(s, field)
+            if typed {
+                sg_puts(s, ": ")
+                sg_emit(s, at + 2, stop, true, 0 - 1)
+            }
+            sg_puts(s, " = ")
+            if not sg_is(s, value_at, TOK_LPAREN) {
+                sg_span(s, s.ts[value_at], s.te[value_at])
+                if value_at + 1 < value_end {
+                    sg_gap(s, value_at + 1)
+                    sg_emit(s, value_at + 1, value_end, false, 0 - 1)
+                }
+            } else {
+                sg_emit(s, value_at, value_end, false, 0 - 1)
+            }
+            s.flat = flat
+            value_at = value_end + 1
+        }
         if not sg_word(s, at, "_") {
             sg_puts(s, if mutable { " let mut " } else { " let " })
             sg_span(s, s.ts[at], s.te[at])
-            if sg_is(s, at + 1, TOK_COLON) {
+            if typed {
                 sg_puts(s, ": ")
                 let flat: i32 = s.flat
                 s.flat = 1
@@ -578,11 +608,19 @@ function sg_destructure(s: ptr<Sg>, k: i32) -> i32 {
             }
             sg_puts(s, " = tup__")
             sg_int(s, id)
-            sg_puts(s, "._")
+            sg_puts(s, if literal { "_" } else { "._" })
             sg_int(s, field)
         }
         field = field + 1
         at = stop + 1
+    }
+    # The lines of a tuple written over several.
+    if literal {
+        let mut c: i32 = s.ts[start]
+        while c < s.te[inner_close] {
+            if s.src[c] == 10 { sg_put(s, 10) }
+            c = c + 1
+        }
     }
     return end
 }
