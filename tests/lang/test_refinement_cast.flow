@@ -1,0 +1,27 @@
+# A refinement value casts to any number its base type casts to.
+#
+# Returns 0, or the number of the failing check.
+
+import tests.fixtures.refinement.months { Month }
+
+type Rate = u8 where self >= 40
+
+struct Heart { rate: Rate }
+
+function wide(r: Rate) -> f64 { return r as f64 }
+
+function main() -> i32 {
+    let rate: Rate = 72
+    let h: Heart = Heart { rate: rate }
+    let x: f64 = rate as f64
+    let y: f32 = h.rate as f32
+    let z: i32 = rate as i32
+    if x != 72.0 or wide(rate) != 72.0 { return 1 }
+    if y != 72.0 { return 2 }
+    if z != 72 { return 3 }
+    # A refinement of another file.
+    let may: Month = 5
+    let m: f64 = may as f64
+    if m != 5.0 { return 4 }
+    return 0
+}

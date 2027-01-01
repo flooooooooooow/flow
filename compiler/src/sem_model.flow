@@ -2189,6 +2189,21 @@ function sem_is_byte_array(c: ptr<Sem>, ty: i32) -> bool {
     return el >= 0 and (tys.kind[el] == TK_I8 or tys.kind[el] == TK_U8)
 }
 
+# True when the distinct type `ty` came from `type T = Base where ...`: the
+# expansion (refine.flow) declares `T_is(rf_v: Base)` beside it.
+function sem_is_refinement(c: ptr<Sem>, ty: i32) -> bool {
+    let want: string = sem_ty_str(c.t, ty) + "_is"
+    let mut d: i32 = 0
+    while d < sem_iv_len(c.d_kind) {
+        if sem_iv_get(c.d_kind, d) == DK_FUNC and sem_s_eq(sem_sv_get(c.d_name, d), want) {
+            let fi: i32 = sem_iv_get(c.d_info, d)
+            return fi >= 0 and sem_iv_get(c.fi_plen, fi) == 1 and sem_s_eq(sem_fi_param_name(c, fi, 0), "rf_v")
+        }
+        d = d + 1
+    }
+    return false
+}
+
 # _can_cast
 export function sem_can_cast(c: ptr<Sem>, actual: i32, target: i32) -> bool {
     # -1 (None) comes from a name only an @cImport header declares.
@@ -2216,7 +2231,13 @@ export function sem_can_cast(c: ptr<Sem>, actual: i32, target: i32) -> bool {
         return sem_ty_eq(c.t, actual, tys.base[target])
     }
     if ka == TK_DISTINCT and tys.base[actual] >= 0 {
-        return sem_ty_eq(c.t, target, tys.base[actual])
+        if sem_ty_eq(c.t, target, tys.base[actual]) {
+            return true
+        }
+        # A refinement value is a value of its base type, so a number
+        # converts to every number the base converts to.
+        let from: i32 = sem_tkind(c, tys.base[actual])
+        return (sem_tk_is_int(from) or sem_tk_is_float(from)) and (sem_tk_is_int(kt) or sem_tk_is_float(kt)) and sem_is_refinement(c, actual)
     }
     let na_: bool = sem_tk_is_int(ka) or sem_tk_is_float(ka) or ka == TK_BOOL
     let nt_: bool = sem_tk_is_int(kt) or sem_tk_is_float(kt) or kt == TK_BOOL
