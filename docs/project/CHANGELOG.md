@@ -17,6 +17,9 @@ Changes since the last release are also in `changelog/` in the repository, one f
   `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
 - MLIR backend: a loop counter combined with a 64-bit or 128-bit value gives a result of that width.
   `big + i` and `(1 as u64) << i` were computed in 32 bits.
+- C backend: a range loop over 64-bit bounds has a 64-bit counter (#2667). The counter was 32 bits, so
+  `for i in 5000000000 to n` ran over the wrong numbers. This covers bounds such as `xs.len` and `u64`
+  values. A literal bound above 32 bits is read whole.
 
 ## [2.1.0] - 2026-12-31
 
