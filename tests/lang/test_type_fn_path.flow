@@ -1,4 +1,4 @@
-# `Type.fn(args)` calls the function `Type_fn` (#2184).
+# `Type.fn(args)` calls the function declared as `Type_fn` (#2184).
 #
 # The path works where the call `Type_fn(args)` works: as a statement, as a
 # value, as an argument and inside another path call. A method call on a
@@ -59,11 +59,6 @@ function main() -> i32 {
     }
     if Kind.next(Kind.C) != Kind.A {
         return 7
-    }
-    # The older spelling still names the same function.
-    let w: Vec2 = Vec2_new(5, 6)
-    if w.x + Vec2.new(5, 6).y != 11 {
-        return 8
     }
     return 0
 }

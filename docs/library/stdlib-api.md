@@ -1180,6 +1180,18 @@ std.bits: the bit operations a processor has an instruction for.  bits_ctz64(x),
 | `bits_bswap64` | `(x: u64) -> u64` | - |
 | `bits_bswap32` | `(x: u32) -> u32` | - |
 
+### `blake3.flow`
+
+std.blake3: the BLAKE3 hash, keyed hash and key derivation, each with a 32-byte digest. The algorithm is the one of the BLAKE3 paper and its reference implementation, one compression at a time.
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `blake3` | `(data: span<u8>, out: span<mut u8>) -> void` | The digest of `data`, into the first 32 bytes of `out`. |
+| `blake3_keyed` | `(key: span<u8>, data: span<u8>, out: span<mut u8>) -> void` | The keyed hash. `key` holds 32 bytes. |
+| `blake3_derive_key` | `(context: span<u8>, material: span<u8>, out: span<mut u8>) -> void` | A key of 32 bytes derived from `material` for the purpose named by `context`. |
+
 ### `blas.flow`
 
 BLAS/LAPACK bindings via Apple Accelerate (or OpenBLAS on Linux) Import: import "stdlib/blas.flow"
@@ -1358,6 +1370,31 @@ FLOW Concurrency Standard Library Threads, mutexes, channels, atomics. Real pthr
 flow:lenient - cast arrays to ptrs Cryptographic primitives (FFI to platform or bundled implementations)
 
 *No `export` items found (internal / extern-only module).*
+
+### `csv.flow`
+
+std.csv: CSV text as RFC 4180 writes it, read where it lies.  csv_next reads one event at a time from a buffer and allocates nothing.
+
+**Structs:** `CsvReader`, `CsvCount`
+
+**Constants:**
+
+- `CSV_END: i32`
+- `CSV_ERROR: i32`
+- `CSV_FIELD: i32`
+- `CSV_ROW: i32`
+- `CSV_PLAIN: i32`
+- `CSV_QUOTED: i32`
+- `CSV_ESCAPED: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `csv_reader` | `(buf: span<u8>, sep: u8) -> CsvReader` | - |
+| `csv_next` | `(r: ptr<CsvReader>) -> i32` | - |
+| `csv_unescape` | `(r: ptr<CsvReader>, out: span<mut u8>) -> i32` | Write the last field with each doubled quote made one. The number of bytes, or -1 when `out` is too short. |
+| `csv_count` | `(buf: span<u8>, sep: u8) -> CsvCount` | - |
 
 ### `deflate.flow`
 
@@ -4261,6 +4298,22 @@ TLS as a layer over a socket: a SockLayer for std.socket's streams, for a progra
 | `tls_error` | `() -> string` | Why the last of the three calls above gave null. |
 | `tls_free` | `(layer: ptr<SockLayer>) -> void` | Every stream with this layer has to be closed first. |
 | `tls_self_signed` | `(cert_file: string, key_file: string, host: string) -> bool` | Write a key and a certificate for `host` that is signed by itself and good for 30 days, for development. Only its owner can read the key file. |
+
+### `tuple.flow`
+
+Flow Standard Library: tuples  `import std.tuple` lets a file write a tuple of 2 to 6 values:
+
+**Structs:** `Tuple2`, `Tuple3`, `Tuple4`, `Tuple5`, `Tuple6`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `tuple2` | `<A, B>(a: A, b: B) -> Tuple2<A, B>` | - |
+| `tuple3` | `<A, B, C>(a: A, b: B, c: C) -> Tuple3<A, B, C>` | - |
+| `tuple4` | `<A, B, C, D>(a: A, b: B, c: C, d: D) -> Tuple4<A, B, C, D>` | - |
+| `tuple5` | `<A, B, C, D, E>(a: A, b: B, c: C, d: D, e: E) -> Tuple5<A, B, C, D, E>` | - |
+| `tuple6` | `<A, B, C, D, E, F>(a: A, b: B, c: C, d: D, e: E, f: F) -> Tuple6<A, B, C, D, E, F>` | - |
 
 ### `ui.flow`
 

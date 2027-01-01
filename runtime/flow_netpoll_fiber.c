@@ -7,6 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#if defined(_WIN32)
+#include "flow_sock.h"
+#include <windows.h>
+#endif
 
 #if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
 #define FLOW_USE_KQUEUE 1
@@ -321,6 +325,34 @@ int32_t flow_netpoll_fiber_poll_write(int32_t fd, int32_t timeout_ms) {
     return fiber_poll_epoll(fd, timeout_ms, 1);
 }
 
+#elif defined(_WIN32)
+
+/* No event descriptor to park on: a fiber asks WSAPoll without waiting and
+ * yields, so its worker keeps running other fibers. */
+static int32_t fiber_poll_yield(int32_t fd, int32_t timeout_ms, int want_write) {
+    if (flow_fiber_current_id() < 0) {
+        return want_write ? flow_netpoll_poll_write(fd, timeout_ms)
+                          : flow_netpoll_poll_read(fd, timeout_ms);
+    }
+    ULONGLONG start = GetTickCount64();
+    for (;;) {
+        int32_t r = want_write ? flow_netpoll_poll_write(fd, 0)
+                               : flow_netpoll_poll_read(fd, 0);
+        if (r != 0) return r;
+        if (timeout_ms >= 0 && GetTickCount64() - start >= (ULONGLONG)timeout_ms) return 0;
+        flow_fiber_yield();
+        Sleep(1);
+    }
+}
+
+int32_t flow_netpoll_fiber_poll_read(int32_t fd, int32_t timeout_ms) {
+    return fiber_poll_yield(fd, timeout_ms, 0);
+}
+
+int32_t flow_netpoll_fiber_poll_write(int32_t fd, int32_t timeout_ms) {
+    return fiber_poll_yield(fd, timeout_ms, 1);
+}
+
 #else
 
 int32_t flow_netpoll_fiber_poll_read(int32_t fd, int32_t timeout_ms) {
@@ -407,23 +439,49 @@ static void fiber_pipe_poller(void *arg) {
     a->result = flow_netpoll_fiber_poll_read(a->rfd, 1000);
 }
 
+#if defined(_WIN32)
+static int demo_pair(int fds[2]) {
+    int lfd = flow_socket();
+    if (lfd < 0) return -1;
+    struct sockaddr_in addr;
+    int len = (int)sizeof(addr);
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int ok = bind(lfd, (struct sockaddr *)&addr, sizeof(addr)) == 0 && listen(lfd, 1) == 0 &&
+             getsockname(lfd, (struct sockaddr *)&addr, &len) == 0;
+    fds[1] = ok ? flow_socket() : -1;
+    ok = fds[1] >= 0 && connect(fds[1], (struct sockaddr *)&addr, sizeof(addr)) == 0;
+    fds[0] = ok ? flow_accept(lfd) : -1;
+    flow_sock_close(lfd);
+    if (fds[0] < 0 && fds[1] >= 0) flow_sock_close(fds[1]);
+    return fds[0] < 0 ? -1 : 0;
+}
+#define demo_write(fd, buf, n) send((fd), (buf), (n), 0)
+#define demo_close(fd) flow_sock_close(fd)
+#else
+#define demo_pair(fds) pipe(fds)
+#define demo_write(fd, buf, n) write((fd), (buf), (n))
+#define demo_close(fd) close(fd)
+#endif
+
 int32_t flow_rt_demo_fiber_netpoll_pipe(void) {
     int fds[2];
-    if (pipe(fds) != 0) return -1;
+    if (demo_pair(fds) != 0) return -1;
     flow_fiber_set_maxprocs(1);
     flow_fiber_init();
     fiber_pipe_arg a = {.rfd = fds[0], .result = 0};
     int32_t id = flow_fiber_spawn(fiber_pipe_poller, &a);
     if (id < 0) {
-        close(fds[0]);
-        close(fds[1]);
+        demo_close(fds[0]);
+        demo_close(fds[1]);
         return -1;
     }
     char ch = 'A';
-    (void)write(fds[1], &ch, 1);
+    (void)demo_write(fds[1], &ch, 1);
     flow_fiber_run_until(id);
-    close(fds[0]);
-    close(fds[1]);
+    demo_close(fds[0]);
+    demo_close(fds[1]);
     return a.result == 1 ? 1 : 0;
 }
 

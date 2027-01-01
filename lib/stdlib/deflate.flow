@@ -131,7 +131,7 @@ function df_reverse(code: i32, len: i32) -> i32 {
 # longer than `root` goes through a second table, placed after the first.
 # False when the lengths describe more codes than fit (an over-subscribed
 # code), which no valid stream has.
-function df_build(table: ptr<u32>, lens: ptr<u8>, n: i32, root: i32, kind: i32) -> bool {
+function df_build(table: span<mut u32>, lens: span<u8>, n: i32, root: i32, kind: i32) -> bool {
     let mut count: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let mut next: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for s in 0 to n {
@@ -387,7 +387,7 @@ function df_dynamic(r: ptr<DfIn>, t: ptr<DfTables>) -> bool {
         df_fill(r)
         cl[CL_ORDER[i]] = df_take(r, 3) as u8
     }
-    if df_build(t.cl, &cl[0], 19, 7, KIND_CODELEN) == false {
+    if df_build(t.cl[0..128], cl[0..19], 19, 7, KIND_CODELEN) == false {
         return false
     }
     let total: i32 = hlit + hdist
@@ -395,8 +395,8 @@ function df_dynamic(r: ptr<DfIn>, t: ptr<DfTables>) -> bool {
     # While a whole word can be loaded, the bit register stays in locals.
     # A length code and its repeat count are 14 bits at most.
     let src: ptr<u8> = r.src
-    let cl_table: ptr<u32> = t.cl
-    let lens: ptr<u8> = t.lens
+    let cl_table: span<u32> = t.cl[0..128]
+    let lens: span<mut u8> = t.lens[0..320]
     let word_end: i64 = r.n - 8
     let mut bits: u64 = r.bits
     let mut count: u64 = r.count
@@ -454,7 +454,7 @@ function df_dynamic(r: ptr<DfIn>, t: ptr<DfTables>) -> bool {
         }
         let sym: i32 = (e >> 16) as i32
         if sym < 16 {
-            t.lens[i2] = sym as u8
+            lens[i2] = sym as u8
             i2 = i2 + 1
         } else {
             let mut fill: u8 = 0
@@ -463,7 +463,7 @@ function df_dynamic(r: ptr<DfIn>, t: ptr<DfTables>) -> bool {
                 if i2 == 0 {
                     return false
                 }
-                fill = t.lens[i2 - 1]
+                fill = lens[i2 - 1]
                 times = 3 + (df_take(r, 2) as i32)
             } elif sym == 17 {
                 times = 3 + (df_take(r, 3) as i32)
@@ -474,13 +474,13 @@ function df_dynamic(r: ptr<DfIn>, t: ptr<DfTables>) -> bool {
                 return false
             }
             for k in 0 to times {
-                t.lens[i2 + k] = fill
+                lens[i2 + k] = fill
             }
             i2 = i2 + times
         }
     }
     # A block has to be able to end.
-    if (t.lens[256] as i32) == 0 or r.ended {
+    if (lens[256] as i32) == 0 or r.ended {
         return false
     }
     t.hlit = hlit
@@ -490,10 +490,11 @@ function df_dynamic(r: ptr<DfIn>, t: ptr<DfTables>) -> bool {
 
 # Build the two tables df_block reads from the lengths of a dynamic block.
 function df_tables(t: ptr<DfTables>) -> bool {
-    if df_build(t.lit, t.lens, t.hlit, LIT_ROOT, KIND_LITLEN) == false {
+    let lens: span<u8> = t.lens[0..320]
+    if df_build(t.lit[0..LIT_TABLE], lens[0..t.hlit], t.hlit, LIT_ROOT, KIND_LITLEN) == false {
         return false
     }
-    return df_build(t.dist, &t.lens[t.hlit], t.hdist, DIST_ROOT, KIND_DIST)
+    return df_build(t.dist[0..DIST_TABLE], lens[t.hlit..t.hlit + t.hdist], t.hdist, DIST_ROOT, KIND_DIST)
 }
 
 # The length of literal and length symbol `i` in the fixed code.
@@ -510,14 +511,15 @@ function df_fixed(t: ptr<DfTables>) -> void {
     }
     t.fixed_lit = calloc(LIT_TABLE as i64, 4) as ptr<u32>
     t.fixed_dist = calloc(DIST_TABLE as i64, 4) as ptr<u32>
+    let lens: span<mut u8> = t.lens[0..320]
     for i in 0 to 288 {
-        t.lens[i] = df_fixed_len(i) as u8
+        lens[i] = df_fixed_len(i) as u8
     }
-    let _a: bool = df_build(t.fixed_lit, t.lens, 288, LIT_ROOT, KIND_LITLEN)
+    let _a: bool = df_build(t.fixed_lit[0..LIT_TABLE], lens[0..288], 288, LIT_ROOT, KIND_LITLEN)
     for j in 0 to 30 {
-        t.lens[j] = 5
+        lens[j] = 5
     }
-    let _b: bool = df_build(t.fixed_dist, t.lens, 30, DIST_ROOT, KIND_DIST)
+    let _b: bool = df_build(t.fixed_dist[0..DIST_TABLE], lens[0..30], 30, DIST_ROOT, KIND_DIST)
 }
 
 # The fast part of a block: it runs while 32 bytes of input and 320 bytes
@@ -801,7 +803,7 @@ function df_step(low: i64, base: i64, at: i32, count: i32, run: i64) -> u64 {
 # The symbols of the code lens[0 .. n) in the order of their codes, each
 # with its code reversed. start[len] is where the codes of length len
 # begin. False for an over-subscribed code.
-function df_canon(lens: ptr<u8>, n: i32, start: ptr<i32>, order: ptr<i32>, rev: ptr<i32>) -> bool {
+function df_canon(lens: span<u8>, n: i32, start: span<mut i32>, order: span<mut i32>, rev: span<mut i32>) -> bool {
     let mut count: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let mut put: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let mut next: array<i32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -840,13 +842,16 @@ function df_canon(lens: ptr<u8>, n: i32, start: ptr<i32>, order: ptr<i32>, rev: 
 
 # Make a table of `size` entries twice as wide.
 @always_inline
-function df_double(totals: ptr<u8>, steps: ptr<u64>, size: i32) -> void {
-    let _a: ptr<u8> = memcpy(&totals[size], totals, size as i64)
-    let _b: ptr<u8> = memcpy((&steps[size]) as ptr<u8>, steps as ptr<u8>, (size as i64) * 8)
+function df_double(totals: span<mut u8>, steps: span<mut u64>, size: i32) -> void {
+    # The slices check the whole of each copy.
+    let to: span<mut u8> = totals[size..size * 2]
+    let wide: span<mut u64> = steps[size..size * 2]
+    let _a: ptr<u8> = memcpy(&to[0], &totals[0], size as i64)
+    let _b: ptr<u8> = memcpy((&wide[0]) as ptr<u8>, (&steps[0]) as ptr<u8>, (size as i64) * 8)
 }
 
 # Second tables for the codes longer than `root`, placed after the first.
-function df_step_long(totals: ptr<u8>, steps: ptr<u64>, root: i32, kind: i32, start: ptr<i32>, order: ptr<i32>, rev: ptr<i32>) -> void {
+function df_step_long(totals: span<mut u8>, steps: span<mut u64>, root: i32, kind: i32, start: span<i32>, order: span<i32>, rev: span<i32>) -> void {
     let mask: i32 = (1 << root) - 1
     # The longest code under a prefix sets the width of its table. The
     # codes come in rising length, so the last one written wins.
@@ -911,10 +916,13 @@ function df_step_long(totals: ptr<u8>, steps: ptr<u64>, root: i32, kind: i32, st
 # over-subscribed code. The table build follows Blood's
 # std.compress.deflate (MIT, Anomaly).
 function df_step_build(t: ptr<DfTables>) -> bool {
-    let totals: ptr<u8> = t.totals
-    let steps: ptr<u64> = t.steps
-    let dtotals: ptr<u8> = &t.totals[STEP_DIST_AT]
-    let dsteps: ptr<u64> = &t.steps[STEP_DIST_AT]
+    let slots: i32 = STEP_SLOTS as i32
+    let dist_at: i32 = STEP_DIST_AT as i32
+    let totals: span<mut u8> = t.totals[0..slots]
+    let steps: span<mut u64> = t.steps[0..slots]
+    let dtotals: span<mut u8> = totals[dist_at..slots]
+    let dsteps: span<mut u64> = steps[dist_at..slots]
+    let lens: span<u8> = t.lens[0..320]
 
     let mut start: array<i32, 17> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let mut order: array<i32, 320> = [0; 320]
@@ -922,10 +930,10 @@ function df_step_build(t: ptr<DfTables>) -> bool {
     let mut dstart: array<i32, 17> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let mut dorder: array<i32, 32> = [0; 32]
     let mut drev: array<i32, 32> = [0; 32]
-    if df_canon(t.lens, t.hlit, &start[0], &order[0], &rev[0]) == false {
+    if df_canon(lens[0..t.hlit], t.hlit, start[0..17], order[0..320], rev[0..320]) == false {
         return false
     }
-    if df_canon(&t.lens[t.hlit], t.hdist, &dstart[0], &dorder[0], &drev[0]) == false {
+    if df_canon(lens[t.hlit..t.hlit + t.hdist], t.hdist, dstart[0..17], dorder[0..32], drev[0..32]) == false {
         return false
     }
 
@@ -945,7 +953,7 @@ function df_step_build(t: ptr<DfTables>) -> bool {
             }
         }
     }
-    df_step_long(dtotals, dsteps, STEP_DIST_ROOT, KIND_DIST, &dstart[0], &dorder[0], &drev[0])
+    df_step_long(dtotals, dsteps, STEP_DIST_ROOT, KIND_DIST, dstart[0..17], dorder[0..32], drev[0..32])
 
     # The literal and length table. An entry that holds a whole match is
     # written at the width where their codes end, and the doublings after
@@ -985,7 +993,7 @@ function df_step_build(t: ptr<DfTables>) -> bool {
         for m in 0 to shorts {
             let q3: i32 = short[m]
             let sym3: i32 = order[q3]
-            let lw: i32 = lens_of(t.lens, sym3)
+            let lw: i32 = lens_of(lens, sym3)
             let lex3: i32 = LEN_EXTRA[sym3 - 257]
             let head: i32 = lw + lex3
             let dw: i32 = len2 - head
@@ -1007,12 +1015,12 @@ function df_step_build(t: ptr<DfTables>) -> bool {
             }
         }
     }
-    df_step_long(totals, steps, STEP_ROOT, KIND_LITLEN, &start[0], &order[0], &rev[0])
+    df_step_long(totals, steps, STEP_ROOT, KIND_LITLEN, start[0..17], order[0..320], rev[0..320])
     return true
 }
 
 @always_inline
-function lens_of(lens: ptr<u8>, sym: i32) -> i32 {
+function lens_of(lens: span<u8>, sym: i32) -> i32 {
     return lens[sym] as i32
 }
 
@@ -1384,9 +1392,9 @@ function df_word_once(p: ptr<u8>, at: i64) -> u64 {
 # Huffman code (Moffat and Katajainen's in-place method); when one is over
 # the limit, the longest codes are shortened and others lengthened until
 # the code is complete again.
-function df_make_code(e: ptr<DfEnc>, freq: ptr<i32>, n: i32, limit: i32, lens: ptr<u8>, codes: ptr<u16>) -> void {
-    let a: ptr<i32> = e.work
-    let order: ptr<i32> = e.order
+function df_make_code(e: ptr<DfEnc>, freq: span<i32>, n: i32, limit: i32, lens: span<mut u8>, codes: span<mut u16>) -> void {
+    let a: span<mut i32> = e.work[0..288]
+    let order: span<mut i32> = e.order[0..288]
     let mut used: i32 = 0
     for s in 0 to n {
         lens[s] = 0
@@ -1599,8 +1607,8 @@ function df_stored(e: ptr<DfEnc>, start: i64, end: i64, final: bool) -> void {
 # DF_NO_SPACE.
 function df_write_block(e: ptr<DfEnc>, start: i64, end: i64, final: bool) -> i64 {
     e.lfreq[256] = 1
-    df_make_code(e, e.lfreq, 286, 15, e.llens, e.lcodes)
-    df_make_code(e, e.dfreq, 30, 15, e.dlens, e.dcodes)
+    df_make_code(e, e.lfreq[0..288], 286, 15, e.llens[0..288], e.lcodes[0..288])
+    df_make_code(e, e.dfreq[0..32], 30, 15, e.dlens[0..32], e.dcodes[0..32])
     let mut hlit: i32 = 286
     while hlit > 257 and (e.llens[hlit - 1] as i32) == 0 {
         hlit = hlit - 1
@@ -1666,7 +1674,7 @@ function df_write_block(e: ptr<DfEnc>, start: i64, end: i64, final: bool) -> i64
     }
     let mut cllens: array<u8, 19> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let mut clcodes: array<u16, 19> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    df_make_code(e, &clfreq[0], 19, 7, &cllens[0], &clcodes[0])
+    df_make_code(e, clfreq[0..19], 19, 7, cllens[0..19], clcodes[0..19])
     let mut hclen: i32 = 19
     while hclen > 4 and (cllens[CL_ORDER[hclen - 1]] as i32) == 0 {
         hclen = hclen - 1

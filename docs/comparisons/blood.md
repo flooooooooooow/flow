@@ -449,6 +449,8 @@ test "both doors must never be open together"
 
 Both declare `Door` and match on it, both return an `Option`, and both read it with a `let ... else`. Flow takes `Option<T>` from `std.sum`. Blood implements a `verify.Model` trait. Flow writes the model in the test: `reach` starts from `shut()`, applies `next` for every `Action`, and runs the body on every state it gets to. The compiler numbers the states. A second test removes the interlock and prints the four actions that open both doors.
 
+`reach` is one of four kinds of `test`. With no parameters a test runs once. `some m: Month` draws values at random and shrinks a failure. `every m: Month` runs each value of a finite type.
+
 ## native UI
 
 Blood shows a drum machine built on its UI library. Flow has no native UI
@@ -816,7 +818,7 @@ function longer_bytes(x: span<u8>, y: span<u8>) -> span<u8> {
 }
 ```
 
-Returning `longer_bytes(orbit[0..5], sun[0..3])` for two local arrays is refused with "span outlives borrowed storage `orbit`". The check follows calls inside one module. A string built in a local buffer is refused the same way, with "string outlives local `buf`". Flow copies where Blood moves, so a view stays good until its storage goes out of scope, and there is no move to reject.
+Returning `longer_bytes(orbit[0..5], sun[0..3])` for two local arrays is refused with "span outlives borrowed storage `orbit`". The check follows calls inside one module. A string built in a local buffer is refused the same way, with "string outlives local `buf`". Flow copies where Blood moves, so a view stays good until its storage goes out of scope, and there is no move to reject. Heap memory can be released early with `free`. A read through a copy or a slice of freed memory further down the same block is an error.
 
 ## concurrency
 
@@ -1042,6 +1044,15 @@ On the Mac, [Flow 41243f883](https://github.com/flooooooooooow/flow/tree/main/be
 also before the spans, parsed the decimals against Blood 0.0.28 at 20:05 UTC on
 31 December. One pass gave ratios of 0.936 through C and 0.928 through MLIR. Over
 20 passes C was level at 1.002 and Blood was ahead of MLIR at 1.005.
+
+A later run added compression, images and WebAssembly. Flow
+`30160ef1c` through C against Blood 0.0.28, Flow's time over Blood's:
+deflate at level 6 1.046, inflate 0.965, JPEG 2.230, the document walk 1.089.
+In WebAssembly at Flow `fd8a756cc`, Blood was 2.14 times faster on CSV parse,
+3.97 on CSV count, 4.36 on BLAKE3 and 1.66 on SHA-256, and Flow was ahead on
+JSON lines (0.86). The
+[receipt](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2027-01-01-x86-rows)
+has the machines, the inputs and the raw lines.
 
 ## Historical measurements
 

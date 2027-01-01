@@ -33,7 +33,7 @@ func.func @Square_Shape_scaled(%arg0: !llvm.struct<(i32)>, %arg1: i32) -> i32 {
 %v17 = llvm.insertvalue %v16, %v15[0] : !llvm.struct<(i32)>
 llvm.store %v17, %v14 : !llvm.struct<(i32)>, !llvm.ptr
 %v18 = llvm.load %v14 : !llvm.ptr -> !llvm.struct<(i32)>
-%v19 = func.call @Square_Shape_area(%v18) : (!llvm.struct<(i32)>) -> i32
+%v19 = func.call @Shape_area_Square(%v18) : (!llvm.struct<(i32)>) -> i32
 %v20 = arith.muli %v19, %arg1 : i32
 func.return %v20 : i32
 }
@@ -139,17 +139,17 @@ llvm.store %v88, %v83 : !llvm.struct<(i32)>, !llvm.ptr
 llvm.store %v93, %v85 : !llvm.struct<(i32, i32)>, !llvm.ptr
 %v94 = llvm.mlir.addressof @str_0 : !llvm.ptr
 %v95 = llvm.load %v83 : !llvm.ptr -> !llvm.struct<(i32)>
-%v96 = func.call @Square_Shape_area(%v95) : (!llvm.struct<(i32)>) -> i32
+%v96 = func.call @Shape_area_Square(%v95) : (!llvm.struct<(i32)>) -> i32
 %v97 = llvm.load %v83 : !llvm.ptr -> !llvm.struct<(i32)>
 %v98 = arith.constant 2 : i32
-%v99 = func.call @Square_Shape_scaled(%v97, %v98) : (!llvm.struct<(i32)>, i32) -> i32
+%v99 = func.call @Shape_scaled_Square_i32(%v97, %v98) : (!llvm.struct<(i32)>, i32) -> i32
 %v100 = llvm.call @printf(%v94, %v96, %v99) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32, i32) -> i32
 %v101 = llvm.mlir.addressof @str_1 : !llvm.ptr
 %v102 = llvm.load %v85 : !llvm.ptr -> !llvm.struct<(i32, i32)>
-%v103 = func.call @Rect_Shape_area(%v102) : (!llvm.struct<(i32, i32)>) -> i32
+%v103 = func.call @Shape_area_Rect(%v102) : (!llvm.struct<(i32, i32)>) -> i32
 %v104 = llvm.load %v85 : !llvm.ptr -> !llvm.struct<(i32, i32)>
 %v105 = arith.constant 3 : i32
-%v106 = func.call @Rect_Shape_scaled(%v104, %v105) : (!llvm.struct<(i32, i32)>, i32) -> i32
+%v106 = func.call @Shape_scaled_Rect_i32(%v104, %v105) : (!llvm.struct<(i32, i32)>, i32) -> i32
 %v107 = llvm.call @printf(%v101, %v103, %v106) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32, i32) -> i32
 %v108 = arith.constant 0 : i32
 func.return %v108 : i32

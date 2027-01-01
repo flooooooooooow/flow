@@ -36,3 +36,14 @@ function main() -> i32 {
     let d: i32 = Shape.area(s)
     return a + b + c + d - 25
 }
+
+# A function of `impl Sq` is `Sq.unit`, and `Sq_unit` is its old spelling.
+impl Sq {
+    function unit() -> Sq {
+        return Sq { side: 1 }
+    }
+}
+
+function other() -> Sq {
+    return Sq_unit()
+}

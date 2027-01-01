@@ -69,16 +69,15 @@ function main() -> i32 {
     let n: i32 = 200
     if p[n as u8] != 22 { return 15 }
 
-    # Arithmetic. Two u8 values add as int. u32 stays unsigned. A u16 minus
-    # one is a signed int and may be negative.
+    # Arithmetic stays in the unsigned type and wraps (#2541), so a u16 zero
+    # minus one is 65535.
     let half: u8 = 100
     if p[half + half] != 22 { return 16 }
     if p[w + 1 - 1] != 22 { return 17 }
     let zero: u16 = 0
-    let second: ptr<i32> = p + 1
-    p[0] = 25
-    if second[zero - 1] != 25 { return 18 }
-    let back: ptr<i32> = second + (zero - 1)
+    p[65535] = 25
+    if p[zero - 1] != 25 { return 18 }
+    let back: ptr<i32> = p + (zero - 1)
     if back[0] != 25 { return 19 }
     let q: ptr<i32> = p + b
     if q[0] != 22 { return 20 }
@@ -130,8 +129,10 @@ function main() -> i32 {
     }
     if wrapped != 6 { return 33 }
 
-    # An i32 made from unsigned operands is signed again.
-    let less: i32 = zero - 1
+    # A difference of cast operands is signed.
+    let second: ptr<i32> = p + 1
+    p[0] = 25
+    let less: i32 = (zero as i32) - 1
     if second[less] != 25 { return 34 }
     let lower: ptr<i32> = second + less
     if lower[0] != 25 { return 35 }

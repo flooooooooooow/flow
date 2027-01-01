@@ -10374,7 +10374,147 @@ function flowc_cgen_emit_niche_write(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
     flowc_cgen_puts(w, "; } }\n")
 }
 
+# 8, 16, 32 or 64 when type node `ty` is an unsigned integer type, else 0.
+# Inside a specialized generic a type parameter stands for its concrete type.
+function flowc_cgen_ty_uint_bits(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
+    let mut t: i32 = ty
+    let mut depth: i32 = 0
+    while t != AST_NONE and depth < 16 {
+        if arena.nodes[t].kind != AST_TYPE or arena.nodes[t].a != AST_NONE {
+            return 0
+        }
+        let s: i32 = arena.nodes[t].name_start
+        let e: i32 = arena.nodes[t].name_end
+        if flowc_cgen_span_is(src, s, e, "u8") == 1 { return 8 }
+        if flowc_cgen_span_is(src, s, e, "u16") == 1 { return 16 }
+        if flowc_cgen_span_is(src, s, e, "u32") == 1 { return 32 }
+        if flowc_cgen_span_is(src, s, e, "u64") == 1 { return 64 }
+        let mut k: i32 = 0 - 1
+        if w[0].mono_ntp > 0 {
+            k = flowc_cgen_find_tp(src, s, e, w[0].mono_tp_starts, w[0].mono_tp_ends, w[0].mono_ntp)
+        }
+        if k >= 0 {
+            if w[0].mono_tp_concrete[k] == t {
+                return 0
+            }
+            t = w[0].mono_tp_concrete[k]
+        } else {
+            let al: i32 = flowc_cgen_find_alias(arena, src, s, e)
+            if al == AST_NONE {
+                return 0
+            }
+            t = arena.nodes[al].a
+        }
+        depth = depth + 1
+    }
+    return 0
+}
+
+# The width of two operands: -1 stands for an integer literal, which takes
+# the other side's type, and 0 for a value that is not unsigned.
+function flowc_cgen_join_uint_bits(l: i32, r: i32) -> i32 {
+    if l == 0 or r == 0 { return 0 }
+    if l > r { return l }
+    return r
+}
+
+# The width of the unsigned type that expression `id` has, 0 when it has
+# none, -1 when it is built from integer literals. Arithmetic on unsigned
+# values stays in their type and wraps (#2541). `lets` counts the unannotated
+# `let` initialisers followed.
+function flowc_cgen_uint_bits(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, lets: i32, depth: i32) -> i32 {
+    if id == AST_NONE or depth > 4096 {
+        return 0
+    }
+    let kind: i32 = arena.nodes[id].kind
+    if kind == AST_INT {
+        return 0 - 1
+    }
+    if kind == AST_BINOP {
+        let op: i32 = arena.nodes[id].ival
+        if flowc_cgen_binop_is_arith(op) == 0 {
+            return 0
+        }
+        let l: i32 = flowc_cgen_uint_bits(w, arena, src, arena.nodes[id].a, lets, depth + 1)
+        if op == TOK_SHL or op == TOK_SHR {
+            return l
+        }
+        return flowc_cgen_join_uint_bits(l, flowc_cgen_uint_bits(w, arena, src, arena.nodes[id].b, lets, depth + 1))
+    }
+    if kind == AST_UNARY {
+        let uop: i32 = arena.nodes[id].ival
+        if uop == TOK_MINUS or uop == TOK_TILDE {
+            return flowc_cgen_uint_bits(w, arena, src, arena.nodes[id].a, lets, depth + 1)
+        }
+        if uop == TOK_STAR {
+            let pt: i32 = flowc_cgen_infer_value_type(w, arena, src, arena.nodes[id].a, 0)
+            if pt != AST_NONE and arena.nodes[pt].a != AST_NONE {
+                return flowc_cgen_ty_uint_bits(w, arena, src, arena.nodes[pt].a)
+            }
+        }
+        return 0
+    }
+    if kind == AST_IF_EXPR {
+        return flowc_cgen_join_uint_bits(flowc_cgen_uint_bits(w, arena, src, arena.nodes[id].b, lets, depth + 1), flowc_cgen_uint_bits(w, arena, src, arena.nodes[id].c, lets, depth + 1))
+    }
+    # A byte of a string is a u8.
+    if kind == AST_INDEX and arena.nodes[id].ival != 1 and flowc_cgen_expr_is_string(w, arena, src, arena.nodes[id].a) == 1 {
+        return 8
+    }
+    if kind == AST_IDENT and lets < 8 {
+        let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
+        if decl != AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
+            let from_init: i32 = flowc_cgen_uint_bits(w, arena, src, arena.nodes[decl].b, lets + 1, depth + 1)
+            if from_init > 0 {
+                return from_init
+            }
+        }
+    }
+    return flowc_cgen_ty_uint_bits(w, arena, src, flowc_cgen_infer_value_type(w, arena, src, id, 0))
+}
+
+# 8 or 16 when C's integer promotion would leave the result of `id` outside
+# its unsigned type, so the emitter has to cut it back. C keeps uint32_t and
+# uint64_t arithmetic in range itself.
+function flowc_cgen_wrap_bits(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
+    if id == AST_NONE {
+        return 0
+    }
+    let kind: i32 = arena.nodes[id].kind
+    let op: i32 = arena.nodes[id].ival
+    let mut leaves: i32 = 0
+    if kind == AST_BINOP and (op == TOK_PLUS or op == TOK_MINUS or op == TOK_STAR or op == TOK_SHL) {
+        leaves = 1
+    }
+    if kind == AST_UNARY and (op == TOK_MINUS or op == TOK_TILDE) {
+        leaves = 1
+    }
+    if leaves == 0 {
+        return 0
+    }
+    let bits: i32 = flowc_cgen_uint_bits(w, arena, src, id, 0, 0)
+    if bits == 8 or bits == 16 {
+        return bits
+    }
+    return 0
+}
+
 function flowc_cgen_emit_expr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    let bits: i32 = flowc_cgen_wrap_bits(w, arena, src, id)
+    if bits == 0 {
+        flowc_cgen_emit_expr_lval(w, arena, src, id)
+        return
+    }
+    flowc_cgen_puts(w, if bits == 8 { "((uint8_t)(" } else { "((uint16_t)(" })
+    # Two u16 values can overflow int when multiplied.
+    if bits == 16 and arena.nodes[id].kind == AST_BINOP and arena.nodes[id].ival == TOK_STAR {
+        flowc_cgen_puts(w, "1u * ")
+    }
+    flowc_cgen_emit_expr_lval(w, arena, src, id)
+    flowc_cgen_puts(w, "))")
+}
+
+function flowc_cgen_emit_expr_lval(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
     if id == AST_NONE or w[0].lval == 0 {
         flowc_cgen_emit_expr_inner(w, arena, src, id)
         return

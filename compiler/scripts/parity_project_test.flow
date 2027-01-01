@@ -404,7 +404,8 @@ function build_projects(work: string) {
             "enum Turn { Up }\n" +
             "\n" +
             "function raise(n: Level, t: Turn) -> Level {\n" +
-            "    return ((n as u8) + 1) as Level\n" +
+            "    let up: u8 = (n as u8) + 1\n" +
+            "    return up as Level\n" +
             "}\n" +
             "\n" +
             "test \"a cast leaves the type\" (reach n: Level from Level.of(0), by t: Turn -> raise(n, t)) {\n" +

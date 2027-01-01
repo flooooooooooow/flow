@@ -1,0 +1,190 @@
+# std.blake3: the BLAKE3 hash, keyed hash and key derivation, each with a
+# 32-byte digest. The algorithm is the one of the BLAKE3 paper and its
+# reference implementation, one compression at a time.
+#
+#   let mut digest: [u8; 32]
+#   blake3(data, digest[0..32])
+
+const B3_CHUNK_START: u32 = 1
+const B3_CHUNK_END: u32 = 2
+const B3_PARENT: u32 = 4
+const B3_ROOT: u32 = 8
+const B3_KEYED: u32 = 16
+const B3_CONTEXT: u32 = 32
+const B3_MATERIAL: u32 = 64
+
+const B3_IV: [u32; 8] = [0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19]
+
+# The order the message words are read in, sixteen for each of seven rounds.
+const B3_ORDER: [i32; 112] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8,
+    3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1,
+    10, 7, 12, 9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6,
+    12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3, 0, 1, 6, 4,
+    9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7,
+    11, 15, 5, 0, 1, 9, 8, 6, 14, 10, 2, 12, 3, 4, 7, 13
+]
+
+@always_inline
+function b3_rotr(x: u32, k: u32) -> u32 {
+    return (x >> k) | (x << (32 - k))
+}
+
+@always_inline
+function b3_g(v: span<mut u32>, a: i32, b: i32, c: i32, d: i32, x: u32, y: u32) {
+    v[a] = v[a] + v[b] + x
+    v[d] = b3_rotr(v[d] ^ v[a], 16)
+    v[c] = v[c] + v[d]
+    v[b] = b3_rotr(v[b] ^ v[c], 12)
+    v[a] = v[a] + v[b] + y
+    v[d] = b3_rotr(v[d] ^ v[a], 8)
+    v[c] = v[c] + v[d]
+    v[b] = b3_rotr(v[b] ^ v[c], 7)
+}
+
+# Compress the message block m into the chaining value cv, which receives
+# the first eight words of the result.
+function b3_compress(cv: span<mut u32>, m: span<u32>, counter: u64, len: u32, flags: u32) {
+    let mut state: [u32; 16]
+    let v: span<mut u32> = state[0..16]
+    for i in 0 to 8 {
+        v[i] = cv[i]
+    }
+    for j in 0 to 4 {
+        v[8 + j] = B3_IV[j]
+    }
+    v[12] = counter as u32
+    v[13] = (counter >> 32) as u32
+    v[14] = len
+    v[15] = flags
+    for r in 0 to 7 {
+        let o: i32 = r * 16
+        b3_g(v, 0, 4, 8, 12, m[B3_ORDER[o]], m[B3_ORDER[o + 1]])
+        b3_g(v, 1, 5, 9, 13, m[B3_ORDER[o + 2]], m[B3_ORDER[o + 3]])
+        b3_g(v, 2, 6, 10, 14, m[B3_ORDER[o + 4]], m[B3_ORDER[o + 5]])
+        b3_g(v, 3, 7, 11, 15, m[B3_ORDER[o + 6]], m[B3_ORDER[o + 7]])
+        b3_g(v, 0, 5, 10, 15, m[B3_ORDER[o + 8]], m[B3_ORDER[o + 9]])
+        b3_g(v, 1, 6, 11, 12, m[B3_ORDER[o + 10]], m[B3_ORDER[o + 11]])
+        b3_g(v, 2, 7, 8, 13, m[B3_ORDER[o + 12]], m[B3_ORDER[o + 13]])
+        b3_g(v, 3, 4, 9, 14, m[B3_ORDER[o + 14]], m[B3_ORDER[o + 15]])
+    }
+    for k in 0 to 8 {
+        cv[k] = v[k] ^ v[k + 8]
+    }
+}
+
+# The words of `block`, first byte lowest, with zeros after its end.
+function b3_words(block: span<u8>, m: span<mut u32>) {
+    if block.len == 64 {
+        for i in 0 to 16 {
+            let four: span<u8> = block[i * 4..i * 4 + 4]
+            m[i] = (four[0] as u32) | ((four[1] as u32) << 8) | ((four[2] as u32) << 16) | ((four[3] as u32) << 24)
+        }
+        return
+    }
+    for j in 0 to 16 {
+        m[j] = 0
+    }
+    for k in 0 to block.len {
+        m[k / 4] = m[k / 4] | ((block[k] as u32) << (((k % 4) * 8) as u32))
+    }
+}
+
+# The chaining value of one chunk of 1024 bytes or fewer, into cv.
+function b3_chunk(data: span<u8>, key: span<u32>, counter: u64, flags: u32, root: u32, cv: span<mut u32>) {
+    let mut words: [u32; 16]
+    let m: span<mut u32> = words[0..16]
+    for i in 0 to 8 {
+        cv[i] = key[i]
+    }
+    let blocks: i32 = if data.len == 0 { 1 } else { (data.len + 63) / 64 }
+    for b in 0 to blocks {
+        let at: i32 = b * 64
+        let end: i32 = if at + 64 < data.len { at + 64 } else { data.len }
+        b3_words(data[at..end], m)
+        let mut f: u32 = flags
+        if b == 0 { f = f | B3_CHUNK_START }
+        if b == blocks - 1 { f = f | B3_CHUNK_END | root }
+        b3_compress(cv, words[0..16], counter, (end - at) as u32, f)
+    }
+}
+
+# The chaining value of the parent of `left` and `right`, into right.
+function b3_parent(left: span<u32>, right: span<mut u32>, key: span<u32>, flags: u32) {
+    let mut words: [u32; 16]
+    for i in 0 to 8 {
+        words[i] = left[i]
+        words[8 + i] = right[i]
+    }
+    for j in 0 to 8 {
+        right[j] = key[j]
+    }
+    b3_compress(right, words[0..16], 0, 64, flags | B3_PARENT)
+}
+
+function b3_hash(data: span<u8>, key: span<u32>, flags: u32, out: span<mut u8>) {
+    # One chaining value for each level of the tree.
+    let mut stack: [u32; 448]
+    let mut depth: i32 = 0
+    let mut last: [u32; 8]
+    let cv: span<mut u32> = last[0..8]
+    let chunks: i32 = if data.len == 0 { 1 } else { (data.len - 1) / 1024 + 1 }
+    for c in 0 to chunks - 1 {
+        b3_chunk(data[c * 1024..c * 1024 + 1024], key, c as u64, flags, 0, cv)
+        # Each pair of finished subtrees of one size joins at once.
+        let mut total: i32 = c + 1
+        while (total & 1) == 0 {
+            depth = depth - 1
+            b3_parent(stack[depth * 8..depth * 8 + 8], cv, key, flags)
+            total = total >> 1
+        }
+        for i in 0 to 8 {
+            stack[depth * 8 + i] = cv[i]
+        }
+        depth = depth + 1
+    }
+    let tail: i32 = (chunks - 1) * 1024
+    b3_chunk(data[tail..data.len], key, (chunks - 1) as u64, flags, if chunks == 1 { B3_ROOT } else { 0 }, cv)
+    while depth > 0 {
+        depth = depth - 1
+        b3_parent(stack[depth * 8..depth * 8 + 8], cv, key, flags | (if depth == 0 { B3_ROOT } else { 0 }))
+    }
+    for w in 0 to 8 {
+        let four: span<mut u8> = out[w * 4..w * 4 + 4]
+        four[0] = cv[w] as u8
+        four[1] = (cv[w] >> 8) as u8
+        four[2] = (cv[w] >> 16) as u8
+        four[3] = (cv[w] >> 24) as u8
+    }
+}
+
+# The digest of `data`, into the first 32 bytes of `out`.
+export function blake3(data: span<u8>, out: span<mut u8>) {
+    let mut key: [u32; 8]
+    for i in 0 to 8 {
+        key[i] = B3_IV[i]
+    }
+    b3_hash(data, key[0..8], 0, out)
+}
+
+# The keyed hash. `key` holds 32 bytes.
+export function blake3_keyed(key: span<u8>, data: span<u8>, out: span<mut u8>) {
+    let mut words: [u32; 16]
+    b3_words(key[0..32], words[0..16])
+    b3_hash(data, words[0..8], B3_KEYED, out)
+}
+
+# A key of 32 bytes derived from `material` for the purpose named by
+# `context`.
+export function blake3_derive_key(context: span<u8>, material: span<u8>, out: span<mut u8>) {
+    let mut iv: [u32; 8]
+    for i in 0 to 8 {
+        iv[i] = B3_IV[i]
+    }
+    let mut first: [u8; 32]
+    b3_hash(context, iv[0..8], B3_CONTEXT, first[0..32])
+    let mut words: [u32; 16]
+    b3_words(first[0..32], words[0..16])
+    b3_hash(material, words[0..8], B3_MATERIAL, out)
+}

@@ -168,8 +168,13 @@ static int client_get_ex(int32_t port, const char *path, const char *extra_hdr,
         snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\n\r\n", path);
     }
     send(c, req, strlen(req), 0);
-    int n = (int)recv(c, out, (size_t)(out_cap - 1), 0);
-    if (n < 0) n = 0;
+    /* The header and the body are two sends: read until the server closes. */
+    int n = 0;
+    while (n < out_cap - 1) {
+        int got = (int)recv(c, out + n, (size_t)(out_cap - 1 - n), 0);
+        if (got <= 0) break;
+        n += got;
+    }
     out[n] = '\0';
     flow_sock_close(c);
     return n;

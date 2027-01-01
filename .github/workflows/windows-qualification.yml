@@ -8,6 +8,12 @@ on:
     paths:
       - 'lib/stdlib/os.flow'
       - 'tests/lang/test_os_signals.flow'
+      - 'runtime/**'
+      - 'lib/runtime/**'
+      - 'tools/flow_cli/toolchain.flow'
+      - 'tests/lang/test_windows_runtime_link.flow'
+      - 'tests/lang/test_fiber_state.flow'
+      - 'tests/lang/test_netpoll_socket.flow'
       - '.github/workflows/windows-qualification.yml'
   push:
     branches: [main]
@@ -15,6 +21,12 @@ on:
       - 'compiler/**'
       - 'lib/stdlib/os.flow'
       - 'tests/lang/test_os_signals.flow'
+      - 'runtime/**'
+      - 'lib/runtime/**'
+      - 'tools/flow_cli/toolchain.flow'
+      - 'tests/lang/test_windows_runtime_link.flow'
+      - 'tests/lang/test_fiber_state.flow'
+      - 'tests/lang/test_netpoll_socket.flow'
       - '.github/workflows/windows-qualification.yml'
   workflow_dispatch:
 
@@ -121,6 +133,62 @@ jobs:
           FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tests/lang/test_os_signals.flow FLOWC_OUT=build/windows-signals.c ./build/flowc-windows.exe
           clang -O1 build/windows-signals.c -o build/windows-signals.exe -lm
           ./build/windows-signals.exe
+      - name: Build the native CLI and the archive link probe
+        run: |
+          set -euo pipefail
+          mkdir -p 'build/native cli'
+          FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tools/flow_cli/main.flow FLOWC_OUT=build/windows-cli.c ./build/flowc-windows.exe
+          clang -O1 build/windows-cli.c -o 'build/native cli/flow.exe' -lm
+          FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tests/lang/test_windows_runtime_link.flow FLOWC_OUT=build/windows-runtime-link.c ./build/flowc-windows.exe
+          clang -O1 build/windows-runtime-link.c -o 'build/native cli/link-probe.exe' -lm
+          cygpath -w "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
+      - name: Execute the runtime kernels natively
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = (Get-Location).Path
+          $env:FLOWC_BIN = Join-Path $repo 'build\flowc-windows.exe'
+          $env:FLOW_REPO_ROOT = $repo
+          $env:CC = 'clang'
+          Remove-Item Env:FLOW_CLI_ROOT -ErrorAction SilentlyContinue
+          function Invoke-Bounded($exe) {
+            $p = Start-Process -FilePath $exe -PassThru -NoNewWindow
+            $null = $p.Handle
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "$exe timed out" }
+            if ($p.ExitCode -ne 0) { throw "$exe exited $($p.ExitCode)" }
+          }
+          Invoke-Bounded (Join-Path $repo 'build\native cli\link-probe.exe')
+          $tests = @(
+            'tests/runtime/test_threaded_async', 'tests/runtime/test_thread_reuse',
+            'tests/runtime/test_concurrent_channels', 'tests/runtime/test_channel_select',
+            'tests/runtime/test_channel_select4', 'tests/runtime/test_fiber_async',
+            'tests/runtime/test_netpoll', 'tests/lang/test_fiber_state',
+            'tests/lang/test_netpoll_socket', 'examples/concurrency/fiber_suspend',
+            'examples/concurrency/gomaxprocs', 'examples/concurrency/fiber_netpoll',
+            'examples/concurrency/tcp_echo_once', 'examples/concurrency/http_hello',
+            'examples/concurrency/http_fiber')
+          $cli = Join-Path $repo 'build\native cli\flow.exe'
+          $failed = @()
+          foreach ($backend in @('c', 'mlir')) {
+            $env:FLOW_BUILD_ROOT = Join-Path $repo "build\windows-$backend"
+            foreach ($test in $tests) {
+              Write-Host "== $backend $test"
+              try {
+                & $cli compile "--backend=$backend" "$test.flow"
+                if ($LASTEXITCODE -ne 0) { throw "compile failed" }
+                $env:FLOW_MAXPROCS = '4'
+                # Not every linker adds .exe to the name it was given.
+                $out = Join-Path $env:FLOW_BUILD_ROOT (Split-Path $test -Leaf)
+                if (-not (Test-Path "$out.exe")) { Copy-Item $out "$out.exe" }
+                Invoke-Bounded "$out.exe"
+                Remove-Item Env:FLOW_MAXPROCS
+              } catch {
+                Write-Host $_
+                $failed += "$backend $test"
+              }
+            }
+          }
+          if ($failed.Count -gt 0) { throw "Failed: $($failed -join ', ')" }
       - name: Exercise Windows memory and compile profiling
         run: |
           set -euo pipefail

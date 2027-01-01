@@ -1,0 +1,9 @@
+== old against new, old d3492c55510e3f80fbaedb429dca46e3f960db46 new 30160ef1c413c22ae01f636b995bbf59476ebccf
+deflate1 old 189.04 new 188.45 (-0.3%) hot 210.34 (+11.3%)
+deflate6 old 348.75 new 349.18 (+0.1%) hot 387.14 (+11.0%)
+inflate_l1 old 39.77 new 39.95 (+0.5%) hot 67.96 (+70.9%)
+inflate_l6 old 36.50 new 36.64 (+0.4%) hot 62.25 (+70.6%)
+jpeg10 old 589.50 new 588.50 (-0.2%) hot 589.00 (-0.1%)
+Model name:                              Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz
+Ubuntu clang version 22.1.8 (++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80)
+cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0

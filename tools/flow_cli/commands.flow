@@ -658,6 +658,10 @@ export function cmd_python(args: ptr<ProcStrs>) -> i32 {
 # ---------------------------------------------------------------------------
 
 export function cmd_wasm(args0: ptr<ProcStrs>) -> i32 {
+    if env_isset("FLOWC_SYMBOL_KEY") or sl_has(args0, "--symbol-key") {
+        error("flow wasm does not support --symbol-key")
+        return 1
+    }
     if not env_isset("EMSDK_PYTHON") or s_len(env("EMSDK_PYTHON")) == 0 {
         if is_exec("/opt/homebrew/bin/python3.14") {
             env_set("EMSDK_PYTHON", "/opt/homebrew/bin/python3.14")
