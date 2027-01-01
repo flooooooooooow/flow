@@ -635,10 +635,11 @@ export function flowc_emit_plan(root: string, cwd: string, args: ptr<ProcStrs>) 
     p.driver = driver
     # A bundle runs from the repository root, so the opaque-name paths
     # (#1980) are made absolute against the caller's directory.
-    for name in ["FLOWC_SYMBOL_KEY", "FLOWC_SYMBOL_MAP"] {
-        if s_len(env(name)) > 0 {
-            sl_push(p.sets, name + "=" + abs_from(cwd, env(name)))
-        }
+    if s_len(env("FLOWC_SYMBOL_KEY")) > 0 {
+        sl_push(p.sets, "FLOWC_SYMBOL_KEY=" + abs_from(cwd, env("FLOWC_SYMBOL_KEY")))
+    }
+    if s_len(env("FLOWC_SYMBOL_MAP")) > 0 {
+        sl_push(p.sets, "FLOWC_SYMBOL_MAP=" + abs_from(cwd, env("FLOWC_SYMBOL_MAP")))
     }
     if permissive {
         sl_push(p.sets, "FLOWC_PERMISSIVE_EFFECTS=1")
