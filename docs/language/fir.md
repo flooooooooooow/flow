@@ -23,6 +23,9 @@ strict filter.
 
 The state must not overlap the input, output or coefficients.
 
+A buffer needs no alignment beyond that of its element type. The vector loads
+are unaligned, and no form asserts an alignment to the compiler behind it.
+
 ## FIR
 
 For `T` taps and each `i` from 0 to `n`:
