@@ -2863,11 +2863,35 @@ Keyboard constants for gfx programs.  Every backend speaks macOS NSEvent virtual
 
 *No `export` items found (internal / extern-only module).*
 
+### `list.flow`
+
+@module stdlib.list @means  List<T>, a growable array of any type.
+
+**Structs:** `List`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `list_new` | `<T>() -> List<T>` | An empty list. It takes no memory until the first push. |
+
 ### `logpkg.flow`
 
 Minimal logging package for tests/examples.
 
 *No `export` items found (internal / extern-only module).*
+
+### `map.flow`
+
+@module stdlib.map @means  Map<V>, a hash map from strings to any type.
+
+**Structs:** `Map`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `map_new` | `<V>() -> Map<V>` | - |
 
 ### `math.flow`
 
@@ -4051,6 +4075,9 @@ FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format a
 | `lower` | `(s: string) -> string` | - |
 | `same_word` | `(a: string, b: string) -> bool` | True when a and b differ at most in the case of ASCII letters. |
 | `compare` | `(a: string, b: string) -> i32` | Below 0 when a sorts before b by bytes, 0 when equal, above 0 after. |
+| `split` | `(s: string, by: string) -> List<string>` | The parts of s between the separators, empty ones too. The list and its strings are the caller's. |
+| `lines` | `(s: string) -> List<string>` | The lines of s, without their ends. A last newline starts no line. |
+| `join` | `(parts: List<string>, by: string) -> string` | The parts with `by` between each pair. |
 | `repeat` | `(s: string, times: i32) -> string` | - |
 | `pad_right` | `(s: string, width: i32) -> string` | s with spaces after it, or before it, to fill `width` bytes. |
 | `pad_left` | `(s: string, width: i32) -> string` | - |

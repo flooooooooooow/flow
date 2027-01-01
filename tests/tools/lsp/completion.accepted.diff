@@ -251,6 +251,7 @@
 > 9 item {"label": "slice", "kind": 3, "detail": "(s: string, start: i32, end: i32) -> string", "documentation": "The bytes from `start` up to `end`. Positions outside s mean its ends.\n\nstdlib: lib/stdlib/strings.flow"}
 > 9 item {"label": "starts_with", "kind": 3, "detail": "(s: string, part: string) -> bool", "documentation": "stdlib: lib/stdlib/strings.flow"}
 > 9 item {"label": "same_word", "kind": 3, "detail": "(a: string, b: string) -> bool", "documentation": "True when a and b differ at most in the case of ASCII letters.\n\nstdlib: lib/stdlib/strings.flow"}
+> 9 item {"label": "split", "kind": 3, "detail": "(s: string, by: string) -> List<string>", "documentation": "The parts of s between the separators, empty ones too. The list and its\nstrings are the caller's.\n\nstdlib: lib/stdlib/strings.flow"}
 > 9 item {"label": "stdio_captured", "kind": 3, "detail": "() -> string", "documentation": "Everything written through the CaptureStdio that is installed.\n\nstdlib: lib/stdlib/sys.flow"}
 @@
 > 10 item {"label": "disk_faults", "kind": 3, "detail": "(eio_at: i32, space: i32) -> void", "documentation": "Change the faults of the SimFs that is installed. Writes are still\ncounted from its install.\n\nstdlib: lib/stdlib/sys.flow"}
