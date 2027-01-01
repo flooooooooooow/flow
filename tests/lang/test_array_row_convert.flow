@@ -8,7 +8,6 @@ function pick(on: bool, wide: [f64; 2]) -> f32 {
     return t[0][0] + t[1][1]
 }
 
-
 function main() -> i32 {
     if TABLE[0][0] != 255 or TABLE[0][1] != 128 or TABLE[0][2] != 0 or TABLE[1][2] != 9 { return 1 }
     let b: [u8; 2] = [200, 3]

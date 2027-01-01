@@ -745,41 +745,6 @@ function flowc_cgen_emit_named_row(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     flowc_cgen_emit_expr(w, arena, src, e)
 }
 
-# The literal that row `el` of a constant table stands for: a named constant's
-# own, or the arm that `if true` takes. C has no initializer for a name.
-function flowc_cgen_const_row(arena: AstArena, src: ptr<u8>, el: i32) -> i32 {
-    if arena.nodes[el].kind == AST_IF_EXPR and arena.nodes[arena.nodes[el].a].kind == AST_BOOL {
-        let yes: bool = src[arena.nodes[arena.nodes[el].a].start] == 116
-        return flowc_cgen_const_row(arena, src, if yes { arena.nodes[el].b } else { arena.nodes[el].c })
-    }
-    if arena.nodes[el].kind == AST_IDENT {
-        let c: i32 = flowc_cgen_find_const(arena, src, el)
-        if c != AST_NONE and arena.nodes[c].b != AST_NONE and arena.nodes[arena.nodes[c].b].kind == AST_ARRAY_LIT {
-            return arena.nodes[c].b
-        }
-    }
-    return el
-}
-
-# A constant table of `depth` dimensions with its named rows written out.
-function flowc_cgen_emit_const_table(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, depth: i32) {
-    let lit: i32 = if depth > 0 { flowc_cgen_const_row(arena, src, id) } else { id }
-    if flowc_cgen_lit_has_named_row(arena, lit, depth) == 0 or arena.nodes[lit].b != AST_NONE {
-        flowc_cgen_emit_expr(w, arena, src, lit)
-        return
-    }
-    flowc_cgen_puts(w, "{ ")
-    let mut el: i32 = arena.nodes[lit].a
-    while el != AST_NONE {
-        flowc_cgen_emit_const_table(w, arena, src, el, depth - 1)
-        el = arena.nodes[el].next
-        if el != AST_NONE {
-            flowc_cgen_puts(w, ", ")
-        }
-    }
-    flowc_cgen_puts(w, " }")
-}
-
 # Write array literal `lit` as a C expression of the array type spelled
 # shape[0..n), such as `int32_t[2][3]`. With named rows it is a zeroed
 # compound literal that each row is copied into, one memcpy inside the next,
@@ -17083,14 +17048,6 @@ function flowc_cgen_emit_const(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, i
        flowc_cgen_is_const_string_expr(arena, expr) == 1 {
         # C concatenates adjacent string literals during translation.
         flowc_cgen_emit_const_string_expr(w, arena, src, expr)
-    } elif arr {
-        let mut depth: i32 = 0
-        let mut t: i32 = ty
-        while flowc_cgen_is_sized_array(arena, src, t) == 1 {
-            depth = depth + 1
-            t = arena.nodes[t].a
-        }
-        flowc_cgen_emit_const_table(w, arena, src, expr, depth)
     } else {
         flowc_cgen_emit_expr(w, arena, src, expr)
     }
