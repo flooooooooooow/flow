@@ -4299,6 +4299,22 @@ function sem_effect_name_for_receiver(c: ptr<Sem>, recv: i32) -> string {
     return null as string
 }
 
+function sem_module_has_line(src: ptr<u8>, head: string) -> bool {
+    let h: ptr<u8> = head as ptr<u8>
+    let mut i: i32 = 0
+    while src[i] != 0 {
+        let mut k: i32 = 0
+        while h[k] != 0 and src[i + k] == h[k] {
+            k = k + 1
+        }
+        if h[k] == 0 {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
 # `Type_method` when the receiver is a `Type` or points to one, a module has
 # `impl Type`, and that function is declared.
 function sem_own_method(c: ptr<Sem>, recv_type: i32, method: string) -> string {
@@ -4315,20 +4331,15 @@ function sem_own_method(c: ptr<Sem>, recv_type: i32, method: string) -> string {
         return null as string
     }
     let head: string = "#mpl " + sname + " {"
-    let h: ptr<u8> = head as ptr<u8>
+    if sem_module_has_line(c.m_src[c.cm], head) {
+        return full
+    }
     let mut m: i32 = 0
     while m < c.nm {
-        let src: ptr<u8> = c.m_src[m]
-        let mut i: i32 = 0
-        while src[i] != 0 {
-            let mut k: i32 = 0
-            while h[k] != 0 and src[i + k] == h[k] {
-                k = k + 1
-            }
-            if h[k] == 0 {
-                return full
-            }
-            i = i + 1
+        if sem_module_has_line(c.m_src[m], head) {
+            # The C emitter names methods from the markers of its own module.
+            sem_err(c, "method '" + method + "' of 'impl " + sname + "' can only be called as " + sname + "." + method + " or in the module that declares the impl; call " + full + "(...) here")
+            return full
         }
         m = m + 1
     }

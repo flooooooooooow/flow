@@ -2,7 +2,8 @@
 
 import std.strings {
     find, find_from, contains, starts_with, ends_with, slice, trim, upper, lower,
-    same_word, compare, repeat, pad_left, pad_right, to_int, Text
+    same_word, compare, repeat, pad_left, pad_right, to_int, Text, text_new, text_add, text_add_int, text_add_byte,
+    text_view, text_release
 }
 import std.sum { Option, unwrap_or }
 
@@ -20,11 +21,11 @@ function main() -> i32 {
     if strcmp(repeat("ab", 3), "ababab") != 0 { return 9 }
     if strcmp(pad_left("7", 3), "  7") != 0 or strcmp(pad_right("7", 3), "7  ") != 0 { return 10 }
     if unwrap_or(to_int(" 42 "), 0 as i64) != 42 or unwrap_or(to_int("x"), 5 as i64) != 5 { return 11 }
-    let mut t: Text = Text.new()
-    t.add("n=")
-    t.add_int(-12)
-    t.add_byte(33)
-    if strcmp(t.view(), "n=-12!") != 0 { return 12 }
-    t.release()
+    let mut t: Text = text_new()
+    text_add(&t, "n=")
+    text_add_int(&t, -12)
+    text_add_byte(&t, 33)
+    if strcmp(text_view(t), "n=-12!") != 0 { return 12 }
+    text_release(&t)
     return 0
 }
