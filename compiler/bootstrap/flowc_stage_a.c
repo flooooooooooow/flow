@@ -2129,6 +2129,8 @@ void flowc_io_record_dep(const char* path, int32_t first);
 const char* flowc_source_file(const char* path);
 int32_t flowc_src_cap(const char* path, int32_t floor);
 int32_t flowc_ast_cap(int32_t n, int32_t floor);
+const char* flowc_shell_command(const char* cmd);
+void* flowc_io_popen(const char* cmd, const char* mode);
 int32_t flowc_io_replace(const char* src, const char* dst) {
   if (rename(src, dst) == 0) {
   return 0;
@@ -2193,6 +2195,25 @@ int32_t flowc_ast_cap(int32_t n, int32_t floor) {
   return (n / 2);
 }
   return floor;
+}
+
+const char* flowc_shell_command(const char* cmd) {
+  const char* os = getenv("OS");
+  uint8_t* o = (uint8_t*)(os);
+  if (o == NULL || strlen(os) != 10 || o[0] != 87 || o[8] != 78 || o[9] != 84) {
+  return cmd;
+}
+  int32_t _c = flowc_env_replace("FLOWC_SHELL_COMMAND", cmd);
+  const char* kept = getenv("MSYS2_ARG_CONV_EXCL");
+  uint8_t* restrict k = (uint8_t*)(kept);
+  if (k == NULL) {
+  int32_t _e = flowc_env_replace("MSYS2_ARG_CONV_EXCL", "/usr/");
+}
+  return "sh -c \"eval \\\"$FLOWC_SHELL_COMMAND\\\"\"";
+}
+
+void* flowc_io_popen(const char* cmd, const char* mode) {
+  return popen(flowc_shell_command(cmd), mode);
 }
 
 
@@ -20906,7 +20927,7 @@ int32_t mlg_ct_probe(Mlg* m, int32_t ns, int32_t ne) {
   dir = (const char*)(db);
 }
 }
-  void* fp = (void*)(popen(__flowc_str_concatn(5, "clang -S -emit-llvm -w -o - -I . -I '", dir, "' '", path, "' 2>/dev/null"), "r"));
+  void* fp = (void*)(flowc_io_popen(__flowc_str_concatn(5, "clang -S -emit-llvm -w -o - -I . -I '", dir, "' '", path, "' 2>/dev/null"), "r"));
   if (fp == NULL) {
   flow_mem_free(buf);
   return MT_NONE;
@@ -22213,7 +22234,7 @@ const char* ch_command(const char* pre, const char* header, const char* dir) {
 }
 
 int32_t ch_scan(const char* cmd, SemStrMap* names, bool defines) {
-  void* fp = (void*)(popen(cmd, "r"));
+  void* fp = (void*)(flowc_io_popen(cmd, "r"));
   if (fp == NULL) {
   return 0;
 }
@@ -22336,7 +22357,7 @@ void ch_cache_store(const char* name, int64_t val, int32_t status) {
   ch_cache_stats = ns;
   ch_cache_cap = nc;
 }
-  { __typeof__(ch_cache_names[ch_cache_n]) __flowc_st716 = ch_cache_copy(name); ch_cache_names[ch_cache_n] = __flowc_st716; }
+  { __typeof__(ch_cache_names[ch_cache_n]) __flowc_st711 = ch_cache_copy(name); ch_cache_names[ch_cache_n] = __flowc_st711; }
   ch_cache_vals[ch_cache_n] = val;
   ch_cache_stats[ch_cache_n] = status;
   ch_cache_n = (ch_cache_n + 1);
@@ -22389,7 +22410,7 @@ int64_t sem_header_macro_value(const char* includes, const char* dir, const char
   const char* cmd = __flowc_str_concatn(9, "printf '%s\\n' '", includes, "' 'long long flowc_c_value = (long long)(", name, ");' '_Static_assert(__builtin_classify_type(", name, ") == __builtin_classify_type(0), \"integer\");' | clang -x c -S -emit-llvm -O0 -o - -I '", dir, "' -I /usr/include -I /usr/local/include - 2>/dev/null");
   int64_t v = 0;
   int32_t st = 0;
-  void* fp = (void*)(popen(cmd, "r"));
+  void* fp = (void*)(flowc_io_popen(cmd, "r"));
   if (fp != NULL) {
   uint8_t* buf = (uint8_t*)((uint8_t*)(flow_mem_malloc_at(8192, "compiler/src/sem_cheader.flow")));
   int32_t found = 0;
@@ -68705,6 +68726,10 @@ CSig csig_ask(const char* includes, const char* dir, const char* name);
 int32_t csig_find(uint8_t* src, int32_t ns, int32_t ne);
 int32_t csig_add(const char* includes, const char* dir, const char* name);
 CSig csig_at(int32_t i);
+#ifndef __FLOWC_IMP_flowc_io_popen
+#define __FLOWC_IMP_flowc_io_popen
+static void* __flowc_impadapt_flowc_io_popen(void* _env, const char* cmd, const char* mode) { (void)_env; return flowc_io_popen(cmd, mode); }
+#endif
 #ifndef __FLOWC_IMP_sem_s_len
 #define __FLOWC_IMP_sem_s_len
 static int32_t __flowc_impadapt_sem_s_len(void* _env, const char* s) { (void)_env; return sem_s_len(s); }
@@ -68827,7 +68852,7 @@ CSig csig_ask(const char* includes, const char* dir, const char* name) {
   CSig* __flowc_sret = &__flowc_sret_slot;
   const char* cmd = __flowc_str_concatn(7, "printf '%s\\n' '", includes, "' 'void *flowc_c_function = (void *)&", name, ";' | clang -x c -S -emit-llvm -O0 -o - -I '", dir, "' -I /usr/include -I /usr/local/include - 2>/dev/null");
   CSig sig = csig_parse("");
-  void* fp = (void*)(popen(cmd, "r"));
+  void* fp = (void*)(flowc_io_popen(cmd, "r"));
   if (fp == NULL) {
   flow_mem_note_copy(sizeof(*__flowc_sret));
   *__flowc_sret = sig;
@@ -68889,7 +68914,7 @@ int32_t csig_add(const char* includes, const char* dir, const char* name) {
   csig_known = (CSig*)(flow_mem_malloc_at(((int64_t)(CSIG_MAX) * ((int64_t)sizeof(CSig))), "compiler/src/mlir_csig.flow"));
 }
   csig_names[csig_n] = name;
-  { __typeof__(csig_known[csig_n]) __flowc_st720 = csig_ask(includes, dir, name); csig_known[csig_n] = __flowc_st720; }
+  { __typeof__(csig_known[csig_n]) __flowc_st715 = csig_ask(includes, dir, name); csig_known[csig_n] = __flowc_st715; }
   csig_n = (csig_n + 1);
   return (csig_n - 1);
 }
@@ -100321,10 +100346,6 @@ static int32_t __flowc_impadapt_sem_vector_cast(void* _env, Sem* c, int32_t actu
 #ifndef __FLOWC_IMP_sem_vector_builtin_name
 #define __FLOWC_IMP_sem_vector_builtin_name
 static bool __flowc_impadapt_sem_vector_builtin_name(void* _env, const char* name) { (void)_env; return sem_vector_builtin_name(name); }
-#endif
-#ifndef __FLOWC_IMP_sem_vector_builtin
-#define __FLOWC_IMP_sem_vector_builtin
-static int32_t __flowc_impadapt_sem_vector_builtin(void* _env, Sem* c, const char* name, int32_t targ, int32_t nargs, int32_t a0, int32_t a1, int32_t a2) { (void)_env; return sem_vector_builtin(c, name, targ, nargs, a0, a1, a2); }
 #endif
 #ifndef __FLOWC_IMP_sem_vector_shape_ok
 #define __FLOWC_IMP_sem_vector_shape_ok
@@ -154897,6 +154918,12 @@ static int32_t flowc_mlir_output_kind(const char *path) {
     return (info.st_mode & S_IFMT) == S_IFREG ? 1 : -1;
 }
 static char *flowc_mlir_output_dir(const char *path) { return _fullpath(NULL, path, 0); }
+/* The full path with forward slashes, as the rest of this module reads it. */
+static char *flowc_mlir_drive_path(const char *path) {
+    char *full = _fullpath(NULL, path, 0);
+    for (char *c = full; c != NULL && *c != 0; c++) { if (*c == 92) { *c = 47; } }
+    return full;
+}
 static int32_t flowc_mlir_make_stage(uint8_t *path) {
     return _mktemp((char *)path) != NULL && _mkdir((char *)path) == 0;
 }
@@ -154930,6 +154957,7 @@ static int32_t flowc_mlir_output_kind(const char *path) {
     return S_ISREG(info.st_mode) ? 1 : -1;
 }
 static char *flowc_mlir_output_dir(const char *path) { return realpath(path, NULL); }
+static char *flowc_mlir_drive_path(const char *path) { (void)path; return NULL; }
 static int32_t flowc_mlir_make_stage(uint8_t *path) { return mkdtemp((char *)path) != NULL; }
 static int32_t flowc_mlir_same_output(const char *a, const char *b) {
     struct stat first, second;
@@ -155194,6 +155222,13 @@ int32_t mb_module(MlirBundle* b, uint8_t* p) {
 }
 
 int32_t mb_realpath(const char* p, uint8_t* out) {
+  uint8_t* dp = (uint8_t*)(flowc_mlir_drive_path(p));
+  if (dp != NULL) {
+  mb_zero(out, MB_PATH);
+  int32_t put = mb_put(out, 0, MB_PATH, dp, mb_cstr_len(dp));
+  flow_mem_free(dp);
+  return ((put > 0) ? (1) : (0));
+}
   uint8_t* raw = (uint8_t*)(flow_mem_malloc_at((int64_t)((MB_PATH * 2)), "compiler/src/mlir_bundle.flow"));
   mb_zero(raw, (MB_PATH * 2));
   uint8_t* pp = (uint8_t*)(p);
