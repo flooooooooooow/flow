@@ -205,7 +205,6 @@ function ne_value(e: ptr<Emit>, id: i32) {
             v = v * 10 + ((c - 48) as i64)
             i = i + 1
         }
-
         if v > 2147483647 or end <= s {
             ne_refuse(e, "a literal that is not a decimal i32")
             return
