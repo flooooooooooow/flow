@@ -6481,7 +6481,20 @@ function flowc_resolve_list_fns(path: string, mi: i32, buf: ptr<u8>, cap: i32, l
     }
     src[nsrc] = 0
     let mut p: Parser = flowc_parser_new(src, nsrc, flowc_ast_cap(nsrc, FLOWC_RESOLVE_AST_CAP))
-    let root: i32 = flowc_parse_cached(&p, src, nsrc)
+    let mut root: i32 = flowc_parse_cached(&p, src, nsrc)
+    if root < 0 or p.err != 0 {
+        # A form that is rewritten before parsing, such as `dyn Trait`. Read
+        # the module the way the emitter does (#2517).
+        flowc_parser_free(p)
+        let full: i32 = flowc_resolve_read_source(path, src, flowc_resolve_src_cap - 1)
+        if full <= 0 {
+            free(src)
+            return 0 - 1
+        }
+        src[full] = 0
+        p = flowc_parser_new(src, full, flowc_ast_cap(full, FLOWC_RESOLVE_AST_CAP))
+        root = flowc_parse_cached(&p, src, full)
+    }
     if root < 0 or p.err != 0 {
         flowc_parser_free(p)
         free(src)

@@ -8,3 +8,8 @@ export trait Shape {
 export function total(a: dyn Shape, b: dyn Shape) -> i32 {
     return a.area() + b.area()
 }
+
+# The suite runs every file here.
+function main() -> i32 {
+    return 0
+}

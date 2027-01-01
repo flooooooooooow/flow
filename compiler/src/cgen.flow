@@ -24,8 +24,7 @@ import .ast {
     AST_EFFECT, AST_CAPABILITY, AST_HANDLE, AST_TYPE_CAPABILITY,
     AST_ATTR, AST_ATTR_EXPORTED, AST_ATTR_HAS_ARGS,
     AST_SORT_UNIQUE, AST_SORT_UNSTABLE, AST_SORT_ADAPTIVE, AST_SORT_GENERAL, AST_CALL_PIPE_FIND,
-    AstIndex, AST_ENUM_VARIANT,
-    flowc_fn_is_trait_call
+    AstIndex, AST_ENUM_VARIANT
 }
 import .ast_index {
     flowc_ast_index_build, flowc_ast_index_free, flowc_ast_ix,
@@ -42,6 +41,7 @@ import .sort_plans {
 import .sort_sites { flowc_sort_sites_hints, flowc_sort_sites_is_site }
 import .attributes { flowc_attr_args_from_span, flowc_validate_target_spec, flowc_normalize_target_spec }
 import .effects {
+    flowc_fn_is_trait_call,
     FLOWC_EFF_EFFECT, flowc_eff_collect, flowc_eff_has_fiber_cap, flowc_eff_copy_entries, flowc_eff_find,
     flowc_eff_is_effect, flowc_eff_is_cap, flowc_eff_cap_has_method, flowc_eff_field, flowc_eff_item_len
 }

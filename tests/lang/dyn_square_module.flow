@@ -14,3 +14,8 @@ export function two_squares(n: i32) -> i32 {
     let d: dyn Shape = &s as dyn Shape
     return total(d, d)
 }
+
+# The suite runs every file here.
+function main() -> i32 {
+    return 0
+}

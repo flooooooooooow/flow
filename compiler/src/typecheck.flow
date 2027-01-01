@@ -19,6 +19,7 @@ import .attributes {
     flowc_attr_takes_args, flowc_validate_target_spec
 }
 import .effects {
+    flowc_fn_is_trait_call,
     FLOWC_EFF_EFFECT, FLOWC_EFF_CAP, FLOWC_EFF_ROW,
     flowc_eff_collect, flowc_eff_find, flowc_eff_field_int, flowc_eff_item,
     flowc_eff_item_len, flowc_eff_item_is, flowc_eff_item_is_lit,
@@ -51,8 +52,7 @@ import .overload_call {
 }
 import .overload_registry {
     flowc_overload_registry_reset,
-    flowc_overload_registry_collect,
-    flowc_overload_registry_has_trait_call
+    flowc_overload_registry_collect
 }
 import .overload_select {
     FLOWC_OVERLOAD_SELECT_NO_MATCH,
@@ -615,6 +615,25 @@ function flowc_tc_fn_has_arity(ctx: TcCtx, start: i32, end: i32, n: i32) -> i32 
             if flowc_tc_name_eq(ctx, start, end, i) == 1 {
                 return 1
             }
+        }
+    }
+    return 0
+}
+
+# 1 when the table has a `Trait_m` of this name. A type that no entry takes
+# can then have its own in another module.
+function flowc_tc_has_trait_call(table: ptr<FlowcOverloadTable>, arena: AstArena, ns: i32, ne: i32) -> i32 {
+    let src: ptr<u8> = table[0].src
+    for i in 0..table[0].len {
+        let s: i32 = table[0].ns[i]
+        let mut same: bool = table[0].ne[i] - s == ne - ns
+        let mut k: i32 = 0
+        while same and k < ne - ns {
+            same = src[s + k] == src[ns + k]
+            k = k + 1
+        }
+        if same and flowc_fn_is_trait_call(arena, src, table[0].decl[i]) == 1 {
+            return 1
         }
     }
     return 0
@@ -1747,7 +1766,7 @@ function flowc_tc_check_expr(ctx: ptr<TcCtx>, arena: AstArena, id: i32) {
                     if selected == FLOWC_OVERLOAD_SELECT_AMBIGUOUS {
                         flowc_tc_note(ctx, "flowc tc: ambiguous overload call", ns, ne)
                         flowc_tc_err(ctx)
-                    } elif selected == FLOWC_OVERLOAD_SELECT_NO_MATCH and flowc_overload_registry_has_trait_call(&ctx[0].overloads, arena, ns, ne) == 0 {
+                    } elif selected == FLOWC_OVERLOAD_SELECT_NO_MATCH and flowc_tc_has_trait_call(&ctx[0].overloads, arena, ns, ne) == 0 {
                         flowc_tc_note(ctx, "flowc tc: no matching overload", ns, ne)
                         flowc_tc_err(ctx)
                     }
