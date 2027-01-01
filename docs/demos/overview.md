@@ -484,10 +484,10 @@ These projects have their own repositories and release schedules. Open a project
 <article class="demo-collection-card">
   <div class="demo-collection-body">
     <div class="demo-collection-kicker">Language</div>
-    <h3><a href="https://github.com/flooooooooooow/flow-idiomatics">Flow Idiomatics</a></h3>
-    <p>What Flow looks like when the problem is hard enough that the language starts paying rent.</p>
+    <h3><a href="https://github.com/flooooooooooow/flow-idioms">Flow Idioms</a></h3>
+    <p>Run a motor controller or trace ownership of a borrowed signal.</p>
     <div class="demo-collection-meta"><span>repository</span><span>for humans and agents</span></div>
-    <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/flooooooooooow/flow-idiomatics">View the source →</a></div>
+    <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/flooooooooooow/flow-idioms">View the source →</a></div>
   </div>
 </article>
 </div>
@@ -521,10 +521,10 @@ These projects have their own repositories and release schedules. Open a project
 <article class="demo-collection-card">
   <div class="demo-collection-body">
     <div class="demo-collection-kicker">Editor support</div>
-    <h3><a href="https://github.com/flooooooooooow/flow-tmLanguage">flow-tmLanguage</a></h3>
+    <h3><a href="https://github.com/flooooooooooow/flow-textmate">Flow TextMate Grammar</a></h3>
     <p>TextMate grammar for the Flow programming language (source.flow).</p>
     <div class="demo-collection-meta"><span>repository</span><span>grammar</span></div>
-    <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/flooooooooooow/flow-tmLanguage">View the source →</a></div>
+    <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/flooooooooooow/flow-textmate">View the source →</a></div>
   </div>
 </article>
 </div>

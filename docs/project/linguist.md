@@ -9,7 +9,7 @@ stop treating this repo as "mostly Python".
 | Check | Result |
 |-------|--------|
 | `.flow` free in `languages.yml`? | Yes (not listed) |
-| Grammar (MIT TextMate)? | Yes: publish as `flooooooooooow/flow-tmLanguage` |
+| Grammar (MIT TextMate)? | Yes: publish as `flooooooooooow/flow-textmate` |
 | Real-world samples? | Ready under `docs/project/linguist/samples/Flow/` |
 | Popularity bar (2,000 indexed files / year for this extension class)? | **Not yet** for independently used *this* Flow |
 | Collision with JavaScript Flow libdefs? | Yes: many `*.js.flow` files match `extension:flow` |
@@ -66,10 +66,10 @@ afternoon of work when usage is real.
 
 ## Grammar repo
 
-Published: https://github.com/flooooooooooow/flow-tmLanguage
+Published: https://github.com/flooooooooooow/flow-textmate
 
 ```bash
-script/add-grammar https://github.com/flooooooooooow/flow-tmLanguage
+script/add-grammar https://github.com/flooooooooooow/flow-textmate
 ```
 
 Expected `tm_scope`: `source.flow`.

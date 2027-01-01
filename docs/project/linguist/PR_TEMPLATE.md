@@ -24,7 +24,7 @@ Add the [Flow](https://github.com/flooooooooooow/flow) programming language
       - https://github.com/flooooooooooow/flow/blob/main/examples/concurrency/channels.flow
       - https://github.com/flooooooooooow/flow/blob/main/compiler/src/lexer.flow
     - Sample license(s): MIT, as published in Flow v1.0.1: https://github.com/flooooooooooow/flow/blob/v1.0.1/LICENSE
-  - [x] I have included a syntax highlighting grammar: https://github.com/flooooooooooow/flow-tmLanguage
+  - [x] I have included a syntax highlighting grammar: https://github.com/flooooooooooow/flow-textmate
   - [x] I have added a color
     - Hex value: `#5B8DEF`
     - Rationale: blue accent used in Flow documentation / branding; chosen to avoid collision with Facebook Flow's pink branding and with nearby Linguist blues where possible.

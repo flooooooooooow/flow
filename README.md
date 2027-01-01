@@ -3,23 +3,23 @@
 </p>
 
 <p align="center">
-  A language for systems that evolve through time
+  Flow is a general-purpose programming language.
 </p>
 
 <p align="center">
-  <a href="https://flooooooooooow.github.io/flow/">Docs</a>
+  <a href="https://flow.quilio.dev/docs/">Docs</a>
   ·
-  <a href="https://flooooooooooow.github.io/flow/#getting-started.md">Install</a>
+  <a href="https://flow.quilio.dev/quickstart/">Install</a>
   ·
-  <a href="https://flooooooooooow.github.io/flow/#language/README.md">Reference</a>
+  <a href="https://flow.quilio.dev/docs/#language/README.md">Reference</a>
   ·
-  <a href="https://flooooooooooow.github.io/flow/#ecosystem.md">Ecosystem</a>
+  <a href="https://flow.quilio.dev/ecosystem/">Ecosystem</a>
   ·
-  <a href="https://flooooooooooow.github.io/flow/#demos/overview.md">Galleries</a>
+  <a href="https://flow.quilio.dev/docs/#demos/overview.md">Galleries</a>
   ·
-  <a href="https://flooooooooooow.github.io/flow/#project/CHANGELOG.md">Changelog</a>
+  <a href="https://flow.quilio.dev/docs/#project/CHANGELOG.md">Changelog</a>
   ·
-  <a href="https://flooooooooooow.github.io/flow/#project/release-outlook.md">Roadmap</a>
+  <a href="https://flow.quilio.dev/docs/#project/release-outlook.md">Roadmap</a>
   ·
   <a href="https://discord.gg/YK7VaHy24T">Discord</a>
   ·
@@ -32,7 +32,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Perimeter-1f6feb.svg" alt="License: PolyForm Perimeter"></a>
 </p>
 
-Flow is a statically typed, compiled systems language. You describe how a system evolves through time, and that description is the program. The compiler, `flowc`, is written in Flow and produces portable C.
+[Run a program in your browser](https://flow.quilio.dev/docs/playground/) or explore [Flow Idioms](https://github.com/flooooooooooow/flow-idioms) for worked examples.
+
+The program below models a pendulum and prints its angle after ten seconds.
 
 ```flow
 extern {
@@ -113,9 +115,9 @@ Continue with [Getting started](docs/getting-started.md) or [Flow in one hour](d
 
 ## Why Flow
 
-Work on a physical system often crosses several tools: Python for analysis, MATLAB for controller design, Simulink for block diagrams, C or C++ for deployment. Each handoff loses information, and the model drifts from the deployed code.
+Use [the standard library](docs/library/stdlib-api.md) to parse data, work with files or send HTTP requests. [Scoped effects](docs/effects-showcase.md) let callers decide how a program handles an operation. For simulations, a `flow` block describes the state and how it changes.
 
-In Flow the model is the program. The compiler checks [units](lib/stdlib/units_si.flow) in arithmetic, and a [signal type](lib/stdlib/rf.flow) can carry its sample rate. [VISION.md](VISION.md) gives the full thesis and [ROADMAP.md](ROADMAP.md) shows what is built and what is next.
+See [VISION.md](VISION.md) for the language design and [ROADMAP.md](ROADMAP.md) for planned work.
 
 ## Features
 
