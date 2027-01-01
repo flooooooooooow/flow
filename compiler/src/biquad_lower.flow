@@ -42,8 +42,9 @@ const BQ_MAX_SECTIONS: i32 = 64
 # 4, 8 and 16 sections tools/fir_bench measured the section order equal or
 # slower, so it is chosen only by order=section.
 const BQ_SAMPLE_SECTIONS: i32 = 64
-# A chain is written as one loop up to this many sections in all. At 2 it was
-# equal or ahead from 64 samples a call, and at 8 it was behind on x86-64.
+# A chain is written as one loop up to this many sections in all. At 2 it is
+# ahead on AArch64 from 64 samples a call and mixed on x86-64, see
+# docs/project/dsp-lowering-benchmarks.md.
 const BQ_FUSE_SECTIONS: i32 = 2
 
 const BQ_DF2T: i32 = 0
