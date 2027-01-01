@@ -33,6 +33,8 @@ function allowed() -> ptr<ProcStrs> {
         # key starts from.
         # Lint warnings, an unsaved text the key hashes, and the package manager.
         "FLOWC_LINT FLOWC_TEXT FLOW_BUILD_ROOT FLOW_OPT_LEVEL " +
+        # The filter text is printed while the source is read, before parsing.
+        "FLOW_DSP_DUMP " +
         # About reuse and timing themselves.
         "FLOW_CACHE_SALT FLOWC_DEPS FLOWC_CHECK_REUSE FLOWC_CHECK_REUSE_STATS FLOWC_EMIT_REUSE_STATS FLOWC_EMIT_JOBS FLOWC_EMIT_JOBS_STATS")
 }
