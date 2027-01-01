@@ -13520,6 +13520,16 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             if arena.nodes[slice_base].kind == AST_IDENT {
                 elem = flowc_cgen_var_elem_type(w, arena, src, slice_base)
                 base_span = flowc_cgen_is_span_var(w, arena, src, slice_base)
+                # A const array is no `let`, so its element type is its own.
+                if elem == AST_NONE {
+                    let cn: i32 = flowc_cgen_find_const(arena, src, slice_base)
+                    if cn != AST_NONE {
+                        let cty: i32 = arena.nodes[cn].a
+                        if cty != AST_NONE and arena.nodes[cty].kind == AST_TYPE and flowc_cgen_ty_is_array(arena, src, cty) == 1 {
+                            elem = arena.nodes[cty].a
+                        }
+                    }
+                }
             } else {
                 let bt: i32 = flowc_cgen_expr_type_node(w, arena, src, slice_base)
                 if bt != AST_NONE and arena.nodes[bt].kind == AST_TYPE and arena.nodes[bt].a != AST_NONE {

@@ -31,8 +31,7 @@ function main() -> i32 {
     let fast: bool = vec_shuffle_fast()
     if fast != vec_shuffle_fast() { return 4 }
     # A constant index, as a byte rotate of four 32-bit lanes.
-    let words: [u8; 16] = [2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13]
-    let mut room: [u8; 16] = words
+    let mut room: [u8; 16] = [2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13]
     let swapped = vec_shuffle(table, vec_load<vec16<u8>>(room[0..16], 0)) as vec4<u32>
     let plain = table as vec4<u32>
     for i in 0 to 4 {
