@@ -207,6 +207,8 @@ jobs:
             docs:
               - 'docs/**'
               - '**.md'
+              - 'tests/doc_examples/**'
+              - 'scripts/tools/lib/**'
             deps:
               - 'requirements.lock'
               - 'requirements.txt'
@@ -443,12 +445,19 @@ jobs:
     needs: changes
     if: |
       github.event_name != 'merge_group' && (
-        needs.changes.outputs.src == 'true' ||
+        needs.changes.outputs.compiler == 'true' ||
+        needs.changes.outputs.libs == 'true' ||
+        needs.changes.outputs.tools == 'true' ||
         needs.changes.outputs.docs == 'true'
       )
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/flow-bin-cache
+      - name: Checker goldens
+        run: ./flow tool tests/doc_examples/run.flow
+      - name: Reject Flow hidden in text fences
+        if: always()
+        run: ./flow tool doc_examples snippets
       - name: Compile every ```flow block in the documentation
         run: ./flow tool doc_examples --check-ledger
       - name: Run every complete program in the documentation
@@ -516,13 +525,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/flow-bin-cache
-
-      - name: Regenerate the source snapshot from the pinned seed
-        run: |
-          chmod +x ./flow compiler/scripts/*.sh
-          ./compiler/scripts/bootstrap_from_c.sh
-          env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
-          ./compiler/scripts/bootstrap_from_c.sh --regen
 
       # No Python: the compiler host is flowc built from compiler/src by the
       # bootstrap binary (compiler/scripts/flowc_host.flow), and the per-module
@@ -613,8 +615,7 @@ jobs:
       - name: Self-test compiler and regenerate from the pinned seed
         run: |
           chmod +x ./flow compiler/scripts/*.sh
-          ./compiler/scripts/bootstrap_from_c.sh
-          env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
+          ./compiler/scripts/bootstrap_from_c.sh --check-snapshot
           ./compiler/scripts/bootstrap_from_c.sh --regen
           shasum -a 256 compiler/bootstrap/flowc_stage_a.c > "$RUNNER_TEMP/bootstrap-sha-${{ matrix.os }}.txt"
 
@@ -624,6 +625,9 @@ jobs:
           path: ${{ runner.temp }}/bootstrap-sha-${{ matrix.os }}.txt
           if-no-files-found: error
 
+  # The build cache has put the C that compiler/src emits for itself in place
+  # of the snapshot, for this job and for the roundtrip above. The seed job
+  # proves that C from the pinned seed without any cache.
   # Phase D/E: a clean checkout must produce a working flowc with cc alone, and
   # three consecutive generations of flowc must agree byte for byte.
   # Deliberately no setup-python step. That is the point of this job.
@@ -643,13 +647,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/flow-bin-cache
-
-      - name: Regenerate the source snapshot from the pinned seed
-        run: |
-          chmod +x ./flow compiler/scripts/*.sh
-          ./compiler/scripts/bootstrap_from_c.sh
-          env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
-          ./compiler/scripts/bootstrap_from_c.sh --regen
 
       - name: Build flowc from the checked-in bootstrap C
         run: |
@@ -1102,20 +1099,50 @@ jobs:
           ./flow run examples/basics/hello_world.flow
           ./flow compile examples/basics/fibonacci.flow
 
-      # Half an hour on the merge queue's runners, so a batch leaves it to the
-      # pull request and to main.
-      - name: Biological simulation corpus
-        if: >-
-          github.event_name != 'merge_group' &&
-          needs.changes.outputs.examples == 'true' &&
-          !(github.event_name == 'pull_request' && needs.changes.outputs.script_sources == 'true')
-        run: ./flow tool tests/scripts/biology_corpus.flow
-
       - name: Build and run Schur DSP correctness tests
         if: always() && (needs.changes.outputs.plugins == 'true' || needs.changes.outputs.workflow == 'true')
         run: |
           cd plugins/SchurPhaser
           ./tests/run.sh
+
+  # The script tests run this corpus too, a quarter in each shard. This job
+  # runs when an example changed and the script tests do not, so the corpus
+  # runs once. It takes half an hour in one piece, so a merge queue batch
+  # leaves it to the pull request and to main.
+  biology:
+    name: Biology corpus (part ${{ matrix.shard }} of 4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: changes
+    if: |
+      github.event_name != 'merge_group' &&
+      needs.changes.outputs.examples == 'true' &&
+      !(
+        needs.changes.outputs.full == 'true' && (
+          needs.changes.outputs.tools == 'true' ||
+          needs.changes.outputs.compiler == 'true' ||
+          needs.changes.outputs.tests == 'true' ||
+          needs.changes.outputs.libs == 'true' ||
+          needs.changes.outputs.runtime == 'true' ||
+          needs.changes.outputs.workflow == 'true'
+        )
+      ) &&
+      !(
+        github.event_name == 'pull_request' &&
+        needs.changes.outputs.script_sources == 'true'
+      )
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/flow-bin-cache
+      - name: Biological simulation corpus
+        env:
+          FLOW_SHARDS: '4'
+          FLOW_SHARD: ${{ matrix.shard }}
+        run: ./flow tool tests/scripts/biology_corpus.flow
 
   windows-gfx-stub:
     name: Windows gfx stub smoke
@@ -1149,6 +1176,7 @@ jobs:
   benchmarks:
     name: Benchmarks (informational)
     runs-on: ubuntu-24.04
+    needs: changes
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     continue-on-error: true
     steps:
@@ -1181,6 +1209,7 @@ jobs:
       - script-tests
       - lang-tests
       - smoke
+      - biology
       - windows-gfx-stub
     if: always()
     steps:
@@ -1250,7 +1279,8 @@ jobs:
           if [ "$full" = "true" ] && { [ "$tools" = "true" ] || [ "$compiler" = "true" ] || [ "$tests" = "true" ] || [ "$libs" = "true" ] || [ "$runtime" = "true" ] || [ "$workflow" = "true" ]; }; then script_req=true; fi
           if [ "$event" = "pull_request" ] && [ "$script_sources" = "true" ]; then script_req=true; fi
           smoke_req=false; if [ "$src" = "true" ] || [ "$tests" = "true" ] || [ "$examples" = "true" ] || [ "$plugins" = "true" ] || [ "$workflow" = "true" ]; then smoke_req=true; fi
-          docex_req=false; if [ "$src" = "true" ] || [ "$docs" = "true" ]; then docex_req=true; fi
+          docex_req=false; if [ "$compiler" = "true" ] || [ "$libs" = "true" ] || [ "$tools" = "true" ] || [ "$docs" = "true" ]; then docex_req=true; fi
+          bio_req=false; if [ "$event" != "merge_group" ] && [ "$examples" = "true" ] && [ "$script_req" != "true" ]; then bio_req=true; fi
           goldens_req=false; if [ "$goldens" = "true" ]; then goldens_req=true; fi
           # The checks job is ungated; its steps report one by one.
           add checks            '${{ needs.checks.result }}'            true
@@ -1268,6 +1298,7 @@ jobs:
           add flowc-goldens     '${{ needs.flowc-goldens.result }}'     "$goldens_req"
           add mlir-vs-c        '${{ needs.mlir-vs-c.result }}'        "$goldens_req"
           add mlir-vs-c-floor   '${{ needs.mlir-vs-c-floor.result }}'   "$goldens_req"
+          add biology           '${{ needs.biology.result }}'           "$bio_req"
           add_strict script-tests '${{ needs.script-tests.result }}'    "$script_req"
           add lang-tests        '${{ needs.lang-tests.result }}'        "$suite_req"
           add runtime-tests     '${{ needs.lang-tests.outputs.runtime }}' "$suite_req"

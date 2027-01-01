@@ -33,7 +33,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: read
+      # GitHub refuses to put a pull request in the merge queue for a token
+      # that cannot write to the repository.
+      contents: write
       pull-requests: write
       issues: write
     steps:
