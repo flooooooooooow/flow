@@ -203,7 +203,7 @@ jobs:
       - name: Build Flow's module with this commit's compiler
         run: |
           export FLOWC_BIN="$(./flow tool compiler/scripts/flowc_host.flow | tail -1)"
-          ./flow flow-to-llvm --wasm32 benchmarks/blood/wasm_duel.flow "$RUNNER_TEMP/w/flow.ll"
+          ./flow flow-to-llvm --wasm32 --simd128 benchmarks/blood/wasm_duel.flow "$RUNNER_TEMP/w/flow.ll"
           # The prelude and std.bits name functions from C. Blood's harness
           # refuses a module with any import, so they are defined here.
           cat > "$RUNNER_TEMP/w/stubs.c" <<'EOF'

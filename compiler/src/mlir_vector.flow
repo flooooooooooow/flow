@@ -355,11 +355,23 @@ function mlg_vector_op2(m: ptr<Mlg>, op: string, a: i32, b: i32, t: i32) -> i32 
     return r
 }
 
+# `r = arith.constant value : i1`.
+export function mlg_vector_flag(m: ptr<Mlg>, value: i32) -> i32 {
+    let r: i32 = mlg_new_val(m, MT_I1)
+    mlg_line(m)
+    mlg_v(m, r)
+    mlg_s(m, " = arith.constant ")
+    mlg_i(m, value)
+    mlg_s(m, " : i1")
+    mlg_nl(m)
+    return r
+}
+
 # vec_shuffle(table, index): lane k is table[index[k]] when index[k] is below
-# 16, else 0. wasm32 has the instruction with that rule. Elsewhere each lane
+# 16, else 0. wasm32 with SIMD has the instruction. Elsewhere each lane
 # is read with its index cut to four bits, and the lanes with a larger index are then cleared.
-export function mlg_vector_shuffle(m: ptr<Mlg>, table: i32, index: i32, t: i32, wasm: i32) -> i32 {
-    if wasm == 1 {
+export function mlg_vector_shuffle(m: ptr<Mlg>, table: i32, index: i32, t: i32, swizzle: i32) -> i32 {
+    if swizzle == 1 {
         let s: i32 = mlg_new_val(m, t)
         mlg_line(m)
         mlg_v(m, s)

@@ -19,6 +19,7 @@
 #   vec_mask(m)            bit i is the top bit of lane i, as a u64
 #   vec_shuffle(t, i)      16 bytes: lane k is t[i[k]] when i[k] is below 16,
 #                          and 0 otherwise. Every target follows this rule.
+#   vec_shuffle_fast()     true where vec_shuffle is one instruction or two
 #
 # Any other vecN<T> (a lane that is itself a vector, three lanes) stays
 # unchecked, as it was before this module.
@@ -145,7 +146,7 @@ export function sem_vector_cast(c: ptr<Sem>, actual: i32, target: i32) -> i32 {
 }
 
 export function sem_vector_builtin_name(name: string) -> bool {
-    return sem_s_eq(name, "vec_load") or sem_s_eq(name, "vec_store") or sem_s_eq(name, "vec_any") or sem_s_eq(name, "vec_all") or sem_s_eq(name, "vec_mask") or sem_s_eq(name, "vec_shuffle")
+    return sem_s_eq(name, "vec_load") or sem_s_eq(name, "vec_store") or sem_s_eq(name, "vec_any") or sem_s_eq(name, "vec_all") or sem_s_eq(name, "vec_mask") or sem_s_eq(name, "vec_shuffle") or sem_s_eq(name, "vec_shuffle_fast")
 }
 
 # Whether `p` can be the address of lanes of `v`: a pointer to the lane
@@ -241,6 +242,12 @@ export function sem_vector_builtin(c: ptr<Sem>, name: string, targ: i32, nargs: 
             sem_err(c, "vec_store of a " + sem_ty_str(t, a1) + " writes to a ptr<" + sem_ty_str(t, t.elem[a1]) + ">, got " + sem_ty_str(t, a0))
         }
         return sem_ty_mk(t, TK_VOID)
+    }
+    if sem_s_eq(name, "vec_shuffle_fast") {
+        if nargs != 0 or targ >= 0 {
+            sem_err(c, "vec_shuffle_fast takes nothing: vec_shuffle_fast()")
+        }
+        return sem_ty_mk(t, TK_BOOL)
     }
     if sem_s_eq(name, "vec_shuffle") {
         if nargs != 2 or targ >= 0 {

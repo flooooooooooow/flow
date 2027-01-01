@@ -29,12 +29,13 @@
 #                                    the longest one that starts there
 #
 # The set lives in the value, so it needs no allocator. It holds strings of
-# 1023 bytes in all, fewer where they share no start. bd_lits_find tests 16
-# positions at a time with byte shuffles (vec_shuffle), as the Teddy search
-# of Hyperscan does: each string is put in one of eight groups, and six
+# 1023 bytes in all, fewer where they share no start. Where the target has a
+# byte shuffle, bd_lits_find tests 16 positions at a time with it
+# (vec_shuffle), as the Teddy search of Hyperscan does: each string is put in one of eight groups, and six
 # tables of 16 bytes say which groups may start with a byte, by its halves,
 # for the first one to three bytes. A position that passes is walked in a
-# trie. The last bytes of the text use a table of 65536 bits for two bytes.
+# trie. The last bytes of the text, and a target with no shuffle, use a table
+# of 65536 bits for two bytes.
 #
 # Three things keep the search off the table for most bytes. When every
 # match starts with the same literal, a block scan finds the next candidate
@@ -1350,9 +1351,26 @@ function bd_lits_groups(lo: vec16<u8>, hi: vec16<u8>, block: vec16<u8>) -> vec16
     return vec_shuffle(lo, low) & vec_shuffle(hi, high)
 }
 
-# The leftmost match at or after `from`, the longest that starts there. For
-# matches that do not overlap, search again from at + len.
-export function bd_lits_find(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch {
+# bd_lits_find by a test of two bytes in the table of pairs, one position at
+# a time.
+export function bd_lits_find_pairs(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch {
+    let n: i32 = text.len
+    let mut i: i32 = if from < 0 { 0 } else { from }
+    while i < n - 1 {
+        let k: i32 = (text[i] as i32) | ((text[i + 1] as i32) << 8)
+        if (s.pairs[k >> 6] & ((1 as u64) << ((k & 63) as u64))) != 0 {
+            let m: ByteMatch = bd_lits_at(s, text, i)
+            if m.at >= 0 { return m }
+        }
+        i = i + 1
+    }
+    # Only a string of one byte fits in the last position.
+    if i < n { return bd_lits_at(s, text, i) }
+    return ByteMatch { at: 0 - 1, len: 0, pattern: 0 - 1 }
+}
+
+# bd_lits_find by byte shuffles, 16 positions at a time.
+export function bd_lits_find_shuffle(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch {
     let n: i32 = text.len
     let mut i: i32 = if from < 0 { 0 } else { from }
     if s.count > 0 {
@@ -1379,15 +1397,13 @@ export function bd_lits_find(s: ptr<ByteLits>, text: span<u8>, from: i32) -> Byt
             i = i + 16
         }
     }
-    while i < n - 1 {
-        let k: i32 = (text[i] as i32) | ((text[i + 1] as i32) << 8)
-        if (s.pairs[k >> 6] & ((1 as u64) << ((k & 63) as u64))) != 0 {
-            let m: ByteMatch = bd_lits_at(s, text, i)
-            if m.at >= 0 { return m }
-        }
-        i = i + 1
-    }
-    # Only a string of one byte fits in the last position.
-    if i < n { return bd_lits_at(s, text, i) }
-    return ByteMatch { at: 0 - 1, len: 0, pattern: 0 - 1 }
+    return bd_lits_find_pairs(s, text, i)
+}
+
+# The leftmost match at or after `from`, the longest that starts there. For
+# matches that do not overlap, search again from at + len. Where vec_shuffle
+# is one instruction or two it is used, and elsewhere the table of pairs.
+export function bd_lits_find(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch {
+    if vec_shuffle_fast() { return bd_lits_find_shuffle(s, text, from) }
+    return bd_lits_find_pairs(s, text, from)
 }

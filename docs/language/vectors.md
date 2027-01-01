@@ -44,8 +44,11 @@ table. Lane `k` of the result is `table[index[k]]` when `index[k]` is below
 that rule. It is `i8x16.swizzle` on wasm32. With the C backend it is `tbl` on
 AArch64. On x86-64 with SSSE3
 it is `pshufb` with the large indexes set to 255 first, and without SSSE3 it
-is a loop. With the MLIR backend a native target reads the table one lane at
-a time.
+is a loop. With the MLIR backend, wasm32 needs `--simd128` for `swizzle`, and other
+targets read the table one lane at a time.
+
+`vec_shuffle_fast()` is true where the shuffle is one instruction or two.
+`std.byte_dfa` uses it to keep its one byte search elsewhere.
 
 ```flow
 function digits(low: vec16<u8>) -> vec16<u8> {
@@ -151,7 +154,7 @@ function main() -> i32 {
 ```
 
 A program that declares a function named `vec_any`, `vec_all`, `vec_mask`,
-`vec_shuffle`, `vec_load` or `vec_store` keeps its own.
+`vec_shuffle`, `vec_shuffle_fast`, `vec_load` or `vec_store` keeps its own.
 
 ## What stays unchecked
 

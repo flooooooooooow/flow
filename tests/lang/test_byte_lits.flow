@@ -65,6 +65,11 @@ function check(shortest: i32) -> i32 {
             }
             let m: ByteMatch = bd_lits_find(&set, text, from)
             if m.at != i or m.len != len or m.pattern != which { return 3 }
+            # Both searches, whichever this target picks.
+            let a: ByteMatch = bd_lits_find_shuffle(&set, text, from)
+            let b: ByteMatch = bd_lits_find_pairs(&set, text, from)
+            if a.at != i or a.len != len or a.pattern != which { return 5 }
+            if b.at != i or b.len != len or b.pattern != which { return 6 }
             i = i + len
             from = i
         }

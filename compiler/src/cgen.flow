@@ -12812,6 +12812,10 @@ function flowc_cgen_vec_emit_builtin(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
         return 0
     }
     let a0: i32 = arena.nodes[id].a
+    if flowc_cgen_span_is(src, ns, ne, "vec_shuffle_fast") == 1 and a0 == AST_NONE and flowc_cgen_find_fn(arena, src, ns, ne) == AST_NONE {
+        flowc_cgen_puts(w, "((_Bool)FLOWC_SHUFFLE_IS_FAST)")
+        return 1
+    }
     if a0 == AST_NONE or flowc_cgen_find_fn(arena, src, ns, ne) != AST_NONE {
         return 0
     }
@@ -12891,12 +12895,13 @@ function flowc_cgen_uses_vec_mask(arena: AstArena, src: ptr<u8>) -> i32 {
     return 0
 }
 
-# 1 when the program calls vec_shuffle and declares no function of that name.
+# 1 when the program calls vec_shuffle or vec_shuffle_fast and declares no
+# function of that name.
 function flowc_cgen_uses_vec_shuffle(arena: AstArena, src: ptr<u8>) -> i32 {
     let mut i: i32 = 0
     while i < arena.len {
-        if arena.nodes[i].kind == AST_CALL and flowc_cgen_span_is(src, arena.nodes[i].name_start, arena.nodes[i].name_end, "vec_shuffle") == 1 {
-            return if flowc_cgen_find_fn(arena, src, arena.nodes[i].name_start, arena.nodes[i].name_end) == AST_NONE { 1 } else { 0 }
+        if arena.nodes[i].kind == AST_CALL and (flowc_cgen_span_is(src, arena.nodes[i].name_start, arena.nodes[i].name_end, "vec_shuffle") == 1 or flowc_cgen_span_is(src, arena.nodes[i].name_start, arena.nodes[i].name_end, "vec_shuffle_fast") == 1) {
+            if flowc_cgen_find_fn(arena, src, arena.nodes[i].name_start, arena.nodes[i].name_end) == AST_NONE { return 1 }
         }
         i = i + 1
     }
@@ -21979,6 +21984,11 @@ function flowc_cgen_emit_module(
         flowc_cgen_puts(&w, "#ifndef FLOWC_VEC_SHUFFLE\n#define FLOWC_VEC_SHUFFLE\n")
         flowc_cgen_puts(&w, "typedef unsigned char __flowc_u8x16 __attribute__((vector_size(16)));\n")
         flowc_cgen_puts(&w, "static inline __attribute__((unused, always_inline)) __flowc_u8x16 __flowc_shuffle16(__flowc_u8x16 t, __flowc_u8x16 i) {\n")
+        flowc_cgen_puts(&w, "#if defined(__SSSE3__) || defined(__aarch64__) || defined(__wasm_simd128__)\n")
+        flowc_cgen_puts(&w, "#define FLOWC_SHUFFLE_IS_FAST 1\n")
+        flowc_cgen_puts(&w, "#else\n")
+        flowc_cgen_puts(&w, "#define FLOWC_SHUFFLE_IS_FAST 0\n")
+        flowc_cgen_puts(&w, "#endif\n")
         flowc_cgen_puts(&w, "#if defined(__SSSE3__)\n")
         flowc_cgen_puts(&w, "  typedef char __flowc_c16 __attribute__((vector_size(16)));\n")
         flowc_cgen_puts(&w, "  i |= (__flowc_u8x16)(i > 15);\n")
