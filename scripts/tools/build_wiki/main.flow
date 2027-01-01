@@ -1380,6 +1380,7 @@ function copy_site_shell(b: ptr<WBuf>) -> void {
     ft_list_push(names, "grammar-viewer.js")
     ft_list_push(names, "flow-compile.js")
     ft_list_push(names, "flowc-wasm.js")
+    ft_list_push(names, "flow-gfx.js")
     ft_list_push(names, "flow-lang.js")
     ft_list_push(names, "flow-editor.js")
     ft_list_push(names, "tutorial-runner.js")

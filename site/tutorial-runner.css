@@ -322,6 +322,27 @@
 .flow-runner .flow-runner-pane.idle { color: var(--text-muted); font-family: var(--sans); }
 .flow-runner .flow-runner-pane[hidden] { display: none; }
 
+/* The window of a program that draws. */
+.flow-runner-window { padding: 0.8rem 1rem 0; }
+.flow-runner-window[hidden] { display: none; }
+.flow-runner-window canvas {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+    background: #000;
+    border-radius: 4px;
+    outline: none;
+}
+.flow-runner-window canvas:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.flow-runner-window p {
+    margin: 0.5rem 0 0;
+    font-family: var(--sans);
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+.flow-runner .flow-runner-window:not([hidden]) + .flow-runner-pane { min-height: 2.5rem; }
+
 .flow-runner-hint {
     display: flex;
     align-items: center;

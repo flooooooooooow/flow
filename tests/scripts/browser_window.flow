@@ -1,0 +1,114 @@
+# @purpose Programs with a window and imports run in the browser interpreter.
+#
+# site/flow-compile.js reads lib/stdlib/gfx.flow and runs it over the window
+# the page supplies. Here node stands in for the page, and its window counts.
+# Skips without node.
+
+import "tests/scripts/harness.flow"
+
+function fixture(name: string) -> string {
+    return t_root() + "/tests/fixtures/browser_window/" + name
+}
+
+# What drive.mjs prints for a program, or its error text.
+function drive(program: string, hertz: string, frames: string) -> string {
+    let args: ptr<ProcStrs> = sl_of3("node", fixture("drive.mjs"), t_root())
+    sl_push(args, program)
+    sl_push(args, hertz)
+    sl_push(args, frames)
+    let c: ptr<ProcCmd> = cmd(args)
+    proc_stdout(c, PROC_CAPTURE)
+    proc_stderr(c, PROC_CAPTURE)
+    let r: ptr<ProcResult> = run_result(c)
+    return r.stdout + r.stderr
+}
+
+# The square starts at 40 and moves 4 a frame. Left is down from frame 5 on.
+function check_the_first_window_lesson_runs() -> i32 {
+    let need: i32 = t_need("node")
+    if need != T_PASS {
+        return need
+    }
+    let said: string = drive(t_root() + "/examples/graphics/first_window.flow", "60", "60")
+    if not a_contains(said, "ok=true exit=0") {
+        return T_FAIL
+    }
+    if not a_contains(said, "title=My first Flow window 640x400 shown=60 closed=true") {
+        return T_FAIL
+    }
+    if not a_contains(said, "x=44,48,52,56,60,56,52,48") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# gfx_wait_frame(g, 60) is one repaint at 60 Hz and two at 120 Hz.
+function check_a_program_keeps_its_rate_on_any_display() -> i32 {
+    let need: i32 = t_need("node")
+    if need != T_PASS {
+        return need
+    }
+    let program: string = t_root() + "/examples/graphics/first_window.flow"
+    if not a_contains(drive(program, "60", "200"), "repaints per frame=1.0") {
+        return T_FAIL
+    }
+    if not a_contains(drive(program, "120", "200"), "repaints per frame=2.0") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function check_a_missing_module_is_named() -> i32 {
+    let need: i32 = t_need("node")
+    if need != T_PASS {
+        return need
+    }
+    let program: string = t_tmp() + "/p.flow"
+    let _w: bool = write_text(program, "import \"mine.flow\"\nfunction main() -> i32 { return 0 }\n")
+    if not a_contains(drive(program, "60", "1"), "the module 'mine.flow' (line 1)") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The same output from the interpreter and from the compiled program.
+function check_rk4_and_the_rest_match_the_native_compiler() -> i32 {
+    let need: i32 = t_need("node cc")
+    if need != T_PASS {
+        return need
+    }
+    let c: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "run", fixture("rk4.flow")))
+    proc_stdout(c, PROC_CAPTURE)
+    proc_stderr(c, PROC_CAPTURE)
+    let r: ptr<ProcResult> = run_result(c)
+    let here: string = drive(fixture("rk4.flow"), "60", "1")
+    let at: i32 = s_find(here, "repaints per frame", 0)
+    let line_end: i32 = s_find(here, "\n", at)
+    if at < 0 or line_end < 0 {
+        outln(here)
+        return T_FAIL
+    }
+    let printed: string = s_trim(s_from(here, line_end + 1))
+    if s_len(printed) < 20 {
+        outln(here)
+        return T_FAIL
+    }
+    if not a_contains(r.stdout, printed) {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("browser_window")
+    t_start()
+    t_end("the_first_window_lesson_runs", check_the_first_window_lesson_runs())
+    t_start()
+    t_end("a_program_keeps_its_rate_on_any_display", check_a_program_keeps_its_rate_on_any_display())
+    t_start()
+    t_end("a_missing_module_is_named", check_a_missing_module_is_named())
+    t_start()
+    t_end("rk4_and_the_rest_match_the_native_compiler", check_rk4_and_the_rest_match_the_native_compiler())
+    t_done()
+    return 0
+}
