@@ -34,7 +34,7 @@ function main() -> i32 {
             typed[0] = 0
         }
         let _moved: bool = widgets_slider(&ui, 3, ui_next_rect(&layout), &level)
-        let _picked: bool = widgets_list(&ui, 4, ui_next_rect(&layout), &items[0], count, 18, &selected)
+        let _picked: bool = widgets_list(&ui, 4, ui_next_rect(&layout), items[0..count], 18, &selected)
         ui_column_end(&layout)
         ui_layout_end(&layout)
         widgets_end(&ui)

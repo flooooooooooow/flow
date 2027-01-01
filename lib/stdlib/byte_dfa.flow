@@ -29,8 +29,12 @@
 #                                    the longest one that starts there
 #
 # The set lives in the value, so it needs no allocator. It holds strings of
-# 1023 bytes in all, fewer where they share no start. A test of two bytes in
-# a table of 65536 bits passes over most positions, and a trie does the rest.
+# 1023 bytes in all, fewer where they share no start. bd_lits_find tests 16
+# positions at a time with byte shuffles (vec_shuffle), as the Teddy search
+# of Hyperscan does: each string is put in one of eight groups, and six
+# tables of 16 bytes say which groups may start with a byte, by its halves,
+# for the first one to three bytes. A position that passes is walked in a
+# trie. The last bytes of the text use a table of 65536 bits for two bytes.
 #
 # Three things keep the search off the table for most bytes. When every
 # match starts with the same literal, a block scan finds the next candidate
@@ -1235,7 +1239,14 @@ export struct ByteLits {
     # The number of the string that ends at this node, plus one.
     ends: [i32; 1024],
     nodes: i32,
-    count: i32
+    count: i32,
+    # For byte k of a string, 16 bytes at 16 k: bit g of lo[x] is set when a
+    # string of group g may have a byte ending in x there, and hi the same for
+    # the high half.
+    lo: [u8; 48],
+    hi: [u8; 48],
+    # The length of the shortest string, at most 3.
+    probe: i32
 }
 
 # The match: at is -1 when there is none.
@@ -1254,8 +1265,13 @@ export function bd_lits_new() -> ByteLits {
         s.sib[i] = 0
         s.ends[i] = 0
     }
+    for i in 0 to 48 {
+        s.lo[i] = 0
+        s.hi[i] = 0
+    }
     s.nodes = 1
     s.count = 0
+    s.probe = 3
     return s
 }
 
@@ -1291,6 +1307,15 @@ export function bd_lits_add(s: ptr<ByteLits>, lit: span<u8>) -> i32 {
     let id: i32 = s.count
     if s.ends[node] == 0 { s.ends[node] = id + 1 }
     s.count = id + 1
+    let group: u8 = (1 as u8) << ((id % 8) as u8)
+    if lit.len < s.probe { s.probe = lit.len }
+    for k in 0 to 3 {
+        if k >= lit.len { break }
+        let low: i32 = k * 16 + ((lit[k] & 15) as i32)
+        let high: i32 = k * 16 + ((lit[k] >> 4) as i32)
+        s.lo[low] = s.lo[low] | group
+        s.hi[high] = s.hi[high] | group
+    }
     if lit.len == 1 {
         for b in 0 to 256 { bd_lits_pair(s, lit[0], b as u8) }
     } else {
@@ -1317,11 +1342,43 @@ function bd_lits_at(s: ptr<ByteLits>, text: span<u8>, at: i32) -> ByteMatch {
     return m
 }
 
+# The groups that may have byte k of a string at each of the 16 bytes.
+@always_inline
+function bd_lits_groups(lo: vec16<u8>, hi: vec16<u8>, block: vec16<u8>) -> vec16<u8> {
+    let low: vec16<u8> = block & (15 as vec16<u8>)
+    let high: vec16<u8> = block >> (4 as vec16<u8>)
+    return vec_shuffle(lo, low) & vec_shuffle(hi, high)
+}
+
 # The leftmost match at or after `from`, the longest that starts there. For
 # matches that do not overlap, search again from at + len.
 export function bd_lits_find(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch {
     let n: i32 = text.len
     let mut i: i32 = if from < 0 { 0 } else { from }
+    if s.count > 0 {
+        let probe: i32 = s.probe
+        let lo0: vec16<u8> = vec_load<vec16<u8>>(&s.lo[0])
+        let hi0: vec16<u8> = vec_load<vec16<u8>>(&s.hi[0])
+        let lo1: vec16<u8> = vec_load<vec16<u8>>(&s.lo[16])
+        let hi1: vec16<u8> = vec_load<vec16<u8>>(&s.hi[16])
+        let lo2: vec16<u8> = vec_load<vec16<u8>>(&s.lo[32])
+        let hi2: vec16<u8> = vec_load<vec16<u8>>(&s.hi[32])
+        let none: vec16<u8> = 0 as vec16<u8>
+        # The block at i + 2 is the last one read.
+        while i <= n - 18 {
+            let mut groups: vec16<u8> = bd_lits_groups(lo0, hi0, vec_load<vec16<u8>>(text, i))
+            if probe >= 2 { groups = groups & bd_lits_groups(lo1, hi1, vec_load<vec16<u8>>(text, i + 1)) }
+            if probe >= 3 { groups = groups & bd_lits_groups(lo2, hi2, vec_load<vec16<u8>>(text, i + 2)) }
+            let some: vec16<u8> = groups != none
+            let mut hits: u64 = vec_mask(some)
+            while hits != 0 {
+                let m: ByteMatch = bd_lits_at(s, text, i + bits_ctz64(hits))
+                if m.at >= 0 { return m }
+                hits = hits & (hits - 1)
+            }
+            i = i + 16
+        }
+    }
     while i < n - 1 {
         let k: i32 = (text[i] as i32) | ((text[i + 1] as i32) << 8)
         if (s.pairs[k >> 6] & ((1 as u64) << ((k & 63) as u64))) != 0 {
