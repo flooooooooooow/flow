@@ -955,6 +955,10 @@
           "path": "project/dsp-lowering-benchmarks.md"
         },
         {
+          "label": "DSP lowering checklist",
+          "path": "project/dsp-lowering-checklist.md"
+        },
+        {
           "label": "Bootstrap Regeneration",
           "path": "project/bootstrap-regeneration.md"
         },
