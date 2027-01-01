@@ -2082,15 +2082,66 @@ function flowc_cgen_emit_sl_member(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     flowc_cgen_put_field(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
 }
 
-# A named array assigned to a span field borrows its storage instead of
-# copying array bytes into the span record (#1691).
+# The length of the span `value` becomes where a span is expected: the
+# length of a fixed array (#1691), 0 for null. -1 when it needs no conversion.
+function flowc_cgen_span_source_len(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, value: i32) -> i32 {
+    if value == AST_NONE {
+        return 0 - 1
+    }
+    if arena.nodes[value].kind == AST_IDENT {
+        if flowc_cgen_span_is(src, arena.nodes[value].name_start, arena.nodes[value].name_end, "null") == 1 {
+            return 0
+        }
+    }
+    # A slice is already a span.
+    if arena.nodes[value].kind == AST_INDEX and arena.nodes[value].ival != 0 {
+        return 0 - 1
+    }
+    let ty: i32 = flowc_cgen_expr_type_node(w, arena, src, value)
+    if ty == AST_NONE or flowc_cgen_ty_is_array(arena, src, ty) == 0 or arena.nodes[ty].ival <= 0 {
+        return 0 - 1
+    }
+    return arena.nodes[ty].ival
+}
+
+# The one conversion of a value to the span type `ty`, for every place a
+# value takes a type: an argument, a let, a return, a struct literal field
+# and a store. Returns 1 when it wrote the value.
+function flowc_cgen_emit_as_span(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, value: i32, ty: i32) -> i32 {
+    if ty == AST_NONE or flowc_cgen_type_is_span(arena, src, ty) == 0 {
+        return 0
+    }
+    let n: i32 = flowc_cgen_span_source_len(w, arena, src, value)
+    if n < 0 {
+        return 0
+    }
+    flowc_cgen_puts(w, "((")
+    flowc_cgen_emit_type(w, arena, src, ty)
+    flowc_cgen_puts(w, "){ ")
+    if n == 0 {
+        flowc_cgen_putc(w, 48)
+    } else {
+        flowc_cgen_emit_expr(w, arena, src, value)
+        flowc_cgen_puts(w, ", ")
+        flowc_cgen_put_i32(w, n)
+    }
+    flowc_cgen_puts(w, " })")
+    return 1
+}
+
+# `value` where the type `ty` is expected, or as it is when `ty` is AST_NONE.
+function flowc_cgen_emit_value_as(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, value: i32, ty: i32) {
+    if flowc_cgen_is_fat_ty(arena, ty) == 1 {
+        flowc_cgen_emit_as_fat(w, arena, src, value, ty)
+    } elif flowc_cgen_emit_as_span(w, arena, src, value, ty) == 0 {
+        flowc_cgen_emit_expr(w, arena, src, value)
+    }
+}
+
+# The span type of the field a struct literal value converts to, else AST_NONE.
 function flowc_cgen_sl_span_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, lit: i32, field: i32) -> i32 {
     let st: i32 = flowc_cgen_find_struct(arena, src, arena.nodes[lit].name_start, arena.nodes[lit].name_end)
-    if st == AST_NONE {
-        return AST_NONE
-    }
-    let aty: i32 = flowc_cgen_expr_type_node(w, arena, src, arena.nodes[field].a)
-    if aty == AST_NONE or flowc_cgen_ty_is_array(arena, src, aty) == 0 or arena.nodes[aty].ival <= 0 {
+    if st == AST_NONE or flowc_cgen_span_source_len(w, arena, src, arena.nodes[field].a) < 0 {
         return AST_NONE
     }
     let mut f: i32 = arena.nodes[st].a
@@ -2105,18 +2156,6 @@ function flowc_cgen_sl_span_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
         f = arena.nodes[f].next
     }
     return AST_NONE
-}
-
-function flowc_cgen_emit_sl_span(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, field: i32, span_ty: i32) {
-    let value: i32 = arena.nodes[field].a
-    let aty: i32 = flowc_cgen_expr_type_node(w, arena, src, value)
-    flowc_cgen_puts(w, "((")
-    flowc_cgen_emit_type(w, arena, src, span_ty)
-    flowc_cgen_puts(w, "){ ")
-    flowc_cgen_emit_expr(w, arena, src, value)
-    flowc_cgen_puts(w, ", ")
-    flowc_cgen_put_i32(w, arena.nodes[aty].ival)
-    flowc_cgen_puts(w, " })")
 }
 
 # Destination of a record-update field write. dest_kind 0 is the expression-
@@ -2233,7 +2272,7 @@ function flowc_cgen_emit_rupdate_one(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
     if span_ty != AST_NONE {
         flowc_cgen_emit_rupdate_member(w, arena, src, dest_kind, dest_id, dest_ns, dest_ne, uf)
         flowc_cgen_puts(w, " = ")
-        flowc_cgen_emit_sl_span(w, arena, src, uf, span_ty)
+        flowc_cgen_emit_value_as(w, arena, src, arena.nodes[uf].a, span_ty)
     } elif flowc_cgen_sl_array_copy(w, arena, src, uv) == 1 {
         let dest: array<u8, 512> = []
         let mut dw: CgenBuf = flowc_cgen_side_buf(w, &dest[0], 511)
@@ -8874,11 +8913,18 @@ function flowc_cgen_emit_for_field(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
 # Emit the right side of an assignment to `lhs`.
 function flowc_cgen_emit_stored(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, lhs: i32, value: i32) {
     let vk: i32 = arena.nodes[value].kind
-    if vk != AST_IDENT and vk != AST_FN {
+    if vk != AST_IDENT and vk != AST_FN and vk != AST_FIELD_ACCESS and vk != AST_INDEX {
         flowc_cgen_emit_expr(w, arena, src, value)
         return
     }
     let ty: i32 = flowc_cgen_expr_type_node(w, arena, src, lhs)
+    if flowc_cgen_emit_as_span(w, arena, src, value, ty) == 1 {
+        return
+    }
+    if vk != AST_IDENT and vk != AST_FN {
+        flowc_cgen_emit_expr(w, arena, src, value)
+        return
+    }
     if flowc_cgen_is_fat_ty(arena, ty) == 1 {
         flowc_cgen_emit_as_fat(w, arena, src, value, ty)
         return
@@ -10364,19 +10410,9 @@ function flowc_cgen_emit_local_arg(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         flowc_cgen_emit_as_fat(w, arena, src, arg, fat_pty)
         return 1
     }
-    # If the function parameter is span-typed and the argument is an
-    # array variable, wrap it in a span compound literal.
+    # A span parameter converts an array or null.
     if flowc_cgen_fn_param_is_span(arena, src, fn_id, param_idx) == 1 {
-        if arena.nodes[arg].kind == AST_IDENT and flowc_cgen_is_array_var(w, arena, src, arg) == 1 {
-            let arr_size: i32 = flowc_cgen_array_var_size(w, arena, src, arg)
-            # The parameter's own span type: &[f64] is flowc_span_double.
-            flowc_cgen_puts(w, "((")
-            flowc_cgen_emit_type(w, arena, src, flowc_cgen_fn_param_type(arena, fn_id, param_idx))
-            flowc_cgen_puts(w, "){ ")
-            flowc_cgen_emit_expr(w, arena, src, arg)
-            flowc_cgen_puts(w, ", ")
-            flowc_cgen_put_i32(w, arr_size)
-            flowc_cgen_puts(w, " })")
+        if flowc_cgen_emit_as_span(w, arena, src, arg, flowc_cgen_fn_param_type(arena, fn_id, param_idx)) == 1 {
             return 1
         }
     }
@@ -12305,7 +12341,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 flowc_cgen_put_field(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
                 flowc_cgen_puts(w, " = ")
                 if span_ty != AST_NONE {
-                    flowc_cgen_emit_sl_span(w, arena, src, field, span_ty)
+                    flowc_cgen_emit_value_as(w, arena, src, arena.nodes[field].a, span_ty)
                 } elif flowc_cgen_lit_has_array_elem(w, arena, src, arena.nodes[field].a) == 1 {
                     flowc_cgen_emit_lit_holes(w, arena, src, arena.nodes[field].a)
                 } else {
@@ -15296,7 +15332,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         } elif pre == 1 {
             flowc_cgen_puts(w, "__flowc_pre")
             flowc_cgen_put_i32(w, id)
-        } else {
+        } elif flowc_cgen_emit_as_span(w, arena, src, init, ty) == 0 {
             flowc_cgen_emit_expr(w, arena, src, init)
             # f32 float literal → `1.5f`; f64 / other contexts keep bare `1.5`.
             if init != AST_NONE and arena.nodes[init].kind == AST_FLOAT {
@@ -15384,21 +15420,15 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                 return
             }
         }
-        # A function-typed return is a closure value.
-        let mut ret_fat: i32 = AST_NONE
+        # The declared type: a closure value and a span convert to it.
+        let mut ret_ty: i32 = AST_NONE
         if w[0].cur_fn != AST_NONE and w[0].in_lambda == 0 {
-            if flowc_cgen_is_fat_ty(arena, arena.nodes[w[0].cur_fn].b) == 1 {
-                ret_fat = arena.nodes[w[0].cur_fn].b
-            }
+            ret_ty = arena.nodes[w[0].cur_fn].b
         }
         # Pending defers run after the value is computed (#947).
         if w[0].defer_len > 0 {
             flowc_cgen_puts(w, "  { __auto_type __flowc_ret = ")
-            if ret_fat != AST_NONE {
-                flowc_cgen_emit_as_fat(w, arena, src, ret_expr, ret_fat)
-            } else {
-                flowc_cgen_emit_expr(w, arena, src, ret_expr)
-            }
+            flowc_cgen_emit_value_as(w, arena, src, ret_expr, ret_ty)
             flowc_cgen_puts(w, ";\n")
             flowc_cgen_emit_defers_to(w, arena, src, 0)
             if w[0].sret != 0 {
@@ -15427,11 +15457,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
             flowc_cgen_puts(w, "  ")
             flowc_cgen_note_agg_copy(w)
             flowc_cgen_puts(w, ";\n  *__flowc_sret = ")
-            if ret_fat != AST_NONE {
-                flowc_cgen_emit_as_fat(w, arena, src, ret_expr, ret_fat)
-            } else {
-                flowc_cgen_emit_expr(w, arena, src, ret_expr)
-            }
+            flowc_cgen_emit_value_as(w, arena, src, ret_expr, ret_ty)
             flowc_cgen_puts(w, ";\n")
             if w[0].sret == 1 {
                 flowc_cgen_puts(w, "  return;\n")
@@ -15441,11 +15467,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
             return
         }
         flowc_cgen_puts(w, "  return ")
-        if ret_fat != AST_NONE {
-            flowc_cgen_emit_as_fat(w, arena, src, ret_expr, ret_fat)
-        } else {
-            flowc_cgen_emit_expr(w, arena, src, ret_expr)
-        }
+        flowc_cgen_emit_value_as(w, arena, src, ret_expr, ret_ty)
         flowc_cgen_puts(w, ";\n")
         return
     }

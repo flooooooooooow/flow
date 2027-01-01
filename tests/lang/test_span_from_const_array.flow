@@ -1,0 +1,45 @@
+# A whole const array becomes a span when returned, bound or stored, and reads
+# through it stay right after the function returns (#2689). Exit 0 on success.
+
+const TABLE: array<i32, 4> = [10, 20, 30, 40]
+const OTHER: array<i32, 4> = [11, 21, 31, 41]
+
+struct Win { s: span<i32>, at: i32 }
+
+function churn(n: i32) -> i32 {
+    let mut a: array<i32, 512> = []
+    for i in 0..512 { a[i] = n + i }
+    let mut s: i32 = 0
+    for i in 0..512 { s = s + a[i] }
+    return s
+}
+
+function direct() -> span<i32> { return TABLE }
+function bound() -> span<i32> { let s: span<i32> = TABLE return s }
+function held() -> Win { return Win { s: OTHER, at: 0 } }
+function sum(s: span<i32>) -> i32 { return s[0] + s[3] }
+
+function main() -> i32 {
+    let a: span<i32> = direct()
+    let b: span<i32> = bound()
+    let w: Win = held()
+    if churn(1000) == 0 { return 1 }
+    if a.len != 4 or a[2] != 30 { return 2 }
+    if b.len != 4 or b[2] != 30 { return 3 }
+    if w.s.len != 4 or w.s[2] != 31 { return 4 }
+
+    let s: span<i32> = TABLE
+    let t: Win = Win { s: TABLE, at: 0 }
+    if s[3] != 40 or t.s[1] != 20 { return 5 }
+
+    let mut m: span<i32> = TABLE[0..1]
+    m = OTHER
+    if m.len != 4 or m[3] != 41 { return 6 }
+    let mut u: Win = Win { s: TABLE[0..1], at: 0 }
+    u.s = OTHER
+    if u.s[1] != 21 { return 7 }
+    let r: Win = Win { ..u, s: TABLE }
+    if r.s[1] != 20 { return 8 }
+    if sum(TABLE) != 50 { return 9 }
+    return 0
+}
