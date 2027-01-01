@@ -6829,7 +6829,44 @@ struct CcScan {
     structs: i32,
     plain: i32,
     # The scan of the name this one is an alias of.
-    up: ptr<CcScan>
+    up: ptr<CcScan>,
+    seen: ptr<CcSeen>
+}
+
+# The aliases one scan has followed, 5 numbers each: the span of the name, its
+# levels and the two struct bits. Every alias adds its bits to the same scan,
+# so a second look at one has nothing to add. Without this a function with
+# many locals is read again for each path through them.
+const CC_SEEN_MAX: i32 = 256
+const CC_SEEN_BYTES: i32 = 5124
+
+struct CcSeen {
+    len: i32,
+    at: array<i32, 1280>
+}
+
+# 1 when the scan followed this alias before, else 0 and it is noted. 2 when
+# there is no room left.
+function flowc_cgen_cc_seen(src: ptr<u8>, s: ptr<CcScan>) -> i32 {
+    let t: ptr<CcSeen> = s[0].seen
+    let mut i: i32 = 0
+    while i < t[0].len {
+        let e: i32 = i * 5
+        if t[0].at[e + 2] == s[0].dims and t[0].at[e + 3] == s[0].structs and t[0].at[e + 4] == s[0].plain and flowc_cgen_span_eq(src, t[0].at[e], t[0].at[e + 1], s[0].ns, s[0].ne) == 1 {
+            return 1
+        }
+        i = i + 1
+    }
+    if i >= CC_SEEN_MAX {
+        return 2
+    }
+    t[0].at[i * 5] = s[0].ns
+    t[0].at[i * 5 + 1] = s[0].ne
+    t[0].at[i * 5 + 2] = s[0].dims
+    t[0].at[i * 5 + 3] = s[0].structs
+    t[0].at[i * 5 + 4] = s[0].plain
+    t[0].len = i + 1
+    return 0
 }
 
 # Functions of one arena and the bits of each parameter. Recursion reads the
@@ -7049,7 +7086,7 @@ function flowc_cgen_cc_param(w: ptr<CgenBuf>, st: ptr<CcState>, arena: AstArena,
     if st[0].depth > 0 and memo[p] / 4 == st[0].round {
         return memo[p] % 4
     }
-    let mut s: CcScan = CcScan { f: f, ns: arena.nodes[p].name_start, ne: arena.nodes[p].name_end, dims: 0, structs: 0, plain: 0, up: null }
+    let mut s: CcScan = CcScan { f: f, ns: arena.nodes[p].name_start, ne: arena.nodes[p].name_end, dims: 0, structs: 0, plain: 0, up: null, seen: null }
     if flowc_cgen_cc_shape(arena, src, arena.nodes[p].a, &s) == 0 {
         memo[p] = 0 - 1
         return 0
@@ -7064,7 +7101,10 @@ function flowc_cgen_cc_param(w: ptr<CgenBuf>, st: ptr<CcState>, arena: AstArena,
         memo[p] = memo[p] % 4 + 4 * st[0].round
         st[0].depth = st[0].depth + 1
         let body: i32 = arena.nodes[f].c
+        s.seen = malloc(CC_SEEN_BYTES) as ptr<CcSeen>
+        s.seen[0].len = 0
         let r: i32 = flowc_cgen_cc_node(w, st, arena, src, &s, body)
+        free(s.seen as ptr<u8>)
         let mut c: i32 = r & (CC_WRITES | CC_LEAVES)
         # A body that is one expression returns it.
         if (r & CC_FLOWS) != 0 and arena.nodes[body].kind != AST_BLOCK {
@@ -7148,7 +7188,7 @@ function flowc_cgen_cc_bound(w: ptr<CgenBuf>, st: ptr<CcState>, arena: AstArena,
     if n > 6 {
         return CC_LEAVES
     }
-    let mut s: CcScan = CcScan { f: up[0].f, ns: arena.nodes[name].name_start, ne: arena.nodes[name].name_end, dims: 0 - 1, structs: up[0].structs, plain: up[0].plain, up: up }
+    let mut s: CcScan = CcScan { f: up[0].f, ns: arena.nodes[name].name_start, ne: arena.nodes[name].name_end, dims: 0 - 1, structs: up[0].structs, plain: up[0].plain, up: up, seen: up[0].seen }
     if ty != AST_NONE {
         if flowc_cgen_cc_shape(arena, src, ty, &s) == 0 {
             s.dims = 0 - 1
@@ -7160,6 +7200,10 @@ function flowc_cgen_cc_bound(w: ptr<CgenBuf>, st: ptr<CcState>, arena: AstArena,
         if flowc_cgen_cc_is_name(arena, src, up, root) == 1 and up[0].dims > steps[0] {
             s.dims = up[0].dims - steps[0]
         }
+    }
+    let before: i32 = flowc_cgen_cc_seen(src, &s)
+    if before > 0 {
+        return if before == 1 { 0 } else { CC_LEAVES }
     }
     return flowc_cgen_cc_node(w, st, arena, src, &s, arena.nodes[up[0].f].c) & (CC_WRITES | CC_LEAVES)
 }
@@ -7376,8 +7420,11 @@ function flowc_cgen_cc_bind(w: ptr<CgenBuf>, st: ptr<CcState>, arena: AstArena, 
     if t == AST_NONE or (ty != AST_NONE and flowc_cgen_is_sized_array(arena, src, flowc_cgen_cc_alias(arena, src, ty)) == 1) {
         return
     }
-    let mut top: CcScan = CcScan { f: f, ns: 0, ne: 0, dims: 0 - 1, structs: 0, plain: 0, up: null }
+    let seen: ptr<CcSeen> = malloc(CC_SEEN_BYTES) as ptr<CcSeen>
+    seen[0].len = 0
+    let mut top: CcScan = CcScan { f: f, ns: 0, ne: 0, dims: 0 - 1, structs: 0, plain: 0, up: null, seen: seen }
     flowc_cgen_cc_mark(w, arena, f, t, flowc_cgen_cc_bound(w, st, arena, src, &top, name, ty, value), typed[0])
+    free(seen as ptr<u8>)
 }
 
 # Mark the copies the body of `f` needs, from `id` on along its `next` chain.
