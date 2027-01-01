@@ -19,7 +19,8 @@ import .ast { AstArena, AST_NONE, AST_FN, AST_CALL, AST_IDENT, AST_EXPORT, AST_L
 import .parser { flowc_parser_new, flowc_parser_free, flowc_parse_program, Parser }
 import .fileio { flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap }
 import .resolve { flowc_resolve_gather, flowc_resolve_project_root, flowc_resolve_dirname, flowc_expand_all_in_place }
-import .cgen { flowc_cgen_is_libc_symbol, flowc_cgen_is_flow_api }
+import .cgen { flowc_cgen_is_flow_api }
+import .c_names { flowc_cgen_is_libc_symbol }
 
 extern {
     function getenv(name: string) -> string

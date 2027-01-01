@@ -398,7 +398,9 @@ function main() -> i32 {
     hdrs(hdr, "deploy")
 
     # Sixth module: cgen.flow, including its host IO helpers.
-    compile_module(host, "cgen", "token ast ast_index fileio effects proof_lower attributes sort_plans sort_sites type_id noalias region deploy")
+    compile_module(host, "c_names", "ast")
+    hdrs(hdr, "c_names")
+    compile_module(host, "cgen", "token ast ast_index fileio effects proof_lower attributes sort_plans sort_sites type_id noalias region deploy c_names")
     let cg: ptr<ProcStrs> = sl_of3("flowc_cgen_emit", "flowc_cgen_emit_ex", "typedef struct CgenBuf")
     sl_push2(cg, "#include <string.h>", " % ")
     module_needs("cgen", cg)
@@ -479,7 +481,7 @@ function main() -> i32 {
     # How many jobs a build may run at once.
     compile_module(host, "jobs", "")
     hdrs(hdr, "jobs")
-    compile_module(host, "resolve", "token ast ast_index lexer parser fileio denotation version field_dsl enum_payload derive refine array_size embed finite old_paths cap_state task_blocks sugar fails bytebuf forms_lower dynamics_dsl flow_blocks fir_node fir_lower biquad_lower dsp_forms shader_dsl effects proof_lower sort_plans cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile jobs")
+    compile_module(host, "resolve", "token ast ast_index lexer parser fileio denotation version field_dsl enum_payload derive refine array_size embed finite old_paths cap_state task_blocks sugar fails bytebuf forms_lower dynamics_dsl flow_blocks fir_node fir_lower biquad_lower dsp_forms shader_dsl effects proof_lower sort_plans c_names cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile jobs")
     let rs: ptr<ProcStrs> = sl_of3("flowc_bundle_emit", "flowc_bundle_typecheck", "flowc_resolve_sibling_path")
     sl_push(rs, "flowc_resolve_dirname")
     module_needs("resolve", rs)

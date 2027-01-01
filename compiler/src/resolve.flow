@@ -46,7 +46,8 @@ import .cap_state { flowc_cap_state_expand_in_place }
 import .bytebuf { bb_has_text }
 import .sugar { flowc_interp_expand_in_place, flowc_tuple_expand_in_place }
 import .fails { flowc_fails_expand_in_place }
-import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads, flowc_cgen_is_libc_symbol }
+import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads }
+import .c_names { flowc_cgen_is_libc_symbol }
 import .ast_index { flowc_ast_index_build, flowc_ast_index_free }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
