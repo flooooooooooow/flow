@@ -4,15 +4,15 @@ Flow has no announced date for full stability across the language, libraries and
 
 ## Which version can I use?
 
-As of January 1, 2027, [v2.0.0](https://github.com/flooooooooooow/flow/releases/tag/v2.0.0) is the latest published Flow release. GitHub published it on October 13. The September 27 date in the [changelog](CHANGELOG.md) belongs to the notes. The December 31 entry describes the 2.1.0 source tree with compiler 0.12.0. Check [published releases](https://github.com/flooooooooooow/flow/releases) for a tag and downloads before upgrading.
+[v2.1.2](https://github.com/flooooooooooow/flow/releases/tag/v2.1.2), published on January 1, 2027, is the latest Flow release. It has compiler 0.12.0. The [changelog](CHANGELOG.md) lists its changes under 2.1.0, because the first two 2.1 tags were never published. Check [published releases](https://github.com/flooooooooooow/flow/releases) for a tag and downloads before upgrading.
 
 The [compatibility policy](https://github.com/flooooooooooow/flow/blob/main/STABILITY.md) makes a specific promise for Stable surfaces in 1.x. Experimental features can change. Reserved features describe future work and internal interfaces belong to the implementation. The 1.x promise alone gives no guarantee for a 2.x dependency.
 
 For a production build, pin the tag or commit and record the compiler revision separately. Check the [maturity checklist](maturity.md) for the features you rely on. Run your tests on the target and backend you ship, then compare the results with the candidate build. See [release qualification](release-qualification.md) for the platform checks.
 
-## 2.1.0
+## 2.1.2
 
-The source notes cover HTTP clients and servers, TLS, JSON queries and compile-time file embedding. Tests can enumerate values of a type or explore reachable model states. The runner can split work across machines.
+The release covers HTTP clients and servers, TLS, JSON queries and compile-time file embedding. Tests can enumerate values of a type or explore reachable model states. The runner can split work across machines.
 
 Check these changes before moving an application.
 
