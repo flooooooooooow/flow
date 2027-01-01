@@ -233,3 +233,48 @@ buffer. `two calls` is the two filters by hand.
 | AArch64 | 256 | 2.15 | 1.28 |
 | AArch64 | 1024 | 1.86 | 1.06 |
 | AArch64 | 8192 | 1.78 | 0.99 |
+
+## Inner loops, AArch64
+
+64 taps from a pointer. cc (Ubuntu 13.3.0) `-O3`, Flow compiler and project
+`5abc582bc`, run
+https://github.com/flooooooooooow/flow/actions/runs/53121766053.
+
+`form=ring`, one output a pass. Each tap tests for the wrap and computes the
+wrapped index:
+
+```
+.L44:
+        cmp     w4, 63
+        ble     .L41
+        sub     w6, w4, #64
+        ldr     s1, [x5], 4
+        add     w4, w4, 1
+        ldr     s2, [x19, w6, sxtw 2]
+        fmadd   s0, s2, s1, s0
+        cmp     x5, x7
+        bne     .L44
+```
+
+The default form, 16 outputs a pass. No wrap test and no index to wrap:
+
+```
+.L171:
+        ldp     q9, q8, [x0, -16]
+        ldp     q6, q4, [x0, 16]
+        sub     x0, x0, #4
+        ld1r    {v2.4s}, [x1], 4
+        fmla    v5.4s, v9.4s, v2.4s
+        fmla    v3.4s, v8.4s, v2.4s
+        fmla    v1.4s, v6.4s, v2.4s
+        fmla    v0.4s, v4.4s, v2.4s
+        cmp     x2, x1
+        bne     .L171
+```
+
+The `fmadd` and `fmla` instructions come from the command. `cc -O3` without
+`-std=c11` is GNU mode, where GCC fuses a product with a sum on AArch64 even
+across two statements. `flow` builds with `-std=c11` and does not fuse. The
+timings in this file were also built with `cc -O3`, for the Flow output and
+the scalar C alike. The x86-64 listing of the default form has no wrap test
+either. The x86-64 ring loop was not captured.

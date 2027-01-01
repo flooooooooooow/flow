@@ -224,7 +224,8 @@ The default is strict. Every product and every sum is rounded on its own, no
 sum is reordered and no term is removed. The compiler names each product so
 that no C compiler and no backend fuses it with a sum. The forms then give the
 same bits, and so do x86-64 and AArch64, C and MLIR. Building the C with
-`-ffp-contract=fast` or `-ffast-math` gives this up.
+`-ffp-contract=fast` or `-ffast-math` gives this up. GCC in its default GNU
+mode is such a build on AArch64. `flow` passes `-std=c11`.
 
 A recognised loop keeps the bits of the loop as written. The generated code
 tests at run time whether the build fuses a product with a sum. Where it does,
