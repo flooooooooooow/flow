@@ -14,6 +14,9 @@ on:
       - 'tests/lang/test_windows_runtime_link.flow'
       - 'tests/lang/test_fiber_state.flow'
       - 'tests/lang/test_netpoll_socket.flow'
+      - 'tests/runtime/**'
+      - 'examples/concurrency/**'
+      - 'benchmarks/concurrency/**'
       - '.github/workflows/windows-qualification.yml'
   push:
     branches: [main]
@@ -27,6 +30,9 @@ on:
       - 'tests/lang/test_windows_runtime_link.flow'
       - 'tests/lang/test_fiber_state.flow'
       - 'tests/lang/test_netpoll_socket.flow'
+      - 'tests/runtime/**'
+      - 'examples/concurrency/**'
+      - 'benchmarks/concurrency/**'
       - '.github/workflows/windows-qualification.yml'
   workflow_dispatch:
 
@@ -152,9 +158,11 @@ jobs:
           $env:CC = 'clang'
           Remove-Item Env:FLOW_CLI_ROOT -ErrorAction SilentlyContinue
           function Invoke-Bounded($exe) {
-            $p = Start-Process -FilePath $exe -PassThru -NoNewWindow
+            $log = "$exe.out"
+            $p = Start-Process -FilePath $exe -PassThru -NoNewWindow -RedirectStandardOutput $log
             $null = $p.Handle
             if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "$exe timed out" }
+            Get-Content $log | Write-Host
             if ($p.ExitCode -ne 0) { throw "$exe exited $($p.ExitCode)" }
           }
           Invoke-Bounded (Join-Path $repo 'build\native cli\link-probe.exe')
@@ -166,7 +174,10 @@ jobs:
             'tests/lang/test_netpoll_socket', 'examples/concurrency/fiber_suspend',
             'examples/concurrency/gomaxprocs', 'examples/concurrency/fiber_netpoll',
             'examples/concurrency/tcp_echo_once', 'examples/concurrency/http_hello',
-            'examples/concurrency/http_fiber')
+            'examples/concurrency/http_fiber', 'benchmarks/concurrency/fiber_fanout',
+            'benchmarks/concurrency/chan_pingpong', 'benchmarks/concurrency/chan_pingpong_fiber')
+          # NAME|TEXT: a line the program must print.
+          $expected = Get-Content (Join-Path $repo 'tests\runtime\windows\expected.txt')
           $cli = Join-Path $repo 'build\native cli\flow.exe'
           $failed = @()
           foreach ($backend in @('c', 'mlir')) {
@@ -181,6 +192,12 @@ jobs:
                 $out = Join-Path $env:FLOW_BUILD_ROOT (Split-Path $test -Leaf)
                 if (-not (Test-Path "$out.exe")) { Copy-Item $out "$out.exe" }
                 Invoke-Bounded "$out.exe"
+                $printed = [string](Get-Content -Raw "$out.exe.out")
+                $name = Split-Path $test -Leaf
+                foreach ($line in $expected) {
+                  $n, $text = $line -split '\|', 2
+                  if ($n -eq $name -and -not $printed.Contains($text)) { throw "did not print: $text" }
+                }
                 Remove-Item Env:FLOW_MAXPROCS
               } catch {
                 Write-Host $_
