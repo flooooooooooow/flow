@@ -5570,6 +5570,14 @@ function mlg_whole_const_array(m: ptr<Mlg>, an: i32, ft: i32, at: i32) -> i32 {
 # stack. Above 64 KiB it comes from the heap (#2126).
 function mlg_emit_const_array_copy(m: ptr<Mlg>, c: i32) -> i32 {
     let la: i32 = mlg_llarr_from_ft(m, m[0].arena.nodes[c].a, c)
+    let g: i32 = mlg_emit_const_array_addr(m, c)
+    let buf: i32 = mlg_emit_llarr_buf(m, la)
+    mlg_emit_memcpy(m, buf, g, m[0].la_n[la - MT_LLARR] * mlg_elem_bytes(m, m[0].la_elem[la - MT_LLARR]))
+    return buf
+}
+
+# The constant's own storage.
+function mlg_emit_const_array_addr(m: ptr<Mlg>, c: i32) -> i32 {
     mlg_const_array_mark_used(m, c)
     let g: i32 = mlg_new_val(m, MT_PTR)
     mlg_line(m)
@@ -5578,9 +5586,8 @@ function mlg_emit_const_array_copy(m: ptr<Mlg>, c: i32) -> i32 {
     mlg_span(m, mlg_ns(m, c), mlg_ne(m, c))
     mlg_s(m, " : !llvm.ptr")
     mlg_nl(m)
-    let buf: i32 = mlg_emit_llarr_buf(m, la)
-    mlg_emit_memcpy(m, buf, g, m[0].la_n[la - MT_LLARR] * mlg_elem_bytes(m, m[0].la_elem[la - MT_LLARR]))
-    return buf
+    m[0].v_llarr[g] = mlg_llarr_from_ft(m, m[0].arena.nodes[c].a, c)
+    return g
 }
 
 # 1 when `e` is the name of `p`, written inside `fnode`.
@@ -5744,6 +5751,61 @@ function mlg_ptr_use(m: ptr<Mlg>, fnode: i32, p: i32, id: i32, depth: i32) -> i3
         x = m[0].arena.nodes[x].next
     }
     return use
+}
+
+# 1 when the tree from `id` on, with its `next` chain, may write through the
+# pointer `p` of `fnode`, or hands it to code that is not followed here. 0
+# means the function only reads it (#2729). `p` points to numbers.
+function mlg_may_write(m: ptr<Mlg>, fnode: i32, p: i32, id: i32, depth: i32) -> i32 {
+    if depth > 6 { return 1 }
+    let mut x: i32 = id
+    while x != AST_NONE and x >= 0 {
+        let k: i32 = mlg_kind(m, x)
+        let a: i32 = m[0].arena.nodes[x].a
+        let b: i32 = m[0].arena.nodes[x].b
+        if k == AST_ASSIGN {
+            let mut t: i32 = a
+            while mlg_kind(m, t) == AST_INDEX or mlg_kind(m, t) == AST_FIELD_ACCESS or mlg_kind(m, t) == AST_UNARY or mlg_kind(m, t) == AST_CAST {
+                t = m[0].arena.nodes[t].a
+            }
+            if t != a and mlg_holds_ptr(m, fnode, p, t, depth) == 1 { return 1 }
+            # Only `p = p + 1` keeps the pointer where it is followed.
+            if mlg_names_param(m, fnode, p, a) == 0 and mlg_holds_ptr(m, fnode, p, b, depth) == 1 { return 1 }
+        }
+        if k == AST_LET and x != p and mlg_holds_ptr(m, fnode, p, b, depth) == 1 {
+            if mlg_may_write(m, fnode, x, m[0].arena.nodes[fnode].c, depth + 1) == 1 { return 1 }
+        }
+        if k == AST_CALL {
+            let cf: i32 = mlg_find_fn_call(m, x, mlg_find_fn(m, mlg_ns(m, x), mlg_ne(m, x)))
+            let mut f: i32 = AST_NONE
+            if cf >= 0 { f = m[0].fn_node[cf] }
+            let mut body: i32 = AST_NONE
+            let mut q: i32 = AST_NONE
+            if f != AST_NONE {
+                body = m[0].arena.nodes[f].c
+                q = m[0].arena.nodes[f].a
+            }
+            let mut arg: i32 = a
+            while arg != AST_NONE {
+                # A method receiver such as `p[i]` is passed by address.
+                let by_place: bool = q != AST_NONE and mlg_place_in(m, fnode, p, arg) == 1 and mlg_ft_is_pointer(m, m[0].arena.nodes[q].a) == 1
+                if by_place or mlg_holds_ptr(m, fnode, p, arg, depth) == 1 {
+                    if body == AST_NONE or q == AST_NONE { return 1 }
+                    if (f != fnode or q != p) and mlg_may_write(m, f, q, body, depth + 1) == 1 { return 1 }
+                }
+                arg = m[0].arena.nodes[arg].next
+                if q != AST_NONE { q = m[0].arena.nodes[q].next }
+            }
+        }
+        if k == AST_MATCH and mlg_holds_ptr(m, fnode, p, a, depth) == 1 { return 1 }
+        # A lambda that captures `p` is not followed.
+        if k == AST_FN and mlg_tree_names(m, fnode, p, m[0].arena.nodes[x].c) == 1 { return 1 }
+        if k != AST_TYPE and k != AST_FN {
+            if mlg_may_write(m, fnode, p, a, depth) == 1 or mlg_may_write(m, fnode, p, b, depth) == 1 or mlg_may_write(m, fnode, p, m[0].arena.nodes[x].c, depth) == 1 { return 1 }
+        }
+        x = m[0].arena.nodes[x].next
+    }
+    return 0
 }
 
 # 1 when the tree from `id` on names `p`.
@@ -6245,12 +6307,22 @@ function mlg_emit_call_in(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
                 pn2 = mlg_chain_at(m, params, ai)
                 cbk = mlg_callback_target(m, an, exp[ai])
             }
-            # A const array given to a callee that keeps the pointer.
+            # A const array given to a callee that only reads it (`own`), or
+            # one that writes it and keeps the pointer (`kept`).
+            let mut own: i32 = AST_NONE
             let mut kept: i32 = AST_NONE
             let mut use: i32 = 0
             if pn2 != AST_NONE and m[0].arena.nodes[fnode].c != AST_NONE {
                 kept = mlg_const_array_arg(m, an, pn2)
-                if kept != AST_NONE { use = mlg_ptr_use(m, fnode, pn2, m[0].arena.nodes[fnode].c, 0) }
+                if kept != AST_NONE {
+                    let kla: i32 = mlg_llarr_from_ft(m, m[0].arena.nodes[kept].a, kept)
+                    if mlg_is_llarr_mt(m[0].la_elem[kla - MT_LLARR]) == 0 and mlg_may_write(m, fnode, pn2, m[0].arena.nodes[fnode].c, 0) == 0 {
+                        own = kept
+                        kept = AST_NONE
+                    } else {
+                        use = mlg_ptr_use(m, fnode, pn2, m[0].arena.nodes[fnode].c, 0)
+                    }
+                }
                 if use % 2 == 0 { kept = AST_NONE }
             }
             # A const array inside the argument, as in `f(View { p: TABLE })`.
@@ -6258,7 +6330,14 @@ function mlg_emit_call_in(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
             if kept == AST_NONE and pn2 != AST_NONE and m[0].arena.nodes[fnode].c != AST_NONE and mlg_kind(m, an) != AST_IDENT and mlg_tree_names_const(m, an) == 1 {
                 m[0].hold = mlg_ptr_use(m, fnode, pn2, m[0].arena.nodes[fnode].c, 0)
             }
-            if pn2 != AST_NONE and mlg_ft_is_span(m, m[0].arena.nodes[pn2].a) == 1 {
+            let spanned: bool = pn2 != AST_NONE and mlg_ft_is_span(m, m[0].arena.nodes[pn2].a) == 1
+            if own != AST_NONE and (spanned or exp[ai] == MT_PTR) {
+                vals[ai] = mlg_emit_const_array_addr(m, own)
+                if spanned {
+                    let la: i32 = mlg_llarr_from_ft(m, m[0].arena.nodes[own].a, own)
+                    vals[ai] = mlg_build_span(m, vals[ai], mlg_const_int(m, m[0].la_n[la - MT_LLARR], MT_I64), an)
+                }
+            } elif spanned {
                 if kept != AST_NONE {
                     let buf: i32 = mlg_emit_kept_copy(m, kept, use)
                     let la: i32 = mlg_llarr_from_ft(m, m[0].arena.nodes[kept].a, kept)
@@ -8375,8 +8454,29 @@ function mlg_emit_llarr_value(m: ptr<Mlg>, e: i32, la: i32) -> i32 {
     if m[0].err != 0 {
         return V_NONE
     }
+    let from: i32 = mlg_vllarr(m, v)
+    let vt: i32 = mlg_vty(m, v)
+    if mlg_is_int_mt(et) == 1 or mlg_is_float_mt(et) == 1 {
+        # A named row of another number type or length: convert each element
+        # and leave the rest zero.
+        let n: i32 = m[0].la_n[la - MT_LLARR]
+        let mut other: bool = false
+        if from != 0 {
+            other = from != la
+        } elif mlg_is_memref_mt(vt) == 1 {
+            other = m[0].mr_elem[vt - MT_MEMREF] != et or m[0].mr_n[vt - MT_MEMREF] != n
+        }
+        if other {
+            let row: i32 = mlg_memref_of(m, et, n)
+            let buf: i32 = mlg_emit_memref_buf(m, row, n, 0)
+            mlg_fill_row(m, buf, v, row, mlg_expr_ft(m, e))
+            return mlg_load(m, mlg_cast(m, buf, row, MT_PTR), la)
+        }
+    }
     return mlg_llarr_loaded(m, v, mlg_val_mt(m, v, e), la)
 }
+
+function mlg_fill_row(m: ptr<Mlg>, dst: i32, src: i32, mt: i32, ft: i32)
 
 function mlg_row_store(m: ptr<Mlg>, dst: i32, mt: i32, ix: i32, value: i32)
 
