@@ -65,13 +65,16 @@ async function inventory() {
 export async function showMap(root, anchor) {
     const rows = await inventory();
     // Index the published library directory before the wiki wraps its table.
-    for (const tr of root.querySelectorAll('#engineering-libraries + p + table tbody tr')) {
+    const table = root.querySelector('#repositories-by-domain ~ table');
+    const repos = [];
+    for (const tr of table?.querySelectorAll('tbody tr') || []) {
         const [domain, library, scope] = tr.cells;
         const link = library?.querySelector('a');
         if (!link || !scope) continue;
-        rows.push({layer:'Libraries', domain:domain.textContent, name:link.textContent,
+        repos.push({layer:'Repositories', domain:domain.textContent, name:link.textContent,
             url:link.href, alias:link.href.split('/').filter(Boolean).pop(), detail:scope.textContent, members:[]});
     }
+    rows.unshift(...repos);
     const map = root.querySelector('#flow-map');
     const input = make('input');
     input.type = 'search';
@@ -102,7 +105,14 @@ export async function showMap(root, anchor) {
     const crumb = make('output');
     map.append(input, crumb, tree);
     const slug = row => headingSlug(row.layer + '-' + row.domain);
-    let selected = rows.find(r => slug(r) === anchor) || rows.find(r => r.domain === 'Audio and DSP') || rows[0];
+    const previous = {
+        'libraries-audio-and-dsp':'repositories-audio-and-dsp',
+        'libraries-application-ui':'repositories-graphics-and-ui',
+        'libraries-vehicle-simulation':'repositories-simulation',
+        'libraries-rendering-and-telemetry':'repositories-graphics-and-ui'
+    };
+    let selected = rows.find(r => slug(r) === (previous[anchor] || anchor)) ||
+        repos.find(r => r.domain === 'Language') || rows[0];
 
     function branches(col, label, subset, field) {
         col.replaceChildren(make('small',label));
@@ -126,7 +136,7 @@ export async function showMap(root, anchor) {
         const matches = [];
         for (const row of rows) {
             const fields = [row.name, displayName(row.name), row.alias || "", row.domain, row.layer];
-            if (row.layer === 'Libraries') fields.push(row.detail);
+            if (row.layer === 'Repositories') fields.push(row.detail);
             if (!q || fields.some(v => v.toLowerCase().includes(q))) {
                 matches.push(row);
             } else {
@@ -148,7 +158,7 @@ export async function showMap(root, anchor) {
         branches(domains,'Domain',group,'domain');
         leaves.replaceChildren(make('small',selected.domain));
         for (const row of list.sort((a,b) => a.name.localeCompare(b.name))) {
-            const label = row.name.startsWith('std.') || /[_-]/.test(row.name) || row.layer === 'Implementation'
+            const label = row.layer === 'Repositories' ? row.name : row.name.startsWith('std.') || /[_-]/.test(row.name) || row.layer === 'Implementation'
                 ? displayName(row.name) : row.name;
             const a = make('a',label);
             if (label !== row.name) a.title = row.name;
