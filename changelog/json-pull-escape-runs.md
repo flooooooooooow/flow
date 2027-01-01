@@ -1,0 +1,1 @@
+- std.json_pull decodes a run of escapes, such as two newlines, without a new scan between them.

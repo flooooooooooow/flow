@@ -565,7 +565,8 @@
                         <p>The browser button uses a client-side interpreter only. FLOW's real path is the self-hosted Flow compiler → C → native. Save the editor contents as <code>main.flow</code> and run:</p>
                         <pre>git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow install --path
+export PATH="$PWD:$PATH"
+flow install --path
 # paste the editor contents into main.flow, then:
 flow run main.flow</pre>
                         <p>Advanced: <code>flow build main.flow</code> builds a native executable; <code>flow mlir main.flow</code> emits MLIR.</p>

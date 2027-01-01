@@ -43,14 +43,23 @@ too, though their names only ever carried a number.
 ## Build ids and crash reports
 
 `flow compile --symbol-key` writes the map to `build/NAME.symbols.map` and
-records the checksum of the executable in it, stripped and unstripped.
+records the checksum of the executable in it, stripped and unstripped. With
+`--strip` the build also writes `#line` directives and debug information, so
+the unstripped copy knows the `.flow` lines and the shipped file does not.
 
 ```bash
 ./flow tool symbolicate build/app.symbols.map build/app crash.txt
 ```
 
-A map from another build is refused. The build id is a checksum of the file,
-so signing the executable afterwards changes it.
+For each `app(+0x...)` frame in the report, the form glibc's
+`backtrace_symbols` prints, the tool adds the function and line from
+`app.unstripped`, inlined callers included, and puts the Flow names back. It
+uses `addr2line` on Linux and `atos` on macOS. A map or an unstripped file
+from another build is refused. The build id is a checksum of the file, so
+signing the executable afterwards changes it.
+
+The MLIR backend writes no debug information. Its frames resolve to a
+function name without a Flow line.
 
 ## Separate objects
 
@@ -62,9 +71,10 @@ link fails, as it does without a key.
 ## What keeps its name
 
 `extern` declarations, `main`, `@flow_api` functions, names starting `flow_`
-or `__`, C library names, generic functions, names given to `--keep-symbol`,
-and any function whose spelling also names something else, such as a local or
-a field. `flow_export_NAME` aliases keep their spelling. The map lists each
+or `__`, C library names, names written in `@cEmbed` C, names given to
+`--keep-symbol`, and any function whose spelling also names something else,
+such as a local or a field. Each specialization of a generic function gets
+its own opaque name. `flow_export_NAME` aliases keep their spelling. The map lists each
 preserved function and why.
 
 Keep a function that C code in a package, `dlsym` or a string lookup calls by
@@ -74,9 +84,17 @@ name.
 
 The map and the unstripped executable are private build records. Do not ship
 them. The map turns an emitted name in a crash report back into the Flow
-name. Source lines need the debug information too: build with
-`FLOW_CFLAGS=-g` and keep `NAME.unstripped`. Keep the key if a later build
+name. Keep `NAME.unstripped` for source lines. Keep the key if a later build
 must give the same names.
+
+## Routes
+
+| Route | With a key |
+|---|---|
+| C program, C `--library` unit | renamed |
+| CPU MLIR | renamed |
+| Wasm, `--mlir-gpu`, `@gpu` kernels, BPF, JavaScript, shader, Rust binding, C header | refused |
+| `--tune` with `--symbol-key` | refused |
 
 ## Limits
 
@@ -86,8 +104,5 @@ must give the same names.
   they are not renamed. Error and trace messages can name functions.
 - A function or static whose name is also a member name anywhere in the
   emitted C keeps it.
-- Routes: native C and CPU MLIR. Wasm, GPU (`@gpu` kernels and
-  `--mlir-gpu`), BPF, JavaScript, shader, Rust binding and C header builds
-  refuse the key.
 - Objects built with different keys are not checked against each other.
 - `--strip` runs the platform `strip`. Check signing and packaging after it.

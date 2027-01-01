@@ -27,7 +27,7 @@ a control to see its WebAssembly call and read the Flow entry point.
 The browser adapter also handles DOM updates, audio and input. The graph
 illustrates compiler invalidation rules. Editing it does not invoke a compiler.
 
-Run `./flow tool blood_compare` from the repository root to list file lengths
+Run `flow tool blood_compare` from the repository root to list file lengths
 including tests and comments, check the generated page and run the Flow tests.
 Blood's combined examples file maps to three Flow files. The excerpts omit
 setup code. Matching the examples establishes behaviour on those inputs.
@@ -217,7 +217,7 @@ struct Orbit {
 function describe(o: Orbit) -> string {
     let noun: string = if o.moons == 1 { "moon" } else { "moons" }
     let state: string = if o.rings { "on" } else { "off" }
-    return "" + o.moons + " " + noun + ", rings " + state
+    return "${o.moons} ${noun}, rings ${state}"
 }
 
 # Exit status: 0 on success, 2 for a usage error.
@@ -583,43 +583,44 @@ import "stdlib/sys.flow"
 
 import std.sum
 
-function save_note(path: string, body: string) -> Result<u64, i32> with Fs, Clock {
+struct IoError { code: i32 }
+
+function save_note(path: string, body: string) -> u64 with Fs, Clock fails { IoError } {
     let ts: u64 = Clock.now()
     let err: i32 = Fs.write_atomic(path, body)
-    if err != IO_OK { return Result.Err(err) }
-    return Result.Ok(ts)
+    if err != IO_OK { fail IoError { code: err } }
+    return ts
 }
 ```
 
 ```flow ignore="excerpt; tests/scripts/blood_examples.flow compiles and runs the file" from="examples/blood/notes.flow"
     # "save a note"
     handle Fs, Clock with MemFs(), FixedClock {
-        match save_note("/a.txt", "hi") {
-            Result.Ok(ts) => { if ts != 0 { fail = 1 } }
-            Result.Err(err) => { fail = 2 }
-        }
+        try {
+            let ts = save_note("/a.txt", "hi")?
+            if ts != 0 { bad = 1 }
+        } catch { IoError => { bad = 2 } }
     }
-    if fail != 0 { return fail }
+    if bad != 0 { return bad }
 
     # "a failed save keeps the original note"
     handle Fs, Clock with SimFs(2, 0 - 1), FixedClock {     # write 2 fails
-        if Fs.write("/note", "first") != IO_OK { fail = 3 }
-        match save_note("/note", "second") {
-            Result.Ok(ts) => { fail = 4 }
-            Result.Err(err) => { if err != IO_ERROR { fail = 5 } }
-        }
-        if strcmp(Fs.read_text("/note"), "first") != 0 { fail = 6 }
+        if Fs.write("/note", "first") != IO_OK { bad = 3 }
+        try {
+            save_note("/note", "second")?
+            bad = 4
+        } catch { IoError(e) => { if e.code != IO_ERROR { bad = 5 } } }
+        if strcmp(Fs.read_text("/note"), "first") != 0 { bad = 6 }
     }
-    if fail != 0 { return fail }
+    if bad != 0 { return bad }
     println("save_note: saved in memory, and a failed save kept the first note")
     return 0
-}
 ```
 
 </div>
 </div>
 
-Blood's `needs { Fs, Clock }` is Flow's `with Fs, Clock`. `provide` is `handle ... with ...`. Blood's `fails { IoError }` is a `Result<u64, i32>` here, the generic enum from `std.sum`, and each `?` is a `match`. The effects and their handlers are in `lib/stdlib/sys.flow`, as Blood's are in `std.sys`. `MemFs()` and `SimFs(eio_at, space)` hold state: each install starts with no files, and `SimFs(2, 0 - 1)` fails its second write.
+Blood's `needs { Fs, Clock }` is Flow's `with Fs, Clock`. `provide` is `handle ... with ...`. `fails { IoError }`, `?`, `try` and `catch` are written the same way. Flow lowers them to `Result` from `std.sum`, and `fail` raises one. The effects and their handlers are in `lib/stdlib/sys.flow`, as Blood's are in `std.sys`. `MemFs()` and `SimFs(eio_at, space)` hold state: each install starts with no files, and `SimFs(2, 0 - 1)` fails its second write.
 
 ## incremental compilation
 
@@ -1053,6 +1054,13 @@ In WebAssembly at Flow `fd8a756cc`, Blood was 2.14 times faster on CSV parse,
 JSON lines (0.86). The
 [receipt](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2027-01-01-x86-rows)
 has the machines, the inputs and the raw lines.
+
+A later run at Flow `f7c8b5eaa` measured the codecs again. Flow time over
+Blood time was 1.10 for deflate level 6, 0.96 for inflate, 1.72 for JPEG
+decode and 1.09 for the JSON walk. Built for x86-64-v3, as Blood is, Flow
+was at 1.07, 0.95, 1.30 and 1.07. Blood wrote 0.3 percent fewer bytes. The
+[receipt](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2027-01-01-x86-codecs)
+has the raw lines.
 
 ## Historical measurements
 

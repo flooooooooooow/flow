@@ -1,9 +1,6 @@
 # Demo Showcase
 
-Flow's visual output is organised in three layers: a **demo** is one runnable thing; 
-a **gallery** collects related demos; this **showcase** is the curated cross-section. 
-That separation keeps the Wiki useful when the example corpus grows instead of turning 
-every page into one enormous list.
+Each gallery links a recording to its source program and run instructions. Browse [external projects](#built-with-flow) or [explore the ecosystem](../ecosystem.md).
 
 <div class="demo-gallery-summary">
   <span><strong>12</strong> visual collections</span>
@@ -13,9 +10,6 @@ every page into one enormous list.
 </div>
 
 ## Start here
-
-Six collections that show the range of the language without making you understand the 
-documentation hierarchy first.
 
 <div class="demo-showcase-grid">
 <article class="demo-collection-card demo-collection-featured">
@@ -260,9 +254,11 @@ documentation hierarchy first.
 
 ## Built with Flow
 
-Programs, libraries and tools written in Flow, outside this repository.
+These projects have their own repositories and release schedules. Open a project for its implementation and build requirements.
 
-<div class="demo-collection-grid">
+### Projects: Systems through time
+
+<div class="project-directory">
 <article class="demo-collection-card">
   <a class="demo-collection-media" href="https://godofecht.github.io/lsystem-ecosystem/" aria-label="Open L-System Ecosystem in the browser">
     <img src="lsystem_ecosystem/aerial.png" alt="A hillside of L-system trees, herbs and grasses above a river" loading="lazy">
@@ -273,18 +269,6 @@ Programs, libraries and tools written in Flow, outside this repository.
     <p>Plants grown from L-systems, the insects that pollinate them, and the creatures that eat their fruit, whose bodies are grown from L-systems too. Each lives, breeds and dies, and passes its genes on with small changes.</p>
     <div class="demo-collection-meta"><span>first person</span><span>gfx · native + WASM</span></div>
     <div class="demo-collection-links"><a class="demo-collection-open" href="https://godofecht.github.io/lsystem-ecosystem/">Play in the browser →</a></div>
-  </div>
-</article>
-<article class="demo-collection-card">
-  <a class="demo-collection-media" href="https://godofecht.github.io/doom-flow/" aria-label="Open Doom in Flow">
-    <img src="projects/doom-flow.jpg" alt="The DOOM.FLOW title screen with a Boot Doom button" loading="lazy">
-  </a>
-  <div class="demo-collection-body">
-    <div class="demo-collection-kicker">Games</div>
-    <h3><a href="https://godofecht.github.io/doom-flow/">Doom in Flow</a></h3>
-    <p>The Doom engine ported to the Flow programming language. Compiled from Flow source through MLIR to WebAssembly.</p>
-    <div class="demo-collection-meta"><span>playable</span><span>MLIR → WASM</span></div>
-    <div class="demo-collection-links"><a class="demo-collection-open" href="https://godofecht.github.io/doom-flow/">Play in the browser →</a><a class="demo-collection-source" href="https://github.com/godofecht/doom-flow">Source</a></div>
   </div>
 </article>
 <article class="demo-collection-card">
@@ -347,6 +331,28 @@ Programs, libraries and tools written in Flow, outside this repository.
     <div class="demo-collection-links"><a class="demo-collection-open" href="https://godofecht.github.io/embryo-maker-flow/">Open in the browser →</a><a class="demo-collection-source" href="https://github.com/godofecht/embryo-maker-flow">Source</a></div>
   </div>
 </article>
+</div>
+
+### Projects: Games
+
+<div class="project-directory">
+<article class="demo-collection-card">
+  <a class="demo-collection-media" href="https://godofecht.github.io/doom-flow/" aria-label="Open Doom in Flow">
+    <img src="projects/doom-flow.jpg" alt="The DOOM.FLOW title screen with a Boot Doom button" loading="lazy">
+  </a>
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Games</div>
+    <h3><a href="https://godofecht.github.io/doom-flow/">Doom in Flow</a></h3>
+    <p>The Doom engine ported to the Flow programming language. Compiled from Flow source through MLIR to WebAssembly.</p>
+    <div class="demo-collection-meta"><span>playable</span><span>MLIR → WASM</span></div>
+    <div class="demo-collection-links"><a class="demo-collection-open" href="https://godofecht.github.io/doom-flow/">Play in the browser →</a><a class="demo-collection-source" href="https://github.com/godofecht/doom-flow">Source</a></div>
+  </div>
+</article>
+</div>
+
+### Projects: Engineering
+
+<div class="project-directory">
 <article class="demo-collection-card">
   <a class="demo-collection-media" href="https://flooooooooooow.github.io/herbie/" aria-label="Open Herbie">
     <img src="projects/herbie.jpg" alt="A vehicle engineering workbench with a 3D car and suspension readouts" loading="lazy">
@@ -359,6 +365,11 @@ Programs, libraries and tools written in Flow, outside this repository.
     <div class="demo-collection-links"><a class="demo-collection-open" href="https://flooooooooooow.github.io/herbie/">Open in the browser →</a><a class="demo-collection-source" href="https://github.com/flooooooooooow/herbie">Source</a></div>
   </div>
 </article>
+</div>
+
+### Projects: Tools
+
+<div class="project-directory">
 <article class="demo-collection-card">
   <a class="demo-collection-media" href="https://godofecht.github.io/FlowStudio/" aria-label="Open FlowStudio">
     <img src="projects/flowstudio.jpg" alt="An IDE with a file explorer, an editor and a console" loading="lazy">
@@ -371,6 +382,38 @@ Programs, libraries and tools written in Flow, outside this repository.
     <div class="demo-collection-links"><a class="demo-collection-open" href="https://godofecht.github.io/FlowStudio/">Open in the browser →</a><a class="demo-collection-source" href="https://github.com/godofecht/FlowStudio">Source</a></div>
   </div>
 </article>
+<article class="demo-collection-card">
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Tools</div>
+    <h3><a href="https://github.com/godofecht/flow-chimera">flow-chimera</a></h3>
+    <p>A Flow 2.x native port of the orchestration and metacognitive components of Project Chimera.</p>
+    <div class="demo-collection-meta"><span>repository</span><span>native</span></div>
+    <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/godofecht/flow-chimera">View the source →</a></div>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Tools</div>
+    <h3><a href="https://github.com/godofecht/twinwrap">twinwrap</a></h3>
+    <p>Wrap a Rust or Flow library for PyPI and npm from one function list.</p>
+    <div class="demo-collection-meta"><span>repository</span><span>PyPI + npm</span></div>
+    <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/godofecht/twinwrap">View the source →</a></div>
+  </div>
+</article>
+<article class="demo-collection-card">
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Tools</div>
+    <h3><a href="https://github.com/flooooooooooow/flow-skills">flow-skills</a></h3>
+    <p>Skills, references and command-line tools for working on the Flow language with an AI coding assistant.</p>
+    <div class="demo-collection-meta"><span>repository</span><span>CLI</span></div>
+    <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/flooooooooooow/flow-skills">View the source →</a></div>
+  </div>
+</article>
+</div>
+
+### Projects: Machine learning
+
+<div class="project-directory">
 <article class="demo-collection-card">
   <a class="demo-collection-media" href="https://godofecht.github.io/flow-scikit" aria-label="Open flow-scikit">
     <img src="projects/flow-scikit.jpg" alt="The flow-scikit site" loading="lazy">
@@ -408,6 +451,20 @@ Programs, libraries and tools written in Flow, outside this repository.
   </div>
 </article>
 <article class="demo-collection-card">
+  <div class="demo-collection-body">
+    <div class="demo-collection-kicker">Machine learning</div>
+    <h3><a href="https://github.com/godofecht/doom-flow-rl">doom-flow-rl</a></h3>
+    <p>A Flow reinforcement-learning agent for a Doom-like arena. Companion to doom-flow.</p>
+    <div class="demo-collection-meta"><span>repository</span><span>native</span></div>
+    <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/godofecht/doom-flow-rl">View the source →</a></div>
+  </div>
+</article>
+</div>
+
+### Projects: Numerics
+
+<div class="project-directory">
+<article class="demo-collection-card">
   <a class="demo-collection-media" href="https://godofecht.github.io/flow-euler/" aria-label="Open Flow x Project Euler">
     <img src="projects/flow-euler.jpg" alt="A table of Project Euler problems, each marked PASS" loading="lazy">
   </a>
@@ -419,33 +476,11 @@ Programs, libraries and tools written in Flow, outside this repository.
     <div class="demo-collection-links"><a class="demo-collection-open" href="https://godofecht.github.io/flow-euler/">Open the results →</a><a class="demo-collection-source" href="https://github.com/godofecht/flow-euler">Source</a></div>
   </div>
 </article>
-<article class="demo-collection-card">
-  <div class="demo-collection-body">
-    <div class="demo-collection-kicker">Machine learning</div>
-    <h3><a href="https://github.com/godofecht/doom-flow-rl">doom-flow-rl</a></h3>
-    <p>A Flow reinforcement-learning agent for a Doom-like arena. Companion to doom-flow.</p>
-    <div class="demo-collection-meta"><span>repository</span><span>native</span></div>
-    <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/godofecht/doom-flow-rl">View the source →</a></div>
-  </div>
-</article>
-<article class="demo-collection-card">
-  <div class="demo-collection-body">
-    <div class="demo-collection-kicker">Tools</div>
-    <h3><a href="https://github.com/godofecht/flow-chimera">flow-chimera</a></h3>
-    <p>A Flow 2.x native port of the orchestration and metacognitive components of Project Chimera.</p>
-    <div class="demo-collection-meta"><span>repository</span><span>native</span></div>
-    <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/godofecht/flow-chimera">View the source →</a></div>
-  </div>
-</article>
-<article class="demo-collection-card">
-  <div class="demo-collection-body">
-    <div class="demo-collection-kicker">Tools</div>
-    <h3><a href="https://github.com/godofecht/twinwrap">twinwrap</a></h3>
-    <p>Wrap a Rust or Flow library for PyPI and npm from one function list.</p>
-    <div class="demo-collection-meta"><span>repository</span><span>PyPI + npm</span></div>
-    <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/godofecht/twinwrap">View the source →</a></div>
-  </div>
-</article>
+</div>
+
+### Projects: Language
+
+<div class="project-directory">
 <article class="demo-collection-card">
   <div class="demo-collection-body">
     <div class="demo-collection-kicker">Language</div>
@@ -455,6 +490,11 @@ Programs, libraries and tools written in Flow, outside this repository.
     <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/flooooooooooow/flow-idiomatics">View the source →</a></div>
   </div>
 </article>
+</div>
+
+### Projects: Systems
+
+<div class="project-directory">
 <article class="demo-collection-card">
   <div class="demo-collection-body">
     <div class="demo-collection-kicker">Systems</div>
@@ -464,15 +504,11 @@ Programs, libraries and tools written in Flow, outside this repository.
     <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/flooooooooooow/flow-kernel">View the source →</a></div>
   </div>
 </article>
-<article class="demo-collection-card">
-  <div class="demo-collection-body">
-    <div class="demo-collection-kicker">Tools</div>
-    <h3><a href="https://github.com/flooooooooooow/flow-skills">flow-skills</a></h3>
-    <p>Skills, references and command-line tools for working on the Flow language with an AI coding assistant.</p>
-    <div class="demo-collection-meta"><span>repository</span><span>CLI</span></div>
-    <div class="demo-collection-links"><a class="demo-collection-open" href="https://github.com/flooooooooooow/flow-skills">View the source →</a></div>
-  </div>
-</article>
+</div>
+
+### Projects: Editor support
+
+<div class="project-directory">
 <article class="demo-collection-card">
   <div class="demo-collection-body">
     <div class="demo-collection-kicker">Editor support</div>

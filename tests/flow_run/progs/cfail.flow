@@ -1,3 +1,4 @@
+# flow:lenient - the C compiler has to be the one that refuses this
 function main() -> i32 {
     return missing_name
 }

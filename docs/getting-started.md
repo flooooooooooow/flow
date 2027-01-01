@@ -54,21 +54,21 @@ for status.
 ```bash
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow install --path
-flow version
+export PATH="$PWD:$PATH"
+flow install --path
 ```
 
 The requirement is Clang or GCC. `flow run` and `flow compile` use `flowc`, the self-hosted compiler, which the `flow` launcher builds from checked-in C on first use. Python is needed only for the wheel build step of `flow python`.
 
 ### Put `flow` on your PATH
 
-`./flow install --path` is the one command that needs the leading `./`. It
+The export selects the checkout for this terminal. `flow install --path`
 links the checkout's `flow` and `flow-lsp` into `~/.local/bin`, and `flow`
 then runs from any folder. Set `FLOW_INSTALL_BIN` to link into another
 directory:
 
 ```bash
-FLOW_INSTALL_BIN=/usr/local/bin ./flow install --path
+FLOW_INSTALL_BIN=/usr/local/bin flow install --path
 ```
 
 The command edits no shell profile. If the directory is missing from your
@@ -80,6 +80,13 @@ export PATH="$HOME/.local/bin:$PATH"
 
 Add that line to `~/.zshrc` or `~/.bashrc` and open a new terminal. The link
 points at this checkout, so `git pull` updates `flow` with no second install.
+
+Verify the installation from a new terminal.
+
+```bash
+command -v flow
+flow version
+```
 
 Flow projects declare dependencies in `flow.toml`. `flow run` synchronizes the
 nearest project's dependencies automatically, including local `path`
@@ -129,7 +136,7 @@ run, test, and formatting options.
 
 ## Troubleshooting
 
-If `flow` is not found after a source checkout, run `./flow install --path` in the checkout and follow [Put `flow` on your PATH](#put-flow-on-your-path). If Clang/GCC is missing, install Xcode Command Line Tools on macOS with `xcode-select --install`, or `build-essential` on Debian/Ubuntu.
+If `flow` is not found after a source checkout, repeat the PATH export from the checkout root and follow [Put `flow` on your PATH](#put-flow-on-your-path). If Clang/GCC is missing, install Xcode Command Line Tools on macOS with `xcode-select --install`, or `build-essential` on Debian/Ubuntu.
 
 `FLOW_HOST=python` is retired. If an old command or shell profile sets it, `flow` stops with an error. Remove the setting and run the command again.
 

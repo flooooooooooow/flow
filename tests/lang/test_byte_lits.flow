@@ -1,0 +1,66 @@
+# std.byte_dfa sets of literal strings: every match start, length and number
+# against a scan that tries each string at each position.
+import "stdlib/byte_dfa.flow"
+
+extern {
+    function strlen(s: string) -> i64
+}
+
+function bytes(s: string) -> span<u8> {
+    let p: ptr<u8> = s as ptr<u8>
+    return p[0..(strlen(s) as i32)]
+}
+
+const NEEDLES: [string; 8] = ["ab", "abc", "bcd", "d", "cab", "aaaa", "ab", "xyzzy"]
+
+function at(needle: span<u8>, text: span<u8>, i: i32) -> bool {
+    if needle.len > text.len - i { return false }
+    for k in 0 to needle.len {
+        if text[i + k] != needle[k] { return false }
+    }
+    return true
+}
+
+function main() -> i32 {
+    let mut set: ByteLits = bd_lits_new()
+    for p in 0 to 8 {
+        if bd_lits_add(&set, bytes(NEEDLES[p])) != p { return 1 }
+    }
+    if bd_lits_add(&set, bytes("")) != 0 - 1 { return 2 }
+    let alphabet: span<u8> = bytes("abcdxyz")
+    let mut room: [u8; 300]
+    let mut seed: u32 = 12345
+    for round in 0 to 3000 {
+        seed = seed * 1103515245 + 12345
+        let n: i32 = ((seed >> 16) % 300) as i32
+        for i in 0 to n {
+            seed = seed * 1103515245 + 12345
+            room[i] = alphabet[((seed >> 16) % 7) as i32]
+        }
+        let text: span<u8> = room[0..n]
+        let mut from: i32 = 0
+        let mut i: i32 = 0
+        while i < n {
+            # The longest string at i. The first of two equal ones wins.
+            let mut len: i32 = 0
+            let mut which: i32 = 0 - 1
+            for p in 0 to 8 {
+                let w: span<u8> = bytes(NEEDLES[p])
+                if w.len > len and at(w, text, i) {
+                    len = w.len
+                    which = p
+                }
+            }
+            if which < 0 {
+                i = i + 1
+                continue
+            }
+            let m: ByteMatch = bd_lits_find(&set, text, from)
+            if m.at != i or m.len != len or m.pattern != which { return 3 }
+            i = i + len
+            from = i
+        }
+        if bd_lits_find(&set, text, from).at != 0 - 1 { return 4 }
+    }
+    return 0
+}

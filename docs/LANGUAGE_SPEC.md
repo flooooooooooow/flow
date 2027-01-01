@@ -659,6 +659,14 @@ string is read this way when every `${...}` in it is one complete expression,
 so shell text such as `${TMPDIR:-/tmp}` stays as written. `$${` writes a
 literal `${`.
 
+A function can list the types it fails with: `function load(p: string) -> u64
+fails { IoError, Usage }`. In it `return v` succeeds and `fail IoError { }`
+fails. A caller writes `?` at the end of a statement to pass the failure on,
+or puts that statement in `try { } catch { IoError(e) => { } _ => { } }`.
+Dropping the result of such a call is an error. The file has `import std.sum`,
+and the call is an ordinary `Result` to `match`. Such a function cannot yet be
+exported or generic.
+
 A file with `import std.tuple` can write tuples of 2 to 6 values. `(A, B)` is
 a type, `(a, b)` is a value, and `let (a, b) = value` binds each part to a
 name. `_` skips one. The fields are `_0`, `_1` and so on.

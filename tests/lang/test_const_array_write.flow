@@ -1,0 +1,193 @@
+# A function that writes a const array it was given gets its own copy, and the
+# constant is unchanged (#2642).
+import tests.fixtures.const_write.tables { FAR, FAR_ROWS, far_bump, far_read }
+
+const T: array<i32, 3> = [1, 2, 3]
+const G: array<array<i32, 2>, 2> = [[1, 2], [3, 4]]
+# 20 KB and 80 KB: copies too large for a stack slot.
+const WIDE: array<i32, 5000> = [3; 5000]
+const HUGE: array<i32, 20000> = [3; 20000]
+
+struct Config {
+    steps: array<i32, 3>
+}
+const CONFIG: Config = Config { steps: [7, 8, 9] }
+
+trait Add {
+    function add(self, t: array<i32, 3>) -> i32
+}
+struct Adder {
+    k: i32
+}
+impl Add for Adder {
+    function add(self, t: array<i32, 3>) -> i32 {
+        t[0] = t[0] + self.k
+        return t[0]
+    }
+}
+
+function bump(t: array<i32, 3>) -> i32 {
+    t[0] = t[0] + 10
+    return t[0]
+}
+
+function bump_ptr(t: ptr<i32>) -> i32 {
+    t[0] = t[0] + 10
+    return t[0]
+}
+
+function first(s: span<i32>) -> i32 {
+    return s[0]
+}
+
+function aliased(t: array<i32, 3>) -> i32 {
+    let p: ptr<i32> = t
+    p[0] = p[0] + 10
+    return p[0]
+}
+
+function passed_on(t: array<i32, 3>) -> i32 {
+    let ignored: i32 = bump(t)
+    return t[0]
+}
+
+function addressed(t: array<i32, 3>) -> i32 {
+    let ignored: i32 = bump_ptr(&t[1])
+    return t[1]
+}
+
+function element(t: array<i32, 3>) -> ptr<i32> {
+    t[0] = t[0] + 1
+    return &t[0]
+}
+
+function bump_row(t: array<i32, 2>) -> i32 {
+    t[0] = t[0] + 10
+    return t[0]
+}
+
+function bump_rows(t: array<array<i32, 2>, 2>) -> i32 {
+    t[1][0] = t[1][0] + 10
+    return t[1][0]
+}
+
+function both(a: array<i32, 3>, b: array<i32, 3>) -> i32 {
+    a[0] = 50
+    return a[0] + b[0]
+}
+
+function sum(t: array<i32, 3>, i: i32) -> i32 {
+    if i == 3 {
+        return 0
+    }
+    return t[i] + sum(t, i + 1)
+}
+
+function bump_wide(t: array<i32, 5000>) -> i32 {
+    t[4999] = t[4999] + 10
+    return t[4999]
+}
+
+function bump_huge(t: array<i32, 20000>) -> i32 {
+    t[19999] = t[19999] + 10
+    return t[19999]
+}
+
+function huge_element(t: array<i32, 20000>) -> ptr<i32> {
+    t[1] = t[1] + 2
+    return &t[1]
+}
+
+# A self tail call: the slot is declared above the jump.
+function repeat_bump(n: i32, total: i32) -> i32 {
+    if n == 0 {
+        return total
+    }
+    return repeat_bump(n - 1, total + bump(T))
+}
+
+function main() -> i32 {
+    for i in 0 to 3 step 1 {
+        if bump(T) != 11 or bump_ptr(T) != 11 {
+            return 1
+        }
+    }
+    if aliased(T) != 11 or passed_on(T) != 11 or addressed(T) != 12 {
+        return 2
+    }
+    let kept: ptr<i32> = element(T)
+    if kept[0] != 2 {
+        return 3
+    }
+    let adder: Adder = Adder { k: 5 }
+    if adder.add(T) != 6 or adder.add(T) != 6 {
+        return 5
+    }
+    for i in 0 to 2 step 1 {
+        if bump_row(G[0]) != 11 or bump_row(G[i]) != 11 + 2 * i {
+            return 6
+        }
+    }
+    if bump_rows(G) != 13 {
+        return 7
+    }
+    if both(T, T) != 51 or sum(T, 0) != 6 {
+        return 8
+    }
+    if first(T) != 1 or first(T[1..3]) != 2 {
+        return 9
+    }
+    let s: span<i32> = T[0..2]
+    let p: ptr<i32> = T
+    p[1] = 91
+    if s[0] != 1 or p[1] != 91 {
+        return 10
+    }
+    let mut t: array<i32, 3> = T
+    t[2] = 92
+    if bump(CONFIG.steps) != 17 or bump(CONFIG.steps) != 17 or CONFIG.steps[0] != 7 {
+        return 11
+    }
+    let u = T
+    u[0] = 93
+    if u[0] != 93 {
+        return 4
+    }
+    if repeat_bump(100000, 0) != 1100000 {
+        return 19
+    }
+    if T[0] != 1 or T[1] != 2 or T[2] != 3 or G[0][0] != 1 or G[1][0] != 3 {
+        return 12
+    }
+    if far_bump(FAR) != 121 or far_bump(FAR) != 121 or far_read(FAR) != 21 {
+        return 13
+    }
+    if bump(FAR) != 31 or bump_row(FAR_ROWS[1]) != 36 {
+        return 14
+    }
+    if first(FAR) != 21 {
+        return 20
+    }
+    if FAR[0] != 21 or FAR_ROWS[1][0] != 26 {
+        return 15
+    }
+    let mut wide: i32 = 0
+    for i in 0 to 10000 step 1 {
+        wide = wide + bump_wide(WIDE)
+    }
+    if wide != 130000 or WIDE[4999] != 3 {
+        return 16
+    }
+    let mut huge: i32 = 0
+    for i in 0 to 10000 step 1 {
+        huge = huge + bump_huge(HUGE)
+    }
+    if huge != 130000 or HUGE[19999] != 3 {
+        return 17
+    }
+    let second: ptr<i32> = huge_element(HUGE)
+    if second[0] != 5 or HUGE[1] != 3 {
+        return 18
+    }
+    return 0
+}

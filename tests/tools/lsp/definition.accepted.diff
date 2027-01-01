@@ -5,7 +5,7 @@
 @@
 < {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/other.flow", "diagnostics": [{"range": {"start": {"line": 2, "character": 11}, "end": {"line": 2, "character": 15}}, "severity": 2, "source": "flow-typecheck", "message": "Undefined function 'norm'"}, {"range": {"start": {"line": 0, "character": 9}, "end": {"line": 0, "character": 17}}, "severity": 2, "source": "flow-typecheck", "message": "Function 'use_norm' returns void but should return f64"}]}}
 ---
-> {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/other.flow", "diagnostics": [{"range": {"start": {"line": 2, "character": 11}, "end": {"line": 2, "character": 15}}, "severity": 2, "source": "flow-typecheck", "message": "unbound call 'norm'"}]}}
+> {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/other.flow", "diagnostics": [{"range": {"start": {"line": 2, "character": 11}, "end": {"line": 2, "character": 15}}, "severity": 1, "source": "flowc", "message": "Undefined function 'norm'"}, {"range": {"start": {"line": 0, "character": 9}, "end": {"line": 0, "character": 17}}, "severity": 1, "source": "flowc", "message": "Function 'use_norm' returns void but should return f64"}]}}
 @@
 < {"jsonrpc": "2.0", "id": 8, "result": {"uri": "file://@ROOT@/lib/stdlib/math.flow", "range": {"start": {"line": 67, "character": 7}, "end": {"line": 66, "character": 20}}}}
 ---
@@ -13,7 +13,7 @@
 @@
 < {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/stdlib_add.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 14}}, "severity": 2, "source": "flow-typecheck", "message": "Undefined function 'add'"}, {"range": {"start": {"line": 0, "character": 9}, "end": {"line": 0, "character": 13}}, "severity": 2, "source": "flow-typecheck", "message": "Function 'main' returns void but should return f32"}]}}
 ---
-> {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/stdlib_add.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 14}}, "severity": 2, "source": "flow-typecheck", "message": "unbound call 'add'"}]}}
+> {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/stdlib_add.flow", "diagnostics": [{"range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 14}}, "severity": 1, "source": "flowc", "message": "Undefined function 'add'"}, {"range": {"start": {"line": 0, "character": 9}, "end": {"line": 0, "character": 13}}, "severity": 1, "source": "flowc", "message": "Function 'main' returns void but should return f32"}]}}
 @@
 < {"jsonrpc": "2.0", "id": 15, "result": null}
 ---

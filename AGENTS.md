@@ -169,7 +169,8 @@ snapshot from the seed, and tests that output. After a source merge, the
 integration workflow opens a pull request for the generated C and its source
 stamp, `compiler/bootstrap/flowc_stage_a.srchash`. The workflow approves the
 held CI runs of that pull request, and the queue keeper queues it when they
-are green. It
+are green and the `QUEUE_KEEPER_TOKEN` secret is set
+(`docs/project/queue-keeper.md`). It
 is the only author of those two files: CI fails any other pull request that
 changes them. The snapshot on `main` may lag `compiler/src` by a few merges.
 The `flow` command compares the stamp with the sources and builds the current
@@ -263,7 +264,7 @@ jobs for the parity gates) and #1022 (ratchet baseline).
 
 Every source read in flowc goes through `flowc_expand_stages_in_place` in
 `resolve.flow`: the fill-shader stub (mask 8), then the Field DSL (1), the
-dynamics DSL (2) and flow blocks (4). The bundle takes up to 128 modules and
+dynamics DSL (2) and flow blocks (4). The bundle takes up to 256 modules and
 4 MiB of C.
 
 Denotational MLIR: a `flow.*` dialect that keeps the vector-field structure

@@ -1,15 +1,83 @@
 # @module tools.symbolicate
-# @means  Put Flow names back into a crash report of an opaque build (#1980).
+# @means  Read a crash report of a shipped build back as Flow functions and
+#         source lines (#1980).
 #
 #   ./flow tool symbolicate MAP EXE REPORT
 #
-# MAP is the private name map of the build, EXE the executable that produced
-# REPORT. The map records the build ids of its own executables and is refused
-# for any other.
+# MAP is the private name map of the build, EXE the shipped executable that
+# produced REPORT. A build made with --strip keeps EXE.unstripped beside it,
+# with the debug information. Each `EXE(+0x...)` frame of the report, the form
+# glibc's backtrace_symbols prints, gets its function and .flow line under it.
+# Opaque names become Flow names. The map records the build ids of its own
+# executables and is refused for any other.
 
 import "tools/flow_cli/sys.flow"
 import "tools/flow_cli/flowc_build.flow"
 import std.process { ProcStrs, proc_args }
+
+function hex_value(c: i32) -> i64 {
+    if c >= 48 and c <= 57 {
+        return (c - 48) as i64
+    }
+    if c >= 97 and c <= 102 {
+        return (c - 87) as i64
+    }
+    return -1
+}
+
+function hex_text(v: i64) -> string {
+    let mut x: i64 = v
+    let mut out: string = ""
+    while x > 0 {
+        let d: i32 = (x % 16) as i32
+        out = s_slice("0123456789abcdef", d, d + 1) + out
+        x = x / 16
+    }
+    return "0x" + out
+}
+
+# The functions and lines at one offset of `debug`, inlined callers included.
+# A frame holds a return address, so the call is one byte before it.
+function frame(debug: string, offset: i64) -> string {
+    let at: string = hex_text(offset - 1)
+    let mut argv: ptr<ProcStrs> = sl_of2("addr2line", "-f")
+    if s_eq(uname_s(), "Darwin") {
+        argv = sl_of3("atos", "-o", debug)
+        sl_push2(argv, "-offset", at)
+    } else {
+        sl_push2(argv, "-i", "-C")
+        sl_push2(argv, "-p", "-e")
+        sl_push2(argv, debug, at)
+    }
+    return capture(cmd(argv))
+}
+
+# The report with the source of each frame of `name` under its line.
+function located(report: string, name: string, debug: string) -> string {
+    let lines: ptr<ProcStrs> = s_split(report, 10)
+    let marker: string = name + "(+0x"
+    let mut out: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        i = i + 1
+        out = out + line + "\n"
+        let found: i32 = s_find(line, marker, 0)
+        if found >= 0 {
+            let mut k: i32 = found + s_len(marker)
+            let mut offset: i64 = 0
+            let p: ptr<u8> = line as ptr<u8>
+            while k < s_len(line) and hex_value(p[k] as i32) >= 0 {
+                offset = offset * 16 + hex_value(p[k] as i32)
+                k = k + 1
+            }
+            if offset > 0 {
+                out = out + "    at " + frame(debug, offset) + "\n"
+            }
+        }
+    }
+    return out
+}
 
 # The report with every opaque name of the map replaced by its Flow name.
 function named(map: string, report: string) -> string {
@@ -34,7 +102,8 @@ function main() -> i32 {
         return 2
     }
     let map: string = read_text(sl_get(args, 0))
-    let id: string = cksum_key(sl_of1(sl_get(args, 1)))
+    let exe: string = sl_get(args, 1)
+    let id: string = cksum_key(sl_of1(exe))
     if s_len(id) == 0 or not s_contains(map, "\nbuild " + id + "\n") {
         errln("symbolicate: this map is from another build of " + sl_get(args, 1))
         return 1
@@ -43,6 +112,15 @@ function main() -> i32 {
         errln("symbolicate: no such report: " + sl_get(args, 2))
         return 1
     }
-    outln(named(map, read_text(sl_get(args, 2))))
+    let mut report: string = read_text(sl_get(args, 2))
+    let debug: string = exe + ".unstripped"
+    if is_file(debug) {
+        if not s_contains(map, "\nbuild " + cksum_key(sl_of1(debug)) + "\n") {
+            errln("symbolicate: " + debug + " is from another build")
+            return 1
+        }
+        report = located(report, path_basename(exe), debug)
+    }
+    outln(named(map, report))
     return 0
 }
