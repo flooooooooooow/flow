@@ -54,6 +54,9 @@ extern {
     function puts(s: string) -> i32
     function strlen(s: string) -> i64
     function getenv(name: string) -> string
+    function sin(x: f64) -> f64
+    function cos(x: f64) -> f64
+    function atof(s: string) -> f64
 }
 
 const FIR_MAX_TAPS: i32 = 4096
@@ -75,6 +78,10 @@ const FIR_WIDE_TAPS: i32 = 16
 const FIR_FFT_TAPS: i32 = 1024
 const FIR_FFT_MAX_TAPS: i32 = 1024
 const FIR_MAX_RATE: i32 = 64
+# A stated call size below this keeps a long filter on the block form:
+# tools/fir_bench measured fft ahead at 8192 samples and behind at 1024.
+const FIR_FFT_CALL: i32 = 4096
+
 
 const FIR_AUTO: i32 = 0
 const FIR_PLAIN: i32 = 1
@@ -83,6 +90,8 @@ const FIR_SPLIT: i32 = 3
 const FIR_MIRROR: i32 = 4
 const FIR_BLOCK: i32 = 5
 const FIR_FFT: i32 = 6
+const FIR_TRANSPOSED: i32 = 7
+const FIR_OLA: i32 = 8
 
 # How a kernel spells the sample of tap k.
 const FIR_S_STATE: i32 = 0
@@ -129,7 +138,19 @@ export struct FirGen {
     # 1 for a recognised hand written loop.
     recognized: i32,
     # 1 while a vector kernel reads the window ahead of the block.
-    head: i32
+    head: i32,
+    # Interleaved channels of a bank, or 0.
+    channels: i32,
+    # 15 or 31 for a fixed point filter, or 0.
+    q: i32,
+    # The call size the program expects, and the most stack bytes the filter
+    # may use; 0 when not given.
+    block: i32,
+    memory: i32,
+    # 1 to accept a biquad section with a pole on or outside the unit circle.
+    unstable: i32,
+    # Channels a vector value of a bank holds: 1 or 4.
+    lanes: i32
 }
 
 # ── Text ──────────────────────────────────────────────────────────
@@ -1042,7 +1063,87 @@ function fir_emit_taps(g: ptr<FirGen>) {
     }
 }
 
-# ── FFT form ──────────────────────────────────────────────────────
+# ── Templates ─────────────────────────────────────────────────────
+
+# `text` with $x $y $z $n the parameters, $e the element type, $h the taps,
+# $T their count, $K one less, $N the transform length and $L the input
+# samples of one overlap step.
+export function fir_tpl(g: ptr<FirGen>, text: string) {
+    let p: ptr<u8> = text as ptr<u8>
+    let mut i: i32 = 0
+    while p[i] != 0 {
+        if p[i] != 36 {
+            fir_put(g, p[i])
+            i = i + 1
+        } else {
+            let c: i32 = p[i + 1] as i32
+            if c == 120 {
+                fir_x(g)
+            } elif c == 121 {
+                fir_y(g)
+            } elif c == 122 {
+                fir_z(g)
+            } elif c == 110 {
+                fir_n(g)
+            } elif c == 101 {
+                fir_elem(g)
+            } elif c == 84 {
+                fir_int(g, g.taps)
+            } elif c == 75 {
+                fir_int(g, g.taps - 1)
+            } elif c == 78 {
+                fir_int(g, fir_fft_len(g))
+            } elif c == 76 {
+                fir_int(g, fir_fft_len(g) - g.taps + 1)
+            } elif g.constant == 1 {
+                fir_puts(g, "__fh")
+            } else {
+                fir_span(g, g.tap_s, g.tap_e)
+            }
+            i = i + 2
+        }
+    }
+}
+
+# __fsame: x and y are one buffer or apart.
+function fir_emit_same(g: ptr<FirGen>) {
+    fir_address(g, "__fxa", g.pn_s[g.np - 3], g.pn_e[g.np - 3])
+    fir_address(g, "__fya", g.pn_s[g.np - 2], g.pn_e[g.np - 2])
+    fir_tpl(g, " let __fxl: i64 = ($n as i64)")
+    fir_num(g, " * (", if g.is_f64 == 1 { 8 } else { 4 }, " as i64)")
+    fir_puts(g, " let __fsame: bool = __fxa == __fya or __fxa + __fxl <= __fya or __fya + __fxl <= __fxa")
+}
+
+# The partial sums of the outputs that still depend on the old state:
+# NAME[i] = h[i+1]*z[0] + ... , added from the last tap down.
+function fir_emit_tail(g: ptr<FirGen>, name: string) {
+    fir_buffer(g, name, g.taps - 1)
+    fir_tpl(g, " for __fk in 0 to $K { let mut __fa: $e = 0.0 let mut __fm: i32 = $K while __fm > __fk { __fa = __fa + $h[__fm] * $z[__fm - __fk - 1] __fm = __fm - 1 } ")
+    fir_puts(g, name)
+    fir_puts(g, "[__fk] = __fa }")
+}
+
+# The new state, taken before any output is written, and stored at the end.
+function fir_emit_next_state(g: ptr<FirGen>) {
+    fir_buffer(g, "__fz", g.taps - 1)
+    fir_tpl(g, " for __fj in 0 to $K { if __fj < $n { __fz[__fj] = $x[$n - 1 - __fj] } else { __fz[__fj] = $z[__fj - $n] } }")
+}
+
+# Transposed form: the state of the loop is the partial sums. The taps are
+# added from the last one down, so it needs relaxed.
+function fir_emit_transposed(g: ptr<FirGen>) {
+    fir_emit_same(g)
+    fir_puts(g, " if __fsame {")
+    fir_emit_tail(g, "__fs")
+    fir_emit_next_state(g)
+    fir_tpl(g, " for __fi in 0 to $n { let __ft: $e = $x[__fi] $y[__fi] = __fs[0] + $h[0] * __ft")
+    fir_tpl(g, " for __fk in 0 to $K - 1 { __fs[__fk] = __fs[__fk + 1] + $h[__fk + 1] * __ft } __fs[$K - 1] = $h[$K] * __ft }")
+    fir_tpl(g, " for __fj in 0 to $K { $z[__fj] = __fz[__fj] } } else {")
+    fir_emit_plain(g)
+    fir_puts(g, " }")
+}
+
+# ── FFT forms ─────────────────────────────────────────────────────
 
 # The transform length: at least four times the taps.
 function fir_fft_len(g: ptr<FirGen>) -> i32 {
@@ -1053,134 +1154,172 @@ function fir_fft_len(g: ptr<FirGen>) -> i32 {
     return len
 }
 
-# An in place radix 2 transform of `len` points, decimation in time. `sign`
-# is -1 forward and 1 inverse, without the division by len.
-function fir_emit_transform(g: ptr<FirGen>, len: i32) {
-    let e: string = if g.is_f64 == 1 { "f64" } else { "f32" }
-    fir_puts(g, "\nfunction __fir_fft_")
+# `v`, in [-1, 1], as a decimal literal with 17 places.
+function fir_unit_literal(g: ptr<FirGen>, v: f64) {
+    let mut a: f64 = v
+    if a < 0.0 {
+        fir_puts(g, "-")
+        a = 0.0 - a
+    }
+    if a >= 1.0 {
+        fir_puts(g, "1.0")
+        return
+    }
+    let mut left: i64 = (a * 100000000000000000.0) as i64
+    let mut place: i64 = 10000000000000000 as i64
+    fir_puts(g, "0.")
+    while place > (0 as i64) {
+        fir_put(g, (48 + ((left / place) as i32)) as u8)
+        left = left % place
+        place = place / (10 as i64)
+    }
+}
+
+function fir_table_name(g: ptr<FirGen>, which: string) {
+    fir_puts(g, which)
     fir_span(g, g.nm_s, g.nm_e)
-    fir_puts(g, "(re: ptr<")
-    fir_puts(g, e)
-    fir_puts(g, ">, im: ptr<")
-    fir_puts(g, e)
-    fir_puts(g, ">, wr: ptr<")
-    fir_puts(g, e)
-    fir_puts(g, ">, wi: ptr<")
-    fir_puts(g, e)
-    fir_puts(g, ">, sign: ")
-    fir_puts(g, e)
-    fir_num(g, ") { let mut j: i32 = 0 for i in 1 to ", len, " { let mut bit: i32 = ")
+}
+
+# The twiddles, computed by flowc once and kept as a table in the program.
+function fir_emit_twiddles(g: ptr<FirGen>, which: string, sine: i32) {
+    let len: i32 = fir_fft_len(g)
+    fir_puts(g, "\nlet mut ")
+    fir_table_name(g, which)
+    fir_tpl(g, ": array<$e, ")
+    fir_num(g, "", len / 2, "> = [")
+    let mut k: i32 = 0
+    while k < len / 2 {
+        if k > 0 {
+            fir_puts(g, ", ")
+        }
+        let ang: f64 = (k as f64) * (0.0 - 6.283185307179586) / (len as f64)
+        fir_unit_literal(g, if sine == 1 { sin(ang) } else { cos(ang) })
+        k = k + 1
+    }
+    fir_puts(g, "]")
+}
+
+# An in place radix 2 transform, decimation in time. `sign` is 1 forward and
+# -1 inverse, without the division by the length.
+function fir_emit_transform(g: ptr<FirGen>) {
+    let len: i32 = fir_fft_len(g)
+    fir_emit_twiddles(g, "__fir_wr_", 0)
+    fir_emit_twiddles(g, "__fir_wi_", 1)
+    fir_puts(g, "\nfunction ")
+    fir_table_name(g, "__fir_fft_")
+    fir_tpl(g, "(re: ptr<$e>, im: ptr<$e>, sign: $e) { let mut j: i32 = 0")
+    fir_num(g, " for i in 1 to ", len, " { let mut bit: i32 = ")
     fir_num(g, "", len / 2, " while j >= bit { j = j - bit bit = bit / 2 } j = j + bit")
-    fir_puts(g, " if i < j { let tr: ")
-    fir_puts(g, e)
-    fir_puts(g, " = re[i] re[i] = re[j] re[j] = tr let ti: ")
-    fir_puts(g, e)
-    fir_puts(g, " = im[i] im[i] = im[j] im[j] = ti } }")
-    fir_num(g, " let mut width: i32 = 2 while width <= ", len, " { let half: i32 = width / 2")
-    fir_num(g, " let hop: i32 = ", len, " / width let mut lo: i32 = 0 while lo < ")
-    fir_num(g, "", len, " { for k in 0 to half { let a: i32 = lo + k let b: i32 = a + half let cr: ")
-    fir_puts(g, e)
-    fir_puts(g, " = wr[k * hop] let ci: ")
-    fir_puts(g, e)
-    fir_puts(g, " = sign * wi[k * hop] let br: ")
-    fir_puts(g, e)
-    fir_puts(g, " = re[b] * cr - im[b] * ci let bi: ")
-    fir_puts(g, e)
-    fir_puts(g, " = re[b] * ci + im[b] * cr re[b] = re[a] - br im[b] = im[a] - bi re[a] = re[a] + br im[a] = im[a] + bi } lo = lo + width } width = width * 2 } }\n")
+    fir_tpl(g, " if i < j { let tr: $e = re[i] re[i] = re[j] re[j] = tr let ti: $e = im[i] im[i] = im[j] im[j] = ti } }")
+    fir_tpl(g, " let mut width: i32 = 2 while width <= $N { let half: i32 = width / 2 let hop: i32 = $N / width let mut lo: i32 = 0 while lo < $N { for k in 0 to half { let a: i32 = lo + k let b: i32 = a + half let cr: $e = ")
+    fir_table_name(g, "__fir_wr_")
+    fir_tpl(g, "[k * hop] let ci: $e = sign * ")
+    fir_table_name(g, "__fir_wi_")
+    fir_tpl(g, "[k * hop] let br: $e = re[b] * cr - im[b] * ci let bi: $e = re[b] * ci + im[b] * cr re[b] = re[a] - br im[b] = im[a] - bi re[a] = re[a] + br im[a] = im[a] + bi } lo = lo + width } width = width * 2 } }\n")
 }
 
 function fir_fft_call(g: ptr<FirGen>, re: string, im: string, sign: string) {
-    fir_puts(g, " __fir_fft_")
-    fir_span(g, g.nm_s, g.nm_e)
+    fir_puts(g, " ")
+    fir_table_name(g, "__fir_fft_")
     fir_puts(g, "(&")
     fir_puts(g, re)
     fir_puts(g, "[0], &")
     fir_puts(g, im)
-    fir_puts(g, "[0], &__fwr[0], &__fwi[0], ")
+    fir_puts(g, "[0], ")
     fir_puts(g, sign)
     fir_puts(g, ")")
 }
 
-# Overlap-save. The input of each step is copied before any output of the
-# step is written, so x and y may be the same buffer. Short calls and
-# partly overlapping buffers use the direct form.
-function fir_emit_fft(g: ptr<FirGen>) {
-    let t: i32 = g.taps
-    let len: i32 = fir_fft_len(g)
-    let size: i32 = if g.is_f64 == 1 { 8 } else { 4 }
-    fir_address(g, "__fxa", g.pn_s[g.np - 3], g.pn_e[g.np - 3])
-    fir_address(g, "__fya", g.pn_s[g.np - 2], g.pn_e[g.np - 2])
-    fir_puts(g, " let __fxl: i64 = (")
-    fir_n(g)
-    fir_num(g, " as i64) * (", size, " as i64) let __fsame: bool = __fxa == __fya or __fxa + __fxl <= __fya or __fya + __fxl <= __fxa")
-    fir_puts(g, " if __fsame and ")
-    fir_n(g)
-    fir_num(g, " >= ", len / 2, " {")
-    fir_buffer(g, "__fwr", len / 2)
-    fir_buffer(g, "__fwi", len / 2)
-    fir_buffer(g, "__fhr", len)
-    fir_buffer(g, "__fhi", len)
-    fir_buffer(g, "__fre", len)
-    fir_buffer(g, "__fim", len)
-    fir_buffer(g, "__fold", t)
-    fir_num(g, " for __fk in 0 to ", len / 2, " { let __fang: f64 = (__fk as f64) * (0.0 - 6.283185307179586) / ")
-    fir_num(g, "(", len, " as f64) __fwr[__fk] = cos(__fang) as ")
-    fir_elem(g)
-    fir_puts(g, " __fwi[__fk] = sin(__fang) as ")
-    fir_elem(g)
-    fir_puts(g, " }")
-    fir_num(g, " for __fk in 0 to ", t, " { __fhr[__fk] = ")
-    if g.constant == 1 {
-        fir_puts(g, "__fh[__fk]")
-    } else {
-        fir_span(g, g.tap_s, g.tap_e)
-        fir_puts(g, "[__fk]")
-    }
-    fir_puts(g, " }")
-    fir_fft_call(g, "__fhr", "__fhi", "0.0 - 1.0")
-    # __fold holds the last T-1 inputs, oldest first.
-    fir_num(g, " for __fj in 0 to ", t - 1, " { __fold[__fj] = ")
-    fir_z(g)
-    fir_num(g, "[", t - 2, " - __fj] }")
-    fir_num(g, " let mut __fat: i32 = 0 while __fat < ", 0, "")
-    fir_puts(g, " + ")
-    fir_n(g)
-    fir_num(g, " { let mut __fm: i32 = ", len - t + 1, " if __fm > ")
-    fir_n(g)
-    fir_puts(g, " - __fat { __fm = ")
-    fir_n(g)
-    fir_puts(g, " - __fat }")
-    fir_num(g, " for __fj in 0 to ", len, " { __fre[__fj] = 0.0 __fim[__fj] = 0.0 }")
-    fir_num(g, " for __fj in 0 to ", t - 1, " { __fre[__fj] = __fold[__fj] }")
-    fir_num(g, " for __fj in 0 to __fm { __fre[", t - 1, " + __fj] = ")
-    fir_x(g)
-    fir_puts(g, "[__fat + __fj] }")
-    fir_num(g, " for __fj in 0 to ", t - 1, " { __fold[__fj] = __fre[__fm + __fj] }")
-    fir_fft_call(g, "__fre", "__fim", "0.0 - 1.0")
-    fir_num(g, " for __fk in 0 to ", len, " { let __fpr: ")
-    fir_elem(g)
-    fir_puts(g, " = __fre[__fk] * __fhr[__fk] - __fim[__fk] * __fhi[__fk] let __fpi: ")
-    fir_elem(g)
-    fir_puts(g, " = __fre[__fk] * __fhi[__fk] + __fim[__fk] * __fhr[__fk] __fre[__fk] = __fpr __fim[__fk] = __fpi }")
+# The buffers of a transform and the spectrum of the taps.
+function fir_emit_spectrum(g: ptr<FirGen>) {
+    fir_buffer(g, "__fhr", fir_fft_len(g))
+    fir_buffer(g, "__fhi", fir_fft_len(g))
+    fir_buffer(g, "__fre", fir_fft_len(g))
+    fir_buffer(g, "__fim", fir_fft_len(g))
+    fir_tpl(g, " for __fk in 0 to $T { __fhr[__fk] = $h[__fk] }")
+    fir_fft_call(g, "__fhr", "__fhi", "1.0")
+}
+
+# __fre and __fim convolved with the taps, not yet divided by the length.
+function fir_emit_product(g: ptr<FirGen>) {
     fir_fft_call(g, "__fre", "__fim", "1.0")
-    fir_puts(g, " for __fj in 0 to __fm { ")
-    fir_y(g)
-    fir_num(g, "[__fat + __fj] = __fre[", t - 1, " + __fj] / (")
-    fir_num(g, "", len, " as ")
-    fir_elem(g)
-    fir_puts(g, ") } __fat = __fat + __fm }")
-    fir_num(g, " for __fj in 0 to ", t - 1, " { ")
-    fir_z(g)
-    fir_num(g, "[__fj] = __fold[", t - 2, " - __fj] }")
-    fir_puts(g, " } else {")
+    fir_tpl(g, " for __fk in 0 to $N { let __fpr: $e = __fre[__fk] * __fhr[__fk] - __fim[__fk] * __fhi[__fk] let __fpi: $e = __fre[__fk] * __fhi[__fk] + __fim[__fk] * __fhr[__fk] __fre[__fk] = __fpr __fim[__fk] = __fpi }")
+    fir_fft_call(g, "__fre", "__fim", "0.0 - 1.0")
+}
+
+# Overlap-save on real input. The taps are real, so two blocks share one
+# complex transform: one in the real part, the next in the imaginary part.
+# Both are copied before an output of either is written, so x and y may be
+# the same buffer. Short calls and partly overlapping buffers use the
+# direct form.
+function fir_emit_fft(g: ptr<FirGen>) {
+    let len: i32 = fir_fft_len(g)
+    fir_emit_same(g)
+    fir_tpl(g, " if __fsame and $n >= ")
+    fir_num(g, "", len / 2, " {")
+    fir_emit_spectrum(g)
+    fir_buffer(g, "__fold", g.taps - 1)
+    # __fold holds the last T-1 inputs, oldest first.
+    fir_tpl(g, " for __fj in 0 to $K { __fold[__fj] = $z[$K - 1 - __fj] }")
+    fir_tpl(g, " let mut __fat: i32 = 0 while __fat < $n { let mut __fm: i32 = $L if __fm > $n - __fat { __fm = $n - __fat }")
+    fir_tpl(g, " let mut __fo: i32 = $L if __fo > $n - __fat - __fm { __fo = $n - __fat - __fm }")
+    fir_tpl(g, " for __fj in 0 to $N { __fre[__fj] = 0.0 __fim[__fj] = 0.0 }")
+    fir_tpl(g, " for __fj in 0 to $K { __fre[__fj] = __fold[__fj] } for __fj in 0 to __fm { __fre[$K + __fj] = $x[__fat + __fj] } for __fj in 0 to $K { __fold[__fj] = __fre[__fm + __fj] }")
+    fir_tpl(g, " if __fo > 0 { for __fj in 0 to $K { __fim[__fj] = __fold[__fj] } for __fj in 0 to __fo { __fim[$K + __fj] = $x[__fat + __fm + __fj] } for __fj in 0 to $K { __fold[__fj] = __fim[__fo + __fj] } }")
+    fir_emit_product(g)
+    fir_tpl(g, " for __fj in 0 to __fm { $y[__fat + __fj] = __fre[$K + __fj] / ($N as $e) } for __fj in 0 to __fo { $y[__fat + __fm + __fj] = __fim[$K + __fj] / ($N as $e) } __fat = __fat + __fm + __fo }")
+    fir_tpl(g, " for __fj in 0 to $K { $z[__fj] = __fold[$K - 1 - __fj] } } else {")
     fir_emit_block(g)
     fir_puts(g, " }")
     fir_swap(g)
-    fir_emit_transform(g, len)
+    fir_emit_transform(g)
+    fir_swap(g)
+}
+
+# Overlap-add: each block is convolved alone and the ring of the block
+# before is added to it. The old state rings into the first block.
+function fir_emit_ola(g: ptr<FirGen>) {
+    fir_emit_same(g)
+    fir_puts(g, " if __fsame {")
+    fir_emit_spectrum(g)
+    fir_emit_tail(g, "__ftail")
+    fir_emit_next_state(g)
+    fir_tpl(g, " let mut __fat: i32 = 0 while __fat < $n { let mut __fm: i32 = $L if __fm > $n - __fat { __fm = $n - __fat }")
+    fir_tpl(g, " for __fj in 0 to $N { __fre[__fj] = 0.0 __fim[__fj] = 0.0 } for __fj in 0 to __fm { __fre[__fj] = $x[__fat + __fj] }")
+    fir_emit_product(g)
+    fir_tpl(g, " for __fj in 0 to __fm { let mut __fv: $e = __fre[__fj] / ($N as $e) if __fj < $K { __fv = __fv + __ftail[__fj] } $y[__fat + __fj] = __fv }")
+    # Ascending, so an entry is read before it is replaced.
+    fir_tpl(g, " for __fj in 0 to $K { let mut __fv: $e = __fre[__fm + __fj] / ($N as $e) if __fm + __fj < $K { __fv = __fv + __ftail[__fm + __fj] } __ftail[__fj] = __fv } __fat = __fat + __fm }")
+    fir_tpl(g, " for __fj in 0 to $K { $z[__fj] = __fz[__fj] } } else {")
+    fir_emit_plain(g)
+    fir_puts(g, " }")
+    fir_swap(g)
+    fir_emit_transform(g)
     fir_swap(g)
 }
 
 # ── Cost model ────────────────────────────────────────────────────
+
+# The stack the buffers of a form take, in bytes.
+function fir_stack_bytes(g: ptr<FirGen>, form: i32) -> i32 {
+    let size: i32 = if g.is_f64 == 1 { 8 } else { 4 }
+    if form == FIR_FFT or form == FIR_OLA {
+        return (fir_fft_len(g) * 4 + g.taps) * size
+    }
+    if form == FIR_BLOCK {
+        return fir_state_cells(g) * 2 * size
+    }
+    if form == FIR_MIRROR {
+        return g.taps * 2 * size
+    }
+    if form == FIR_RING or form == FIR_SPLIT {
+        return g.taps * size
+    }
+    if form == FIR_TRANSPOSED {
+        return (g.taps - 1) * 2 * size
+    }
+    return 0
+}
 
 # The choice is fixed by the tap count and the options, so a build is
 # repeatable. It counts work per sample and extra state; it measures nothing
@@ -1193,14 +1332,22 @@ function fir_emit_fft(g: ptr<FirGen>) {
 #   fft     about log T work per sample, changes rounding
 function fir_choose(g: ptr<FirGen>) {
     if g.form == FIR_AUTO {
-        if g.rkind == 0 and g.relaxed == 1 and g.taps >= FIR_FFT_TAPS and g.taps <= FIR_FFT_MAX_TAPS {
+        let size: i32 = if g.is_f64 == 1 { 8 } else { 4 }
+        # The transform needs long calls and four buffers of its length.
+        let long_calls: i32 = if g.block == 0 or g.block >= FIR_FFT_CALL { 1 } else { 0 }
+        let room: i32 = if g.memory == 0 or g.memory >= fir_stack_bytes(g, FIR_FFT) { 1 } else { 0 }
+        if g.rkind == 0 and g.relaxed == 1 and g.taps >= FIR_FFT_TAPS and g.taps <= FIR_FFT_MAX_TAPS and long_calls == 1 and room == 1 {
             g.form = FIR_FFT
+        } elif g.memory > 0 and (g.taps - 1) * 2 * size > g.memory {
+            g.form = FIR_PLAIN
         } else {
             g.form = FIR_BLOCK
         }
     }
     if g.sums == 0 {
-        g.sums = if g.taps >= FIR_WIDE_TAPS { 4 } else { FIR_VEC_SUMS }
+        # Short calls leave little for a step of four vectors.
+        let short_calls: i32 = if g.block > 0 and g.block <= 64 { 1 } else { 0 }
+        g.sums = if g.taps >= FIR_WIDE_TAPS and short_calls == 0 { 4 } else { FIR_VEC_SUMS }
     }
     let limit: i32 = if g.relaxed == 1 and g.constant == 1 { FIR_UNROLL_RELAXED } else { FIR_UNROLL_TAPS }
     g.unrolled = if g.taps <= limit and g.form != FIR_RING and g.form != FIR_SPLIT { 1 } else { 0 }
@@ -1258,8 +1405,12 @@ function fir_remark(g: ptr<FirGen>) {
         }
     } elif g.form == FIR_FFT {
         fir_note(": form fft (long relaxed filter), block form for short calls")
+    } elif g.form == FIR_TRANSPOSED {
+        fir_note(": form transposed (forced, partial sums)")
+    } elif g.form == FIR_OLA {
+        fir_note(": form ola (forced, overlap-add)")
     } elif g.form == FIR_PLAIN {
-        fir_note(": form plain (forced)")
+        fir_note(": form plain (forced, or memory= leaves no buffer)")
     } elif g.form == FIR_RING {
         fir_note(": form ring (forced)")
     } elif g.form == FIR_SPLIT {
@@ -1273,14 +1424,27 @@ function fir_remark(g: ptr<FirGen>) {
         fir_note(", kernel loop (tap count past the unroll limit)")
     }
     if g.relaxed == 0 {
-        fir_note(", strict: no fft, folding or zero tap removal, they change rounding or NaN results\n")
+        fir_note(", strict: no fft, folding or zero tap removal, they change rounding or NaN results")
     } elif g.constant == 0 {
-        fir_note(", relaxed: no folding, the taps are not known at compile time\n")
+        fir_note(", relaxed: no folding, the taps are not known at compile time")
     } elif g.unrolled == 0 {
-        fir_note(", relaxed: no folding in a loop kernel\n")
+        fir_note(", relaxed: no folding in a loop kernel")
     } else {
-        fir_note(", relaxed: equal taps folded, zero taps dropped\n")
+        fir_note(", relaxed: equal taps folded, zero taps dropped")
     }
+    let size: i32 = if g.is_f64 == 1 { 8 } else { 4 }
+    let num: ptr<u8> = malloc(128)
+    let save: ptr<u8> = g.out
+    let so: i32 = g.o
+    g.out = num
+    g.o = 0
+    fir_num(g, "; state ", fir_state_cells(g) * size, " bytes, stack ")
+    fir_num(g, "", fir_stack_bytes(g, g.form), " bytes\n")
+    num[g.o] = 0
+    g.out = save
+    g.o = so
+    fir_note(num as string)
+    free(num)
 }
 
 # ── Reading the declaration ───────────────────────────────────────
@@ -1453,6 +1617,38 @@ function fir_item(g: ptr<FirGen>, s: i32, e: i32) -> string {
         g.taps = v
         return ""
     }
+    if fir_word_is(g, s, ke, "channels") == 1 {
+        let v: i32 = fir_number(g, vs, e, 64)
+        if v < 2 {
+            return "channels= is an integer literal from 2 to 64"
+        }
+        g.channels = v
+        return ""
+    }
+    if fir_word_is(g, s, ke, "q") == 1 {
+        let v: i32 = fir_number(g, vs, e, 31)
+        if v != 15 and v != 31 {
+            return "q= is 15 or 31"
+        }
+        g.q = v
+        return ""
+    }
+    if fir_word_is(g, s, ke, "block") == 1 {
+        let v: i32 = fir_number(g, vs, e, 1048576)
+        if v < 1 {
+            return "block= is the expected count of samples a call"
+        }
+        g.block = v
+        return ""
+    }
+    if fir_word_is(g, s, ke, "memory") == 1 {
+        let v: i32 = fir_number(g, vs, e, 16777216)
+        if v < 1 {
+            return "memory= is a limit in bytes of stack"
+        }
+        g.memory = v
+        return ""
+    }
     if fir_word_is(g, s, ke, "sums") == 1 {
         let v: i32 = fir_number(g, vs, e, 4)
         if v < 1 {
@@ -1487,17 +1683,21 @@ function fir_item(g: ptr<FirGen>, s: i32, e: i32) -> string {
             g.form = FIR_BLOCK
         } elif fir_word_is(g, vs, e, "fft") == 1 {
             g.form = FIR_FFT
+        } elif fir_word_is(g, vs, e, "transposed") == 1 {
+            g.form = FIR_TRANSPOSED
+        } elif fir_word_is(g, vs, e, "ola") == 1 {
+            g.form = FIR_OLA
         } else {
-            return "form= is plain, ring, split, mirror, block or fft"
+            return "form= is plain, ring, split, mirror, block, fft, transposed or ola"
         }
         return ""
     }
-    return "the options are taps=, count=, form=, sums=, decimate=, interpolate=, auto and relaxed"
+    return "the options are taps=, count=, form=, sums=, decimate=, interpolate=, block=, memory=, auto and relaxed"
 }
 
 # The items of the attribute whose `(` is before `i`. Returns the offset
 # past the `)`, or -1 with the error printed by the caller.
-function fir_items(g: ptr<FirGen>, i: i32, why: ptr<string>) -> i32 {
+export function fir_items(g: ptr<FirGen>, i: i32, why: ptr<string>) -> i32 {
     let mut k: i32 = i
     let mut named_count: i32 = 0
     while true {
@@ -1806,8 +2006,24 @@ export function fir_header(g: ptr<FirGen>, at: i32, head: i32, attr: string) -> 
         fir_fail(g, at, attr, "the parameters end with the state, input, output and count")
         return 0 - 1
     }
-    let elem: i32 = fir_ptr_elem(g, g.np - 4)
-    if elem == 0 or fir_ptr_elem(g, g.np - 3) != elem or fir_ptr_elem(g, g.np - 2) != elem or fir_word_is(g, g.pt_s[g.np - 1], g.pt_e[g.np - 1], "i32") == 0 {
+    # A fixed point filter has integer signals.
+    let mut elem: i32 = fir_ptr_elem(g, g.np - 4)
+    if g.q > 0 {
+        let wanted: string = if g.q == 15 { "ptr<i16>" } else { "ptr<i32>" }
+        let mut p: i32 = g.np - 4
+        while p < g.np - 1 {
+            if fir_word_is(g, g.pt_s[p], g.pt_e[p], wanted) == 0 {
+                fir_fail(g, at, attr, "q=15 takes ptr<i16> state, input and output, and q=31 takes ptr<i32>")
+                return 0 - 1
+            }
+            p = p + 1
+        }
+        if fir_word_is(g, g.pt_s[g.np - 1], g.pt_e[g.np - 1], "i32") == 0 {
+            fir_fail(g, at, attr, "the count is i32")
+            return 0 - 1
+        }
+        elem = 32
+    } elif elem == 0 or fir_ptr_elem(g, g.np - 3) != elem or fir_ptr_elem(g, g.np - 2) != elem or fir_word_is(g, g.pt_s[g.np - 1], g.pt_e[g.np - 1], "i32") == 0 {
         fir_fail(g, at, attr, "the last four parameters are ptr<f32>, ptr<f32>, ptr<f32>, i32, or the same with f64")
         return 0 - 1
     }
@@ -1855,6 +2071,10 @@ function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     g.rate = 1
     g.rkind = 0
     g.recognized = 0
+    g.channels = 0
+    g.q = 0
+    g.block = 0
+    g.memory = 0
     let why: ptr<string> = malloc(16) as ptr<string>
     why[0] = ""
     let after: i32 = fir_items(g, at + 5, why)
@@ -1908,6 +2128,18 @@ function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
             return 0 - 1
         }
     }
+    if g.channels > 0 or g.q > 0 {
+        fir_fail(g, at, "fir", "channels= belongs to @fir_bank and q= to @fir_fixed")
+        return 0 - 1
+    }
+    if g.form == FIR_TRANSPOSED and (g.relaxed == 0 or g.taps < 2) {
+        fir_fail(g, at, "fir", "form=transposed changes rounding: it needs relaxed and at least 2 taps")
+        return 0 - 1
+    }
+    if g.form == FIR_OLA and (g.relaxed == 0 or g.taps > FIR_FFT_MAX_TAPS or g.taps < 2) {
+        fir_fail(g, at, "fir", "form=ola changes rounding: it needs relaxed and 2 to 1024 taps")
+        return 0 - 1
+    }
     if g.rkind == 2 and g.taps < g.rate {
         fir_fail(g, at, "fir", "interpolate=L needs at least L taps")
         return 0 - 1
@@ -1936,6 +2168,12 @@ function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     } elif g.form == FIR_FFT {
         fir_emit_taps(g)
         fir_emit_fft(g)
+    } elif g.form == FIR_TRANSPOSED {
+        fir_emit_taps(g)
+        fir_emit_transposed(g)
+    } elif g.form == FIR_OLA {
+        fir_emit_taps(g)
+        fir_emit_ola(g)
     } elif g.form == FIR_PLAIN or g.taps == 1 {
         fir_emit_taps(g)
         fir_emit_plain(g)
@@ -1956,6 +2194,12 @@ function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
 # diagnostic. A source without the attribute is not touched.
 export function fir_run(src: ptr<u8>, n: i32, cap: i32, name: string, one: (ptr<FirGen>, i32) -> i32) -> i32 {
     let g: ptr<FirGen> = malloc(sizeof<FirGen>()) as ptr<FirGen>
+    g.channels = 0
+    g.q = 0
+    g.block = 0
+    g.memory = 0
+    g.unstable = 0
+    g.lanes = 1
     g.src = src
     g.n = n
     g.cap = cap
@@ -1999,6 +2243,10 @@ export function fir_run(src: ptr<u8>, n: i32, cap: i32, name: string, one: (ptr<
             }
             m = g.o
             src[m] = 0
+            let dump: string = getenv("FLOW_DSP_DUMP")
+            if dump as ptr<u8> != null and strlen(dump) > 0 {
+                fir_note(src as string)
+            }
         }
     }
     free(g.out)
