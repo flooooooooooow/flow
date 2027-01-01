@@ -449,6 +449,8 @@ test "both doors must never be open together"
 
 Both declare `Door` and match on it, both return an `Option`, and both read it with a `let ... else`. Flow takes `Option<T>` from `std.sum`. Blood implements a `verify.Model` trait. Flow writes the model in the test: `reach` starts from `shut()`, applies `next` for every `Action`, and runs the body on every state it gets to. The compiler numbers the states. A second test removes the interlock and prints the four actions that open both doors.
 
+`reach` is one of four kinds of `test`. With no parameters a test runs once. `some m: Month` draws values at random and shrinks a failure. `every m: Month` runs each value of a finite type.
+
 ## native UI
 
 Blood shows a drum machine built on its UI library. Flow has no native UI
