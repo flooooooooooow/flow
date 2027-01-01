@@ -91,7 +91,13 @@ static const char *flow_cli_mkstemp(const char *tmpl) {
 static const char *flow_cli_uname(int32_t which) {
   static struct utsname u; static int loaded = 0;
   if (!loaded) { if (uname(&u) != 0) { return \"\"; } loaded = 1; }
-  return which == 0 ? u.sysname : u.machine;
+  if (which == 0) {
+    /* MSYS2 names the shell it runs in, such as CLANG64_NT-10.0. */
+    static const char *const win[] = { \"MSYS\", \"MINGW\", \"CLANG\", \"UCRT\", \"CYGWIN\" };
+    for (int i = 0; i < 5; i++) { if (strncmp(u.sysname, win[i], strlen(win[i])) == 0) { return \"Windows\"; } }
+    return u.sysname;
+  }
+  return u.machine;
 }
 static int32_t flow_cli_isatty(int32_t fd) { return isatty(fd) ? 1 : 0; }
 static int64_t flow_cli_write(int32_t fd, uint8_t *buf, int64_t n) {

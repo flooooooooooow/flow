@@ -1447,7 +1447,9 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
                 if ye > ys and lb < n and src[lb] == 123 {
                     kind = 1
                 }
-            } elif te > ts and fs < n and src[fs] == 123 {
+            } elif te > ts and fs < n and src[fs] == 123 and (gpe > gps or gae == gas) {
+                # `impl Box<T>` with no `impl<T>` stays as it is, for the
+                # checker to refuse.
                 kind = 2
             }
             if te > ts {

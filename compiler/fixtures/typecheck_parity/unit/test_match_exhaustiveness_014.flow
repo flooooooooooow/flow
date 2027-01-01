@@ -6,7 +6,7 @@
 
         function is_some(opt: Option_i32) -> bool {
             match opt {
-                Option_i32_Some => { return true }
+                Option_i32.Some => { return true }
             }
             return false
         }

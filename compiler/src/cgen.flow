@@ -23814,6 +23814,12 @@ function flowc_cgen_bind_bounded(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
                             saved[0] = saved[0] + 1
                             arena.nodes[id].name_start = fs
                             arena.nodes[id].name_end = fs + fl
+                            # The instance is written before the prototypes of
+                            # the program, so its method is declared here.
+                            let bound: i32 = w[0].mono_ntp
+                            w[0].mono_ntp = 0
+                            flowc_cgen_emit_fn_proto(w, arena, src, f)
+                            w[0].mono_ntp = bound
                             f = arena.len
                         }
                     }

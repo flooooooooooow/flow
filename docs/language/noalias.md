@@ -53,7 +53,11 @@ pointer parameters are restrict-qualified, and rewrites only the proven
 direct calls. That is option 3 on #731.
 
 ```flow
-function mix_add(dst: ptr<i32>, src: ptr<i32>, n: i32) -> i32 { }
+function mix_add(dst: ptr<i32>, src: ptr<i32>, n: i32) {
+    for i in 0 to n {
+        dst[i] = dst[i] + src[i]
+    }
+}
 
 function main() -> i32 {
     let mut a: array<i32, 4> = [1, 2, 3, 4]

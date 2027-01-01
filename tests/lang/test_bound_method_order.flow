@@ -1,0 +1,19 @@
+# A generic is written to C before the methods its parameter calls. Each
+# method is declared first, here with a result that is not `i32` (#2517).
+
+struct Sq { s: f64 }
+
+trait Area {
+    function area(self) -> f64
+}
+
+impl Area for Sq {
+    function area(self) -> f64 { return self.s * self.s }
+}
+
+function doubled<T: Area>(x: T) -> f64 { return x.area() * 2.0 }
+
+function main() -> i32 {
+    if doubled(Sq { s: 1.5 }) != 4.5 { return 1 }
+    return 0
+}

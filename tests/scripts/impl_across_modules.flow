@@ -30,7 +30,7 @@ function write_programs() -> bool {
 }
 
 function on(backend: string) -> i32 {
-    let need: i32 = t_need_cc()
+    let need: i32 = if s_len(backend) > 0 { t_need("cc mlir-opt mlir-translate") } else { t_need_cc() }
     if need != T_PASS {
         return need
     }

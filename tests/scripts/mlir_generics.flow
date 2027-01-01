@@ -6,7 +6,7 @@ import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
 
 function runs(name: string) -> i32 {
-    let need: i32 = t_need_cc()
+    let need: i32 = t_need("cc mlir-opt mlir-translate")
     if need != T_PASS { return need }
     let argv: ptr<ProcStrs> = sl_of3("./flow", "run", "--backend=mlir")
     sl_push(argv, "tests/lang/" + name + ".flow")

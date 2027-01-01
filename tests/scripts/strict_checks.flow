@@ -23,7 +23,8 @@ function refused(name: string, message: string, backends: i32) -> i32 {
         t_cat(t_err())
         return T_FAIL
     }
-    if backends == 1 { return T_PASS }
+    # The MLIR half needs the MLIR tools.
+    if backends == 1 or not have("mlir-opt") or not have("mlir-translate") { return T_PASS }
     let mlir: ptr<ProcStrs> = sl_of3("./flow", "run", "--backend=mlir")
     sl_push(mlir, src)
     if t_run_argv(mlir) == 0 or not said(message) {

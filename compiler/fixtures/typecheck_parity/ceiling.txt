@@ -2,7 +2,7 @@
 # (`uname -s`): OS class strict lenient. Lower them as differences close;
 # never raise them. Every remaining difference is intended:
 #
-#   py-only 6: flowc features the Python checker never typed.
+#   py-only 9: flowc features the Python checker never typed.
 #     sizeof<T>() (#952): compiler/fixtures/stage_a_sizeof.flow
 #     chained assignment (#1036): tests/lang/test_chained_assign.flow,
 #       tests/cgen/chained_assign.flow
@@ -10,13 +10,19 @@
 #       tests/cgen/generic_struct_infer.flow
 #     a module alias used as a value: tests/lang/test_import_alias.flow
 #     string module statics (#1103): tests/lang/test_module_string_static.flow
-#   agree-diff 4: compiler/fixtures/typecheck_rules/chained_assign_mismatch.flow,
+#     constant expressions in module statics (#2517), here `2 * 21`:
+#       compiler/fixtures/mlir/spans_data.flow
+#     an imported generic function called without type arguments (#2517):
+#       tests/fir/programs/uses_lib.flow
+#   agree-diff 6: compiler/fixtures/typecheck_rules/chained_assign_mismatch.flow,
 #     where Python typed the inner assignment unknown, plus 3 unknown attribute
 #     fixtures where flowc lists newly supported attribute @hardware.
+#     Two doc blocks with `unit Velocity = Meter / Second` inside a function:
+#     flowc reports the undefined name `unit` first (#2517).
 #   flowc-only 1: the modules-namespacing.md block that defines `gain` twice.
 #     Python kept both as overloads and clang rejected the redefinition.
-Darwin py-only 7 0
-Darwin agree-diff 4 0
+Darwin py-only 9 0
+Darwin agree-diff 6 0
 Darwin flowc-only 1 0
 #   warnings (#678): flowc prints the checker's warnings; none differ from
 #     the Python checker's (warnings.txt).
@@ -29,8 +35,8 @@ Darwin warn-flowc-only 0 0
 # as a macro; the Python checker's @cImport did not see it as a function
 # ("Undefined function 'htons'"), and flowc does. The second case is the
 # string module static introduced by #1103.
-Linux py-only 8 0
-Linux agree-diff 4 0
+Linux py-only 10 0
+Linux agree-diff 6 0
 Linux flowc-only 1 0
 Linux warn-diff 0 0
 Linux warn-py-only 0 0

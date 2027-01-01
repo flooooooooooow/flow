@@ -996,7 +996,7 @@ export function link_gfx_program(c_file: string, exe_file: string, opt: string, 
         sl_push(a, "-lm")
         return run_err_to_file(cmd(a), link_err)
     }
-    let windows: bool = s_starts(kernel, "MINGW") or s_starts(kernel, "MSYS") or s_starts(kernel, "CYGWIN")
+    let windows: bool = s_eq(kernel, "Windows")
     let mut sdl_cflags: ptr<ProcStrs> = sl_new()
     let mut sdl_libs: ptr<ProcStrs> = sl_of1("-lSDL2")
     let pc_ok: bool = have("pkg-config") and quiet_ok(sl_of3("pkg-config", "--exists", "sdl2"))

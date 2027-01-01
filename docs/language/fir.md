@@ -4,7 +4,7 @@
 filter. The program states the filter. The compiler writes the storage and the
 loops, once, for both the C and the MLIR backend.
 
-```
+```flow
 @fir(0.25, 0.5, 0.25)
 function smooth(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 
@@ -115,7 +115,7 @@ Two options describe the program's use, and change the choice:
 `@fir(auto)` above a hand written loop of exactly this shape lowers it as
 `@fir(taps=h, count=T)`, with the same results also when buffers overlap:
 
-```
+```flow-pseudocode
 for i in 0 to n {
     let s: f32 = x[i]
     let mut acc: f32 = h[0] * s
@@ -189,7 +189,7 @@ most `0.5`, plus half a step for each tap from rounding the taps, plus
 
 ## Oscillator
 
-```
+```flow
 @oscillator
 function tone(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 ```
@@ -202,7 +202,13 @@ interpolates in 1024 points of a cycle, within `4.8e-6`.
 
 ## Chains
 
-```
+```flow
+@fir(0.25, 0.5, 0.25)
+function first(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad(0.2, 0.4, 0.2, -0.5, 0.25)
+function second(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
 @chain(first, second)
 function both(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 ```

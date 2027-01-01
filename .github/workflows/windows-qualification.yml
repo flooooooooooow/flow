@@ -86,6 +86,7 @@ jobs:
           update: true
           install: >-
             diffutils
+            gcc
             mingw-w64-clang-x86_64-clang
             mingw-w64-clang-x86_64-llvm
             mingw-w64-clang-x86_64-mlir
@@ -139,22 +140,26 @@ jobs:
           FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tests/lang/test_os_signals.flow FLOWC_OUT=build/windows-signals.c ./build/flowc-windows.exe
           clang -O1 build/windows-signals.c -o build/windows-signals.exe -lm
           ./build/windows-signals.exe
-      - name: Build the native CLI and the archive link probe
+      # The command uses POSIX calls, so it is an MSYS program here. The
+      # compiler it starts, the runtime archive and every test are native.
+      - name: Build the command and the archive link probe
         run: |
           set -euo pipefail
           mkdir -p 'build/native cli'
           FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tools/flow_cli/main.flow FLOWC_OUT=build/windows-cli.c ./build/flowc-windows.exe
-          clang -O1 build/windows-cli.c -o 'build/native cli/flow.exe' -lm
+          /usr/bin/gcc -O1 -D_GNU_SOURCE build/windows-cli.c -o "build/native cli/flow.exe" -lm
           FLOWC_BUNDLE=1 FLOWC_DIR=. FLOWC_IN=tests/lang/test_windows_runtime_link.flow FLOWC_OUT=build/windows-runtime-link.c ./build/flowc-windows.exe
           clang -O1 build/windows-runtime-link.c -o 'build/native cli/link-probe.exe' -lm
+          cygpath -w /usr/bin >> "$GITHUB_PATH"
           cygpath -w "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
       - name: Execute the runtime kernels natively
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $repo = (Get-Location).Path
-          $env:FLOWC_BIN = Join-Path $repo 'build\flowc-windows.exe'
-          $env:FLOW_REPO_ROOT = $repo
+          $posix = (& cygpath -u $repo).Trim()
+          $env:FLOWC_BIN = "$posix/build/flowc-windows.exe"
+          $env:FLOW_REPO_ROOT = $posix
           $env:CC = 'clang'
           Remove-Item Env:FLOW_CLI_ROOT -ErrorAction SilentlyContinue
           function Invoke-Bounded($exe) {
@@ -181,7 +186,8 @@ jobs:
           $cli = Join-Path $repo 'build\native cli\flow.exe'
           $failed = @()
           foreach ($backend in @('c', 'mlir')) {
-            $env:FLOW_BUILD_ROOT = Join-Path $repo "build\windows-$backend"
+            $built = Join-Path $repo "build\windows-$backend"
+            $env:FLOW_BUILD_ROOT = "$posix/build/windows-$backend"
             foreach ($test in $tests) {
               Write-Host "== $backend $test"
               try {
@@ -189,7 +195,7 @@ jobs:
                 if ($LASTEXITCODE -ne 0) { throw "compile failed" }
                 $env:FLOW_MAXPROCS = '4'
                 # Not every linker adds .exe to the name it was given.
-                $out = Join-Path $env:FLOW_BUILD_ROOT (Split-Path $test -Leaf)
+                $out = Join-Path $built (Split-Path $test -Leaf)
                 if (-not (Test-Path "$out.exe")) { Copy-Item $out "$out.exe" }
                 Invoke-Bounded "$out.exe"
                 $printed = [string](Get-Content -Raw "$out.exe.out")
