@@ -415,7 +415,7 @@ export function self_emit_plan() -> ptr<ProcStrs> {
     sl_push(p, "H sem_vector")
     sl_push(p, "E sem_lint token ast sem_util sem_types sem_model")
     sl_push(p, "H sem_lint")
-    sl_push(p, "E sem_check token ast lexer parser sem_util sem_types sem_model sem_lint sem_gpu sem_vector sem_cheader rt_summary region type_id")
+    sl_push(p, "E sem_check token ast lexer parser fileio sem_util sem_types sem_model sem_lint sem_gpu sem_vector sem_cheader rt_summary region type_id")
     sl_push(p, "H sem_check")
     sl_push(p, "E pipeline_fusion ast")
     sl_push(p, "H pipeline_fusion")

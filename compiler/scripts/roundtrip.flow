@@ -466,7 +466,7 @@ function main() -> i32 {
     hdrs(hdr, "sem_vector")
     compile_module(host, "sem_lint", "token ast sem_util sem_types sem_model")
     hdrs(hdr, "sem_lint")
-    compile_module(host, "sem_check", "token ast lexer parser sem_util sem_types sem_model sem_lint sem_gpu sem_vector sem_cheader rt_summary region type_id")
+    compile_module(host, "sem_check", "token ast lexer parser fileio sem_util sem_types sem_model sem_lint sem_gpu sem_vector sem_cheader rt_summary region type_id")
     hdrs(hdr, "sem_check")
 
     compile_module(host, "pipeline_fusion", "ast")

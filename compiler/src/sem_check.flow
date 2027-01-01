@@ -9898,7 +9898,10 @@ function sem_as_written(msg: string) -> string {
         if end == at + 9 {
             return out
         }
-        out = sem_s_slice(out, 0, at) + sem_s_from(out, end)
+        # Typed here, so that this module compiles on its own.
+        let head: string = sem_s_slice(out, 0, at)
+        let tail: string = sem_s_from(out, end)
+        out = head + tail
         at = sem_s_find(out, "__flowc_m", at)
     }
     return out
