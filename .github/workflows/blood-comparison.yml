@@ -241,9 +241,9 @@ jobs:
           cp "$w/src/bench/wasm/expected.tsv" "$w/expected.tsv"
           mkdir -p "$w/fixtures"
           cp "$w/src/bench/wasm/fixtures/SHA256SUMS" "$w/fixtures/"
-          # Flow in the place of Rust, and memory from memory.grow. Flow has no
-          # Teddy prefilter, and the row's note says so.
-          sed -i "s/Blood v128 Teddy prefilter vs Rust scalar aho-corasick/Blood v128 Teddy prefilter vs Flow scalar two-byte test and trie/" "$w/run.mjs"
+          # Flow in the place of Rust, and memory from memory.grow. Both rows of
+          # the literal search use v128 shuffles, and the note says so.
+          sed -i "s/Blood v128 Teddy prefilter vs Rust scalar aho-corasick/Blood v128 Teddy prefilter vs Flow v128 shuffle prefilter and trie/" "$w/run.mjs"
           sed -i "s/'rust'/'flow'/g; s/args\.rust/args.flow/g; s/\brust: join(HERE, 'out', 'rust_bench.wasm')/flow: join(HERE, 'out', 'flow.wasm')/; s/out\.rust = /out.flow = /; s/--rust/--flow/g" "$w/run.mjs"
           sed -i 's/const alloc = typeof ex.bench_alloc/const alloc = ex.flow_kit ? { alloc: (n) => ex.memory.grow(Math.ceil(n \/ 65536)) * 65536, free: () => {}, abi: "memory.grow" } : typeof ex.bench_alloc/' "$w/run.mjs"
           {
