@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- C backend: a function may write a const array it was given (#2642). It gets its own copy and the
+  constant is unchanged. It crashed at `-O0`. A function that only reads is still given the constant.
 - MLIR backend: a pointer into a const array that comes back from a function value stays valid (#2722).
   The array was copied to the caller's frame. It is now copied to static storage when the result can
   carry a pointer.
