@@ -3282,7 +3282,7 @@ function flowc_cgen_find_fn(arena: AstArena, src: ptr<u8>, start: i32, end: i32)
 # and the bundle appends the templates of earlier modules to each later
 # module, where one must not turn a plain function of the same name into an
 # overload.
-function flowc_cgen_count_overloads(arena: AstArena, src: ptr<u8>, start: i32, end: i32) -> i32 {
+export function flowc_cgen_count_overloads(arena: AstArena, src: ptr<u8>, start: i32, end: i32) -> i32 {
     let mut count: i32 = 0
     let ix: ptr<AstIndex> = flowc_ast_ix(arena, src)
     if ix != null and end > start and start >= 0 {
@@ -4001,17 +4001,17 @@ function flowc_cgen_overload_arg_score(w: ptr<CgenBuf>, arena: AstArena, src: pt
     return 10
 }
 
-# A call to a function no module of this unit defines under its plain name
-# but an earlier module of the bundle defines as overloads: write the mangled
-# name of the overload the arguments fit best (an exact fit first, then the
-# first of the best score) and return 1. Return 0 when nothing is recorded or
-# no overload takes this many arguments (#1044).
-function flowc_cgen_put_imported_overload(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
+# The overload an earlier module of the bundle defines that the arguments of
+# `call` fit best (an exact fit first, then the first of the best score), as the
+# offset of its parameter types in the signature table (#1044). -1 when no
+# overload takes them, -2 when the name has none recorded.
+function flowc_cgen_pick_imported_overload(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
     let buf: ptr<u8> = w[0].sigs
     let blen: i32 = w[0].sigs_len
     if buf == null or blen <= 0 {
-        return 0
+        return 0 - 2
     }
+    let mut seen: i32 = 0
     let cs: i32 = arena.nodes[call].name_start
     let nlen: i32 = arena.nodes[call].name_end - cs
     let nargs: i32 = flowc_ast_chain_len(arena, arena.nodes[call].a)
@@ -4049,6 +4049,7 @@ function flowc_cgen_put_imported_overload(w: ptr<CgenBuf>, arena: AstArena, src:
                 }
             }
             if hit == 1 {
+                seen = 1
                 # Score the parameter list buf[vpos, v) against the arguments.
                 let mut score: i32 = 0
                 let mut exact: i32 = 1
@@ -4098,10 +4099,23 @@ function flowc_cgen_put_imported_overload(w: ptr<CgenBuf>, arena: AstArena, src:
             }
         }
     }
+    if seen == 0 {
+        return 0 - 2
+    }
+    return best
+}
+
+# Write the mangled name of the imported overload the call calls and return 1,
+# or return 0 when there is none to call.
+function flowc_cgen_put_imported_overload(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
+    let best: i32 = flowc_cgen_pick_imported_overload(w, arena, src, call)
     if best < 0 {
         return 0
     }
-    flowc_cgen_put_span(w, src, cs, cs + nlen)
+    let buf: ptr<u8> = w[0].sigs
+    let blen: i32 = w[0].sigs_len
+    let cs: i32 = arena.nodes[call].name_start
+    flowc_cgen_put_span(w, src, cs, arena.nodes[call].name_end)
     let mut q: i32 = best
     if buf[q] != 0 {
         flowc_cgen_putc(w, 95)
@@ -4117,8 +4131,24 @@ function flowc_cgen_put_imported_overload(w: ptr<CgenBuf>, arena: AstArena, src:
     return 1
 }
 
+# The function whose result types the call `call`, where `first` is the first
+# function declared under its name. A module of a bundle has no overload bound
+# by the type checker, so the one ranked here is the one called (#2636).
+function flowc_cgen_typing_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32, first: i32) -> i32 {
+    let ns: i32 = arena.nodes[call].name_start
+    let ne: i32 = arena.nodes[call].name_end
+    if first == AST_NONE or flowc_cgen_count_overloads(arena, src, ns, ne) <= 1 or flowc_cgen_bound_call_fn(w, arena, src, call) != AST_NONE {
+        return first
+    }
+    let ranked: i32 = flowc_cgen_resolve_overload(w, arena, src, ns, ne, call)
+    if ranked == AST_NONE or flowc_ast_chain_len(arena, arena.nodes[ranked].a) != flowc_ast_chain_len(arena, arena.nodes[first].a) {
+        return first
+    }
+    return ranked
+}
+
 # AST_TYPE node describing `init`, or AST_NONE when no node applies.
-function flowc_cgen_infer_type_node(arena: AstArena, src: ptr<u8>, init: i32) -> i32 {
+function flowc_cgen_infer_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, init: i32) -> i32 {
     if init == AST_NONE {
         return AST_NONE
     }
@@ -4127,7 +4157,7 @@ function flowc_cgen_infer_type_node(arena: AstArena, src: ptr<u8>, init: i32) ->
         return arena.nodes[init].b
     }
     if kind == AST_CALL {
-        let fn: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[init].name_start, arena.nodes[init].name_end)
+        let fn: i32 = flowc_cgen_typing_fn(w, arena, src, init, flowc_cgen_find_fn(arena, src, arena.nodes[init].name_start, arena.nodes[init].name_end))
         # A generic function's return type names its type parameters;
         # flowc_cgen_write_lit_type substitutes them (#1042).
         if fn != AST_NONE and (arena.nodes[fn].ival == 0 or arena.nodes[init].b == AST_NONE) {
@@ -4882,22 +4912,53 @@ export function flowc_cgen_type_is_struct(arena: AstArena, src: ptr<u8>, rt: i32
 
 # The return type of an imported function that returns a struct, from the
 # `__flowret_NAME` declaration resolve.flow forwards (#2585), else AST_NONE.
+# An overload's declaration has the mangled name of the function (#2636).
 function flowc_cgen_imported_ret_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32) -> i32 {
     let ns: i32 = arena.nodes[call].name_start
     let ne: i32 = arena.nodes[call].name_end
-    let off: i32 = flowc_cgen_wsig_find(w, src, ns, ne)
-    # Only a struct return has a stub, so a scalar one needs no search.
-    if off < 0 or flowc_cgen_sig_ctype_is(w, off, "void") == 1 or flowc_cgen_sig_ctype_is(w, off, "int32_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "int64_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint8_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint32_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint64_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "bool") == 1 or flowc_cgen_sig_ctype_is(w, off, "float") == 1 or flowc_cgen_sig_ctype_is(w, off, "double") == 1 or flowc_cgen_sig_ctype_is(w, off, "const char*") == 1 {
+    let pick: i32 = flowc_cgen_pick_imported_overload(w, arena, src, call)
+    if pick == 0 - 1 {
         return AST_NONE
+    }
+    # The parameter types of the overload, "" for a plain function.
+    let mut tail: i32 = 0
+    if pick >= 0 {
+        while w[0].sigs[pick + tail] != 0 {
+            tail = tail + 1
+        }
+    } else {
+        let off: i32 = flowc_cgen_wsig_find(w, src, ns, ne)
+        # Only a struct return has a stub, so a scalar one needs no search.
+        if off < 0 or flowc_cgen_sig_ctype_is(w, off, "void") == 1 or flowc_cgen_sig_ctype_is(w, off, "int32_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "int64_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint8_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint32_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "uint64_t") == 1 or flowc_cgen_sig_ctype_is(w, off, "bool") == 1 or flowc_cgen_sig_ctype_is(w, off, "float") == 1 or flowc_cgen_sig_ctype_is(w, off, "double") == 1 or flowc_cgen_sig_ctype_is(w, off, "const char*") == 1 {
+            return AST_NONE
+        }
+    }
+    let mut more: i32 = 0
+    if tail > 0 {
+        more = tail + 1
     }
     let prefix: string = "__flowret_"
     let pl: i32 = strlen(prefix) as i32
     let mut i: i32 = 0
     while i < arena.len {
-        if arena.nodes[i].kind == AST_STRUCT and arena.nodes[i].name_end - arena.nodes[i].name_start == pl + (ne - ns) {
+        if arena.nodes[i].kind == AST_STRUCT and arena.nodes[i].name_end - arena.nodes[i].name_start == pl + (ne - ns) + more {
             let at: i32 = arena.nodes[i].name_start
-            if flowc_cgen_span_is(src, at, at + pl, prefix) == 1 and flowc_cgen_span_eq(src, ns, ne, at + pl, arena.nodes[i].name_end) == 1 {
-                return arena.nodes[arena.nodes[i].a].a
+            if flowc_cgen_span_is(src, at, at + pl, prefix) == 1 and flowc_cgen_span_eq(src, ns, ne, at + pl, at + pl + (ne - ns)) == 1 {
+                let mut k: i32 = 0
+                let mut q: i32 = at + pl + (ne - ns)
+                while k < more {
+                    let mut c: u8 = 95
+                    if k > 0 and w[0].sigs[pick + k - 1] != 44 {
+                        c = w[0].sigs[pick + k - 1]
+                    }
+                    if src[q + k] != c {
+                        break
+                    }
+                    k = k + 1
+                }
+                if k == more {
+                    return arena.nodes[arena.nodes[i].a].a
+                }
             }
         }
         i = i + 1
@@ -4991,7 +5052,7 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         return AST_NONE
     }
     if kind == AST_CALL {
-        let fn: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+        let fn: i32 = flowc_cgen_typing_fn(w, arena, src, id, flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end))
         if fn != AST_NONE and arena.nodes[fn].ival == 0 {
             let rt: i32 = arena.nodes[fn].b
             if rt != AST_NONE and arena.nodes[rt].kind == AST_TYPE {
@@ -5094,7 +5155,7 @@ function flowc_cgen_infer_value_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
     if kind == AST_IDENT {
         let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
         if decl != AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
-            ty = flowc_cgen_infer_type_node(arena, src, arena.nodes[decl].b)
+            ty = flowc_cgen_infer_type_node(w, arena, src, arena.nodes[decl].b)
             if ty == AST_NONE {
                 ty = flowc_cgen_infer_value_type(w, arena, src, arena.nodes[decl].b, depth + 1)
             }
@@ -14886,9 +14947,17 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         let init: i32 = arena.nodes[id].b
         let mut ty: i32 = ann
         if ann == AST_NONE {
-            ty = flowc_cgen_infer_type_node(arena, src, init)
+            ty = flowc_cgen_infer_type_node(w, arena, src, init)
             if ty == AST_NONE {
                 ty = flowc_cgen_infer_value_type(w, arena, src, init, 0)
+            }
+            # `let row = grid[i]` of an array of arrays is a sized array,
+            # copied as an annotated one is.
+            if ty == AST_NONE and init != AST_NONE and arena.nodes[init].kind == AST_INDEX {
+                let row: i32 = flowc_cgen_place_ty(w, arena, src, init)
+                if flowc_cgen_is_sized_array(arena, src, row) == 1 {
+                    ty = row
+                }
             }
         }
         # Check if this variable is captured by a lambda. If so, still
@@ -16739,6 +16808,39 @@ function flowc_cgen_emit_const_string_expr(w: ptr<CgenBuf>, arena: AstArena, src
     }
 }
 
+# The initializer of a const array of arrays. It is one C object, so a row
+# that names another const is written out as that const's own initializer.
+function flowc_cgen_emit_const_rows(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, ty: i32) {
+    let mut lit: i32 = id
+    if arena.nodes[lit].kind == AST_IDENT {
+        let c: i32 = flowc_cgen_find_const(arena, src, lit)
+        if c != AST_NONE {
+            lit = arena.nodes[c].b
+        }
+    }
+    if flowc_cgen_is_sized_array(arena, src, ty) == 0 or arena.nodes[lit].kind != AST_ARRAY_LIT {
+        flowc_cgen_emit_expr(w, arena, src, lit)
+        return
+    }
+    let repeat: i32 = arena.nodes[lit].b
+    if repeat != AST_NONE {
+        flowc_cgen_puts(w, "{ [0 ... (")
+        flowc_cgen_emit_expr(w, arena, src, repeat)
+        flowc_cgen_puts(w, ") - 1] = ")
+    } else {
+        flowc_cgen_puts(w, "{ ")
+    }
+    let mut el: i32 = arena.nodes[lit].a
+    while el != AST_NONE {
+        flowc_cgen_emit_const_rows(w, arena, src, el, arena.nodes[ty].a)
+        el = arena.nodes[el].next
+        if el != AST_NONE {
+            flowc_cgen_puts(w, ", ")
+        }
+    }
+    flowc_cgen_puts(w, " }")
+}
+
 # Stage-A: export const (ival==1) → global `const int32_t` (linkable across TUs);
 # non-export stays `static const int32_t`.
 function flowc_cgen_emit_const(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
@@ -16767,6 +16869,11 @@ function flowc_cgen_emit_const(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, i
             }
         }
     }
+    # An array of arrays is one C object, `T name[N][M]`, as for a local.
+    let rows: i32 = if arr_n > 0 { flowc_cgen_is_sized_array(arena, src, arr_inner) } else { 0 }
+    if rows == 1 {
+        arr_inner = flowc_cgen_array_base(arena, src, ty)
+    }
     if flowc_cgen_type_is_string(arena, src, ty) == 1 {
         # `string` is already `const char*`: the binding's const goes on
         # the pointer, not on the chars a second time (#990).
@@ -16784,14 +16891,18 @@ function flowc_cgen_emit_const(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, i
     }
     flowc_cgen_putc(w, 32)
     flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
-    if arr_n > 0 {
+    if rows == 1 {
+        flowc_cgen_emit_array_dims(w, arena, src, ty)
+    } elif arr_n > 0 {
         flowc_cgen_putc(w, 91)
         flowc_cgen_put_i32(w, arr_n)
         flowc_cgen_putc(w, 93)
     }
     flowc_cgen_puts(w, " = ")
     let expr: i32 = arena.nodes[id].b
-    if ty != AST_NONE and flowc_cgen_type_is_string(arena, src, ty) == 1 and
+    if rows == 1 {
+        flowc_cgen_emit_const_rows(w, arena, src, expr, ty)
+    } elif ty != AST_NONE and flowc_cgen_type_is_string(arena, src, ty) == 1 and
        flowc_cgen_is_const_string_expr(arena, expr) == 1 {
         # C concatenates adjacent string literals during translation.
         flowc_cgen_emit_const_string_expr(w, arena, src, expr)
@@ -19474,7 +19585,7 @@ while item != AST_NONE {
                             if vty == AST_NONE and arena.nodes[decl].kind == AST_LET {
                                 let dinit: i32 = arena.nodes[decl].b
                                 w.cur_fn = flowc_cgen_enclosing_fn(arena, vns)
-                                vty = flowc_cgen_infer_type_node(arena, src, dinit)
+                                vty = flowc_cgen_infer_type_node(&w, arena, src, dinit)
                                 if vty == AST_NONE {
                                     vty = flowc_cgen_infer_value_type(&w, arena, src, dinit, 0)
                                 }
@@ -19578,7 +19689,7 @@ while item != AST_NONE {
             let init: i32 = arena.nodes[item].b
             let mut ty: i32 = ann
             if ann == AST_NONE {
-                ty = flowc_cgen_infer_type_node(arena, src, init)
+                ty = flowc_cgen_infer_type_node(&w, arena, src, init)
             }
             # Handle array<T, N> → T name[N] (not T* name)
             let mut arr_n: i32 = 0
