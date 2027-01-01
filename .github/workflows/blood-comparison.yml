@@ -173,11 +173,26 @@ jobs:
         run: |
           export FLOWC_BIN="$(./flow tool compiler/scripts/flowc_host.flow | tail -1)"
           ./flow flow-to-llvm --wasm32 benchmarks/blood/wasm_duel.flow "$RUNNER_TEMP/w/flow.ll"
-          # Unused prelude functions name libc. They are dropped from the module,
-          # and Blood's harness refuses a module with any import left.
-          clang --target=wasm32-unknown-unknown -x ir -O3 -msimd128 -mbulk-memory -nostdlib "$RUNNER_TEMP/w/flow.ll" \
+          # The prelude and std.bits name functions from C. Blood's harness
+          # refuses a module with any import, so they are defined here.
+          cat > "$RUNNER_TEMP/w/stubs.c" <<'EOF'
+          #include <stdint.h>
+          #include <stddef.h>
+          int32_t flow_bits_ctz64(uint64_t x) { return x ? __builtin_ctzll(x) : 64; }
+          int32_t flow_bits_clz64(uint64_t x) { return x ? __builtin_clzll(x) : 64; }
+          int32_t flow_bits_clz32(uint32_t x) { return x ? __builtin_clz(x) : 32; }
+          _Noreturn void abort(void) { __builtin_trap(); }
+          int atexit(void (*f)(void)) { (void)f; return 0; }
+          char *getenv(const char *name) { (void)name; return 0; }
+          int puts(const char *s) { (void)s; return 0; }
+          int printf(const char *f, ...) { (void)f; return 0; }
+          long write(int fd, const void *p, size_t n) { (void)fd; (void)p; return (long)n; }
+          size_t strlen(const char *s) { size_t n = 0; while (s[n]) n++; return n; }
+          EOF
+          clang --target=wasm32-unknown-unknown -O3 -nostdlib -ffreestanding -fno-builtin -c "$RUNNER_TEMP/w/stubs.c" -o "$RUNNER_TEMP/w/stubs.o"
+          clang --target=wasm32-unknown-unknown -O3 -msimd128 -mbulk-memory -nostdlib -x ir "$RUNNER_TEMP/w/flow.ll" -x none "$RUNNER_TEMP/w/stubs.o" \
             -Wl,--no-entry -Wl,--export=flow_kit -Wl,--export=b_bench_sha256 -Wl,--export=b_bench_json_ndjson \
-            -Wl,--export-memory -Wl,--strip-all -Wl,--allow-undefined -Wl,--stack-first -Wl,-z,stack-size=1048576 \
+            -Wl,--export-memory -Wl,--strip-all -Wl,--stack-first -Wl,-z,stack-size=1048576 \
             -o "$RUNNER_TEMP/w/flow.wasm"
       - name: Check and time both with Blood's harness
         run: |
