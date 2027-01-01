@@ -232,7 +232,7 @@ function check_an_unimplemented_solver_method_says_which_one() -> i32 {
     sl_push(p, "")
     sl_push(p, "flow F {")
     sl_push(p, "    state x : f64 = 0.0")
-    sl_push(p, "    solver { dt 1 ms  method rk4 }")
+    sl_push(p, "    solver { dt 1 ms  method rk45 }")
     sl_push(p, "    x evolves as 1.0")
     sl_push(p, "}")
     sl_push(p, "function main() -> i32 { return 0 }")
@@ -244,7 +244,7 @@ function check_an_unimplemented_solver_method_says_which_one() -> i32 {
     if not a_eq(result("ok"), "false", "ok") {
         return T_FAIL
     }
-    if not a_contains(result("detail"), "rk4") {
+    if not a_contains(result("detail"), "rk45") {
         return T_FAIL
     }
     return T_PASS

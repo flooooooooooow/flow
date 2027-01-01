@@ -1,0 +1,33 @@
+# One program for the browser interpreter and the native compiler: the rk4
+# solver, a variable of the file, a string read as bytes and sinf.
+let mut calls: i32 = 0
+
+extern { function sinf(x: f32) -> f32 }
+
+function bump() -> i32 {
+    calls = calls + 1
+    return calls
+}
+
+flow Spring {
+    state x : f64 = 1.0
+    state v : f64 = 0.0
+    param k : f64 = 9.0
+
+    solver { dt 10 ms  method rk4 }
+
+    x evolves as v
+    v evolves as 0.0 - k * x
+}
+
+function main() -> i32 {
+    let mut s: Spring = Spring_new()
+    for i in 0 to 250 {
+        Spring_step(&s, 0.01)
+    }
+    let bytes: ptr<u8> = "Flow" as ptr<u8>
+    let zeros: array<i32, 6> = [4, 2]
+    let _a: i32 = bump()
+    printf("%.12f %.12f %d %d %d %d %.6f\n", s.x, s.v, bump(), bytes[1] as i32, bytes[4] as i32, zeros[5], sinf(0.5))
+    return 0
+}

@@ -46,24 +46,56 @@
     return ready;
   }
 
+  // The source files that ship with the compiler, for programs that import
+  // the standard library. Resolves to resolve(name, from), which answers
+  // { path, text } or null and looks beside the importing module first.
+  var shelf = null;
+  function library() {
+    if (!shelf) {
+      shelf = load().then(function (kit) {
+        return global.createFlowc(moduleOptions(kit, function () {}, []));
+      }).then(function (m) {
+        return function (name, from) {
+          var file = /\.flow$/.test(name) ? name : name + '.flow';
+          var places = ['/flow/lib/', '/flow/'];
+          if (from) places.unshift(from.replace(/[^/]*$/, ''));
+          for (var i = 0; i < places.length; i++) {
+            var path = m.PATH ? m.PATH.normalize(places[i] + file) : places[i] + file;
+            try {
+              return { path: path, text: m.FS.readFile(path, { encoding: 'utf8' }) };
+            } catch (_) { /* not there */ }
+          }
+          return null;
+        };
+      }).catch(function (err) { shelf = null; throw err; });
+    }
+    return shelf;
+  }
+
+  function moduleOptions(kit, say, preRun) {
+    return {
+      print: say,
+      printErr: say,
+      locateFile: function (f) { return base + f; },
+      getPreloadedPackage: function () { return kit.data; },
+      instantiateWasm: function (imports, done) {
+        WebAssembly.instantiate(kit.module, imports).then(function (instance) {
+          done(instance, kit.module);
+        });
+        return {};
+      },
+      preRun: preRun
+    };
+  }
+
   // One compiler run. flowc keeps global state, so each run is a new instance
   // of the cached module.
   function emit(source, kind) {
     var mlir = kind === 'mlir';
     var log = [];
     return load().then(function (kit) {
-      return global.createFlowc({
-        print: function (s) { log.push(s); },
-        printErr: function (s) { log.push(s); },
-        locateFile: function (f) { return base + f; },
-        getPreloadedPackage: function () { return kit.data; },
-        instantiateWasm: function (imports, done) {
-          WebAssembly.instantiate(kit.module, imports).then(function (instance) {
-            done(instance, kit.module);
-          });
-          return {};
-        },
-        preRun: [function (m) {
+      return global.createFlowc(moduleOptions(kit, function (s) { log.push(s); }, [
+        function (m) {
           m.FS.mkdirTree('/work');
           m.FS.writeFile('/work/main.flow', source);
           m.ENV.FLOWC_IN = '/work/main.flow';
@@ -76,8 +108,8 @@
             m.ENV.FLOWC_DIR = '/flow';
             m.ENV.FLOWC_LENIENT = '1';
           }
-        }]
-      });
+        }
+      ]));
     }).then(function (m) {
       var status;
       try { status = m.callMain([]); }
@@ -112,5 +144,5 @@
     });
   }
 
-  global.FlowcWasm = { emit: emit, fill: fill, load: load };
+  global.FlowcWasm = { emit: emit, fill: fill, load: load, library: library };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -3,16 +3,17 @@
 Native windows via the `gfx` API: create a window, poll input, clear, fill
 rects, present. Games and live sims use the same loop.
 
-> [!important] Native only
-> Graphics need Cocoa (macOS), SDL2 (Linux/Windows), or the headless recorder.
-> There is no browser canvas backend. Every lesson here is a command you run
-> locally.
+> [!note] In the browser and on your machine
+> Press Run on a program that opens a window and it runs on this page, in an
+> interpreter. It draws shapes, text and small images. A program that computes
+> every pixel of a large window needs the compiler: run it with `flow gfx`,
+> which uses Cocoa on macOS and SDL2 on Linux and Windows.
 
 Prerequisites: [structs.md](structs.md), [control.md](control.md).
 
 ## Part 1: The frame loop
 
-Illustrative native program (not browser-runnable; needs `flow gfx`):
+A square that crosses the window in 300 frames:
 
 ```flow
 import "stdlib/gfx.flow"

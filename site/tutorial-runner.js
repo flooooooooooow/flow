@@ -2,15 +2,29 @@
 
 const TUTORIAL_PROGRESS_KEY = 'flow-tutorial-progress';
 
-// The C and MLIR panes need flowc (site/flowc-wasm.js). It sits beside this
-// script, and loading it here means no page has to list it.
+// The C and MLIR panes and imports need flowc (site/flowc-wasm.js), and a
+// program with a window needs site/flow-gfx.js. Both sit beside this script,
+// and loading them here means no page has to list them.
 (function () {
-    if (window.FlowcWasm || typeof document === 'undefined') return;
+    if (typeof document === 'undefined') return;
     const here = (document.currentScript && document.currentScript.src) || '';
-    const tag = document.createElement('script');
-    tag.src = here.replace(/[^/]*$/, '') + 'flowc-wasm.js';
-    document.head.appendChild(tag);
+    const beside = (name) => {
+        const tag = document.createElement('script');
+        tag.src = here.replace(/[^/]*$/, '') + name;
+        document.head.appendChild(tag);
+    };
+    if (!window.FlowcWasm) beside('flowc-wasm.js');
+    if (!window.FlowGfx) beside('flow-gfx.js');
 })();
+
+// The program running in a window, if any. One at a time on a page.
+let liveFlowProgram = null;
+
+function stopLiveFlowProgram() {
+    const live = liveFlowProgram;
+    liveFlowProgram = null;
+    if (live) live.stop();
+}
 
 function createFlowRunner(source, options = {}) {
     const wrap = document.createElement('div');
@@ -35,6 +49,10 @@ function createFlowRunner(source, options = {}) {
                     <button type="button" class="flow-runner-tab" data-tab="ast" role="tab">AST</button>
                     <button type="button" class="flow-runner-tab" data-tab="c" role="tab">Generated C</button>
                     <button type="button" class="flow-runner-tab" data-tab="mlir" role="tab">MLIR</button>
+                </div>
+                <div class="flow-runner-window" data-window hidden>
+                    <canvas data-canvas tabindex="0"></canvas>
+                    <p>Click the picture to give it the keyboard. Esc ends the program.</p>
                 </div>
                 <pre class="flow-runner-pane idle" data-pane="output">Click Run to compile and execute.</pre>
                 <pre class="flow-runner-pane" data-pane="ast" hidden></pre>
@@ -61,6 +79,15 @@ function createFlowRunner(source, options = {}) {
 
     let activeTab = 'output';
 
+    const windowBox = wrap.querySelector('[data-window]');
+    const runButton = wrap.querySelector('[data-run]');
+    let hasWindow = false;
+
+    function showWindow(on) {
+        hasWindow = on;
+        windowBox.hidden = !on || activeTab !== 'output';
+    }
+
     // The C and MLIR panes hold what flowc emits for the source in the
     // editor. The compiler loads on the first visit to either pane.
     const emitted = { c: null, mlir: null };
@@ -86,6 +113,7 @@ function createFlowRunner(source, options = {}) {
         Object.entries(panes).forEach(([key, el]) => {
             el.hidden = key !== name;
         });
+        windowBox.hidden = !hasWindow || name !== 'output';
     }
 
     wrap.querySelectorAll('.flow-runner-tab').forEach((btn) => {
@@ -105,11 +133,87 @@ function createFlowRunner(source, options = {}) {
             return;
         }
 
+        stopLiveFlowProgram();
+        showWindow(false);
         setState('running', 'Running…');
         const code = textarea.value;
+        if (/^\s*import\b/m.test(code)) {
+            runWithImports(code);
+            return;
+        }
+        window.requestAnimationFrame(() => showResult(FlowCompile.run(code), code));
+    }
 
-        window.requestAnimationFrame(() => {
-            const result = FlowCompile.run(code);
+    // A program with imports: the standard library comes from the compiler's
+    // own files, and a program that opens a window runs a frame at a time.
+    function runWithImports(code) {
+        const live = { stop() { this.stopped = true; } };
+        liveFlowProgram = live;
+        if (!window.FlowcWasm || !window.FlowGfx) {
+            showResult(FlowCompile.run(code), code);
+            return;
+        }
+        setState('running', 'Loading the library…');
+        window.FlowcWasm.library().then((resolve) => {
+            if (live.stopped) return;
+            const gfx = window.FlowGfx.create(wrap.querySelector('[data-canvas]'), {
+                onOpen() {
+                    setTab('output');
+                    showWindow(true);
+                    runButton.textContent = 'Stop';
+                    panes.output.textContent = '';
+                },
+            });
+            let shown = '';
+            const program = FlowCompile.start(code, {
+                resolve,
+                gfx,
+                nextFrame(fn) {
+                    // The page moved on, and the runner is no longer in it.
+                    if (!wrap.isConnected) { live.stop(); return; }
+                    window.requestAnimationFrame(fn);
+                },
+                onFrame(output) {
+                    if (output === shown) return;
+                    shown = output;
+                    panes.output.textContent = output;
+                    panes.output.className = 'flow-runner-pane success';
+                },
+                onDone(result) {
+                    gfx.close();
+                    runButton.textContent = 'Run';
+                    if (liveFlowProgram === live) liveFlowProgram = null;
+                    if (!result.ok) showWindow(false);
+                    showResult(result, code);
+                },
+            });
+            live.stop = () => {
+                live.stopped = true;
+                program.stop();
+                gfx.close();
+                runButton.textContent = 'Run';
+            };
+            // The close button: the program sees it and ends itself. One that
+            // does not look is ended for it.
+            live.close = () => {
+                gfx.requestClose();
+                setTimeout(() => {
+                    if (liveFlowProgram !== live) return;
+                    stopLiveFlowProgram();
+                    setState('', 'Stopped');
+                }, 500);
+            };
+            if (!live.stopped && runButton.textContent === 'Run') setState('running', 'Running…');
+        }).catch((err) => {
+            if (live.stopped) return;
+            liveFlowProgram = null;
+            panes.output.textContent = `The library could not be loaded: ${err.message}`;
+            panes.output.className = 'flow-runner-pane error';
+            setState('err', 'Error');
+        });
+    }
+
+    function showResult(result, code) {
             if (result.unsupported) {
                 panes.output.textContent = result.error;
                 panes.output.className = 'flow-runner-pane idle';
@@ -142,11 +246,20 @@ function createFlowRunner(source, options = {}) {
                 setTab('output');
             }
             if (typeof options.onResult === 'function') options.onResult(result, code);
-        });
     }
 
-    wrap.querySelector('[data-run]').addEventListener('click', run);
+    runButton.addEventListener('click', () => {
+        if (runButton.textContent === 'Stop' && liveFlowProgram && liveFlowProgram.close) {
+            liveFlowProgram.close();
+            return;
+        }
+        run();
+    });
     wrap.querySelector('[data-reset]').addEventListener('click', () => {
+        if (runButton.textContent === 'Stop' || status.textContent.startsWith('Loading')) {
+            stopLiveFlowProgram();
+        }
+        showWindow(false);
         editor.value = original;
         panes.output.textContent = 'Click Run to compile and execute.';
         panes.output.className = 'flow-runner-pane idle';

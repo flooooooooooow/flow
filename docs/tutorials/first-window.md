@@ -64,7 +64,10 @@ function main() -> i32 {
 }
 ```
 
-Run it with `gfx` in place of `run`:
+On this page, press Run: the window opens beside the code. Click it to give it
+the keyboard.
+
+On your machine, run it with `gfx` in place of `run`:
 
 ```bash
 flow gfx window.flow

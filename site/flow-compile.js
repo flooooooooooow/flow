@@ -198,7 +198,8 @@
    * Parser
    * ==================================================================== */
 
-  function Parser(tokens, structNames) {
+  function Parser(tokens, structNames, options) {
+    this.options = options || {};
     this.toks = tokens;
     this.i = 0;
     this.structNames = structNames;
@@ -290,8 +291,8 @@
     floor: 1, ceil: 1, round: 1, fmod: 1
   };
 
-  Parser.prototype.parseProgram = function () {
-    var prog = {
+  function emptyProgram() {
+    return {
       structs: Object.create(null),
       structOrder: [],
       functions: Object.create(null),
@@ -299,17 +300,116 @@
       consts: [],
       externs: Object.create(null),
       effects: Object.create(null),
-      capabilities: Object.create(null)
+      capabilities: Object.create(null),
+      // Module path -> true, for every module already read.
+      modules: Object.create(null),
+      // Name -> why the interpreter has no body for it. Only a use is an error.
+      missing: Object.create(null)
     };
+  }
+
+  // `import "path"` and `import a.b`. The page gives `resolve(name, from)`,
+  // which answers { path, text } or null.
+  Parser.prototype.parseImport = function (prog) {
+    var t = this.expect('IMPORT');
+    var resolve = this.options.resolve;
+    if (!resolve) {
+      throw new Unsupported('the import statement', t.line,
+        'Module and stdlib imports are not resolved in the browser.');
+    }
+    var name;
+    if (this.at('STRING')) {
+      name = unescapeString(this.next().value, t.line);
+    } else {
+      name = this.expect('IDENT', 'a module name').value;
+      while (this.accept('DOT')) name += '/' + this.expect('IDENT', 'a module name').value;
+      name = name.replace(/^std\//, 'stdlib/');
+    }
+    var after = this.peek();
+    if (after.line === t.line && after.type !== 'EOF' && after.type !== 'SEMI') {
+      throw new Unsupported("an import with '" + after.value + "'", t.line);
+    }
+    this.accept('SEMI');
+    var found = resolve(name, this.options.path || '');
+    if (!found) {
+      throw new Unsupported("the module '" + name + "'", t.line,
+        'The page holds the standard library and no other files.');
+    }
+    if (prog.modules[found.path]) return;
+    prog.modules[found.path] = true;
+    var tokens = joinEnumPaths(lex(found.text));
+    var parser = new Parser(tokens, this.structNames, {
+      resolve: resolve, path: found.path, module: name
+    });
+    var own = collectStructNames(tokens);
+    for (var k in own) this.structNames[k] = own[k];
+    parser.parseModule(prog);
+  };
+
+  // A module may use forms the interpreter does not run. Such a declaration is
+  // left out and its name recorded, so a program that never uses it still runs.
+  Parser.prototype.parseModule = function (prog) {
+    while (!this.at('EOF')) {
+      var start = this.i;
+      var head = this.peek();
+      if (head.type === 'EXPORT') { this.next(); continue; }
+      if (head.type === 'IMPORT') { this.parseImport(prog); continue; }
+      var had = prog.functionOrder.length;
+      var consts = prog.consts.length;
+      try {
+        this.parseItem(prog);
+      } catch (err) {
+        if (!(err instanceof Unsupported || err instanceof FlowError)) throw err;
+        this.i = start;
+        this.skipItem(prog, err);
+      }
+      for (var i = had; i < prog.functionOrder.length; i++) {
+        prog.functions[prog.functionOrder[i]].file = this.options.module;
+      }
+      for (var j = consts; j < prog.consts.length; j++) {
+        prog.consts[j].file = this.options.module;
+      }
+    }
+  };
+
+  var ITEM_START = {
+    EXPORT: 1, IMPORT: 1, FUNCTION: 1, STRUCT: 1, CONST: 1, EXTERN: 1, ENUM: 1,
+    EFFECT: 1, CAPABILITY: 1, TRAIT: 1, IMPL: 1, TEST: 1, MODULE: 1,
+    THEOREM: 1, DISTINCT: 1, TYPE: 1, AT: 1, LET: 1
+  };
+
+  Parser.prototype.skipItem = function (prog, err) {
+    var depth = 0;
+    var first = this.next();
+    var name = this.at('IDENT') ? this.peek().value : '';
+    if (name && !prog.functions[name]) {
+      prog.missing[name] = (err.construct || err.rawMessage || err.message) +
+        ' in ' + this.options.module;
+    }
+    if (first.type === 'AT') this.accept('IDENT');
     while (!this.at('EOF')) {
       var t = this.peek();
+      if (depth === 0 && ITEM_START[t.type]) return;
+      if (t.type === 'LBRACE' || t.type === 'LPAREN' || t.type === 'LBRACKET') depth++;
+      if (t.type === 'RBRACE' || t.type === 'RPAREN' || t.type === 'RBRACKET') depth--;
+      this.next();
+    }
+  };
+
+  Parser.prototype.parseProgram = function () {
+    var prog = emptyProgram();
+    while (!this.at('EOF')) {
+      if (this.at('IMPORT')) this.parseImport(prog);
+      else this.parseItem(prog);
+    }
+    return prog;
+  };
+
+  // One top-level declaration.
+  Parser.prototype.parseItem = function (prog) {
+    for (var once = true; once && !this.at('EOF'); once = false) {
+      var t = this.peek();
       switch (t.type) {
-        case 'IMPORT':
-          throw new Unsupported(
-            'the import statement',
-            t.line,
-            'Module and stdlib imports are not resolved in the browser.'
-          );
         case 'EXPORT':
           this.next();
           continue;
@@ -324,6 +424,9 @@
           continue;
         case 'CONST':
           this.parseConst(prog);
+          continue;
+        case 'LET':
+          prog.consts.push(this.parseLet());
           continue;
         case 'EFFECT':
           this.parseEffect(prog);
@@ -371,7 +474,6 @@
           throw new FlowError("unexpected '" + t.value + "' at top level", t.line);
       }
     }
-    return prog;
   };
 
   Parser.prototype.parseExtern = function (prog) {
@@ -391,8 +493,10 @@
   Parser.prototype.parseExternFn = function (prog) {
     var t = this.expect('FUNCTION', "'function' inside extern");
     var name = this.expect('IDENT', 'function name').value;
-    if (!ALLOWED_EXTERNS[name]) {
-      throw new Unsupported(
+    if (!ALLOWED_EXTERNS[name] && !BUILTIN_NAMES[name]) {
+      if (this.options.module) {
+        prog.missing[name] = "the extern function '" + name + "' in " + this.options.module;
+      } else throw new Unsupported(
         "the extern function '" + name + "'",
         t.line,
         'Only the C memory/string/math externs used by the tutorials are emulated.'
@@ -431,7 +535,7 @@
     if (prog.structs[name]) {
       throw new FlowError("struct '" + name + "' declared twice", t.line);
     }
-    prog.structs[name] = { name: name, fields: fields, line: t.line };
+    prog.structs[name] = { name: name, fields: fields, line: t.line, file: this.options.module };
     prog.structOrder.push(name);
   };
 
@@ -474,6 +578,9 @@
     }
     var body = this.parseBlock();
     if (prog.functions[name]) {
+      if (this.options.module || prog.functions[name].file) {
+        throw new Unsupported("two modules that each declare '" + name + "'", t.line);
+      }
       throw new FlowError("function '" + name + "' declared twice", t.line);
     }
     prog.functions[name] = {
@@ -577,11 +684,11 @@
     }
     this.expect('RBRACE');
 
-    if (method !== 'euler') {
+    if (method !== 'euler' && method !== 'rk4') {
       throw new Unsupported(
-        "the '" + method + "' solver method (euler is implemented here)", t.line);
+        "the '" + method + "' solver method (euler and rk4 are implemented here)", t.line);
     }
-    this.emitFlowLowering(prog, name, members, evolves, everies, defaultDt, t.line);
+    this.emitFlowLowering(prog, name, members, evolves, everies, defaultDt, t.line, method);
   };
 
   // Every member reference inside an evolves or becomes expression means a
@@ -608,8 +715,18 @@
     return out;
   }
 
+  // A copy of an expression with the variables in `names` renamed.
+  function renameVars(node, names) {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(function (n) { return renameVars(n, names); });
+    if (node.kind === 'Var' && names[node.name]) return withField(node, 'name', names[node.name]);
+    var copy = {};
+    for (var key in node) copy[key] = key === 'type' ? node[key] : renameVars(node[key], names);
+    return copy;
+  }
+
   Parser.prototype.emitFlowLowering =
-      function (prog, name, members, evolves, everies, defaultDt, line) {
+      function (prog, name, members, evolves, everies, defaultDt, line, method) {
     var f64 = TY['f64'];
     var memberNames = Object.create(null);
     members.forEach(function (m) { memberNames[m.name] = true; });
@@ -663,16 +780,45 @@
       line: line
     });
 
-    // Name_step(self, dt): one explicit Euler update, then any every-block
-    // whose period has elapsed. Derivatives are read before any state is
+    // Name_step(self, dt): one explicit Euler or Runge-Kutta update, then any
+    // every-block whose period has elapsed. Derivatives are read before any state is
     // written, so the members update together rather than in sequence.
     var stmts = [];
-    evolves.forEach(function (ev, i) {
-      stmts.push({
-        kind: 'Let', name: '__d' + i, type: f64, mutable: false,
-        value: rewriteMembers(ev.expr, memberNames), line: line
+    function local(n) { return { kind: 'Var', name: n, line: line }; }
+    function keep(n, value) {
+      stmts.push({ kind: 'Let', name: n, type: f64, mutable: false, value: value, line: line });
+    }
+    // The slopes at one point: the state itself, or the trial state whose
+    // values are in the locals prefix + member.
+    function slopes(into, prefix) {
+      var moved = Object.create(null);
+      if (prefix) evolves.forEach(function (ev) { moved[ev.target] = prefix + ev.target; });
+      evolves.forEach(function (ev, i) {
+        keep(into + i, rewriteMembers(renameVars(ev.expr, moved), memberNames));
       });
-    });
+    }
+    function trial(prefix, slope, share) {
+      evolves.forEach(function (ev, i) {
+        keep(prefix + ev.target, binary(selfField(ev.target), '+',
+          binary(binary(local('dt'), '*', num(share)), '*', local(slope + i))));
+      });
+    }
+    if (method === 'rk4') {
+      slopes('__k1_', '');
+      trial('__y2_', '__k1_', 0.5);
+      slopes('__k2_', '__y2_');
+      trial('__y3_', '__k2_', 0.5);
+      slopes('__k3_', '__y3_');
+      trial('__y4_', '__k3_', 1);
+      slopes('__k4_', '__y4_');
+      evolves.forEach(function (ev, i) {
+        var inner = binary(num(2), '*', binary(local('__k2_' + i), '+', local('__k3_' + i)));
+        keep('__d' + i, binary(binary(binary(local('__k1_' + i), '+', inner), '+',
+          local('__k4_' + i)), '/', num(6)));
+      });
+    } else {
+      slopes('__d', '');
+    }
     evolves.forEach(function (ev, i) {
       stmts.push(assign(selfField(ev.target), binary(
         selfField(ev.target), '+',
@@ -1767,11 +1913,16 @@
     this.handlers = Object.create(null);
     this.printf = new Printf(this);
     this.structSizes = Object.create(null);
+    this.strings = new Map();
     this.truncated = false;
   }
 
   Interp.prototype.tick = function (line) {
     if (++this.steps > STEP_LIMIT) {
+      if (this.framed && this.framed.main) {
+        throw new Unsupported('a frame of more than ' + STEP_LIMIT / 1e6 + ' million steps', line,
+          'The compiled program draws it in time.');
+      }
       throw new FlowError(
         'step budget exceeded (' + STEP_LIMIT +
         ' operations). The program does not look like it terminates.', line);
@@ -1890,6 +2041,7 @@
       case 'ptr':
         if (val.t.k === 'ptr') return { t: t, v: val.v };
         if (val.t.k === 'array') return { t: t, v: val.v };
+        if (val.t.k === 'string') return this.stringBytes(val.v, t);
         break;
       case 'array':
         if (val.t.k === 'array') return { t: t, v: val.v };
@@ -1905,6 +2057,29 @@
     throw new FlowError(
       'cannot use a ' + val.t.name + ' value where ' + t.name + ' is expected' +
       (what ? ' (' + what + ')' : ''), line);
+  };
+
+  // The bytes of a string with the zero C puts after them, as memory. One
+  // text has one block, so a pointer to it stays the same pointer.
+  Interp.prototype.stringBytes = function (text, t) {
+    var blk = this.strings.get(text);
+    if (!blk) {
+      var bytes = new TextEncoder().encode(text);
+      blk = new Block(bytes.length + 1, 'string');
+      for (var i = 0; i < bytes.length; i++) blk.cells.set(i, mkInt(BigInt(bytes[i]), TY.u8));
+      this.strings.set(text, blk);
+    }
+    return { t: t, v: { blk: blk, off: 0 } };
+  };
+
+  // The text at a pointer, up to its zero byte.
+  Interp.prototype.textAt = function (ptr, line) {
+    var bytes = [];
+    for (var off = ptr.v.off; ; off++) {
+      var byte = Number(bigOf(this.readCell(ptr.v.blk, off, TY.u8, line), line)) & 255;
+      if (!byte) return new TextDecoder().decode(new Uint8Array(bytes));
+      bytes.push(byte);
+    }
   };
 
   /* ---- memory access ---- */
@@ -2013,12 +2188,159 @@
     memcpy: 1, memmove: 1, memset: 1,
     strlen: 1, abs: 1, len: 1, array_length: 1, length: 1
   };
+  // The C names with an f at the end work in single precision.
+  function addSingles(table) {
+    Object.keys(table).forEach(function (name) {
+      if (name === 'sigmoid') return;
+      table[name + 'f'] = function (a, b) {
+        return Math.fround(table[name](Math.fround(a), Math.fround(b)));
+      };
+    });
+  }
+  addSingles(MATH1);
+  addSingles(MATH2);
   for (var mk1 in MATH1) BUILTIN_NAMES[mk1] = 1;
   for (var mk2 in MATH2) BUILTIN_NAMES[mk2] = 1;
+
+  /* ---- the window --------------------------------------------------------
+   * lib/stdlib/gfx.flow runs as it is. These are the extern functions under
+   * it, and each draws through the host the page gives (site/flow-gfx.js).
+   * A call that shows a frame sets `pending`, and the program stops there
+   * until the page is ready for the next one.
+   */
+
+  function num(a) { return Number(a.v); }
+  function i32(n) { return mkInt(BigInt(Math.trunc(n) || 0), TY.i32); }
+
+  Interp.prototype.window = function (line) {
+    if (!this.gfx) {
+      throw new Unsupported('opening a window', line, 'This page has no canvas for it.');
+    }
+    return this.gfx;
+  };
+
+  Interp.prototype.storeInts = function (ptr, values, line) {
+    for (var i = 0; i < values.length; i++) {
+      this.writeCell(ptr.v.blk, ptr.v.off + 4 * i, TY.i32, i32(values[i]), line);
+    }
+  };
+
+  // `count` packed bytes from `ptr`, as the page's own bytes.
+  Interp.prototype.loadBytes = function (ptr, count, line) {
+    var blk = ptr.v.blk;
+    this.checkBlock(blk, line);
+    if (ptr.v.off < 0 || ptr.v.off + count > blk.size) {
+      throw new FlowError('the image reads past the end of its buffer', line);
+    }
+    var bytes = new Uint8ClampedArray(count);
+    for (var i = 0; i < count; i++) {
+      var cell = blk.cells.get(ptr.v.off + i);
+      if (cell !== undefined) bytes[i] = Number(cell.v) & 255;
+    }
+    return bytes;
+  };
+
+  Interp.prototype.showFrame = function (fps, line) {
+    if (!this.framed || (this.pending && this.pending.shown && !fps)) {
+      throw new Unsupported('a frame loop called from inside another expression', line);
+    }
+    this.pending = { shown: !fps || !!(this.pending && this.pending.shown), fps: fps || 0 };
+  };
+
+  function openWindow(it, a, line) {
+    if (num(a[0]) <= 0 || num(a[1]) <= 0) return { t: PTR_VOID, v: null };
+    it.window(line).open(num(a[0]), num(a[1]), a[2].v);
+    return { t: PTR_VOID, v: { blk: new Block(1, 'window'), off: 0 } };
+  }
+
+  var GFX = {
+    flow_gfx_init: openWindow,
+    flow_gfx_init_hidpi: openWindow,
+    flow_gfx_shutdown: function (it, a, line) { it.window(line).close(); return VOID_VALUE; },
+    flow_gfx_poll: function () { return VOID_VALUE; },
+    flow_gfx_should_close: function (it, a, line) {
+      return i32(!a[0].v || it.window(line).closed() ? 1 : 0);
+    },
+    flow_gfx_key_down: function (it, a, line) { return i32(it.window(line).key(num(a[1])) ? 1 : 0); },
+    flow_gfx_clear: function (it, a, line) {
+      it.window(line).clear(num(a[1]), num(a[2]), num(a[3]));
+      return VOID_VALUE;
+    },
+    flow_gfx_fill_rect: function (it, a, line) {
+      it.window(line).rect(num(a[1]), num(a[2]), num(a[3]), num(a[4]), num(a[5]), num(a[6]), num(a[7]));
+      return VOID_VALUE;
+    },
+    flow_gfx_blit_rgb: function (it, a, line) {
+      var w = num(a[3]), h = num(a[4]);
+      if (w > 0 && h > 0 && a[5].v) {
+        it.window(line).image(it.loadBytes(a[5], w * h * 3, line), w, 0, 0, num(a[1]), num(a[2]), w, h);
+      }
+      return VOID_VALUE;
+    },
+    flow_gfx_blit_rgb_region: function (it, a, line) {
+      var win = it.window(line);
+      var sw = num(a[2]);
+      var x = Math.max(0, num(a[3])), y = Math.max(0, num(a[4]));
+      var w = Math.min(num(a[3]) + num(a[5]), win.width(), sw) - x;
+      var h = Math.min(num(a[4]) + num(a[6]), win.height()) - y;
+      if (w > 0 && h > 0 && a[1].v) {
+        var row = { t: a[1].t, v: { blk: a[1].v.blk, off: a[1].v.off + y * sw * 3 } };
+        win.image(it.loadBytes(row, ((h - 1) * sw + x + w) * 3, line), sw, x, 0, x, y, w, h);
+      }
+      return VOID_VALUE;
+    },
+    flow_gfx_present: function (it, a, line) {
+      it.window(line).present();
+      it.showFrame(0, line);
+      return VOID_VALUE;
+    },
+    flow_gfx_wait_frame: function (it, a, line) {
+      if (num(a[1]) > 0) it.showFrame(num(a[1]), line);
+      return VOID_VALUE;
+    },
+    // Runs in frames only: see callFramed.
+    flow_gfx_run: function (it, a, line) { it.showFrame(0, line); it.showFrame(0, line); },
+    flow_gfx_time_ms: function (it, a, line) {
+      return mkFloat(it.window(line).time(), TY.f64);
+    },
+    flow_gfx_mouse: function (it, a, line) {
+      if (!a[1].v) return i32(0);
+      it.storeInts(a[1], it.window(line).mouse(), line);
+      return i32(1);
+    },
+    flow_gfx_text_input: function (it, a, line) {
+      if (!a[1].v) return i32(0);
+      var bytes = it.window(line).typed(num(a[2]));
+      for (var i = 0; i < bytes.length; i++) {
+        it.writeCell(a[1].v.blk, a[1].v.off + i, TY.u8, mkInt(BigInt(bytes[i]), TY.u8), line);
+      }
+      return i32(bytes.length);
+    },
+    flow_gfx_text: function (it, a, line) {
+      it.window(line).text(num(a[1]), num(a[2]) + num(a[4]), a[3].v, num(a[4]),
+        [num(a[5]), num(a[6]), num(a[7])], 0, true);
+      return VOID_VALUE;
+    },
+    flow_gfx_text_ex: function (it, a, line) {
+      var rgb = num(a[5]);
+      return i32(it.window(line).text(num(a[1]), num(a[2]), a[3].v, num(a[4]),
+        [(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255], num(a[6]), !num(a[7])));
+    },
+    flow_gfx_metrics: function (it, a, line) {
+      var win = it.window(line);
+      it.storeInts(a[1], [win.width(), win.height(), 100, 0], line);
+      return i32(1);
+    },
+    flow_gfx_maximize: function () { return VOID_VALUE; },
+    flow_gfx_set_present_hook: function () { return VOID_VALUE; },
+    flow_gfx_cursor: function (it, a, line) { it.window(line).cursor(num(a[1])); return VOID_VALUE; }
+  };
+  for (var gk in GFX) BUILTIN_NAMES[gk] = 1;
 
   Interp.prototype.callBuiltin = function (name, args, node) {
     var line = node.line;
     var i;
+    if (GFX[name]) return GFX[name](this, args, line);
     switch (name) {
       case 'printf': {
         if (!args.length || args[0].t.k !== 'string') {
@@ -2207,8 +2529,9 @@
         var value = this.evaluate(stmt.value, scope);
         var type = stmt.type;
         if (!type) type = this.inferDeclaredType(value, stmt.line);
+        // Elements that are not written are zero.
         if (type.k === 'array' && stmt.value.kind === 'ArrayLit' &&
-            type.len !== stmt.value.elements.length) {
+            stmt.value.elements.length > type.len) {
           throw new FlowError(
             'array literal has ' + stmt.value.elements.length + ' elements but ' +
             type.name + ' needs ' + type.len, stmt.line);
@@ -2301,7 +2624,7 @@
     }
   };
 
-  Interp.prototype.execFor = function (stmt, scope) {
+  Interp.prototype.forRange = function (stmt, scope) {
     var startV = this.evaluate(stmt.start, scope);
     var endV = this.evaluate(stmt.end, scope);
     if (startV.t.k !== 'int' || endV.t.k !== 'int') {
@@ -2313,9 +2636,18 @@
       stepV = bigOf(sv, stmt.line);
       if (stepV === 0n) throw new FlowError('for-in step cannot be zero', stmt.line);
     }
-    var loopType = startV.t.bits >= endV.t.bits ? startV.t : endV.t;
-    var i = startV.v;
-    var end = endV.v;
+    return {
+      type: startV.t.bits >= endV.t.bits ? startV.t : endV.t,
+      from: startV.v, end: endV.v, step: stepV
+    };
+  };
+
+  Interp.prototype.execFor = function (stmt, scope) {
+    var range = this.forRange(stmt, scope);
+    var loopType = range.type;
+    var i = range.from;
+    var end = range.end;
+    var stepV = range.step;
     for (;;) {
       this.tick(stmt.line);
       if (stepV > 0n ? !(i < end) : !(i > end)) break;
@@ -2332,7 +2664,12 @@
   };
 
   Interp.prototype.execMatch = function (stmt, scope) {
-    var subject = this.evaluate(stmt.subject, scope);
+    var arm = this.matchArm(stmt, this.evaluate(stmt.subject, scope), scope);
+    return arm ? this.execBlock(arm.body, arm.scope) : null;
+  };
+
+  // The body to run for `subject`, with the scope its pattern made.
+  Interp.prototype.matchArm = function (stmt, subject, scope) {
     for (var i = 0; i < stmt.cases.length; i++) {
       var c = stmt.cases[i];
       for (var p = 0; p < c.patterns.length; p++) {
@@ -2348,11 +2685,10 @@
         }
         if (!matched) continue;
         if (c.guard && !this.truthy(this.evaluate(c.guard, caseScope), stmt.line)) continue;
-        return this.execBlock(c.body, caseScope);
+        return { body: c.body, scope: caseScope };
       }
     }
-    if (stmt.fallback) return this.execBlock(stmt.fallback, scope);
-    return null;
+    return stmt.fallback ? { body: stmt.fallback, scope: scope } : null;
   };
 
   Interp.prototype.valuesEqual = function (a, b, line) {
@@ -2520,6 +2856,7 @@
   Interp.prototype.evaluate = function (node, scope) {
     this.tick(node.line);
     switch (node.kind) {
+      case 'Value': return node.value;
       case 'IntLit':
         return mkInt(node.value, node.value > 2147483647n || node.value < -2147483648n
           ? TY.i64 : TY.i32);
@@ -2683,6 +3020,11 @@
     if (t.k === 'bool') return mkBool(this.truthy(v, node.line));
     if (t.k === 'ptr') {
       if (v.t.k === 'ptr' || v.t.k === 'array') return { t: t, v: v.v };
+      if (v.t.k === 'string') return this.stringBytes(v.v, t);
+    }
+    if (t.k === 'string') {
+      if (v.t.k === 'string') return v;
+      if ((v.t.k === 'ptr' || v.t.k === 'array') && v.v) return mkString(this.textAt(v, node.line));
     }
     throw new FlowError('cannot cast a ' + v.t.name + ' to ' + t.name, node.line);
   };
@@ -2899,24 +3241,205 @@
         'recursion depth limit (' + DEPTH_LIMIT + ') exceeded in ' + fn.name + '()', line);
     }
     try {
-      var scope = new Scope(this.globals);
-      for (var i = 0; i < fn.params.length; i++) {
-        var p = fn.params[i];
-        var v = this.coerce(args[i], p.type, line, "argument '" + p.name + "'");
-        this.declare(scope, p.name, p.type, true, v, line);
-      }
-      var sig = this.execBlock(fn.body, scope);
-      if (sig && sig.sig === SIG_RETURN) {
-        if (fn.ret.k === 'void') return VOID_VALUE;
-        return this.coerce(sig.value, fn.ret, sig.line, 'return value of ' + fn.name);
-      }
-      if (fn.ret.k !== 'void') {
-        throw new FlowError(
-          "function '" + fn.name + "' ended without returning a " + fn.ret.name, fn.line);
-      }
-      return VOID_VALUE;
+      return this.returned(fn, this.execBlock(fn.body, this.entered(fn, args, line)));
+    } catch (err) {
+      throw inFile(err, fn);
     } finally {
       this.depth--;
+    }
+  };
+
+  // The scope of a call, with its parameters in it.
+  Interp.prototype.entered = function (fn, args, line) {
+    var scope = new Scope(this.globals);
+    for (var i = 0; i < fn.params.length; i++) {
+      var p = fn.params[i];
+      var v = this.coerce(args[i], p.type, line, "argument '" + p.name + "'");
+      this.declare(scope, p.name, p.type, true, v, line);
+    }
+    return scope;
+  };
+
+  // What a call gives back once its body has ended with `sig`.
+  Interp.prototype.returned = function (fn, sig) {
+    if (sig && sig.sig === SIG_RETURN) {
+      if (fn.ret.k === 'void') return VOID_VALUE;
+      return this.coerce(sig.value, fn.ret, sig.line, 'return value of ' + fn.name);
+    }
+    if (fn.ret.k !== 'void') {
+      throw new FlowError(
+        "function '" + fn.name + "' ended without returning a " + fn.ret.name, fn.line);
+    }
+    return VOID_VALUE;
+  };
+
+  // A line number in a module means nothing without the module's name.
+  function inFile(err, fn) {
+    if (fn.file && (err instanceof FlowError || err instanceof Unsupported) && !err.file) {
+      err.file = fn.file;
+      err.message += ' (in ' + fn.file + ')';
+    } else if (err && typeof err === 'object' && !fn.file && !err.file) {
+      err.file = 'main';
+    }
+    return err;
+  }
+
+  /* ---- running in frames -------------------------------------------------
+   * The same execution written as generators, for the functions that reach a
+   * call which shows a frame. Everything else takes the plain path above, so
+   * the work inside a frame costs what it did before.
+   */
+
+  // Mark the functions that reach a frame call, directly or through others.
+  function findFramed(prog) {
+    var framed = Object.create(null);
+    ['flow_gfx_present', 'flow_gfx_wait_frame', 'flow_gfx_run'].forEach(function (n) { framed[n] = true; });
+    for (var changed = true; changed;) {
+      changed = false;
+      prog.functionOrder.forEach(function (name) {
+        if (framed[name]) return;
+        walkExpr(prog.functions[name].body, function (n) {
+          if (n.kind === 'Call' && framed[n.name]) framed[name] = changed = true;
+        });
+      });
+    }
+    return framed;
+  }
+
+  Interp.prototype.reaches = function (node) {
+    if (node.framed === undefined) {
+      var framed = this.framed;
+      var hit = false;
+      walkExpr(node, function (n) { if (n.kind === 'Call' && framed[n.name]) hit = true; });
+      node.framed = hit;
+    }
+    return node.framed;
+  };
+
+  function known(value, line) { return { kind: 'Value', value: value, line: line }; }
+
+  function withField(node, field, value) {
+    var copy = Object.assign({}, node);
+    copy[field] = value;
+    return copy;
+  }
+
+  Interp.prototype.evalFramed = function* (node, scope) {
+    if (!this.reaches(node)) return this.evaluate(node, scope);
+    var value;
+    if (node.kind === 'Call') {
+      var args = [];
+      for (var i = 0; i < node.args.length; i++) {
+        args.push(yield* this.evalFramed(node.args[i], scope));
+      }
+      value = yield* this.callFramed(node, args);
+    } else if (node.kind === 'Binary') {
+      var left = yield* this.evalFramed(node.left, scope);
+      if (node.op === '&&' || node.op === '||') {
+        var l = this.truthy(left, node.line);
+        if (l === (node.op === '||')) return mkBool(l);
+      }
+      var right = yield* this.evalFramed(node.right, scope);
+      value = this.evaluate(withField(withField(node, 'left', known(left, node.line)),
+        'right', known(right, node.line)), scope);
+    } else if (node.kind === 'Unary' && node.op !== '&' && node.op !== '*') {
+      value = this.evaluate(withField(node, 'operand',
+        known(yield* this.evalFramed(node.operand, scope), node.line)), scope);
+    } else {
+      value = this.evaluate(node, scope);
+    }
+    if (this.pending) yield;
+    return value;
+  };
+
+  Interp.prototype.callFramed = function* (node, args) {
+    var fn = this.prog.functions[node.name];
+    if (node.name === 'flow_gfx_run' && !fn) {
+      // The loop of the native runtime: the program supplies flow_gfx_frame.
+      var frame = this.prog.functions.flow_gfx_frame;
+      var win = this.window(node.line);
+      var n = 0;
+      for (; n < num(args[1]) && frame; n++) {
+        if (win.closed() || win.key(53)) break;
+        var more = yield* this.runFramed(frame, [args[0], i32(n)], node.line);
+        if (!this.truthy(more, node.line)) break;
+      }
+      return i32(n);
+    }
+    if (!fn) return this.evaluate(withField(node, 'args',
+      args.map(function (a) { return known(a, node.line); })), this.globals);
+    if (!this.framed[node.name]) return this.callFunction(fn, args, node.line);
+    return yield* this.runFramed(fn, args, node.line);
+  };
+
+  Interp.prototype.runFramed = function* (fn, args, line) {
+    if (args.length !== fn.params.length || this.depth >= DEPTH_LIMIT) {
+      return this.callFunction(fn, args, line); // reports which of the two it is
+    }
+    this.depth++;
+    try {
+      return this.returned(fn, yield* this.execFramed(fn.body, this.entered(fn, args, line)));
+    } catch (err) {
+      throw inFile(err, fn);
+    } finally {
+      this.depth--;
+    }
+  };
+
+  Interp.prototype.execFramed = function* (stmt, scope) {
+    if (!this.reaches(stmt)) return this.execStatement(stmt, scope);
+    var line = stmt.line;
+    var sig;
+    this.tick(line);
+    switch (stmt.kind) {
+      case 'Block': {
+        var inner = new Scope(scope);
+        for (var i = 0; i < stmt.body.length; i++) {
+          sig = yield* this.execFramed(stmt.body[i], inner);
+          if (sig) return sig;
+        }
+        return null;
+      }
+      case 'If':
+        if (this.truthy(yield* this.evalFramed(stmt.cond, scope), line)) {
+          return yield* this.execFramed(stmt.then, scope);
+        }
+        return stmt.otherwise ? yield* this.execFramed(stmt.otherwise, scope) : null;
+      case 'While':
+        for (;;) {
+          this.tick(line);
+          if (!this.truthy(yield* this.evalFramed(stmt.cond, scope), line)) return null;
+          sig = yield* this.execFramed(stmt.body, scope);
+          if (sig && sig.sig === SIG_BREAK) return null;
+          if (sig && sig.sig !== SIG_CONTINUE) return sig;
+        }
+      case 'For': {
+        var range = this.forRange(stmt, scope);
+        for (var at = range.from; range.step > 0n ? at < range.end : at > range.end; at += range.step) {
+          this.tick(line);
+          var turn = new Scope(scope);
+          this.declare(turn, stmt.name, range.type, false, mkInt(at, range.type), line);
+          sig = yield* this.execFramed(stmt.body, turn);
+          if (sig && sig.sig === SIG_BREAK) return null;
+          if (sig && sig.sig !== SIG_CONTINUE) return sig;
+        }
+        return null;
+      }
+      case 'Match': {
+        var arm = this.matchArm(stmt, yield* this.evalFramed(stmt.subject, scope), scope);
+        return arm ? yield* this.execFramed(arm.body, arm.scope) : null;
+      }
+      case 'Let':
+      case 'Assign':
+      case 'Return':
+      case 'ExprStmt': {
+        var field = stmt.kind === 'ExprStmt' ? 'expr' : 'value';
+        if (!stmt[field] || !this.reaches(stmt[field])) return this.execStatement(stmt, scope);
+        var value = yield* this.evalFramed(stmt[field], scope);
+        return this.execStatement(withField(stmt, field, known(value, line)), scope);
+      }
+      default:
+        throw new Unsupported('a frame loop inside this kind of block', line);
     }
   };
 
@@ -2953,7 +3476,30 @@
   }
 
   /** Reject unknown calls before running so we never print half a program. */
+  // A module function that calls something missing is missing too.
+  function dropBrokenModuleFunctions(prog) {
+    for (var changed = true; changed;) {
+      changed = false;
+      prog.functionOrder = prog.functionOrder.filter(function (name) {
+        var fn = prog.functions[name];
+        if (!fn.file) return true;
+        var why = '';
+        walkExpr(fn.body, function (n) {
+          if (why || n.kind !== 'Call' || prog.functions[n.name] || BUILTIN_NAMES[n.name]) return;
+          if (prog.effects[n.name.split('.')[0]]) return;
+          why = prog.missing[n.name] || "the function '" + n.name + "' in " + fn.file;
+        });
+        if (!why) return true;
+        prog.missing[name] = why;
+        delete prog.functions[name];
+        changed = true;
+        return false;
+      });
+    }
+  }
+
   function checkCalls(prog) {
+    dropBrokenModuleFunctions(prog);
     var names = prog.functionOrder;
     for (var i = 0; i < names.length; i++) {
       var fn = prog.functions[names[i]];
@@ -2974,6 +3520,9 @@
               n.name.slice(dot + 1) + "'", n.line);
           }
         }
+        if (prog.missing[n.name]) {
+          throw new Unsupported("'" + n.name + "', which needs " + prog.missing[n.name], n.line);
+        }
         throw new Unsupported(
           "the function '" + n.name + "'",
           n.line,
@@ -2993,6 +3542,7 @@
 
     prog.structOrder.forEach(function (name) {
       var s = prog.structs[name];
+      if (s.file) return;
       lines.push(ind(1) + 'StructDecl ' + name + ' {');
       s.fields.forEach(function (f) {
         lines.push(ind(2) + f.name + ': ' + f.type.name);
@@ -3002,6 +3552,7 @@
 
     prog.functionOrder.forEach(function (name) {
       var f = prog.functions[name];
+      if (f.file) return;
       var params = f.params.map(function (p) { return p.name + ': ' + p.type.name; });
       lines.push(ind(1) + 'FunctionDecl ' + name + '(' + params.join(', ') + ') -> ' + f.ret.name + ' {');
       renderStmts(f.body.body, 2);
@@ -3151,47 +3702,137 @@
     return out;
   }
 
-  function compileProgram(code) {
+  function compileProgram(code, options) {
     var tokens = joinEnumPaths(lex(code));
-    var parser = new Parser(tokens, collectStructNames(tokens));
+    var parser = new Parser(tokens, collectStructNames(tokens),
+      { resolve: options && options.resolve });
     var prog = parser.parseProgram();
     checkCalls(prog);
     return prog;
   }
 
-  function execute(code) {
-    var prog = compileProgram(code);
+  // A program that has been read and is ready to start at main().
+  function prepare(code, options) {
+    var prog = compileProgram(code, options);
     if (!prog.functions.main) {
       throw new FlowError('no main() function found. Execution starts at main().', 0);
     }
-    var interp = new Interp(prog);
-    var mainFn = prog.functions.main;
-    if (mainFn.params.length) {
-      throw new Unsupported('main() with parameters', mainFn.line);
+    if (prog.functions.main.params.length) {
+      throw new Unsupported('main() with parameters', prog.functions.main.line);
     }
-    var exit = 0;
-    var runError = null;
-    try {
-      // Top-level constants were parsed and then never installed, so every
-      // reference to one was an undefined variable. Enum variants are
-      // constants too, which is what surfaced it.
-      for (var ci = 0; ci < prog.consts.length; ci++) {
-        var c = prog.consts[ci];
-        var cv = interp.evaluate(c.value, interp.globals);
-        if (c.type) cv = interp.coerce(cv, c.type, c.line, "const '" + c.name + "'");
-        interp.declare(interp.globals, c.name, c.type || cv.t, false, cv, c.line);
+    var interp = new Interp(prog);
+    interp.gfx = options && options.gfx;
+    return interp;
+  }
+
+  // Top-level constants and variables. Enum variants are constants too.
+  function installConsts(interp) {
+    var consts = interp.prog.consts;
+    for (var ci = 0; ci < consts.length; ci++) {
+      var c = consts[ci];
+      if (c.kind === 'Let') {
+        interp.execStatement(c, interp.globals);
+        continue;
       }
-      var rv = interp.callFunction(mainFn, [], mainFn.line);
-      if (rv && rv.t.k === 'int') exit = Number(BigInt.asIntN(32, rv.v));
+      var cv = interp.evaluate(c.value, interp.globals);
+      if (c.type) cv = interp.coerce(cv, c.type, c.line, "const '" + c.name + "'");
+      interp.declare(interp.globals, c.name, c.type || cv.t, false, cv, c.line);
+    }
+  }
+
+  function ended(interp, rv, err) {
+    return {
+      prog: interp.prog,
+      output: interp.stdout(),
+      exitCode: rv && rv.t.k === 'int' ? Number(BigInt.asIntN(32, rv.v)) : 0,
+      steps: interp.steps,
+      error: err
+    };
+  }
+
+  function execute(code, options) {
+    var interp = prepare(code, options);
+    var mainFn = interp.prog.functions.main;
+    try {
+      installConsts(interp);
+      return ended(interp, interp.callFunction(mainFn, [], mainFn.line), null);
     } catch (err) {
-      runError = err;
+      return ended(interp, null, err);
+    }
+  }
+
+  /**
+   * Run a program that may open a window. It runs one frame at a time and
+   * gives the page back its thread in between.
+   *
+   *   resolve(name, from)  the source of a module, { path, text } or null
+   *   gfx                  the window (site/flow-gfx.js)
+   *   nextFrame(fn)        calls fn(now) at the next repaint
+   *   onFrame(output)      after each frame, with everything printed so far
+   *   onDone(result)       the result `run` gives, once
+   *
+   * Returns { stop() }, which ends the program where it is.
+   */
+  function start(code, options) {
+    var over = false;
+    var interp = null;
+    var steps = null;
+    var due = 0;
+
+    function finish(result) {
+      if (over) return;
+      over = true;
+      options.onDone(result);
+    }
+
+    function advance(now) {
+      if (over) return;
+      // A frame that came early for the rate the program asked for waits for
+      // the next repaint. The margin keeps a 60 Hz display at 60.
+      if (now < due - 4) { options.nextFrame(advance); return; }
+      interp.steps = 0;
+      do {
+        var turn;
+        interp.pending = null;
+        try {
+          turn = steps.next();
+        } catch (err) {
+          finish(resultOf(ended(interp, null, err)));
+          return;
+        }
+        if (turn.done) {
+          finish(resultOf(ended(interp, turn.value, null)));
+          return;
+        }
+        if (interp.pending.fps) {
+          // Each wait moves the time of the next frame on by one period. A
+          // program more than a period behind starts again from now.
+          var period = 1000 / interp.pending.fps;
+          due = due + period < now - period ? now : due + period;
+        }
+        // Showing a frame waits for the repaint. A wait that is already over
+        // costs nothing.
+      } while (!interp.pending.shown && now >= due - 4);
+      if (options.onFrame) options.onFrame(interp.stdout());
+      options.nextFrame(advance);
+    }
+
+    try {
+      interp = prepare(code, options);
+      interp.framed = findFramed(interp.prog);
+      installConsts(interp);
+      var mainFn = interp.prog.functions.main;
+      steps = interp.runFramed(mainFn, [], mainFn.line);
+      options.nextFrame(advance);
+    } catch (err) {
+      finish(errorResult(err, '', null));
     }
     return {
-      prog: prog,
-      output: interp.stdout(),
-      exitCode: exit,
-      steps: interp.steps,
-      error: runError
+      stop: function () {
+        if (over) return;
+        over = true;
+        if (steps) steps.return();
+      }
     };
   }
 
@@ -3232,13 +3873,15 @@
     };
   }
 
-  function compileAndRun(code) {
-    var run;
+  function compileAndRun(code, options) {
     try {
-      run = execute(code);
+      return resultOf(execute(code, options));
     } catch (err) {
       return errorResult(err, '', null);
     }
+  }
+
+  function resultOf(run) {
     if (run.error) {
       var r = errorResult(run.error, run.output, run.prog);
       return r;
@@ -3265,6 +3908,7 @@
 
   global.FlowCompile = {
     run: compileAndRun,
+    start: start,
     simulate: simulate,
     parse: compileProgram,
     version: '2-interpreter'

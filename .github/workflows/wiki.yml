@@ -61,6 +61,7 @@ jobs:
           test -f build/wiki/wiki-nav.json
           test -f build/wiki/search-index.json
           test -f build/wiki/flow-compile.js
+          test -f build/wiki/flow-gfx.js
           test -f build/wiki/tutorials/exercises.json
           test -f build/wiki/llms.txt
           test -f build/wiki/vendor/marked.min.js
