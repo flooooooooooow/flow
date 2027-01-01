@@ -346,6 +346,45 @@ function fl_aliases(src: ptr<u8>, n: i32, cap: i32) -> i32 {
     return len
 }
 
+# 1 when src[s..e) slices with `[a..b]`.
+function fl_has_slice(src: ptr<u8>, s: i32, e: i32) -> bool {
+    let mut depth: i32 = 0
+    let mut k: i32 = s
+    while k + 1 < e {
+        let past: i32 = fl_opaque_end(src, k, e)
+        if past > k {
+            k = past
+            continue
+        }
+        if src[k] == 91 {
+            depth = depth + 1
+        } elif src[k] == 93 {
+            depth = depth - 1
+        } elif depth > 0 and src[k] == 46 and src[k + 1] == 46 {
+            return true
+        }
+        k = k + 1
+    }
+    return false
+}
+
+function fl_report(src: ptr<u8>, at: i32, msg: string) {
+    let mut line: i32 = 1
+    for k in 0..at {
+        if src[k] == 10 {
+            line = line + 1
+        }
+    }
+    let text: ptr<ByteBuf> = bb_new(256)
+    bb_puts(text, "flowc: line ")
+    bb_put_i32(text, line)
+    bb_puts(text, ": error: ")
+    bb_puts(text, msg)
+    bb_putc(text, 0)
+    puts(text.p as string)
+    bb_free(text)
+}
+
 # The parts of `for x in xs {` or `for i, x in xs {`.
 struct ForHead {
     index_s: i32,
@@ -559,6 +598,14 @@ export function flowc_forms_expand_in_place(src: ptr<u8>, n0: i32, cap: i32) -> 
             i = fl_ident_end(src, i, n)
             continue
         }
+        # The C emitter cannot type the span an unnamed slice makes.
+        if fl_has_slice(src, h.s, h.e) {
+            fl_report(src, i, "`for` over a slice needs the slice named with its type: let s: &[T] = xs[a..b]")
+            if out != null {
+                bb_free(out)
+            }
+            return 0 - 1
+        }
         if out == null {
             out = bb_new(n + 4096)
         }
@@ -568,7 +615,7 @@ export function flowc_forms_expand_in_place(src: ptr<u8>, n0: i32, cap: i32) -> 
             bb_puts(out, "let __each_s")
             bb_put_i32(out, count)
             bb_puts(out, " = ")
-            fl_put_expr(out, src, h.s, h.e)
+            bb_put_span(out, src, h.s, h.e)
             bb_putc(out, 32)
         }
         bb_puts(out, "for ")
@@ -603,18 +650,6 @@ export function flowc_forms_expand_in_place(src: ptr<u8>, n0: i32, cap: i32) -> 
     src[len] = 0
     bb_free(out)
     return len
-}
-
-# src[s..e) with `[..` written `[0..`.
-function fl_put_expr(out: ptr<ByteBuf>, src: ptr<u8>, s: i32, e: i32) {
-    let mut k: i32 = s
-    while k < e {
-        bb_putc(out, src[k])
-        if src[k] == 91 and k + 2 < e and src[k + 1] == 46 and src[k + 2] == 46 {
-            bb_putc(out, 48)
-        }
-        k = k + 1
-    }
 }
 
 function fl_index(out: ptr<ByteBuf>, src: ptr<u8>, h: ptr<ForHead>, count: i32) {
