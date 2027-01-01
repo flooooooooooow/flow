@@ -2,6 +2,8 @@
 # `continue` with no loop of its own, another `defer`, and nothing at all.
 # Each is refused by the parser with a message that names the rule. A
 # lambda written inside the block is its own function and may return.
+#
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

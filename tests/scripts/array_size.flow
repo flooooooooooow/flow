@@ -1,5 +1,7 @@
 # The array sizes the compiler refuses. The programs that run are in
 # tests/lang/test_array_size_const.flow.
+#
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

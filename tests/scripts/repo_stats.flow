@@ -5,6 +5,8 @@
 # tree with a hand-written file list (--inputs), so no git is involved. The
 # formatting rules are pinned here because a truncating Flow counter once
 # published 72.5k against a README that said 72.6k.
+#
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

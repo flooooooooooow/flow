@@ -1,6 +1,8 @@
 # Headless runtime gate for the biological simulation examples.
 # The recorder executes the example's numerical checks and presents one frame.
 # pratibha2 loads external inference assets, so CI compiles that entrypoint.
+#
+# @alone: it runs FLOW_BIO_JOBS programs at once by itself.
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

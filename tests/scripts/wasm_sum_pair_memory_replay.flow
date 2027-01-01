@@ -1,4 +1,6 @@
 # Bounded replay from strict Flow lowering through a direct-O2 Wasm build.
+#
+# @shared-build
 import "tools/flow_cli/sys.flow"
 import "tools/doc_examples/sha256.flow"
 import "tests/scripts/harness.flow"

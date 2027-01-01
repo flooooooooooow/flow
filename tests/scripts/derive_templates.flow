@@ -1,6 +1,8 @@
 # Derive templates (`derive Name { }`, compiler/src/derive.flow): what the
 # compiler says about a template it cannot write out, and which templates
 # a module can reach.
+#
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

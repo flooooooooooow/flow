@@ -1,4 +1,6 @@
 # FM-001: a census pin records the Git SHA, toolchain and dirty-tree rule.
+#
+# @alone: it writes a probe file in the checkout.
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
 import std.process { ProcStrs }
