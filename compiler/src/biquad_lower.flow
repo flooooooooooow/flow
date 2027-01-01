@@ -17,7 +17,8 @@
 # meaning: df2t (default, two elements a section), df1 (x1, x2, y1, y2) or
 # df2 (w1, w2). z must not overlap x, y or the coefficients.
 #
-# `order=` is the representation, and both give the same bits:
+# `order=` is the representation, and both give the same bits (default
+# sample):
 #     sample   each sample passes through every section
 #     section  each section runs over the whole block, so one section's
 #              state and coefficients stay in registers. Needs x and y to be
@@ -36,9 +37,10 @@ extern {
 }
 
 const BQ_MAX_SECTIONS: i32 = 64
-# Up to this many sections the state and coefficients of the whole cascade
-# stay in registers.
-const BQ_SAMPLE_SECTIONS: i32 = 4
+# Up to this many sections a sample passes through the whole cascade. At 1,
+# 4, 8 and 16 sections tools/fir_bench measured the section order equal or
+# slower, so it is chosen only by order=section.
+const BQ_SAMPLE_SECTIONS: i32 = 64
 
 const BQ_DF2T: i32 = 0
 const BQ_DF1: i32 = 1
@@ -395,7 +397,7 @@ function bq_declaration(g: ptr<FirGen>, at: i32) -> i32 {
         fir_note("flowc: biquad ")
         fir_note_name(g, g.nm_s, g.nm_e)
         if order == BQ_SAMPLE {
-            fir_note(": order sample (the cascade's state fits in registers)")
+            fir_note(": order sample (measured no slower than section order)")
         } else {
             fir_note(": order section (one section's state in registers at a time), sample order when x and y partly overlap")
         }

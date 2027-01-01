@@ -52,6 +52,7 @@ function filter(b: ptr<Bench>, name: string, attr: string, label: string, work: 
     b.decls = b.decls + attr + "\nfunction " + name + ARGS + " {}\n\n"
     timed(b, name, label, 64, work)
     timed(b, name, label, 1024, work)
+    timed(b, name, label, 8192, work)
 }
 
 function fir_cases(b: ptr<Bench>, taps: i32) {
@@ -61,6 +62,7 @@ function fir_cases(b: ptr<Bench>, taps: i32) {
     b.externs = b.externs + "    function c_fir_" + t + ARGS + " -> void\n"
     timed(b, "c_fir_" + t, label + "c", 64, taps)
     timed(b, "c_fir_" + t, label + "c", 1024, taps)
+    timed(b, "c_fir_" + t, label + "c", 8192, taps)
     let head: string = "@fir(taps=h, count=" + t
     let forms: ptr<ProcStrs> = s_words("plain ring split mirror")
     for i in 0 to sl_len(forms) {
@@ -73,6 +75,7 @@ function fir_cases(b: ptr<Bench>, taps: i32) {
             filter(b, "f" + t + "_b" + s, head + ", form=block, sums=" + s + ")", label + "block" + s, taps)
         }
     }
+    filter(b, "f" + t + "_auto", head + ")", label + "auto", taps)
     if taps >= 64 {
         filter(b, "f" + t + "_fft", head + ", relaxed, form=fft)", label + "fft", taps)
     }

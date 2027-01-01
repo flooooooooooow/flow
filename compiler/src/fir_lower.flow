@@ -66,6 +66,8 @@ const FIR_SHIFT_TAPS: i32 = 8
 const FIR_MAX_PARAMS: i32 = 16
 # Vectors of four outputs that a block step keeps in flight.
 const FIR_VEC_SUMS: i32 = 2
+# From this many taps a step holds four vectors.
+const FIR_WIDE_TAPS: i32 = 64
 # From this many taps a relaxed filter uses fft, and no fft runs past the
 # second figure, which bounds its stack arrays.
 const FIR_FFT_TAPS: i32 = 192
@@ -124,8 +126,8 @@ export struct FirGen {
     ao: i32,
     # 1 for a recognised hand written loop.
     recognized: i32,
-    # 1 when the body is kept.
-    keep: i32
+    # 1 while a vector kernel reads the window ahead of the block.
+    head: i32
 }
 
 # ── Text ──────────────────────────────────────────────────────────
@@ -262,7 +264,7 @@ function fir_sample(g: ptr<FirGen>, mode: i32, k: i32, off: i32) {
         return
     }
     if mode == FIR_S_WINDOW {
-        fir_puts(g, "__fw[")
+        fir_num(g, "__fw[__fm + ", fir_state_cells(g), " - ")
         fir_tap_name(g, k)
         fir_puts(g, "]")
         return
@@ -660,8 +662,12 @@ function fir_vec_load(g: ptr<FirGen>, k: i32, a: i32) {
     fir_puts(g, "vec_load<")
     fir_vec_type(g)
     fir_puts(g, ">(&")
-    fir_x(g)
-    fir_num(g, "[__fi + ", a * 4, " - ")
+    if g.head == 1 {
+        fir_num(g, "__fw[__fi + ", a * 4 + fir_state_cells(g), " - ")
+    } else {
+        fir_x(g)
+        fir_num(g, "[__fi + ", a * 4, " - ")
+    }
     fir_tap_name(g, k)
     fir_puts(g, "])")
 }
@@ -870,10 +876,36 @@ function fir_emit_kernel_body(g: ptr<FirGen>) {
     } elif g.rkind == 1 {
         step = 4
     }
-    # Taps of one phase.
-    let reach: i32 = cells + 1
-    fir_buffer(g, "__fw", reach)
-    fir_puts(g, " let mut __fi: i32 = 0 while __fi < ")
+    # The first outputs read the state. It is laid out once, oldest first,
+    # ahead of the inputs they need, and they use the same kernel on that.
+    if cells > 0 {
+        fir_buffer(g, "__fw", cells * 2)
+        fir_num(g, " for __fk in 0 to ", cells, " { ")
+        fir_num(g, "__fw[", cells - 1, " - __fk] = ")
+        fir_z(g)
+        fir_num(g, "[__fk] } let mut __fh_in: i32 = ", cells, " if ")
+        fir_n(g)
+        if g.rkind == 1 {
+            fir_num(g, " * ", g.rate, "")
+        }
+        fir_puts(g, " < __fh_in { __fh_in = ")
+        fir_n(g)
+        if g.rkind == 1 {
+            fir_num(g, " * ", g.rate, "")
+        }
+        fir_num(g, " } for __fk in 0 to __fh_in { __fw[", cells, " + __fk] = ")
+        fir_x(g)
+        fir_puts(g, "[__fk] }")
+    }
+    fir_puts(g, " let mut __fi: i32 = 0")
+    if cells > 0 and g.rkind == 0 {
+        g.head = 1
+        fir_num(g, " while __fi + ", step - 1, " < __fh_in {")
+        fir_vec_kernel(g)
+        fir_num(g, " __fi = __fi + ", step, " }")
+        g.head = 0
+    }
+    fir_puts(g, " while __fi < ")
     fir_n(g)
     if g.rkind == 1 {
         fir_num(g, " and __fi * ", g.rate, " < ")
@@ -883,11 +915,6 @@ function fir_emit_kernel_body(g: ptr<FirGen>) {
         fir_num(g, " and __fi < ", cells, " {")
         fir_puts(g, " let __fm: i32 = __fi")
     }
-    fir_num(g, " for __fk in 0 to ", reach, " { if __fk <= __fm { __fw[__fk] = ")
-    fir_x(g)
-    fir_puts(g, "[__fm - __fk] } else { __fw[__fk] = ")
-    fir_z(g)
-    fir_puts(g, "[__fk - __fm - 1] } }")
     if g.rkind == 2 {
         fir_emit_phases(g, FIR_S_WINDOW)
     } else {
@@ -1155,6 +1182,9 @@ function fir_choose(g: ptr<FirGen>) {
         } else {
             g.form = FIR_BLOCK
         }
+    }
+    if g.sums == 0 {
+        g.sums = if g.taps >= FIR_WIDE_TAPS { 4 } else { FIR_VEC_SUMS }
     }
     let limit: i32 = if g.relaxed == 1 and g.constant == 1 { FIR_UNROLL_RELAXED } else { FIR_UNROLL_TAPS }
     g.unrolled = if g.taps <= limit and g.form != FIR_RING and g.form != FIR_SPLIT { 1 } else { 0 }
@@ -1804,7 +1834,8 @@ function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     g.tap_s = 0
     g.tap_e = 0
     g.np = 0
-    g.sums = FIR_VEC_SUMS
+    g.sums = 0
+    g.head = 0
     g.rate = 1
     g.rkind = 0
     g.recognized = 0
