@@ -2774,7 +2774,7 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
                 return AST_NONE
             }
             flowc_parser_advance(p)
-            let body: i32 = flowc_parse_block(p)
+            let body: i32 = flowc_parse_arm_body(p)
             if body == AST_NONE {
                 return AST_NONE
             }
@@ -4049,6 +4049,11 @@ function flowc_parse_const(p: ptr<Parser>, is_export: i32) -> i32 {
     let ns: i32 = p[0].cur.start
     let ne: i32 = p[0].cur.end
     flowc_parser_advance(p)
+    if flowc_parser_check(p[0], TOK_EQ) == 1 {
+        puts("flowc parse: a constant needs its type: `const NAME: i32 = 8`")
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
     if flowc_parser_eat(p, TOK_COLON) == 0 {
         return AST_NONE
     }
@@ -4824,6 +4829,25 @@ function flowc_parse_arm_is_simple(p: Parser) -> i32 {
     return 1
 }
 
+# The body of a match arm: a block, or one statement, kept as a block of one.
+function flowc_parse_arm_body(p: ptr<Parser>) -> i32 {
+    if flowc_parser_check(p[0], TOK_LBRACE) == 1 {
+        return flowc_parse_block(p)
+    }
+    let start: i32 = p[0].cur.start
+    let st: i32 = flowc_parse_stmt(p)
+    if st == AST_NONE {
+        return AST_NONE
+    }
+    let id: i32 = flowc_ast_alloc(&p[0].arena, AST_BLOCK, start, p[0].cur.start)
+    if id == AST_NONE {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    p[0].arena.nodes[id].a = flowc_ast_chain_push(&p[0].arena, AST_NONE, st)
+    return id
+}
+
 # A match arm in the Python grammar: pattern (| pattern)* [if guard] => block.
 # Parse-only AST_MATCH_ARM_EXT: a = pattern chain, b = body, c = guard.
 function flowc_parse_match_arm_ext(p: ptr<Parser>) -> i32 {
@@ -4843,7 +4867,7 @@ function flowc_parse_match_arm_ext(p: ptr<Parser>) -> i32 {
     if flowc_parser_eat(p, TOK_FATARROW) == 0 {
         return AST_NONE
     }
-    let body: i32 = flowc_parse_block(p)
+    let body: i32 = flowc_parse_arm_body(p)
     if body == AST_NONE {
         return AST_NONE
     }

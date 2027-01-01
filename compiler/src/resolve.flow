@@ -210,7 +210,7 @@ function flowc_resolve_unsafe_import_error(mpath: string, src: ptr<u8>, s: i32, 
     putchar(10)
 }
 
-const FLOWC_RESOLVE_MAX_MODS: i32 = 128
+const FLOWC_RESOLVE_MAX_MODS: i32 = 256
 const FLOWC_RESOLVE_PATH_CAP: i32 = 256
 # The source buffers' size: 1 MiB, or more when the entry file needs it
 # (flowc_resolve_size_for, called by each bundle entry point).
@@ -4789,6 +4789,15 @@ export function flowc_resolve_topo(
             i = i + 1
         }
         if progress == 0 {
+            puts("flowc: error: these modules import each other in a cycle, or import one that does. Move what both need into a third module:")
+            let mut c: i32 = 0
+            while c < all_n {
+                if placed[c] == 0 {
+                    let left: ptr<u8> = all_store + (c * FLOWC_RESOLVE_PATH_CAP)
+                    puts(left as string)
+                }
+                c = c + 1
+            }
             free(placed)
             free(imp_path)
             free(src)

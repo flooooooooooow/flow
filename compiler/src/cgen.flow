@@ -9312,6 +9312,31 @@ function flowc_cgen_in_struct(arena: AstArena, ty: i32) -> i32 {
     return 0
 }
 
+# `typedef struct { R (*fn)(void*, A); void* env; } fn_A__R;`, once.
+function flowc_cgen_put_fat_typedef(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, i: i32) {
+    flowc_cgen_puts(w, "#ifndef FLOWC_")
+    flowc_cgen_put_fat_name(w, arena, src, i)
+    flowc_cgen_puts(w, "\n#define FLOWC_")
+    flowc_cgen_put_fat_name(w, arena, src, i)
+    flowc_cgen_puts(w, "\ntypedef struct { ")
+    let r: i32 = arena.nodes[i].b
+    if r == AST_NONE {
+        flowc_cgen_puts(w, "void")
+    } else {
+        flowc_cgen_emit_type(w, arena, src, r)
+    }
+    flowc_cgen_puts(w, " (*fn)(void*")
+    let mut p: i32 = arena.nodes[i].a
+    while p != AST_NONE {
+        flowc_cgen_puts(w, ", ")
+        flowc_cgen_emit_type(w, arena, src, p)
+        p = arena.nodes[p].next
+    }
+    flowc_cgen_puts(w, "); void* env; } ")
+    flowc_cgen_put_fat_name(w, arena, src, i)
+    flowc_cgen_puts(w, ";\n#endif\n")
+}
+
 function flowc_cgen_emit_fat_typedefs(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, root: i32, phase: i32) {
     let mut i: i32 = 0
     while i < arena.len {
@@ -9322,27 +9347,7 @@ function flowc_cgen_emit_fat_typedefs(w: ptr<CgenBuf>, arena: AstArena, src: ptr
                 wanted = flowc_cgen_in_struct(arena, i) == 1 and flowc_cgen_ty_is_early(arena, src, root, i) == 1
             }
             if wanted {
-                flowc_cgen_puts(w, "#ifndef FLOWC_")
-                flowc_cgen_put_fat_name(w, arena, src, i)
-                flowc_cgen_puts(w, "\n#define FLOWC_")
-                flowc_cgen_put_fat_name(w, arena, src, i)
-                flowc_cgen_puts(w, "\ntypedef struct { ")
-                let r: i32 = arena.nodes[i].b
-                if r == AST_NONE {
-                    flowc_cgen_puts(w, "void")
-                } else {
-                    flowc_cgen_emit_type(w, arena, src, r)
-                }
-                flowc_cgen_puts(w, " (*fn)(void*")
-                let mut p: i32 = arena.nodes[i].a
-                while p != AST_NONE {
-                    flowc_cgen_puts(w, ", ")
-                    flowc_cgen_emit_type(w, arena, src, p)
-                    p = arena.nodes[p].next
-                }
-                flowc_cgen_puts(w, "); void* env; } ")
-                flowc_cgen_put_fat_name(w, arena, src, i)
-                flowc_cgen_puts(w, ";\n#endif\n")
+                flowc_cgen_put_fat_typedef(w, arena, src, i)
             }
         }
         i = i + 1
@@ -10456,6 +10461,88 @@ function flowc_cgen_unbind_type(arena: AstArena, ids: ptr<i32>, saved: ptr<AstNo
         arena.nodes[ids[i]] = saved[i]
         i = i - 1
     }
+}
+
+# An argument of `f<A>(...)` for a `&[T]` or function-typed parameter: an
+# array becomes a span and a function a closure value, both of the types the
+# call names. Returns 1 when it wrote the argument.
+function flowc_cgen_emit_generic_arg(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32, param_idx: i32, arg: i32) -> i32 {
+    let mut fn_id: i32 = AST_NONE
+    let mut j: i32 = 0
+    while j < arena.len {
+        if arena.nodes[j].kind == AST_FN and arena.nodes[j].ival > 0 {
+            if flowc_cgen_span_eq(src, arena.nodes[call].name_start, arena.nodes[call].name_end, arena.nodes[j].name_start, arena.nodes[j].name_end) == 1 {
+                fn_id = j
+            }
+        }
+        j = j + 1
+    }
+    let pty: i32 = flowc_cgen_fn_param_type(arena, fn_id, param_idx)
+    if pty == AST_NONE {
+        return 0
+    }
+    let mut span_len: i32 = 0 - 1
+    if flowc_cgen_fn_param_is_span(arena, src, fn_id, param_idx) == 1 {
+        span_len = flowc_cgen_span_source_len(w, arena, src, arg)
+    }
+    let fat: i32 = flowc_cgen_is_fat_ty(arena, pty)
+    if span_len < 0 and fat == 0 {
+        return 0
+    }
+    let mut starts: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut ends: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mut conc: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let ntp: i32 = flowc_cgen_fn_tp_names(src, fn_id, arena, &starts[0], &ends[0])
+    let mut n: i32 = 0
+    let mut ta: i32 = arena.nodes[call].b
+    while ta != AST_NONE and n < 8 {
+        conc[n] = ta
+        if w[0].mono_ntp > 0 and arena.nodes[ta].a == AST_NONE {
+            let idx: i32 = flowc_cgen_find_tp(src, arena.nodes[ta].name_start, arena.nodes[ta].name_end, w[0].mono_tp_starts, w[0].mono_tp_ends, w[0].mono_ntp)
+            if idx >= 0 {
+                conc[n] = w[0].mono_tp_concrete[idx]
+            }
+        }
+        n = n + 1
+        ta = arena.nodes[ta].next
+    }
+    if n != ntp {
+        return 0
+    }
+    let save_ntp: i32 = w[0].mono_ntp
+    let save_s: ptr<i32> = w[0].mono_tp_starts
+    let save_e: ptr<i32> = w[0].mono_tp_ends
+    let save_c: ptr<i32> = w[0].mono_tp_concrete
+    if fat == 0 {
+        flowc_cgen_puts(w, "((")
+    }
+    w[0].mono_tp_starts = &starts[0]
+    w[0].mono_tp_ends = &ends[0]
+    w[0].mono_tp_concrete = &conc[0]
+    w[0].mono_ntp = ntp
+    if fat == 1 {
+        flowc_cgen_emit_as_fat(w, arena, src, arg, pty)
+    } else {
+        flowc_cgen_emit_type(w, arena, src, pty)
+    }
+    w[0].mono_ntp = save_ntp
+    w[0].mono_tp_starts = save_s
+    w[0].mono_tp_ends = save_e
+    w[0].mono_tp_concrete = save_c
+    if fat == 0 {
+        # The argument is the caller's, so it is read with the caller's
+        # bindings.
+        flowc_cgen_puts(w, "){ ")
+        if span_len == 0 {
+            flowc_cgen_putc(w, 48)
+        } else {
+            flowc_cgen_emit_expr(w, arena, src, arg)
+            flowc_cgen_puts(w, ", ")
+            flowc_cgen_put_i32(w, span_len)
+        }
+        flowc_cgen_puts(w, " })")
+    }
+    return 1
 }
 
 # Argument `arg` of a call to `fn_id`, a function declared in this module,
@@ -11948,7 +12035,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 }
                 if shaped > 0 {
                     flowc_cgen_emit_lit_as(w, arena, src, arg, &shape[0], shaped)
-                } else {
+                } elif flowc_cgen_emit_generic_arg(w, arena, src, id, nth, arg) == 0 {
                     flowc_cgen_emit_expr(w, arena, src, arg)
                 }
                 nth = nth + 1
@@ -17096,6 +17183,43 @@ function flowc_cgen_put_array_dims(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
 }
 
 function flowc_cgen_emit_struct_mono(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, tp_starts: ptr<i32>, tp_ends: ptr<i32>, tp_concrete: ptr<i32>, ntp: i32) {
+    # The fields are written with the type parameters bound.
+    let save_ntp: i32 = w[0].mono_ntp
+    let save_s: ptr<i32> = w[0].mono_tp_starts
+    let save_e: ptr<i32> = w[0].mono_tp_ends
+    let save_c: ptr<i32> = w[0].mono_tp_concrete
+    w[0].mono_tp_starts = tp_starts
+    w[0].mono_tp_ends = tp_ends
+    w[0].mono_tp_concrete = tp_concrete
+    w[0].mono_ntp = ntp
+    flowc_cgen_mono_spans(w, arena, src, id)
+    # A struct that points to itself names its typedef inside its body.
+    let mut self_ref: i32 = 0
+    let mut sf: i32 = arena.nodes[id].a
+    while sf != AST_NONE {
+        if flowc_cgen_ty_names(arena, src, arena.nodes[sf].a, arena.nodes[id].name_start, arena.nodes[id].name_end) == 1 {
+            self_ref = 1
+        }
+        sf = arena.nodes[sf].next
+    }
+    if self_ref == 1 {
+        flowc_cgen_puts(w, "typedef struct ")
+        let mut pass: i32 = 0
+        while pass < 2 {
+            flowc_cgen_put_span(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+            let mut m: i32 = 0
+            while m < ntp {
+                flowc_cgen_putc(w, 95)
+                flowc_cgen_put_type_mangle(w, arena, src, tp_concrete[m])
+                m = m + 1
+            }
+            if pass == 0 {
+                flowc_cgen_putc(w, 32)
+            }
+            pass = pass + 1
+        }
+        flowc_cgen_puts(w, ";\n")
+    }
     flowc_cgen_puts(w, "typedef struct ")
     flowc_cgen_put_span(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
     # Emit mangled name with type args.
@@ -17106,15 +17230,6 @@ function flowc_cgen_emit_struct_mono(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
         i = i + 1
     }
     flowc_cgen_puts(w, " {\n")
-    # The fields are written with the type parameters bound.
-    let save_ntp: i32 = w[0].mono_ntp
-    let save_s: ptr<i32> = w[0].mono_tp_starts
-    let save_e: ptr<i32> = w[0].mono_tp_ends
-    let save_c: ptr<i32> = w[0].mono_tp_concrete
-    w[0].mono_tp_starts = tp_starts
-    w[0].mono_tp_ends = tp_ends
-    w[0].mono_tp_concrete = tp_concrete
-    w[0].mono_ntp = ntp
     # A niche struct stores its slot and nothing else.
     let mut nv: array<i32, 4> = [0, 0, 0, 0]
     let niche: i32 = flowc_cgen_niche_fields(w, arena, src, id, &nv[0])
@@ -18905,6 +19020,64 @@ function flowc_cgen_span_elem_is_early(arena: AstArena, src: ptr<u8>, ty: i32) -
     return 0
 }
 
+# `typedef struct { T* data; int32_t len; } flowc_span_T;`, once.
+function flowc_cgen_put_span_typedef(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, inner: i32) {
+    # Emit with guard macro: #ifndef FLOWC_SPAN_int32_t
+    flowc_cgen_puts(w, "#ifndef FLOWC_SPAN_")
+    flowc_cgen_emit_type(w, arena, src, inner)
+    flowc_cgen_puts(w, "\n#define FLOWC_SPAN_")
+    flowc_cgen_emit_type(w, arena, src, inner)
+    flowc_cgen_puts(w, "\ntypedef struct { ")
+    flowc_cgen_emit_type(w, arena, src, inner)
+    flowc_cgen_puts(w, "* data; int32_t len; } flowc_span_")
+    flowc_cgen_emit_type(w, arena, src, inner)
+    flowc_cgen_puts(w, ";\n#endif\n")
+}
+
+# The span and closure typedefs generic declaration `decl` writes over its
+# type parameters, at the types bound in `w`.
+function flowc_cgen_mono_spans(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, decl: i32) {
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_TYPE and arena.nodes[i].start >= arena.nodes[decl].start and arena.nodes[i].start < arena.nodes[decl].end {
+            let ns: i32 = arena.nodes[i].name_start
+            let ne: i32 = arena.nodes[i].name_end
+            let inner: i32 = arena.nodes[i].a
+            let mut is_span: i32 = flowc_cgen_span_is(src, ns, ne, "span")
+            if is_span == 0 and inner != AST_NONE and ns == 0 and ne == 0 and arena.nodes[i].ival == 0 {
+                if arena.nodes[inner].kind == AST_TYPE and arena.nodes[inner].name_start > 0 {
+                    is_span = 1
+                }
+            }
+            if is_span == 1 and inner != AST_NONE and flowc_cgen_ty_uses_tp(arena, src, decl, inner) == 1 {
+                flowc_cgen_put_span_typedef(w, arena, src, inner)
+            }
+        }
+        if arena.nodes[i].start >= arena.nodes[decl].start and arena.nodes[i].start < arena.nodes[decl].end and flowc_cgen_is_fat_ty(arena, i) == 1 and flowc_cgen_ty_uses_tp(arena, src, decl, i) == 1 {
+            flowc_cgen_put_fat_typedef(w, arena, src, i)
+        }
+        i = i + 1
+    }
+}
+
+# 1 when type `ty` names [ns, ne), itself or in a type argument.
+function flowc_cgen_ty_names(arena: AstArena, src: ptr<u8>, ty: i32, ns: i32, ne: i32) -> i32 {
+    if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE {
+        return 0
+    }
+    if flowc_cgen_span_eq(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, ns, ne) == 1 {
+        return 1
+    }
+    let mut p: i32 = arena.nodes[ty].a
+    while p != AST_NONE {
+        if flowc_cgen_ty_names(arena, src, p, ns, ne) == 1 {
+            return 1
+        }
+        p = arena.nodes[p].next
+    }
+    return 0
+}
+
 # Span typedefs for every span<T> (and &[T]) type in the program, each behind
 # a guard macro because the same element type recurs across modules.
 # early_only = 1 emits only spans whose element type is declared by then
@@ -18929,19 +19102,12 @@ function flowc_cgen_emit_span_typedefs(w: ptr<CgenBuf>, arena: AstArena, src: pt
             if is_span_ty == 0 and flowc_cgen_vec_lanes(arena, src, ti) > 0 {
                 is_span_ty = 1
             }
-            if is_span_ty == 1 {
+            # A span of a type parameter has no C form. Each instantiation
+            # declares its own (flowc_cgen_mono_spans).
+            if is_span_ty == 1 and flowc_cgen_fat_is_generic(arena, src, ti) == 0 {
                 let inner: i32 = arena.nodes[ti].a
                 if inner != AST_NONE and (early_only == 0 or flowc_cgen_span_elem_is_early(arena, src, inner) == 1) {
-                    # Emit with guard macro: #ifndef FLOWC_SPAN_int32_t
-                    flowc_cgen_puts(w, "#ifndef FLOWC_SPAN_")
-                    flowc_cgen_emit_type(w, arena, src, inner)
-                    flowc_cgen_puts(w, "\n#define FLOWC_SPAN_")
-                    flowc_cgen_emit_type(w, arena, src, inner)
-                    flowc_cgen_puts(w, "\ntypedef struct { ")
-                    flowc_cgen_emit_type(w, arena, src, inner)
-                    flowc_cgen_puts(w, "* data; int32_t len; } flowc_span_")
-                    flowc_cgen_emit_type(w, arena, src, inner)
-                    flowc_cgen_puts(w, ";\n#endif\n")
+                    flowc_cgen_put_span_typedef(w, arena, src, inner)
                 }
             }
         }
@@ -20601,6 +20767,7 @@ function flowc_cgen_mono_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ns: 
     w[0].mono_tp_ends = &tp_ends[0]
     w[0].mono_tp_concrete = &tp_concrete[0]
     w[0].mono_ntp = ntp_names
+    flowc_cgen_mono_spans(w, arena, src, fn_id)
     flowc_cgen_mono_guard_types(w, arena, src, "fn", ns, ne, conc, nconc)
     flowc_cgen_emit_fn_proto(w, arena, src, fn_id)
     flowc_cgen_emit_fn(w, arena, src, fn_id)

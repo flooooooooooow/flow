@@ -1973,6 +1973,11 @@ function flowc_tc_check_stmt(ctx: ptr<TcCtx>, arena: AstArena, id: i32) {
     }
     if kind == AST_BREAK or kind == AST_CONTINUE {
         if ctx[0].loop_depth <= 0 {
+            let mut what: string = "error: `break` is outside a loop"
+            if kind == AST_CONTINUE {
+                what = "error: `continue` is outside a loop"
+            }
+            flowc_tc_note(ctx, what, arena.nodes[id].start, arena.nodes[id].end)
             flowc_tc_err(ctx)
         }
         return

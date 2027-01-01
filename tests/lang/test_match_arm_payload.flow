@@ -1,0 +1,67 @@
+# Guards, nested patterns, literals and one statement arms over a payload enum.
+enum Color { Red, Blue }
+
+enum Shape {
+    Circle(i32),
+    Rect(i32, i32),
+    Paint(Color),
+    Empty
+}
+
+enum Wrap {
+    One(Shape),
+    Nothing
+}
+
+function kind(s: Shape) -> i32 {
+    match s {
+        Shape.Circle(r) if r > 10 => { return 1 }
+        Shape.Circle(0) => { return 2 }
+        Shape.Circle(_) => return 3
+        Shape.Rect(w, h) if w == h => return 4
+        Shape.Rect(w, h) if 100 / w > h => return 5
+        Shape.Paint(Color.Red) => return 6
+        Shape.Paint(_) => return 7
+        _ => return 8
+    }
+}
+
+function inner(w: Wrap) -> i32 {
+    match w {
+        Wrap.One(Shape.Rect(a, b)) if a < b => return b - a
+        Wrap.One(Shape.Circle(r)) => return r
+        Wrap.One(_) => return 100
+        Wrap.Nothing => return 200
+    }
+}
+
+function main() -> i32 {
+    if kind(Shape.Circle(11)) != 1 { return 1 }
+    if kind(Shape.Circle(0)) != 2 { return 2 }
+    if kind(Shape.Circle(5)) != 3 { return 3 }
+    if kind(Shape.Rect(2, 2)) != 4 { return 4 }
+    if kind(Shape.Rect(2, 3)) != 5 { return 5 }
+    if kind(Shape.Rect(200, 3)) != 8 { return 6 }
+    if kind(Shape.Paint(Color.Red)) != 6 { return 7 }
+    if kind(Shape.Paint(Color.Blue)) != 7 { return 8 }
+    if kind(Shape.Empty) != 8 { return 9 }
+    if inner(Wrap.One(Shape.Rect(2, 9))) != 7 { return 10 }
+    if inner(Wrap.One(Shape.Rect(9, 2))) != 100 { return 11 }
+    if inner(Wrap.One(Shape.Circle(4))) != 4 { return 12 }
+    if inner(Wrap.Nothing) != 200 { return 13 }
+    let mut total: i32 = 0
+    for i in 0..4 {
+        match i {
+            0 => total = total + 1, 1 => total = total + 10
+            _ => total = total + 100
+        }
+    }
+    if total != 211 { return 14 }
+    let s: Shape = Shape.Circle(7)
+    match s {
+        Shape.Circle(r) => total = r, Shape.Empty => total = 0
+        _ => total = 1
+    }
+    if total != 7 { return 15 }
+    return 0
+}

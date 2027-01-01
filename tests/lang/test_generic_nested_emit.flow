@@ -1,0 +1,27 @@
+# Spans of a type parameter, nested type arguments and a generic struct that
+# points to itself. Each of these named an unknown type in C.
+struct Box<T> { value: T }
+struct Pair<A, B> { first: A, second: B }
+struct Node<T> { v: T, next: ptr<Node<T>> }
+struct Pt { x: i32, y: i32 }
+struct Holder { n: Node<Pt> }
+
+function deep<T>(v: T) -> T {
+    let b: Box<Box<T>> = Box<Box<T>> { value: Box<T> { value: v } }
+    return b.value.value
+}
+function total<T>(xs: &[T]) -> T {
+    let mut t: T = xs[0]
+    for i in 1 to xs.len { t = t + xs[i] }
+    return t
+}
+
+function main() -> i32 {
+    if deep<i32>(5) != 5 { return 1 }
+    if deep<f64>(2.5) != 2.5 { return 2 }
+    let xs: array<f64, 3> = [0.5, 1.0, 2.0]
+    if total<f64>(xs) != 3.5 { return 3 }
+    let h: Holder = Holder { n: Node<Pt> { v: Pt { x: 1, y: 2 }, next: null } }
+    if h.n.v.y != 2 { return 4 }
+    return 0
+}

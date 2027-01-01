@@ -1,0 +1,68 @@
+# @module tools.flow_cli.cache_sweep
+# @means  Keep the compiler's cache of parsed files under CACHE_LIMIT.
+#
+# A record's name holds the bytes of the compiler that wrote it, so each new
+# build of the compiler leaves all the records of the last one behind. Work on
+# the compiler wrote 10 GB in a day. Once an hour the first emit counts the
+# records, and when they pass the limit it removes the oldest. A record that is
+# gone is parsed again.
+
+import "tools/flow_cli/sys.flow"
+import std.process { ProcStrs }
+
+const CACHE_LIMIT: i64 = 1000000000
+const SECOND_NS: i64 = 1000000000
+
+# The bytes of the records in `dir` younger than `age` seconds. With `drop`,
+# the others are removed.
+function cs_younger(dir: string, all: ptr<ProcStrs>, now: i64, age: i64, drop: bool) -> i64 {
+    let mut kept: i64 = 0
+    let mut i: i32 = 0
+    while i < sl_len(all) {
+        let p: string = dir + "/" + sl_get(all, i)
+        i = i + 1
+        if not s_ends(p, ".ast") {
+            continue
+        }
+        if now - mtime(p) < age * SECOND_NS {
+            kept = kept + file_size(p)
+        } elif drop {
+            rm_f(p)
+        }
+    }
+    return kept
+}
+
+# Remove the oldest records of `dir` until at most `limit` bytes stay. What the
+# last ten minutes wrote always stays, since a run may be reading it.
+export function cache_sweep_dir(dir: string, now: i64, limit: i64) {
+    let all: ptr<ProcStrs> = list_dir(dir)
+    let mut age: i64 = 30 * 86400
+    while age > 600 and cs_younger(dir, all, now, age, false) > limit {
+        age = age / 2
+    }
+    if age < 600 {
+        age = 600
+    }
+    let _k: i64 = cs_younger(dir, all, now, age, true)
+}
+
+export function cache_sweep() {
+    let mut base: string = env("XDG_CACHE_HOME")
+    if s_len(base) == 0 {
+        if s_len(env("HOME")) == 0 {
+            return
+        }
+        base = env("HOME") + "/.cache"
+    }
+    let dir: string = base + "/flow/ast"
+    let stamp: string = base + "/flow/ast.swept"
+    let now: i64 = now_ns()
+    if not is_dir(dir) or now - mtime(stamp) < 3600 * SECOND_NS {
+        return
+    }
+    # First the stamp, so that runs side by side do not all count.
+    if write_text(stamp, "") {
+        cache_sweep_dir(dir, now, CACHE_LIMIT)
+    }
+}

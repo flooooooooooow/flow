@@ -1093,7 +1093,9 @@ export function install_package(pm: ptr<Pm>, name: string, spec: i32) -> bool {
     }
 
     let stdlib_path: string = stdlib_file(pm, name)
-    if path_exists(stdlib_path) {
+    # A dependency with its own address keeps it, whatever its name.
+    let addressed: bool = jd_kind(d, spec) == JV_OBJ and (jd_has(d, spec, "path") or jd_has(d, spec, "git"))
+    if path_exists(stdlib_path) and not addressed {
         let _c: i32 = copy_file(pm, stdlib_path, path_join(pdir, str_cat(name, ".flow")))
         say_color(GREEN, str_cat3(CHECK, " Installed ", str_cat(name, " from stdlib")))
         return true
