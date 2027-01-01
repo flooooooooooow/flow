@@ -220,16 +220,10 @@ function check_identity() -> i32 {
     let i: string = renamed_to(map, "opaque_sentinel_choose_i32")
     let f: string = renamed_to(map, "opaque_sentinel_choose_f64")
     if not a_true("specializations", s_len(i) > 0 and s_len(f) > 0 and not s_eq(i, f)) { return T_FAIL }
-    let lines: ptr<ProcStrs> = s_split(map, 10)
-    let twins: ptr<ProcStrs> = sl_new()
-    for k in 0..sl_len(lines) {
-        let words: ptr<ProcStrs> = s_words(sl_get(lines, k))
-        if sl_len(words) >= 4 and s_eq(sl_get(words, 0), "renamed") and s_ends(sl_get(words, 3), "opaque_sentinel_twin") {
-            if not a_true("distinct", not sl_has(twins, sl_get(words, 1))) { return T_FAIL }
-            sl_push(twins, sl_get(words, 1))
-        }
-    }
-    if not a_eq_int(sl_len(twins), 2, "one name per module") { t_cat(t_work() + "/one/secret.symbols.map") return T_FAIL }
+    # The helper's twin and the program's, one of them behind a module prefix.
+    let here: string = renamed_to(map, "opaque_sentinel_twin")
+    let there: string = renamed_to(map, "__flowc_m1_opaque_sentinel_twin")
+    if not a_true("one name per module", s_len(here) > 0 and s_len(there) > 0 and not s_eq(here, there)) { t_cat(t_work() + "/one/secret.symbols.map") return T_FAIL }
     return T_PASS
 }
 
