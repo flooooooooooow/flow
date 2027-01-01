@@ -47,7 +47,7 @@ import .strutil { flowc_strdup }
 import .sem_model { Sem, sem_new, sem_add_module, sem_set_mod, sem_err }
 import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count, sem_source_names, sem_is_builtin_name }
 import .sem_util {
-    sem_s_span, sem_s_contains, SemStrMap, sem_sm_new, sem_sm_has,
+    sem_s_span, sem_s_contains, sem_s_starts, SemStrMap, sem_sm_new, sem_sm_has,
     sem_ru_build_set, sem_ru_open, sem_ru_mode_get, sem_ru_count, sem_ru_out_buf, sem_ru_out_n,
     SEM_RU_HIT, SEM_RU_MISS, SEM_RU_UNSAFE, SEM_RU_BAD, sem_ru_hash, sem_ru_hash_s, sem_s_itoa
 }
@@ -5980,7 +5980,7 @@ function flowc_bundle_semcheck(
     }
     # `import M { a }`: `a` is declared in M or in what M imports. Each
     # module's names are read once, so the check is linear. A claim module
-    # (a `/` in its path) and a claim name (with `-`) are the claim
+    # (a `/` or `-` in its path) and a claim name (with `-`) are the claim
     # resolver's to answer for.
     let names_of: ptr<ptr<SemStrMap>> = calloc(all_n as i64, 8) as ptr<ptr<SemStrMap>>
     let seen: ptr<i32> = calloc(all_n as i64, 4) as ptr<i32>
@@ -6003,9 +6003,13 @@ function flowc_bundle_semcheck(
                 let spelled: string = sem_s_span(srcs[k3], s0, e0)
                 let pl: i32 = flowc_resolve_import_at(srcs[k3], s0, e0, arenas[k3].nodes[ni].ival, search3, search_dir, project_root, imp_path)
                 let mut target: i32 = 0 - 1
-                if pl >= 0 and sem_s_contains(spelled, "/") == false {
+                if pl >= 0 and sem_s_contains(spelled, "/") == false and sem_s_contains(spelled, "-") == false {
                     target = flowc_resolve_find_path(all_store, all_n, FLOWC_RESOLVE_PATH_CAP, imp_path)
                 }
+                # `.name` with no file beside the importer resolves elsewhere,
+                # and the build may take another module of that name: any
+                # loaded module that declares the name answers then.
+                let beside: bool = arenas[k3].nodes[ni].ival != 1 or dl3 <= 0 or sem_s_starts(imp_path as string, mod_dir as string)
                 let mut nm: i32 = arenas[k3].nodes[ni].a
                 while nm != AST_NONE and target >= 0 {
                     let want: string = sem_s_span(srcs[k3], arenas[k3].nodes[nm].name_start, arenas[k3].nodes[nm].name_end)
@@ -6015,6 +6019,15 @@ function flowc_bundle_semcheck(
                     let mut head: i32 = 0
                     let mut tail: i32 = 1
                     let mut found: bool = sem_s_contains(want, "-") or sem_is_builtin_name(want)
+                    let mut every: i32 = 0
+                    while beside == false and found == false and every < all_n {
+                        if names_of[every] == null {
+                            names_of[every] = sem_sm_new()
+                            sem_source_names(srcs[every], strlen(srcs[every] as string) as i32, names_of[every])
+                        }
+                        found = sem_sm_has(names_of[every], want)
+                        every = every + 1
+                    }
                     while head < tail and found == false {
                         let q: i32 = queue[head]
                         head = head + 1
