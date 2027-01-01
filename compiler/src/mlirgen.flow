@@ -12088,14 +12088,21 @@ function mlg_emit_memref_lit(m: ptr<Mlg>, e: i32, hint: i32) -> i32 {
 
 # Python generate_array_literal with an !llvm.array hint.
 # e where a span is expected and no callee decides how long it lives: a let, a
-# return, a struct literal field or a store. A fixed array is borrowed and null
-# is the empty span.
+# return, a struct literal field or a store. A fixed array is borrowed, null is
+# the empty span, and a whole const array is a copy in static storage, which is
+# still there after the function returns.
 function mlg_emit_as_span(m: ptr<Mlg>, e: i32) -> i32 {
     let sft: i32 = mlg_expr_ft(m, e)
     let mut fixed: i32 = if sft >= 0 and mlg_ft_is_array(m, sft) == 1 and mlg_ft_is_span(m, sft) == 0 { 1 } else { 0 }
     if mlg_kind(m, e) == AST_IDENT {
         let l: i32 = mlg_find_local(m, mlg_ns(m, e), mlg_ne(m, e))
         if l >= 0 and m[0].l_llarr[l] != 0 { fixed = 1 }
+    }
+    let table: i32 = mlg_whole_const_array(m, e, sft, e)
+    if table != AST_NONE {
+        let buf: i32 = mlg_emit_kept_copy(m, table, 0)
+        let len: i32 = mlg_const_int(m, m[0].la_n[mlg_vllarr(m, buf) - MT_LLARR], MT_I64)
+        return mlg_build_span(m, buf, len, e)
     }
     if fixed == 1 or mlg_is_null(m, e) == 1 {
         return mlg_emit_span_borrow(m, e)
