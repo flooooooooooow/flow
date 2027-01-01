@@ -1,0 +1,84 @@
+# What `@fir` writes into the generated C (#1993), and what it refuses.
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function compile_program(name: string, source: string) -> i32 {
+    let stem: string = "fir_lower_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, source) {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    return t_run_argv(argv)
+}
+
+function forget(name: string) {
+    let stem: string = "fir_lower_probe_" + name
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+}
+
+function program(attr: string, body: string) -> string {
+    return attr + "\nfunction f(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {" + body + "}\n\nfunction main() -> i32 {\n    return 0\n}\n"
+}
+
+function refused(name: string, source: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let rc: i32 = compile_program(name, source)
+    forget(name)
+    if rc == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# The representation reaches the C the production compiler writes: the block
+# form has four sums and a loop over them, and split has no wrap test.
+function emitted(name: string, attr: string, wanted: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_program(name, program(attr, "")) != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+        forget(name)
+        return T_FAIL
+    }
+    let c: string = read_text("build/fir_lower_probe_" + name + ".c")
+    forget(name)
+    if not a_contains(c, wanted) {
+        outln(name + ": the generated C does not hold: " + wanted)
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("fir_lower")
+    t_end("block_has_four_sums", emitted("block", "@fir(0.25, 0.5, 0.25)", "__fa3"))
+    t_end("plain_has_one_sum", emitted("plain", "@fir(0.25, 0.5, 0.25, form=plain)", "__fa0"))
+    t_end("mirror_buffer", emitted("mirror", "@fir(0.25, 0.5, 0.25, form=mirror)", "__fb["))
+    t_end("body_not_empty", refused("body", program("@fir(0.5)", " return "), "the body is empty"))
+    t_end("not_a_float", refused("literal", program("@fir(half)", ""), "a tap is a float literal"))
+    t_end("unknown_form", refused("form", program("@fir(0.5, form=fft)", ""), "form= is plain, ring, split, mirror or block"))
+    t_end("count_missing", refused("count", program("@fir(taps=x)", ""), "taps= with count="))
+    t_end("wrong_signature", refused("signature", "@fir(0.5)\nfunction f(x: ptr<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    return 0\n}\n", "the parameters end with the state, input, output and count"))
+    t_done()
+    return 0
+}

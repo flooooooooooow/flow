@@ -1,0 +1,344 @@
+# `@fir` (#1993): every representation of a filter gives the bits of the plain
+# loop, for every cut of the signal into blocks, in place, across coefficient
+# updates and with NaN and infinity in the signal. `relaxed` may round.
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+}
+
+const N: i32 = 97
+
+@fir(0.25, 0.0, -0.5, 0.125, -0.5, 0.0, 0.25)
+function k_auto(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=23)
+function d_auto(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=5)
+function s_auto(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) -> void {}
+
+@fir(taps=h, count=19)
+function w_auto(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(0.25, 0.0, -0.5, 0.125, -0.5, 0.0, 0.25, form=plain)
+function k_plain(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=23, form=plain)
+function d_plain(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=5, form=plain)
+function s_plain(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) -> void {}
+
+@fir(taps=h, count=19, form=plain)
+function w_plain(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(0.25, 0.0, -0.5, 0.125, -0.5, 0.0, 0.25, form=ring)
+function k_ring(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=23, form=ring)
+function d_ring(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=5, form=ring)
+function s_ring(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) -> void {}
+
+@fir(taps=h, count=19, form=ring)
+function w_ring(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(0.25, 0.0, -0.5, 0.125, -0.5, 0.0, 0.25, form=split)
+function k_split(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=23, form=split)
+function d_split(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=5, form=split)
+function s_split(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) -> void {}
+
+@fir(taps=h, count=19, form=split)
+function w_split(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(0.25, 0.0, -0.5, 0.125, -0.5, 0.0, 0.25, form=mirror)
+function k_mirror(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=23, form=mirror)
+function d_mirror(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=5, form=mirror)
+function s_mirror(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) -> void {}
+
+@fir(taps=h, count=19, form=mirror)
+function w_mirror(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@fir(0.25, 0.0, -0.5, 0.125, -0.5, 0.0, 0.25, relaxed)
+function k_relaxed(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(0.3, -0.1, 0.0, 0.1, -0.3, relaxed)
+function a_relaxed(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(0.3, -0.1, 0.0, 0.1, -0.3)
+function a_strict(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(0.5)
+function one(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+function run_d(form: i32, h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    if form == 0 { d_auto(h, z, x, y, n) }
+    if form == 1 { d_plain(h, z, x, y, n) }
+    if form == 2 { d_ring(h, z, x, y, n) }
+    if form == 3 { d_split(h, z, x, y, n) }
+    if form == 4 { d_mirror(h, z, x, y, n) }
+}
+
+function run_s(form: i32, h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    if form == 0 { s_auto(h, z, x, y, n) }
+    if form == 1 { s_plain(h, z, x, y, n) }
+    if form == 2 { s_ring(h, z, x, y, n) }
+    if form == 3 { s_split(h, z, x, y, n) }
+    if form == 4 { s_mirror(h, z, x, y, n) }
+}
+
+function run_k(form: i32, h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    if form == 0 { k_auto(z, x, y, n) }
+    if form == 1 { k_plain(z, x, y, n) }
+    if form == 2 { k_ring(z, x, y, n) }
+    if form == 3 { k_split(z, x, y, n) }
+    if form == 4 { k_mirror(z, x, y, n) }
+}
+
+function run_w(form: i32, h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {
+    if form == 0 { w_auto(h, z, x, y, n) }
+    if form == 1 { w_plain(h, z, x, y, n) }
+    if form == 2 { w_ring(h, z, x, y, n) }
+    if form == 3 { w_split(h, z, x, y, n) }
+    if form == 4 { w_mirror(h, z, x, y, n) }
+}
+
+# The definition, written out.
+function reference(h: ptr<f32>, t: i32, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    for i in 0 to n {
+        let s: f32 = x[i]
+        let mut acc: f32 = h[0] * s
+        for k in 1 to t {
+            acc = acc + h[k] * z[k - 1]
+        }
+        let mut j: i32 = t - 2
+        while j > 0 {
+            z[j] = z[j - 1]
+            j = j - 1
+        }
+        if t > 1 {
+            z[0] = s
+        }
+        y[i] = acc
+    }
+}
+
+function same(a: f32, b: f32) -> bool {
+    if a != a {
+        return b != b
+    }
+    let one: f32 = 1.0
+    return a == b and (a != 0.0 or one / a == one / b)
+}
+
+# The definition, written out.
+function reference64(h: ptr<f64>, t: i32, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {
+    for i in 0 to n {
+        let s: f64 = x[i]
+        let mut acc: f64 = h[0] * s
+        for k in 1 to t {
+            acc = acc + h[k] * z[k - 1]
+        }
+        let mut j: i32 = t - 2
+        while j > 0 {
+            z[j] = z[j - 1]
+            j = j - 1
+        }
+        if t > 1 {
+            z[0] = s
+        }
+        y[i] = acc
+    }
+}
+
+function same64(a: f64, b: f64) -> bool {
+    if a != a {
+        return b != b
+    }
+    let one: f64 = 1.0
+    return a == b and (a != 0.0 or one / a == one / b)
+}
+
+# Run `kind` in form `form` over x cut into blocks of `block`, and compare
+# the output and the state with the definition. In place when `inplace`.
+function check(kind: i32, form: i32, h: ptr<f32>, x: ptr<f32>, block: i32, inplace: bool) -> i32 {
+    let t: i32 = if kind == 0 { 23 } elif kind == 1 { 5 } else { 7 }
+    let z: ptr<f32> = malloc(128) as ptr<f32>
+    let zr: ptr<f32> = malloc(128) as ptr<f32>
+    let y: ptr<f32> = malloc(512) as ptr<f32>
+    let yr: ptr<f32> = malloc(512) as ptr<f32>
+    for i in 0 to 32 {
+        z[i] = (i as f32) * 0.01
+        zr[i] = (i as f32) * 0.01
+    }
+    for i in 0 to N {
+        y[i] = x[i]
+    }
+    reference(h, t, zr, x, yr, N)
+    let mut at: i32 = 0
+    while at < N {
+        let mut n: i32 = block
+        if n > N - at {
+            n = N - at
+        }
+        let mut input: ptr<f32> = x + at
+        if inplace {
+            input = y + at
+        }
+        if kind == 0 { run_d(form, h, z, input, y + at, n) }
+        if kind == 1 { run_s(form, h, z, input, y + at, n) }
+        if kind == 2 { run_k(form, h, z, input, y + at, n) }
+        at = at + n
+    }
+    for i in 0 to N {
+        if not same(y[i], yr[i]) {
+            return 1
+        }
+    }
+    for i in 0 to t - 1 {
+        if not same(z[i], zr[i]) {
+            return 2
+        }
+    }
+    return 0
+}
+
+function check_wide(form: i32, block: i32, inplace: bool) -> i32 {
+    let h: ptr<f64> = malloc(256) as ptr<f64>
+    let x: ptr<f64> = malloc(1024) as ptr<f64>
+    let y: ptr<f64> = malloc(1024) as ptr<f64>
+    let yr: ptr<f64> = malloc(1024) as ptr<f64>
+    let z: ptr<f64> = malloc(256) as ptr<f64>
+    let zr: ptr<f64> = malloc(256) as ptr<f64>
+    for i in 0 to 19 {
+        h[i] = 1.0 / ((i + 3) as f64)
+        z[i] = 0.0
+        zr[i] = 0.0
+    }
+    for i in 0 to N {
+        x[i] = (((i * 37) % 19) as f64) / 7.0 - 1.0
+        y[i] = x[i]
+    }
+    reference64(h, 19, zr, x, yr, N)
+    let mut at: i32 = 0
+    while at < N {
+        let mut n: i32 = block
+        if n > N - at {
+            n = N - at
+        }
+        let mut input: ptr<f64> = x + at
+        if inplace {
+            input = y + at
+        }
+        run_w(form, h, z, input, y + at, n)
+        at = at + n
+    }
+    for i in 0 to N {
+        if not same64(y[i], yr[i]) {
+            return 1
+        }
+    }
+    for i in 0 to 18 {
+        if not same64(z[i], zr[i]) {
+            return 2
+        }
+    }
+    return 0
+}
+
+# A relaxed filter against the strict definition, on finite data.
+function check_relaxed(which: i32, h: ptr<f32>, t: i32, x: ptr<f32>) -> i32 {
+    let z: ptr<f32> = malloc(128) as ptr<f32>
+    let zr: ptr<f32> = malloc(128) as ptr<f32>
+    let y: ptr<f32> = malloc(512) as ptr<f32>
+    let yr: ptr<f32> = malloc(512) as ptr<f32>
+    for i in 0 to 32 {
+        z[i] = 0.0
+        zr[i] = 0.0
+    }
+    reference(h, t, zr, x, yr, N)
+    if which == 0 { k_relaxed(z, x, y, N) }
+    if which == 1 { a_relaxed(z, x, y, N) }
+    if which == 2 { a_strict(z, x, y, N) }
+    if which == 3 { one(z, x, y, N) }
+    for i in 0 to N {
+        let d: f32 = y[i] - yr[i]
+        if d > 0.0001 or d < -0.0001 {
+            return 1
+        }
+        if which >= 2 and not same(y[i], yr[i]) {
+            return 2
+        }
+    }
+    return 0
+}
+
+function main() -> i32 {
+    let h: ptr<f32> = malloc(256) as ptr<f32>
+    let x: ptr<f32> = malloc(512) as ptr<f32>
+    let special: ptr<f32> = malloc(512) as ptr<f32>
+    let lengths: array<i32, 7> = [1, 2, 3, 5, 11, 40, 97]
+    for i in 0 to 23 {
+        h[i] = 1.0 / ((i + 3) as f32)
+    }
+    for i in 0 to N {
+        x[i] = (((i * 37) % 19) as f32) / 7.0 - 1.0
+        special[i] = x[i]
+    }
+    let zero: f32 = 0.0
+    special[9] = -zero
+    special[30] = zero / zero
+    special[60] = 1.0 / zero
+    let kh: array<f32, 7> = [0.25, 0.0, -0.5, 0.125, -0.5, 0.0, 0.25]
+    for form in 0 to 5 {
+        for b in 0 to 7 {
+            let block: i32 = lengths[b]
+            for kind in 0 to 3 {
+                let taps: ptr<f32> = malloc(128) as ptr<f32>
+                for i in 0 to 23 {
+                    taps[i] = h[i]
+                }
+                if kind == 2 {
+                    for i in 0 to 7 {
+                        taps[i] = kh[i]
+                    }
+                }
+                if check(kind, form, taps, x, block, false) != 0 { return 10 + form * 4 + kind }
+                if check(kind, form, taps, x, block, true) != 0 { return 40 + form * 4 + kind }
+                if check(kind, form, taps, special, block, false) != 0 { return 70 + form * 4 + kind }
+            }
+            if check_wide(form, block, false) != 0 { return 100 + form }
+            if check_wide(form, block, true) != 0 { return 110 + form }
+        }
+    }
+    # New coefficients apply from the next call.
+    for i in 0 to 23 {
+        h[i] = 0.5 - h[i]
+    }
+    for form in 0 to 5 {
+        if check(0, form, h, x, 13, false) != 0 { return 120 + form }
+    }
+    let t: ptr<f32> = malloc(64) as ptr<f32>
+    for i in 0 to 7 {
+        t[i] = kh[i]
+    }
+    if check_relaxed(0, t, 7, x) != 0 { return 130 }
+    let ah: array<f32, 5> = [0.3, -0.1, 0.0, 0.1, -0.3]
+    for i in 0 to 5 {
+        t[i] = ah[i]
+    }
+    if check_relaxed(1, t, 5, x) != 0 { return 131 }
+    if check_relaxed(2, t, 5, x) != 0 { return 132 }
+    t[0] = 0.5
+    if check_relaxed(3, t, 1, x) != 0 { return 133 }
+    return 0
+}
