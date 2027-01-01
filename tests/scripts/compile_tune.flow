@@ -1,0 +1,157 @@
+# `flow compile --tune` (#2502). FLOW_TUNE_TIMES stands in for the clock, so
+# nothing here depends on how fast this machine is.
+#
+# A build with no record, with FLOW_TUNE=0, or with a record that does not
+# match must be the plain build, byte for byte.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, proc_env }
+
+# Prints "odd" under the candidate TUNE_ODD names, so that one differs.
+const PROGRAM: string = "import std.process { proc_getenv }\n\nextern {\n    function strcmp(a: string, b: string) -> i32\n}\n\nfunction main() -> i32 {\n    let me: string = proc_getenv(\"FLOW_TUNE_CANDIDATE\")\n    if strcmp(me, \"\") != 0 and strcmp(me, proc_getenv(\"TUNE_ODD\")) == 0 {\n        println(\"odd\")\n    } else {\n        println(\"same\")\n    }\n    return 0\n}\n"
+
+function source() -> string {
+    return t_work() + "/tuned.flow"
+}
+
+function binary() -> string {
+    return t_work() + "/build/tuned"
+}
+
+# `flow compile [--tune] tuned.flow`; `times` and `odd` may be "".
+function compile(tune: bool, times: string, odd: string, name: string, value: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of2(t_root() + "/flow", "compile")
+    if tune {
+        sl_push(argv, "--tune")
+    }
+    sl_push(argv, source())
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    proc_env(c, "FLOW_BUILD_ROOT", t_work() + "/build")
+    proc_env(c, "FLOW_TUNE_TIMES", times)
+    proc_env(c, "TUNE_ODD", odd)
+    if s_len(name) > 0 {
+        proc_env(c, name, value)
+    }
+    let rc: i32 = t_run(c)
+    if rc != 0 {
+        t_cat(t_out())
+        t_cat(t_err())
+    }
+    return rc
+}
+
+function said(text: string) -> bool {
+    return s_contains(read_text(t_out()) + read_text(t_err()), text)
+}
+
+function keep_plain() -> bool {
+    return copy_file(binary(), t_work() + "/plain")
+}
+
+function is_plain(what: string) -> bool {
+    return a_true(what + " is the plain build", same_bytes(binary(), t_work() + "/plain"))
+}
+
+# The one record, or "".
+function record() -> string {
+    let found: ptr<ProcStrs> = glob_suffix(t_work() + "/build/tune", ".tune")
+    return if sl_len(found) == 1 { sl_get(found, 0) } else { "" }
+}
+
+function check_no_record() -> i32 {
+    if not a_true("source written", write_text(source(), PROGRAM)) { return T_FAIL }
+    if not a_eq_int(compile(false, "", "", "", ""), 0, "plain compile") { return T_FAIL }
+    if not a_true("no tune line", not said("Tuned")) { return T_FAIL }
+    if not a_true("binary kept", keep_plain()) { return T_FAIL }
+    if not a_eq_int(compile(false, "", "", "", ""), 0, "compile again") { return T_FAIL }
+    if not is_plain("a second compile") { return T_FAIL }
+    return T_PASS
+}
+
+# O3 is the fastest and prints something else; native is next.
+function check_differing_output_is_refused() -> i32 {
+    if not a_eq_int(compile(true, "O2=100,O3=50,native=80,pgo=99", "O3", "", ""), 0, "tune") { return T_FAIL }
+    if not a_true("O3 refused", said("O3: refused (its output differs)")) { return T_FAIL }
+    if not a_true("native wins", said("Tuned: native")) { return T_FAIL }
+    if not a_true("one record", s_len(record()) > 0) { return T_FAIL }
+    if not a_file_contains(record(), "\nwinner native\n") { return T_FAIL }
+    return T_PASS
+}
+
+function check_record_is_used() -> i32 {
+    if not a_eq_int(compile(false, "", "", "", ""), 0, "tuned compile") { return T_FAIL }
+    if not a_true("record followed", said("Tuned build: native")) { return T_FAIL }
+    if not a_eq_int(compile(false, "", "", "FLOW_TUNE", "0"), 0, "FLOW_TUNE=0") { return T_FAIL }
+    if not a_true("record ignored", not said("Tuned")) { return T_FAIL }
+    if not is_plain("FLOW_TUNE=0") { return T_FAIL }
+    return T_PASS
+}
+
+function check_damaged_record() -> i32 {
+    let good: string = s_from(read_text(record()), 0)
+    # A record that asks for another candidate, with its old checksum.
+    if not a_true("edited", write_text(record(), s_replace(good, "winner native", "winner O3"))) { return T_FAIL }
+    if not a_eq_int(compile(false, "", "", "", ""), 0, "compile, edited record") { return T_FAIL }
+    if not a_true("warned", said("it does not match this build")) { return T_FAIL }
+    if not is_plain("an edited record") { return T_FAIL }
+    if not a_true("cut", write_text(record(), s_slice(good, 0, s_len(good) / 2))) { return T_FAIL }
+    if not a_eq_int(compile(false, "", "", "", ""), 0, "compile, cut record") { return T_FAIL }
+    if not a_true("warned", said("it does not match this build")) { return T_FAIL }
+    if not is_plain("a cut record") { return T_FAIL }
+    if not a_true("restored", write_text(record(), good)) { return T_FAIL }
+    return T_PASS
+}
+
+# Other flags, then another source: neither may follow the record.
+function check_stale_record() -> i32 {
+    if not a_eq_int(compile(false, "", "", "FLOW_CFLAGS", "-DOTHER=1"), 0, "other flags") { return T_FAIL }
+    if not a_true("flags differ", said("it does not match this build")) { return T_FAIL }
+    if not a_true("changed", write_text(source(), s_replace(PROGRAM, "\"same\"", "\"changed\""))) { return T_FAIL }
+    if not a_eq_int(compile(false, "", "", "", ""), 0, "changed source") { return T_FAIL }
+    if not a_true("not followed", not said("Tuned")) { return T_FAIL }
+    return T_PASS
+}
+
+function check_default_kept_unless_clearly_ahead() -> i32 {
+    if not a_true("source written", write_text(source(), PROGRAM)) { return T_FAIL }
+    if not a_eq_int(compile(true, "O2=100,O3=99,native=98,pgo=101", "", "", ""), 0, "tune") { return T_FAIL }
+    if not a_true("O2 kept", said("Tuned: O2")) { return T_FAIL }
+    return T_PASS
+}
+
+# Where there is no llvm-profdata the pgo candidate says it was skipped.
+function check_profile_guided() -> i32 {
+    if not a_eq_int(compile(true, "O2=100,O3=100,native=100,pgo=50", "", "", ""), 0, "tune") { return T_FAIL }
+    if said("pgo: skipped") {
+        return t_skip("no profile-guided build here")
+    }
+    if not a_true("pgo wins", said("Tuned: pgo")) { return T_FAIL }
+    if not a_eq_int(compile(false, "", "", "", ""), 0, "pgo compile") { return T_FAIL }
+    if not a_true("profile used", said("Tuned build: pgo")) { return T_FAIL }
+    let profile: string = s_replace(record(), ".tune", ".profdata")
+    if not a_true("profile damaged", write_text(profile, "not a profile")) { return T_FAIL }
+    if not a_eq_int(compile(false, "", "", "", ""), 0, "damaged profile") { return T_FAIL }
+    if not a_true("ignored", said("it does not match this build")) { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("compile_tune")
+    t_start()
+    t_end("no_record", check_no_record())
+    t_start()
+    t_end("differing_output_is_refused", check_differing_output_is_refused())
+    t_start()
+    t_end("record_is_used", check_record_is_used())
+    t_start()
+    t_end("damaged_record", check_damaged_record())
+    t_start()
+    t_end("stale_record", check_stale_record())
+    t_start()
+    t_end("default_kept_unless_clearly_ahead", check_default_kept_unless_clearly_ahead())
+    t_start()
+    t_end("profile_guided", check_profile_guided())
+    t_done()
+    return 0
+}

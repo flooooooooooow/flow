@@ -1,0 +1,434 @@
+# @module tools.flow_cli.tune
+# @means  `flow compile --tune PROGRAM -- ARGS`: build the program a few ways,
+#         run each with ARGS, and remember the fastest for later builds.
+#
+# The candidates are -O2 (the default), -O3, -O3 for the native processor and
+# a profile-guided -O2. The MLIR transform schedules are not among them. A
+# candidate whose stdout or exit status differs from the default's is refused.
+# The candidates run in turn over several rounds, and the default stays
+# unless another one is clearly ahead.
+#
+# The record is build/tune/<C>-<machine>.tune, named by the checksum of the
+# generated C (which holds every Flow source) and of the machine and C
+# compiler. It also holds the checksums of the C flags, the [native] link
+# inputs and the profile, and a checksum of its own lines. It names a
+# candidate and never carries a flag, so a record that does not match in
+# every part is ignored. A later `flow compile` of the same program follows
+# it; FLOW_TUNE=0 does not.
+#
+# For the tests: FLOW_TUNE_TIMES="O2=100,O3=80" stands in for the clock, and
+# each candidate runs with FLOW_TUNE_CANDIDATE set to its name.
+
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/toolchain.flow"
+import "tools/flow_cli/flowc_build.flow"
+import std.process { ProcCmd, ProcStrs, proc_now_ms }
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+}
+
+const TUNE_ROUNDS: i32 = 5
+const TUNE_CANDIDATES: i32 = 4
+const TUNE_PGO: i32 = 3
+
+function tune_name(k: i32) -> string {
+    if k == 1 {
+        return "O3"
+    }
+    if k == 2 {
+        return "native"
+    }
+    if k == TUNE_PGO {
+        return "pgo"
+    }
+    return "O2"
+}
+
+function tune_opt(k: i32) -> string {
+    return if k == 1 or k == 2 { "3" } else { "2" }
+}
+
+# The flags candidate `k` adds to FLOW_CFLAGS. `profile` is the pgo data.
+function tune_cflags(k: i32, profile: string) -> string {
+    if k == 2 {
+        let arch: string = capture(cmd(sl_of2("uname", "-m")))
+        return if s_eq(arch, "x86_64") { "-march=native" } else { "-mcpu=native" }
+    }
+    if k == TUNE_PGO {
+        return "-fprofile-instr-use=" + profile
+    }
+    return ""
+}
+
+# Set the build environment for one candidate: the C flags the caller had,
+# then `extra`.
+function tune_env(opt: string, base: string, extra: string) {
+    env_set("FLOW_OPT_LEVEL", opt)
+    let mut flags: string = extra
+    if s_len(base) > 0 {
+        flags = base + " " + extra
+    }
+    env_set("FLOW_CFLAGS", flags)
+}
+
+# ---------------------------------------------------------------------------
+# The key of a record
+# ---------------------------------------------------------------------------
+
+function tune_cc_version() -> string {
+    return capture(cmd(sl_of2(cc_bin(), "--version")))
+}
+
+function tune_machine() -> string {
+    let mut cpu: string = ""
+    if s_eq(uname_s(), "Darwin") {
+        cpu = capture(cmd(sl_of3("sysctl", "-n", "machdep.cpu.brand_string")))
+    } elif is_file("/proc/cpuinfo") {
+        let a: ptr<ProcStrs> = sl_of3("grep", "-m1", "model name")
+        sl_push(a, "/proc/cpuinfo")
+        cpu = capture(cmd(a))
+    }
+    let arch: string = capture(cmd(sl_of2("uname", "-m")))
+    return cksum_text(uname_s() + "\n" + arch + "\n" + cpu + "\n" + tune_cc_version())
+}
+
+function tune_flags_key() -> string {
+    let mut all: string = cc_bin()
+    let names: ptr<ProcStrs> = s_words("FLOW_CFLAGS FLOW_LDFLAGS FLOW_SANITIZE FLOW_UBSAN FLOW_ASAN FLOW_TSAN FLOW_PROFILE FLOWC_NO_RUNTIME")
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        all = all + "\n" + env(sl_get(names, i))
+        i = i + 1
+    }
+    return cksum_text(all)
+}
+
+# The [native] objects and link flags of the program's packages, as the
+# default build makes them; "" when they do not build.
+function tune_native_key(program: string) -> string {
+    let args: ptr<ProcStrs> = flow_pkg_native_link_args(program, cc_bin())
+    if args == null {
+        return ""
+    }
+    let mut all: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(args) {
+        let a: string = sl_get(args, i)
+        if is_file(a) {
+            all = all + cksum_key(sl_of1(a)) + "\n"
+        } else {
+            all = all + a + "\n"
+        }
+        i = i + 1
+    }
+    return cksum_text(all)
+}
+
+function tune_dir() -> string {
+    return build_root() + "/tune"
+}
+
+function tune_record_stem(c_file: string) -> string {
+    return tune_dir() + "/" + cksum_key(sl_of1(c_file)) + "-" + tune_machine()
+}
+
+# The record's text for `winner`; its last line is the checksum of the rest.
+function tune_record(program: string, winner: string, profile: string) -> string {
+    let body: string = "flow-tune 1\nflags " + tune_flags_key() + "\nnative " + tune_native_key(program) + "\nwinner " + winner + "\nprofile " + profile + "\n"
+    return body + "sum " + cksum_text(body) + "\n"
+}
+
+# The candidate a sound record for this build names, or -1.
+function tune_lookup(program: string, stem: string) -> i32 {
+    let text: string = read_text(stem + ".tune")
+    if s_len(text) == 0 {
+        return -1
+    }
+    let mut profile: string = "-"
+    if is_file(stem + ".profdata") {
+        profile = cksum_key(sl_of1(stem + ".profdata"))
+    }
+    let mut k: i32 = 0
+    while k < TUNE_CANDIDATES {
+        let used: string = if k == TUNE_PGO { profile } else { "-" }
+        if s_eq(text, tune_record(program, tune_name(k), used)) {
+            return k
+        }
+        k = k + 1
+    }
+    return -1
+}
+
+# `flow compile` on the C backend: compile_program, with the flags of a
+# record when one matches. Without a record the build is compile_program's.
+export function compile_tuned(program: string) -> i32 {
+    if s_eq(env("FLOW_TUNE"), "0") or env_isset("FLOW_OPT_LEVEL") or sl_len(glob_suffix(tune_dir(), ".tune")) == 0 {
+        return compile_program(program)
+    }
+    if emit_program_c(program) != 0 {
+        return 1
+    }
+    let c_file: string = build_root() + "/" + path_stem(program, ".flow") + ".c"
+    let stem: string = tune_record_stem(c_file)
+    if is_file(stem + ".tune") {
+        let k: i32 = tune_lookup(program, stem)
+        if k < 0 {
+            warning("Ignoring the tune record " + stem + ".tune: it does not match this build")
+        } else {
+            info("Tuned build: " + tune_name(k) + " (FLOW_TUNE=0 ignores the record)")
+            tune_env(tune_opt(k), env("FLOW_CFLAGS"), tune_cflags(k, stem + ".profdata"))
+        }
+    }
+    return link_program_c(program)
+}
+
+# ---------------------------------------------------------------------------
+# Measuring
+# ---------------------------------------------------------------------------
+
+struct TuneRun {
+    status: i32
+    ms: i64
+}
+
+# Run `exe ARGS` with its stdout in `out_file`. A captured string would end at
+# the first zero byte, so sh redirects the output and then execs.
+function tune_run(exe: string, args: ptr<ProcStrs>, name: string, out_file: string) -> TuneRun {
+    let argv: ptr<ProcStrs> = sl_of3("sh", "-c", "exec \"$@\" > \"$0\"")
+    sl_push2(argv, out_file, exe)
+    sl_extend(argv, args)
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_env(c, "FLOW_TUNE_CANDIDATE", name)
+    cmd_no_stdin(c)
+    cmd_quiet_err(c)
+    let start: i64 = proc_now_ms()
+    let status: i32 = run(c)
+    return TuneRun { status: status, ms: proc_now_ms() - start }
+}
+
+# The time FLOW_TUNE_TIMES gives `name`, or `measured`. A candidate the list
+# leaves out takes O2's.
+function tune_time(name: string, measured: i64) -> i64 {
+    let fake: string = env("FLOW_TUNE_TIMES")
+    if s_len(fake) == 0 {
+        return measured
+    }
+    let items: ptr<ProcStrs> = s_split(fake, 44)
+    let mut base: i64 = measured
+    let mut i: i32 = 0
+    while i < sl_len(items) {
+        let item: string = sl_get(items, i)
+        let eq: i32 = s_find_byte(item, 61, 0)
+        if eq > 0 {
+            let v: i64 = s_atoi(s_from(item, eq + 1), 0) as i64
+            if s_eq(s_slice(item, 0, eq), name) {
+                return v
+            }
+            if s_eq(s_slice(item, 0, eq), "O2") {
+                base = v
+            }
+        }
+        i = i + 1
+    }
+    return base
+}
+
+function tune_median(times: ptr<i64>, k: i32) -> i64 {
+    let s: ptr<i64> = malloc((TUNE_ROUNDS * 8) as i64) as ptr<i64>
+    let mut i: i32 = 0
+    while i < TUNE_ROUNDS {
+        let v: i64 = times[k * TUNE_ROUNDS + i]
+        let mut j: i32 = i
+        while j > 0 and s[j - 1] > v {
+            s[j] = s[j - 1]
+            j = j - 1
+        }
+        s[j] = v
+        i = i + 1
+    }
+    return s[TUNE_ROUNDS / 2]
+}
+
+# clang's llvm-profdata, or "" when the C compiler is not a clang with one.
+function tune_profdata_tool() -> string {
+    if not s_contains(tune_cc_version(), "clang") {
+        return ""
+    }
+    let own: string = capture(cmd(sl_of2(cc_bin(), "--print-prog-name=llvm-profdata")))
+    if is_abs(own) and is_exec(own) {
+        return own
+    }
+    return if have("llvm-profdata") { "llvm-profdata" } else { "" }
+}
+
+# Build with counters, run once with ARGS and merge the counts into
+# `profile`. False, after saying why, when there is no profile.
+function tune_train(program: string, c_file: string, work: string, base: string, args: ptr<ProcStrs>, profile: string) -> bool {
+    let tool: string = tune_profdata_tool()
+    if s_len(tool) == 0 or s_contains(profile, " ") {
+        info("  pgo: skipped (it needs clang, llvm-profdata and a build path without spaces)")
+        return false
+    }
+    let exe: string = work + "/train"
+    let raw: string = work + "/train.profraw"
+    tune_env("2", base, "-fprofile-instr-generate")
+    if flowc_link_c(c_file, exe, program) != 0 {
+        info("  pgo: skipped (the instrumented build failed)")
+        return false
+    }
+    env_set("LLVM_PROFILE_FILE", raw)
+    let _r: TuneRun = tune_run(exe, args, "train", work + "/train.out")
+    env_unset("LLVM_PROFILE_FILE")
+    let merge: ptr<ProcStrs> = sl_of3(tool, "merge", "-o")
+    sl_push2(merge, profile, raw)
+    if not is_file(raw) or run_argv(merge) != 0 {
+        info("  pgo: skipped (the training run left no profile)")
+        return false
+    }
+    return true
+}
+
+# `flow compile --tune`.
+export function tune_program(program: string, args: ptr<ProcStrs>) -> i32 {
+    require_flow_file(program)
+    if env_isset("FLOW_OPT_LEVEL") {
+        error("--tune chooses the optimisation level: unset FLOW_OPT_LEVEL")
+        return 1
+    }
+    if emit_program_c(program) != 0 {
+        return 1
+    }
+    let name: string = path_stem(program, ".flow")
+    let c_file: string = build_root() + "/" + name + ".c"
+    if s_contains(read_text(c_file), "flow_gfx_") {
+        error("--tune runs the program, and cannot tune one that opens a window")
+        return 1
+    }
+    mkdir_p_or_exit(tune_dir())
+    let work: string = mktemp_dir(tune_dir() + "/work.XXXXXX")
+    if s_len(work) == 0 {
+        error("Could not create a build directory under " + tune_dir())
+        return 1
+    }
+    on_exit_remove(work)
+    let stem: string = tune_record_stem(c_file)
+    rm_f(stem + ".tune")
+    rm_f(stem + ".profdata")
+
+    let had_cflags: bool = env_isset("FLOW_CFLAGS")
+    let base: string = env("FLOW_CFLAGS")
+    let ok: ptr<i32> = malloc((TUNE_CANDIDATES * 4) as i64) as ptr<i32>
+    let times: ptr<i64> = malloc((TUNE_CANDIDATES * TUNE_ROUNDS * 8) as i64) as ptr<i64>
+
+    # Build each candidate, run it once and hold its output to the default's.
+    let want: string = work + "/want.out"
+    let got: string = work + "/got.out"
+    let mut want_status: i32 = 0
+    let mut k: i32 = 0
+    while k < TUNE_CANDIDATES {
+        ok[k] = 0
+        let c: i32 = k
+        k = k + 1
+        if c == TUNE_PGO and not tune_train(program, c_file, work, base, args, stem + ".profdata") {
+            continue
+        }
+        tune_env(tune_opt(c), base, tune_cflags(c, stem + ".profdata"))
+        if flowc_link_c(c_file, work + "/" + tune_name(c), program) != 0 {
+            if c == 0 {
+                return 1
+            }
+            info("  " + tune_name(c) + ": skipped (it did not build)")
+            continue
+        }
+        let mut out_file: string = got
+        if c == 0 {
+            out_file = want
+        }
+        let r: TuneRun = tune_run(work + "/" + tune_name(c), args, tune_name(c), out_file)
+        if c == 0 {
+            if r.status >= 128 {
+                error("The program was stopped by a signal (status " + s_itoa(r.status) + "): nothing to tune")
+                return 1
+            }
+            want_status = r.status
+        } elif r.status != want_status or not same_bytes(got, want) {
+            info("  " + tune_name(c) + ": refused (its output differs)")
+            continue
+        }
+        ok[c] = 1
+    }
+    env_unset("FLOW_OPT_LEVEL")
+    if had_cflags {
+        env_set("FLOW_CFLAGS", base)
+    } else {
+        env_unset("FLOW_CFLAGS")
+    }
+
+    # Every round runs each candidate once, forwards then backwards.
+    let mut round: i32 = 0
+    while round < TUNE_ROUNDS {
+        let mut i: i32 = 0
+        while i < TUNE_CANDIDATES {
+            let c: i32 = if round % 2 == 0 { i } else { TUNE_CANDIDATES - 1 - i }
+            i = i + 1
+            if ok[c] == 0 {
+                continue
+            }
+            let r: TuneRun = tune_run(work + "/" + tune_name(c), args, tune_name(c), got)
+            if r.status != want_status or not same_bytes(got, want) {
+                if c == 0 {
+                    error("The program's output changes from run to run: it cannot be tuned")
+                    return 1
+                }
+                info("  " + tune_name(c) + ": refused (its output differs)")
+                ok[c] = 0
+                continue
+            }
+            times[c * TUNE_ROUNDS + round] = tune_time(tune_name(c), r.ms)
+        }
+        round = round + 1
+    }
+
+    # A winner is 3% and 3 ms ahead of the default by median, and ahead in
+    # all rounds but one.
+    let def: i64 = tune_median(times, 0)
+    let mut winner: i32 = 0
+    let mut best: i64 = def
+    k = 0
+    while k < TUNE_CANDIDATES {
+        let c: i32 = k
+        k = k + 1
+        if ok[c] == 0 {
+            continue
+        }
+        let m: i64 = tune_median(times, c)
+        info("  " + tune_name(c) + ": " + s_itoa(m as i32) + " ms")
+        let mut wins: i32 = 0
+        let mut n: i32 = 0
+        while n < TUNE_ROUNDS {
+            if times[c * TUNE_ROUNDS + n] < times[n] {
+                wins = wins + 1
+            }
+            n = n + 1
+        }
+        if m < best and def - m >= 3 and (def - m) * 100 >= def * 3 and wins >= TUNE_ROUNDS - 1 {
+            winner = c
+            best = m
+        }
+    }
+
+    let mut profile: string = "-"
+    if winner == TUNE_PGO {
+        profile = cksum_key(sl_of1(stem + ".profdata"))
+    } else {
+        rm_f(stem + ".profdata")
+    }
+    let tmp: string = work + "/record"
+    if not write_text(tmp, tune_record(program, tune_name(winner), profile)) or not move_file(tmp, stem + ".tune") {
+        error("Could not write " + stem + ".tune")
+        return 1
+    }
+    success("Tuned: " + tune_name(winner) + " (" + stem + ".tune)")
+    return compile_tuned(program)
+}
