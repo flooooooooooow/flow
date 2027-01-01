@@ -27,10 +27,10 @@
         (function () {
             try {
                 var t = localStorage.getItem('flow-wiki-theme');
-                if (t !== 'light' && t !== 'dark') t = 'light';
+                if (t !== 'light' && t !== 'dark') t = 'dark';
                 document.documentElement.setAttribute('data-theme', t);
             } catch (e) {
-                document.documentElement.setAttribute('data-theme', 'light');
+                document.documentElement.setAttribute('data-theme', 'dark');
             }
         })();
     </script>
@@ -87,6 +87,7 @@
 
     <div class="layout">
         <aside class="sidebar" id="sidebar">
+            <input id="pageFilter" type="search" placeholder="Filter all pages" aria-label="Filter all pages" autocomplete="off">
             <nav id="sidebarNav" aria-label="Page navigation"></nav>
             <nav class="resources" aria-label="Resources">
                 <a href="#demos/overview.md">Examples</a>
@@ -99,6 +100,10 @@
         <div class="main-column">
             <div class="version-banner" id="versionBanner" hidden></div>
             <nav class="breadcrumb" id="breadcrumb" aria-label="Breadcrumb"></nav>
+            <details class="page-outline" id="pageOutline" hidden>
+                <summary>On this page</summary>
+                <nav aria-label="Section links"></nav>
+            </details>
             <article class="doc-article">
                 <header class="doc-header">
                     <div class="doc-header-row">

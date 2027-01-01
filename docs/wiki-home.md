@@ -2,13 +2,16 @@
 <div class="wiki-hero-intro">
 <h1 class="wiki-hero-brand">Flow documentation</h1>
 <p class="wiki-hero-lead">Flow is a compiled language for systems that evolve through time. Write typed state and equations, then run your model as a native program.</p>
+<div class="wiki-start">
+<a href="getting-started.md">Install Flow</a>
+<a href="book/01-a-complete-program.md">First program</a>
+</div>
 <nav class="wiki-doc-index" aria-label="Documentation sections">
-<a class="wiki-doc" href="getting-started.md"><strong>Getting started</strong><span>Install the compiler and run your first program.</span></a>
 <a class="wiki-doc" href="book/README.md"><strong>The Flow book</strong><span>Work through the language, from functions to evolving systems.</span></a>
 <a class="wiki-doc" href="guides/README.md"><strong>Guides</strong><span>Use Flow for simulations, audio, graphics, and systems.</span></a>
 <a class="wiki-doc" href="language/README.md"><strong>Language reference</strong><span>Look up syntax, types, and language rules.</span></a>
-<a class="wiki-doc" href="comparison.md"><strong>Language comparisons</strong><span>Read detailed language comparisons and recorded benchmarks.</span></a>
-<a class="wiki-doc" href="project/README.md"><strong>Contributing</strong><span>Follow the compiler roadmap and contribute a change.</span></a>
+<a class="wiki-doc" href="library/stdlib-reference.md"><strong>Standard library</strong><span>Look up common modules and functions.</span></a>
+<a class="wiki-doc" href="book/appendix-c-command-reference.md"><strong>Command reference</strong><span>Look up commands and flags for the Flow CLI.</span></a>
 </nav>
 </div>
 <div class="wiki-hero-example">
@@ -46,6 +49,8 @@ These recordings come from compiled Flow programs. Open a collection for source 
 </div>
 
 [Browse all examples](demos/overview.md) · [Try interactive tutorials](tutorials/README.md)
+
+[Compare languages](comparison.md) · [Contribute to Flow](project/README.md)
 
 ## Technical topics
 

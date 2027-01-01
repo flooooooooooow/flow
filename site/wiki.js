@@ -6,6 +6,7 @@ let versionsData = null;
 let currentPath = null;
 let activeTab = 'start';
 let flatNav = [];
+const sectionState = new Map();
 let selectedVersion = null;
 let searchFilter = 'all';
 let pagefindApi = null;
@@ -35,7 +36,7 @@ function getPreferredTheme() {
         const stored = localStorage.getItem(THEME_STORAGE_KEY);
         if (stored === 'light' || stored === 'dark') return stored;
     } catch (_) { /* ignore */ }
-    return 'light';
+    return 'dark';
 }
 
 function applyTheme(theme) {
@@ -276,6 +277,7 @@ function bindVersionPicker() {
     });
     picker.querySelectorAll('[data-version-link]').forEach((a) => {
         a.addEventListener('click', (e) => {
+            if (!plainClick(e)) return;
             e.preventDefault();
             closeVersionMenu(false);
             loadDoc(a.dataset.versionLink);
@@ -330,9 +332,12 @@ function setVersion(versionId) {
 
 function buildFlatNav() {
     flatNav = [];
+    const seen = new Set();
     for (const section of navData.sections) {
         for (const item of section.items) {
-            if (!item.external) flatNav.push({ ...item, section: section.title });
+            if (item.external || seen.has(item.path) || section.tab !== tabForPath(item.path)) continue;
+            seen.add(item.path);
+            flatNav.push(item);
         }
     }
 }
@@ -346,6 +351,7 @@ function renderTabs() {
         btn.className = 'tab-btn' + (tab.id === activeTab ? ' active' : '');
         btn.textContent = tab.label;
         btn.dataset.tab = tab.id;
+        if (tab.id === activeTab) btn.setAttribute('aria-current', 'page');
         btn.addEventListener('click', () => setTab(tab.id));
         bar.appendChild(btn);
     }
@@ -389,31 +395,48 @@ function syncTabToPath(path) {
     }
 }
 
-function sectionVisible(section) {
-    return section.tab === activeTab;
+function plainClick(event) {
+    return !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+}
+
+function docHash(path) {
+    return '#' + encodeURIComponent(path);
 }
 
 function renderSidebar() {
     const nav = document.getElementById('sidebarNav');
     nav.innerHTML = '';
+    const query = document.getElementById('pageFilter').value.trim().toLowerCase();
 
     for (const section of navData.sections) {
-        if (!sectionVisible(section)) continue;
+        if (!query && section.tab !== activeTab) continue;
+        const items = query ? section.items.filter(item => {
+            const text = [section.title, item.label, item.path].join(' ').toLowerCase();
+            return query.split(/\s+/).every(word => text.includes(word));
+        }) : section.items;
+        if (!items.length) continue;
 
         const wrap = document.createElement('div');
-        wrap.className = 'sidebar-section' + (section.collapsed ? ' collapsed' : '');
+        const active = items.some(item => item.path === currentPath);
+        const collapsed = !query && !active && (sectionState.get(section) ?? section.collapsed);
+        wrap.className = 'sidebar-section' + (collapsed ? ' collapsed' : '');
 
         const header = document.createElement('button');
         header.type = 'button';
         header.className = 'sidebar-section-header';
         header.innerHTML = `<span>${section.title}</span><span class="chevron">▼</span>`;
-        header.addEventListener('click', () => wrap.classList.toggle('collapsed'));
+        header.setAttribute('aria-expanded', String(!collapsed));
+        header.addEventListener('click', () => {
+            const closed = wrap.classList.toggle('collapsed');
+            header.setAttribute('aria-expanded', String(!closed));
+            if (!query) sectionState.set(section, closed);
+        });
         wrap.appendChild(header);
 
         const ul = document.createElement('ul');
         ul.className = 'sidebar-items';
 
-        for (const item of section.items) {
+        for (const item of items) {
             const li = document.createElement('li');
             const a = document.createElement('a');
             const label = document.createElement('span');
@@ -430,9 +453,13 @@ function renderSidebar() {
             if (item.external) {
                 a.href = item.path;
             } else {
-                a.href = '#';
-                if (item.path === currentPath) a.classList.add('active');
+                a.href = docHash(item.path);
+                if (item.path === currentPath) {
+                    a.classList.add('active');
+                    a.setAttribute('aria-current', 'page');
+                }
                 a.addEventListener('click', (e) => {
+                    if (!plainClick(e)) return;
                     e.preventDefault();
                     loadDoc(item.path);
                     closeMobileSidebar();
@@ -448,6 +475,9 @@ function renderSidebar() {
         wrap.appendChild(ul);
         nav.appendChild(wrap);
     }
+    if (!nav.childElementCount) nav.textContent = 'No matching pages.';
+    const selected = nav.querySelector('a.active');
+    if (!query && selected) selected.scrollIntoView({ block: 'nearest' });
 }
 
 // Where a page sits in the menu: its tab, section and label. A page the Start
@@ -526,9 +556,10 @@ function renderPager(path) {
 function makePagerLink(item, dir) {
     const a = document.createElement('a');
     a.className = `pager-link ${dir}`;
-    a.href = '#';
+    a.href = docHash(item.path);
     a.innerHTML = `<span class="pager-label">${dir === 'prev' ? 'Previous' : 'Next'}</span><span class="pager-title">${item.label}</span>`;
     a.addEventListener('click', (e) => {
+        if (!plainClick(e)) return;
         e.preventDefault();
         loadDoc(item.path);
     });
@@ -589,6 +620,11 @@ function buildPageToc(container) {
     }
 
     tocCol.hidden = false;
+    const outline = document.getElementById('pageOutline');
+    outline.hidden = false;
+    outline.open = false;
+    const mobileLinks = outline.querySelector('nav');
+    mobileLinks.replaceChildren();
     tocNav.innerHTML = '';
 
     const links = new Map();
@@ -596,10 +632,16 @@ function buildPageToc(container) {
         const li = document.createElement('li');
         if (h.tagName === 'H3') li.className = 'toc-h3';
         const a = document.createElement('a');
-        a.href = `#${h.id}`;
+        a.href = docHash(currentPath + "#" + h.id);
         a.textContent = h.textContent;
-        a.addEventListener('click', (e) => {
+        const mobile = a.cloneNode(true);
+        mobile.className = li.className;
+        mobileLinks.appendChild(mobile);
+        for (const link of [a, mobile]) link.addEventListener('click', (e) => {
+            if (!plainClick(e)) return;
             e.preventDefault();
+            outline.open = false;
+            if (location.hash !== a.hash) history.pushState(null, '', a.hash);
             h.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
         li.appendChild(a);
@@ -736,6 +778,7 @@ function wireInternalLinks(container, basePath) {
         const docPath = resolved.split('#')[0];
         if (/\.(md|proof\.md|ebnf)$/.test(docPath)) {
             a.addEventListener('click', (e) => {
+                if (!plainClick(e)) return;
                 e.preventDefault();
                 loadDoc(resolved);
             });
@@ -771,7 +814,12 @@ function looksLikeHtmlDocument(text) {
     return head.startsWith('<!doctype html') || head.startsWith('<html');
 }
 
-async function loadDoc(path) {
+async function loadDoc(path, fromRoute = false) {
+    closeMobileSidebar();
+    const filter = document.getElementById('pageFilter');
+    filter.blur();
+    filter.value = '';
+    document.getElementById('pageOutline').hidden = true;
     let anchor = '';
     const hashIdx = path.indexOf('#');
     if (hashIdx >= 0) {
@@ -888,7 +936,11 @@ async function loadDoc(path) {
         }
 
         const loc = anchor ? `${path}#${anchor}` : path;
-        history.replaceState(null, '', `#${encodeURIComponent(loc)}`);
+        const hash = docHash(loc);
+        if (location.hash !== hash) {
+            if (fromRoute) history.replaceState(null, '', hash);
+            else history.pushState(null, '', hash);
+        }
         document.title = `${displayTitle} · Flow Docs`;
         if (!anchor) window.scrollTo({ top: 0, behavior: 'instant' });
         updateReadProgress();
@@ -1071,10 +1123,11 @@ function addHeadingAnchors(container) {
         if (h.querySelector('.heading-anchor')) return;
         const a = document.createElement('a');
         a.className = 'heading-anchor';
-        a.href = `#${encodeURIComponent(currentPath)}`;
+        a.href = docHash(currentPath + "#" + h.id);
         a.textContent = '#';
         a.setAttribute('aria-label', `Link to "${h.textContent.trim()}"`);
         a.addEventListener('click', (e) => {
+            if (!plainClick(e)) return;
             e.preventDefault();
             const loc = `#${encodeURIComponent(`${currentPath}#${h.id}`)}`;
             history.replaceState(null, '', loc);
@@ -1188,10 +1241,10 @@ function routeFromHash() {
     const hash = raw ? decodeURIComponent(raw) : '';
     // Legacy /flow/#viewer bookmark from the old Umbra docs shell
     if (!hash || hash === 'viewer') {
-        loadDoc(navData.default || 'wiki-home.md');
+        loadDoc(navData.default || 'wiki-home.md', true);
         return;
     }
-    loadDoc(hash);
+    loadDoc(hash, true);
 }
 
 /* ── Search ── */
@@ -1395,6 +1448,9 @@ function setMobileSidebar(open) {
     const sidebar = document.getElementById('sidebar');
     const backdrop = document.getElementById('sidebarBackdrop');
     const toggle = document.getElementById('sidebarToggle');
+    if (!open && sidebar.contains(document.activeElement)) {
+        toggle.focus({ preventScroll: true });
+    }
     sidebar.classList.toggle('open', open);
     document.body.classList.toggle('sidebar-open', open);
     if (backdrop) backdrop.hidden = !open;
@@ -1455,6 +1511,20 @@ function bindEvents() {
         else if (e.key === 'ArrowUp') { e.preventDefault(); moveSearchFocus(-1); }
         else if (e.key === 'Enter') { e.preventDefault(); activateSearchFocus(); }
     });
+    const filter = document.getElementById('pageFilter');
+    filter.addEventListener('input', renderSidebar);
+    filter.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.isComposing && filter.value.trim()) {
+            event.preventDefault();
+            document.querySelector('#sidebarNav .sidebar-section:not(.collapsed) a')?.click();
+        }
+        if (event.key === 'Escape' && filter.value) {
+            event.preventDefault();
+            event.stopPropagation();
+            filter.value = '';
+            renderSidebar();
+        }
+    });
     document.getElementById('sidebarToggle').addEventListener('click', () => {
         const open = !document.getElementById('sidebar').classList.contains('open');
         setMobileSidebar(open);
@@ -1467,6 +1537,7 @@ function bindEvents() {
     document.querySelectorAll('[data-path]').forEach((a) => {
         if (a.closest('.markdown-body')) return;
         a.addEventListener('click', (e) => {
+            if (!plainClick(e)) return;
             e.preventDefault();
             loadDoc(a.dataset.path);
         });
