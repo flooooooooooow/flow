@@ -1181,6 +1181,11 @@ function flowc_tc_is_method_call(ctx: ptr<TcCtx>, arena: AstArena, ns: i32, ne: 
     let n: i32 = ne - ns
     let mut i: i32 = 0
     while i < arena.len {
+        # The method may be an imported module's (#2517). The semantic
+        # checker names the call or refuses it.
+        if arena.nodes[i].kind == AST_IMPORT {
+            return 1
+        }
         if arena.nodes[i].kind == AST_FN {
             let fe: i32 = arena.nodes[i].name_end
             let at: i32 = fe - n

@@ -3187,6 +3187,7 @@ function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
                 # The receiver: names, fields and indexes before the `.`.
                 let mut r: i32 = ns - 1
                 let mut depth: i32 = 0
+                let room: bool = nedits + 2 <= MLI_MAX_EDITS
                 while r > 0 and (depth > 0 or mli_is_ident(src[r - 1] as i32) == 1 or src[r - 1] == 46 or src[r - 1] == 93) {
                     if src[r - 1] == 93 {
                         depth = depth + 1
@@ -3205,7 +3206,7 @@ function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
                 while lp < n and src[lp] != 40 {
                     lp = lp + 1
                 }
-                if r < ns - 1 and a1 > a0 and lp < n {
+                if r < ns - 1 and a1 > a0 and lp < n and room {
                     let mut o: i32 = mli_pool_span(pool, plen, src, arena.nodes[f].name_start, arena.nodes[f].name_end)
                     o = mli_pool_span(pool, o, src, a0, a1)
                     o = mli_pool_str(pool, o, "(")
@@ -3219,6 +3220,18 @@ function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
                         grow = grow + (o - plen)
                         nedits = nedits + 1
                         plen = o
+                        # `self` by value through a `&self` receiver.
+                        if info[1] < 0 {
+                            let o2: i32 = mli_pool_str(pool, plen, "[0]")
+                            if o2 > plen {
+                                edit_pos[nedits] = ns - 1
+                                edit_s[nedits] = plen
+                                edit_e[nedits] = o2
+                                grow = grow + (o2 - plen)
+                                nedits = nedits + 1
+                                plen = o2
+                            }
+                        }
                         let mut q: i32 = lp + 1
                         while q < n and (src[q] == 32 or src[q] == 10) {
                             q = q + 1

@@ -448,6 +448,29 @@ function fl_type_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
     return k
 }
 
+# 1 when the name at i is bound there: after `let` or `mut`, or in the
+# parameter list of a `function` on its line.
+function fl_binds(src: ptr<u8>, i: i32, n: i32) -> bool {
+    let b: i32 = fl_before(src, i)
+    if b >= 2 and src[b] == 116 and fl_ident(src[b - 2] as i32) and (fl_word_is(src, b - 2, n, "let") or fl_word_is(src, b - 2, n, "mut")) {
+        return true
+    }
+    if b < 0 or (src[b] != 40 and src[b] != 44) {
+        return false
+    }
+    let mut k: i32 = i
+    while k > 0 and src[k - 1] != 10 {
+        k = k - 1
+    }
+    while k < i {
+        if fl_word_is(src, k, n, "function") {
+            return true
+        }
+        k = k + 1
+    }
+    return false
+}
+
 # Where the type written after the name src[ws, we) starts: its nearest
 # `name: T` before `at`, else -1. With `literal` set, `name = T {` counts.
 function fl_declared_type(src: ptr<u8>, at: i32, n: i32, ws: i32, we: i32, literal: bool) -> i32 {
@@ -465,6 +488,10 @@ function fl_declared_type(src: ptr<u8>, at: i32, n: i32, ws: i32, we: i32, liter
         }
         if fl_same_word(src, i, n, ws, we) and (i == 0 or src[i - 1] != 46) {
             let k: i32 = fl_skip(src, i + (we - ws), n)
+            if k < n and fl_binds(src, i, n) == false {
+                i = i + (we - ws)
+                continue
+            }
             if k < n and src[k] == 58 {
                 found = fl_skip(src, k + 1, n)
             } elif literal and k < n and src[k] == 61 {

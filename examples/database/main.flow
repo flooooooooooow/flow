@@ -58,7 +58,9 @@ function main() -> i32 {
         let p: Person = rows.get(i)
         println("${p.name} ${p.age}")
     }
-    println("ada is ${table.age_of("ada")}")
-    println("bob is ${table.age_of("bob")}")
+    let ada: i32 = table.age_of("ada")
+    let bob: i32 = table.age_of("bob")
+    println("ada is ${ada}")
+    println("bob is ${bob}")
     return 0
 }
