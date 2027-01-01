@@ -1,7 +1,7 @@
 # An undefined operand, an ill-typed clause and an excluded output are each
 # reported by vs_scalar_contract, and a checker that loses one is caught. So is
 # one that rounds a quotient up or saturates a product in a composition.
-# So is a late second output.
+# So are a late second output and a late missing output.
 # Every group runs the tool and one mutant of it: a copy whose source has a
 # single edit. The mutant must change the target and no control.
 import "tools/flow_cli/sys.flow"
@@ -208,6 +208,21 @@ function late_nonunique() {
         target, 0, "bounded: 1 admitted inputs, 2 permitted pairs", adequacy("x1 255 == 0 255 x1 - / 1 == or"), 1, LATE)
 }
 
+function late_missing_output() {
+    # An input with no output is reported after an earlier input had one (#2654).
+    let two: string = "x0 0 == x0 255 == or"
+    let partial: string = "x0 0 == x1 0 == and"
+    let target: ptr<ProcStrs> = clauses("adequacy", two, partial, "", "")
+    let total: ptr<ProcStrs> = clauses("adequacy", two, "x1 0 ==", "", "")
+    let both: string = "bounded: 2 admitted inputs, 2 permitted pairs"
+    check("late_missing_output", target, 1, "refuted: no output x0=255")
+    check("total_on_both_inputs", total, 0, both)
+    check("partial_on_first_input", clauses("adequacy", "x0 0 ==", partial, "", ""), 0, ONE_PAIR)
+    caught("late_missing_output_mutant", mutant("global_permitted", TOOL, "            if first < 0 {\n",
+        "            if first < 0 && (mode != \"adequacy\" || permitted == 0) {\n"),
+        target, 0, "bounded: 2 admitted inputs, 1 permitted pairs", total, 0, both)
+}
+
 function main() -> i32 {
     t_begin("vs_scalar_contract_masking")
     masked_operands()
@@ -215,6 +230,7 @@ function main() -> i32 {
     clause_types()
     composed_arithmetic()
     late_nonunique()
+    late_missing_output()
     t_done()
     return 0
 }
