@@ -26,7 +26,7 @@ impl Shape for Square {
     }
 
     function scaled(self, k: i32) -> i32 {
-        return Square_Shape_area(self) * k
+        return Shape.area(self) * k
     }
 }
 
