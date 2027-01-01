@@ -837,15 +837,28 @@ jobs:
       - uses: ./.github/actions/install-toolchain
         with:
           mlir: 'true'
+      # The newest results this ref may read: its own, or main's. Each one is
+      # reused only under the key of everything that could change it, and one
+      # program in ten runs again anyway ("Reuse" in mlir_vs_c.flow).
+      - uses: actions/cache/restore@v6
+        with:
+          path: build/mlir_vs_c_known.txt
+          key: mlir-vs-c-results-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mlir-vs-c-results-v1-
       - name: MLIR vs C parity shard
+        env:
+          FLOW_REUSE_SEED: ${{ github.run_number }}
         run: |
           mkdir -p build
           timeout 90m ./flow tool compiler/scripts/mlir_vs_c.flow --check --jobs 8 \
-            --shards 6 --shard ${{ matrix.shard }} --save build/mlir_vs_c_rows.txt
+            --shards 6 --shard ${{ matrix.shard }} --save build/mlir_vs_c_rows.txt \
+            --reuse build/mlir_vs_c_known.txt --record build/mlir_vs_c_keyed.txt
       - uses: actions/upload-artifact@v4
         with:
           name: mlir-vs-c-rows-${{ matrix.shard }}
-          path: build/mlir_vs_c_rows.txt
+          path: |
+            build/mlir_vs_c_rows.txt
+            build/mlir_vs_c_keyed.txt
 
   mlir-vs-c-floor:
     name: MLIR vs C parity floor
@@ -862,6 +875,15 @@ jobs:
           path: build/mlir-vs-c-rows
       - name: Merge the shard tables and check the floor
         run: ./flow tool compiler/scripts/mlir_vs_c.flow --aggregate build/mlir-vs-c-rows/*/mlir_vs_c_rows.txt --check
+      - name: Join the results for the next run
+        if: github.event_name != 'pull_request'
+        run: cat build/mlir-vs-c-rows/*/mlir_vs_c_keyed.txt | sort -u > build/mlir_vs_c_known.txt
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        with:
+          path: build/mlir_vs_c_known.txt
+          key: mlir-vs-c-results-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Host tools written in Flow (flow repl) run their stdin transcripts with
   # python and python3 removed from PATH, so a Python fallback cannot hide.
