@@ -27,8 +27,9 @@ function check_manifest_profile_reaches_the_compiler() -> i32 {
     let program: string = project("declared_flight", "[build]\nhost = \"flowc\"\nprofile = \"flight\"\n")
     let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", program)
     let rc: i32 = t_run_argv(argv)
-    if not a_eq_int(rc, 0, "exit status under the declared flight profile") { return T_FAIL }
-    if not a_contains(read_text(t_out()), "max_iterations") { return T_FAIL }
+    # A loop the profile refuses is a type error, which stops the build (#2276).
+    if not a_true("the flight profile stops the build", rc != 0) { return T_FAIL }
+    if not a_contains(read_text(t_out()) + read_text(t_err()), "max_iterations") { return T_FAIL }
     return T_PASS
 }
 
