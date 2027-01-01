@@ -33,6 +33,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include "gfx_text_queue.h"
 
 #define FLOW_GFX_MAX_KEY_WINDOWS 128
 
@@ -84,6 +86,9 @@ typedef struct {
     int32_t m_btn[FLOW_GFX_MAX_KEY_WINDOWS];
     int32_t m_whl[FLOW_GFX_MAX_KEY_WINDOWS];
     int32_t m_count;
+
+    FlowGfxText text;
+    int32_t text_from; // first frame whose script has not been queued
 } FlowGfxRecorder;
 
 void *flow_gfx_init(int32_t w, int32_t h, const char *title_utf8) {
@@ -162,6 +167,47 @@ double flow_gfx_time_ms(void *handle) {
 void flow_gfx_wait_frame(void *handle, int32_t target_fps) {
     (void)handle;
     (void)target_fps;
+}
+
+/* Queue the entries of `script` for frames from `from` to `to`. The script is
+ * ';'-separated `frame:text`, in which \b is backspace, \n a newline, \t a
+ * tab, \; a semicolon and \\ a backslash. */
+static void flow_gfx_rec_script(FlowGfxText *q, const char *script, int32_t from,
+                                int32_t to, int pasted) {
+    const char *p = script;
+    while (p && *p) {
+        char *colon = NULL;
+        long frame = strtol(p, &colon, 10);
+        if (!colon || *colon != ':') return;
+        char text[1024];
+        size_t n = 0;
+        for (p = colon + 1; *p && *p != ';'; p++) {
+            char c = *p;
+            if (c == '\\' && p[1]) {
+                c = *++p;
+                c = c == 'b' ? 8 : c == 'n' ? '\n' : c == 't' ? '\t' : c;
+            }
+            if (n + 1 < sizeof(text)) text[n++] = c;
+        }
+        text[n] = 0;
+        if (frame >= from && frame <= to) flow_gfx_text_push(q, text, pasted);
+        if (*p == ';') p++;
+    }
+}
+
+/* Scripted text. FLOW_GFX_RECORD_TEXT is typed and FLOW_GFX_RECORD_PASTE is
+ * pasted, each at the frame it names. */
+int32_t flow_gfx_text_input(void *handle, uint8_t *out, int32_t cap) {
+    FlowGfxRecorder *rec = (FlowGfxRecorder *)handle;
+    if (!rec) return 0;
+    if (rec->presented >= rec->text_from) {
+        flow_gfx_rec_script(&rec->text, getenv("FLOW_GFX_RECORD_TEXT"),
+                            rec->text_from, rec->presented, 0);
+        flow_gfx_rec_script(&rec->text, getenv("FLOW_GFX_RECORD_PASTE"),
+                            rec->text_from, rec->presented, 1);
+        rec->text_from = rec->presented + 1;
+    }
+    return flow_gfx_text_take(&rec->text, out, cap);
 }
 
 int32_t flow_gfx_key_down(void *handle, int32_t keycode) {

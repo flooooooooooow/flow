@@ -268,11 +268,67 @@ function check_record_hidpi() -> i32 {
     return T_PASS
 }
 
+# Typed and pasted text reaches a text field of std.widgets. The script is
+# read from FLOW_GFX_RECORD_TEXT and FLOW_GFX_RECORD_PASTE, and a click at
+# the first frame gives the field the keys. The program's exit code names the
+# first wrong byte.
+function program_input() -> string {
+    let mut p: string = "\n"
+    p = p + "import "stdlib/widgets_window.flow"\n"
+    p = p + "\n"
+    p = p + "export function main() -> i32 {\n"
+    p = p + "    let g = gfx_open(320, 240, \"test\")\n"
+    p = p + "    let mut window: WidgetWindow = widgets_window_new()\n"
+    p = p + "    let mut ui: Widgets = widgets_new()\n"
+    p = p + "    let mut name: [u8; 32]\n"
+    p = p + "    name[0] = 0\n"
+    p = p + "    let box: UiRect = UiRect { x: 0, y: 0, w: 200, h: 20 }\n"
+    p = p + "    for frame in 0 to 5 {\n"
+    p = p + "        widgets_begin(&ui, widgets_window_input(g, &window))\n"
+    p = p + "        widgets_field(&ui, 1, box, name[0..32])\n"
+    p = p + "        widgets_end(&ui)\n"
+    p = p + "        widgets_window_paint(g, &ui)\n"
+    p = p + "    }\n"
+    p = p + "    gfx_close(g)\n"
+    p = p + "    let want: string = \"abé z;\"\n"
+    p = p + "    let w: ptr<u8> = want as ptr<u8>\n"
+    p = p + "    let mut i: i32 = 0\n"
+    p = p + "    while w[i] != 0 {\n"
+    p = p + "        if name[i] != w[i] { return 10 + i }\n"
+    p = p + "        i = i + 1\n"
+    p = p + "    }\n"
+    p = p + "    if name[i] != 0 { return 9 }\n"
+    p = p + "    return 0\n"
+    p = p + "}\n"
+    return p
+}
+
+function check_record_input() -> i32 {
+    let need: i32 = t_need("clang")
+    if need != T_PASS {
+        return need
+    }
+    let tmp: string = t_tmp()
+    let _w: bool = write_text(tmp + "/test_gfx_input.flow", program_input())
+    let rec: ptr<ProcCmd> = cmd(sl_of3(t_root() + "/flow", "record", tmp + "/test_gfx_input.flow"))
+    cmd_cwd(rec, tmp)
+    cmd_env(rec, "FLOW_GFX_RECORD_FRAMES", "8")
+    cmd_env(rec, "FLOW_GFX_RECORD_MOUSE", "0,0,10,10,10,10,1,0")
+    cmd_env(rec, "FLOW_GFX_RECORD_TEXT", "1:ab;2:c\\b;3:\\;")
+    cmd_env(rec, "FLOW_GFX_RECORD_PASTE", "2:é\\nz")
+    if run(rec) != 0 {
+        outln("flow record failed: typed or pasted text is wrong")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("gfx_recorder")
     t_start()
     t_end("record_text", check_record_text())
     t_end("record_hidpi", check_record_hidpi())
+    t_end("record_input", check_record_input())
     t_done()
     return 0
 }

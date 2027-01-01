@@ -37,6 +37,7 @@ extern { function flow_gfx_run(ctx: ptr<void>, max_frames: i32) -> i32 }
 extern { function flow_gfx_time_ms(ctx: ptr<void>) -> f64 }
 extern { function flow_gfx_wait_frame(ctx: ptr<void>, target_fps: i32) -> void }
 extern { function flow_gfx_mouse(ctx: ptr<void>, out: ptr<i32>) -> i32 }
+extern { function flow_gfx_text_input(ctx: ptr<void>, out: ptr<u8>, cap: i32) -> i32 }
 extern { function flow_gfx_text(ctx: ptr<void>, x: i32, y: i32, text: string, size: i32, r: u8, g: u8, b: u8) -> void }
 extern { function flow_gfx_init_hidpi(w: i32, h: i32, title: string, flags: i32) -> ptr<void> }
 extern { function flow_gfx_metrics(ctx: ptr<void>, out: ptr<i32>) -> i32 }
@@ -97,6 +98,14 @@ export function gfx_blit_rgb_region(g: Gfx, src: ptr<u8>, src_w: i32, x: i32, y:
 
 export function gfx_present(g: Gfx) -> void {
     flow_gfx_present(g.ctx)
+}
+
+# The text typed and pasted since the last call, as UTF-8, up to cap bytes
+# into out. Byte 8 is a backspace. It follows the keyboard layout. Input
+# methods that compose one character over several keys are not read. The
+# number of bytes written.
+export function gfx_text_input(g: Gfx, out: ptr<u8>, cap: i32) -> i32 {
+    return flow_gfx_text_input(g.ctx, out, cap)
 }
 
 # Poll events; return false if the window should close or Esc is down.
