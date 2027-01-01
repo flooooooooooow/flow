@@ -10400,9 +10400,10 @@ function flowc_cgen_unbind_type(arena: AstArena, ids: ptr<i32>, saved: ptr<AstNo
     }
 }
 
-# An array passed to a `&[T]` parameter of `f<A>(...)` becomes the span of
-# the type the call names. Returns 1 when it wrote the argument.
-function flowc_cgen_emit_generic_span_arg(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32, param_idx: i32, arg: i32) -> i32 {
+# An argument of `f<A>(...)` for a `&[T]` or function-typed parameter: an
+# array becomes a span and a function a closure value, both of the types the
+# call names. Returns 1 when it wrote the argument.
+function flowc_cgen_emit_generic_arg(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32, param_idx: i32, arg: i32) -> i32 {
     let mut fn_id: i32 = AST_NONE
     let mut j: i32 = 0
     while j < arena.len {
@@ -10413,7 +10414,16 @@ function flowc_cgen_emit_generic_span_arg(w: ptr<CgenBuf>, arena: AstArena, src:
         }
         j = j + 1
     }
-    if flowc_cgen_fn_param_is_span(arena, src, fn_id, param_idx) == 0 or flowc_cgen_span_source_len(w, arena, src, arg) < 0 {
+    let pty: i32 = flowc_cgen_fn_param_type(arena, fn_id, param_idx)
+    if pty == AST_NONE {
+        return 0
+    }
+    let mut span_len: i32 = 0 - 1
+    if flowc_cgen_fn_param_is_span(arena, src, fn_id, param_idx) == 1 {
+        span_len = flowc_cgen_span_source_len(w, arena, src, arg)
+    }
+    let fat: i32 = flowc_cgen_is_fat_ty(arena, pty)
+    if span_len < 0 and fat == 0 {
         return 0
     }
     let mut starts: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
@@ -10436,28 +10446,39 @@ function flowc_cgen_emit_generic_span_arg(w: ptr<CgenBuf>, arena: AstArena, src:
     if n != ntp {
         return 0
     }
-    let pty: i32 = flowc_cgen_fn_param_type(arena, fn_id, param_idx)
     let save_ntp: i32 = w[0].mono_ntp
     let save_s: ptr<i32> = w[0].mono_tp_starts
     let save_e: ptr<i32> = w[0].mono_tp_ends
     let save_c: ptr<i32> = w[0].mono_tp_concrete
-    # The argument is the caller's, so only the type is read with the
-    # callee's parameters bound.
-    flowc_cgen_puts(w, "((")
+    if fat == 0 {
+        flowc_cgen_puts(w, "((")
+    }
     w[0].mono_tp_starts = &starts[0]
     w[0].mono_tp_ends = &ends[0]
     w[0].mono_tp_concrete = &conc[0]
     w[0].mono_ntp = ntp
-    flowc_cgen_emit_type(w, arena, src, pty)
+    if fat == 1 {
+        flowc_cgen_emit_as_fat(w, arena, src, arg, pty)
+    } else {
+        flowc_cgen_emit_type(w, arena, src, pty)
+    }
     w[0].mono_ntp = save_ntp
     w[0].mono_tp_starts = save_s
     w[0].mono_tp_ends = save_e
     w[0].mono_tp_concrete = save_c
-    flowc_cgen_puts(w, "){ ")
-    flowc_cgen_emit_expr(w, arena, src, arg)
-    flowc_cgen_puts(w, ", ")
-    flowc_cgen_put_i32(w, flowc_cgen_span_source_len(w, arena, src, arg))
-    flowc_cgen_puts(w, " })")
+    if fat == 0 {
+        # The argument is the caller's, so it is read with the caller's
+        # bindings.
+        flowc_cgen_puts(w, "){ ")
+        if span_len == 0 {
+            flowc_cgen_putc(w, 48)
+        } else {
+            flowc_cgen_emit_expr(w, arena, src, arg)
+            flowc_cgen_puts(w, ", ")
+            flowc_cgen_put_i32(w, span_len)
+        }
+        flowc_cgen_puts(w, " })")
+    }
     return 1
 }
 
@@ -11951,7 +11972,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 }
                 if shaped > 0 {
                     flowc_cgen_emit_lit_as(w, arena, src, arg, &shape[0], shaped)
-                } else {
+                } elif flowc_cgen_emit_generic_arg(w, arena, src, id, nth, arg) == 0 {
                     flowc_cgen_emit_expr(w, arena, src, arg)
                 }
                 nth = nth + 1
@@ -12221,11 +12242,6 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             # The callee is declared in this module: closure, span and
             # array literal parameters are converted from its declaration.
             if flowc_cgen_emit_local_arg(w, arena, src, fn_id, param_idx, arg) == 1 {
-                arg = arena.nodes[arg].next
-                param_idx = param_idx + 1
-                continue
-            }
-            if fn_id == AST_NONE and arena.nodes[id].b != AST_NONE and flowc_cgen_emit_generic_span_arg(w, arena, src, id, param_idx, arg) == 1 {
                 arg = arena.nodes[arg].next
                 param_idx = param_idx + 1
                 continue
