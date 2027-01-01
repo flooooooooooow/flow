@@ -1,6 +1,6 @@
 # Rosetta Code task: Reverse a string
-# Print a string with its characters in reverse order.
-# flow:lenient - the checker types s[i] on a string as void (#1143)
+# Print a string with its characters in
+# reverse order.
 
 extern {
     function putchar(c: i32) -> i32

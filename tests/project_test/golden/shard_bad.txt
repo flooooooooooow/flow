@@ -3,7 +3,7 @@ exit=2
 --- stderr
 usage: flow test [-h] [--filter FILTER] [--kind {example,some,every,reach}]
                  [--list] [--backend {c,mlir,all}]
-                 [--sanitize SANITIZE] [--profile {safety,flight}]
+                 [--sanitize SANITIZE] [--profile {safety,flight}] [--strict]
                  [--host {flowc,python,auto}] [--timeout TIMEOUT]
                  [--seed SEED] [--cases CASES] [--fail-fast] [--keep] [-v]
                  [--jobs JOBS] [--shard K/N] [--skipped]

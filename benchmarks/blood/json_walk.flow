@@ -14,42 +14,20 @@ import std.string { str_parse_i64 }
 import std.process { proc_argc, proc_argv }
 
 extern {
+    function malloc(size: i64) -> ptr<void>
     function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
     function printf(fmt: string, ...) -> i32
 }
 
-# Four consecutive steps on the same FNV-1a accumulator.
+# FNV-1a a byte at a time, the loop the Blood program runs.
 @always_inline
-function fnv4(h: u64, s: span<u8>, i: i64) -> u64 {
-    let four: span<u8> = s[i..i + 4]
-    let a: u64 = (h ^ (four[0] as u64)) * 1099511628211
-    let b: u64 = (a ^ (four[1] as u64)) * 1099511628211
-    let c: u64 = (b ^ (four[2] as u64)) * 1099511628211
-    return (c ^ (four[3] as u64)) * 1099511628211
-}
-
-@always_inline
-function fnv1a(seed: u64, s: span<u8>) -> u64 {
+function fnv1a(s: span<u8>) -> u64 {
     let n: i64 = s.len as i64
-    let mut h: u64 = seed
+    let mut h: u64 = 14695981039346656037
     let mut i: i64 = 0
-    while i + 8 <= n {
-        let eight: span<u8> = s[i..i + 8]
-        h = fnv4(h, eight, 0)
-        h = fnv4(h, eight, 4)
-        i = i + 8
-    }
-    if i + 4 <= n {
-        h = fnv4(h, s, i)
-        i = i + 4
-    }
-    if i + 2 <= n {
+    while i < n {
         h = (h ^ (s[i] as u64)) * 1099511628211
-        h = (h ^ (s[i + 1] as u64)) * 1099511628211
-        i = i + 2
-    }
-    if i < n {
-        h = (h ^ (s[i] as u64)) * 1099511628211
+        i = i + 1
     }
     return h
 }
@@ -72,6 +50,9 @@ function main() -> i32 {
     }
     let bytes: ptr<u8> = f.data as ptr<u8>
     let text: span<u8> = bytes[0..f.len]
+    # Decoded text is never longer than its source.
+    let room: ptr<u8> = malloc(f.len + 1) as ptr<u8>
+    let scratch: span<mut u8> = room[0..f.len]
     let mut objs: u64 = 0
     let mut arrs: u64 = 0
     let mut keys: u64 = 0
@@ -104,23 +85,19 @@ function main() -> i32 {
         let mut ev: i32 = json_pull_next(&p)
         while ev != JP_END {
             if ev == JP_KEY or ev == JP_STRING {
-                let mut len: i64 = p.len
-                let mut h: u64 = 14695981039346656037
+                # As Blood does: an escaped string is decoded into a
+                # buffer, any other is read where it lies, and one loop
+                # hashes either.
+                let mut body: span<u8> = text[p.at..p.at + p.len]
                 if p.escaped {
-                    len = 0
-                    let mut t: JsonPieces = json_pieces(&p)
-                    let mut more: i32 = json_piece_next(&t)
-                    while more > 0 {
-                        h = fnv1a(h, t.text)
-                        len = len + (t.text.len as i64)
-                        more = json_piece_next(&t)
-                    }
-                    if more < 0 {
+                    let n: i64 = json_pull_text(&p, scratch)
+                    if n < 0 {
                         return 3
                     }
-                } else {
-                    h = fnv1a(h, text[p.at..p.at + len])
+                    body = room[0..n]
                 }
+                let len: i64 = body.len as i64
+                let h: u64 = fnv1a(body)
                 if ev == JP_KEY {
                     keys = keys + 1
                     key_bytes = key_bytes + (len as u64)

@@ -9,3 +9,7 @@ and the 95% interval.
 The Flow programs read their input through spans, so an access outside the
 input stops the program. In `2026-12-31-x86-a` and `2026-12-31-x86-b` they
 read through raw pointers, which are not checked.
+
+The Flow JSON walk program has changed since this run. It now hashes with the
+same byte loop as Blood and decodes escaped strings into a buffer first. The
+`json-walk` files predate that change and need a new run.

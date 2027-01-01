@@ -999,7 +999,10 @@ Blood's apps from c3b7430d1 and its float driver from `blood-benchmarks` 17d6787
 The JSON walk followed with Flow 120d10b31 and harness 2fe4f94e7. The Flow
 programs read through raw pointers then. Blood had lower median times
 for regex and decimal parsing. Flow had lower medians for both queries.
-The count interval reached parity. The JSON follow-up used one traversal per process. The machine was busy, and the NDJSON
+The count interval reached parity. The JSON follow-up used one traversal per process.
+Every JSON walk figure on this page predates a change to
+the Flow program and needs a new run. The program now uses the same checksum loop as
+Blood and the same handling of escapes. The machine was busy, and the NDJSON
 file was smaller than in the earlier run. The results are exploratory.
 
 ## Paired runs on x86-64

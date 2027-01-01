@@ -169,6 +169,15 @@ flow test --sanitize=ub,asan
 flow test --profile=safety
 ```
 
+## Strict type checking
+
+By default a type error in a test is a warning and the test runs. With
+`--strict` the error fails the test, as it does for `flow compile --strict`.
+
+```bash
+flow test --strict
+```
+
 You can also select the compiler host while the self-hosted compiler is converging:
 
 ```bash

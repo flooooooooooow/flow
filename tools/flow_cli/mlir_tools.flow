@@ -913,7 +913,12 @@ export function compile_program_mlir(program: string) -> i32 {
     let build_dir: string = build_root()
     mkdir_p_or_exit(build_dir)
     info("Compiling " + program + " (CPU backend=mlir)...")
-    if flow_emit_mlir(sl_of3("--lenient", program, build_dir + "/" + basename + ".mlir")) != 0 {
+    # `--strict` sets FLOWC_LENIENT=0 (cmd_compile): then a type error stops
+    # this build as it stops the C one.
+    let flags: ptr<ProcStrs> = if s_eq(env("FLOWC_LENIENT"), "0") { sl_new() } else { sl_of1("--lenient") }
+    sl_push(flags, program)
+    sl_push(flags, build_dir + "/" + basename + ".mlir")
+    if flow_emit_mlir(flags) != 0 {
         error("FLOW MLIR compilation failed")
         cli_exit(1)
     }

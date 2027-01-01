@@ -80,3 +80,7 @@ Each invocation walks the file once. Blood sums across iterations and
 Flow prints the last iteration. The harness removes Blood's iteration
 prefix and normalizes the field name num_bits_sum before checking the
 counts and hashes. These times include copying and checksum work.
+
+The Flow program has changed since this run. It now hashes with the same byte
+loop as Blood and decodes escaped strings into a buffer first. The JSON walk
+figures here predate that change and need a new run.
