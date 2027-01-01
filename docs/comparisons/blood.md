@@ -1113,8 +1113,9 @@ Two more things in this table are not equal yet:
   decimal and JSON walk programs now read through `span<T>`, and the x86-64 table
   above times them that way. The deflate, inflate and JPEG rows have no checked
   run.
-- **The JSON checksum.** Flow's driver hashes eight bytes a turn of the loop
-  and Blood's hashes one.
+- **The JSON checksum.** When these runs were made, Flow's driver hashed eight
+  bytes a turn of the loop and Blood's hashed one. Both now hash one, and the
+  row needs a new run.
 
 Blood's page gives a factor for Blood against each library. On this machine
 one held, two came out higher and two lower:
