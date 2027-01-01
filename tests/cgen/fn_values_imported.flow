@@ -1,0 +1,23 @@
+# An imported function used as a value: passed, returned, stored in a field
+# and in an array.
+import .lib.fn_values { triple, round }
+type Op = (i32) -> i32
+struct H { f: (i32) -> i32 }
+function apply(f: (i32) -> i32, x: i32) -> i32 { return f(x) }
+function pick(n: i32) -> Op { if n == 0 { return triple } return round }
+function main() -> i32 {
+    println(apply(triple, 4), apply(round, 4))
+    let p = pick(0)
+    let q = pick(1)
+    println(p(5), q(5))
+    let s: H = H { f: triple }
+    let t: H = H { f: round }
+    let g = s.f
+    let k = t.f
+    println(g(6), k(6))
+    let fs: array<(i32) -> i32, 2> = [triple, round]
+    let a = fs[0]
+    let b = fs[1]
+    println(a(7), b(7))
+    return 0
+}

@@ -1,0 +1,19 @@
+# An imported const array keeps its type in an untyped `let`, an index, a
+# span argument and a struct field.
+import .lib.const_arrays { PRIMES, NAMES }
+function total(xs: &[i32]) -> i32 {
+    let mut t: i32 = 0
+    for i in 0..xs.len { t += xs[i] }
+    return t
+}
+struct H { at: array<i32, 4> }
+function main() -> i32 {
+    let p = PRIMES
+    println(p[0], p[3], len(PRIMES))
+    println(PRIMES[1], NAMES[1])
+    let n = NAMES[0]
+    println(n, total(PRIMES))
+    let h: H = H { at: PRIMES }
+    println(h.at[2])
+    return 0
+}

@@ -8588,6 +8588,10 @@ function mlg_emit_llarr_aggregate(m: ptr<Mlg>, lit: i32, la: i32) -> i32 {
         } elif mlg_is_llarr_mt(et) == 1 {
             v = mlg_emit_llarr_value(m, el, et)
             vt = et
+        } elif mlg_callback_target(m, el, et) >= 0 {
+            # A function named as an element is a closure.
+            v = mlg_emit_callback_closure(m, mlg_callback_target(m, el, et))
+            vt = et
         } else {
             v = mlg_emit_expr(m, el)
             vt = mlg_expr_mt(m, el)
@@ -12153,6 +12157,10 @@ function mlg_emit_llarr_buf(m: ptr<Mlg>, la: i32) -> i32 {
 # A row literal takes the declared element type and length, including in
 # conditional arms. Other expressions already have an SSA type.
 function mlg_array_item(m: ptr<Mlg>, e: i32, hint: i32) -> i32 {
+    let cb: i32 = mlg_callback_target(m, e, hint)
+    if cb >= 0 {
+        return mlg_emit_callback_closure(m, cb)
+    }
     if mlg_is_memref_mt(hint) == 1 {
         if mlg_kind(m, e) == AST_ARRAY_LIT {
             m[0].lit_want = m[0].mr_n[hint - MT_MEMREF]
@@ -12585,7 +12593,7 @@ function mlg_emit_array_lit(m: ptr<Mlg>, e: i32, la: i32) -> i32 {
     let mut n: i32 = 0
     let mut el: i32 = m[0].arena.nodes[e].a
     while n < total and m[0].err == 0 {
-        vals[n] = mlg_emit_expr(m, el)
+        vals[n] = mlg_array_item(m, el, m[0].la_elem[la - MT_LLARR])
         n = n + 1
         if rep < 0 {
             el = m[0].arena.nodes[el].next

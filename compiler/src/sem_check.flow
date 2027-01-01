@@ -4022,6 +4022,21 @@ function sem_check_span_arguments(c: ptr<Sem>, name: string, args: ptr<SemIntVec
     return sem_sv_len(c.errors) > before
 }
 
+# An array or span fits `&[T]` of a generic function: T is its element.
+function sem_fits_generic_span(c: ptr<Sem>, name: string, actual: i32, want: i32) -> bool {
+    let fi: i32 = sem_sm_get(c.generic_function_decls, name)
+    if fi < 0 or sem_is_span(c, want) == false or (sem_is_span(c, actual) == false and sem_tkind(c, actual) != TK_ARRAY) {
+        return false
+    }
+    let elem: string = sem_span_element_name(sem_tname(c, want))
+    for i in 0..sem_fi_ntparams(c, fi) {
+        if sem_s_eq(sem_fi_tparam(c, fi, i), elem) {
+            return true
+        }
+    }
+    return false
+}
+
 # _check_function_call(FunctionCall(name, args)). `node` is the call node
 # (for location suffixes), `stmt` the statement it forms, or -1.
 function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>, node: i32, stmt: i32) -> i32 {
@@ -4250,7 +4265,7 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
             if fits {
                 let mut j: i32 = 0
                 while j < np and j < arg_types.len and fits {
-                    if sem_is_compatible(c, arg_types.data[j], sem_ty_param(c.t, cand, j)) == false {
+                    if sem_is_compatible(c, arg_types.data[j], sem_ty_param(c.t, cand, j)) == false and sem_fits_generic_span(c, name, arg_types.data[j], sem_ty_param(c.t, cand, j)) == false {
                         fits = false
                     } elif (j > 0 or recv_call == false) and sem_struct_for_pointer(c, arg_types.data[j], sem_ty_param(c.t, cand, j)) {
                         fits = false
