@@ -21,6 +21,8 @@ export function show_help() {
     outln("                    --lenient   Type errors are warnings")
     outln("                    --tune -- ARGS  Time a few C builds with ARGS and keep the")
     outln("                                fastest for later compiles (FLOW_TUNE=0 ignores it)")
+    outln("                    --symbol-key FILE  Opaque function names (also --symbol-map,")
+    outln("                                --keep-symbol); --strip strips the executable")
     outln("  show-flags [--profile=safety] [--sanitize=...]  Print clang CFLAGS for current profile")
     outln("  analyze <file.c> [--standard=misra-c-2024|cert-c] [--fail-on-violation]")
     outln("                    Scan generated C for MISRA/CERT patterns (#277)")

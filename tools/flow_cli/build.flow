@@ -299,7 +299,11 @@ export function run_patch_smoke(args: ptr<ProcStrs>) -> i32 {
 }
 
 export function compile_program_cli(args: ptr<ProcStrs>) -> i32 {
-    # --tune is compile's own; after `--` it belongs to the program.
+    # These flags are compile's own; after `--` they belong to the program.
+    let mut key: string = ""
+    let mut map: string = ""
+    let mut keep: string = env("FLOWC_SYMBOL_KEEP")
+    let mut strip: bool = false
     let rest: ptr<ProcStrs> = sl_new()
     let mut tune: bool = false
     let mut mine: bool = true
@@ -311,23 +315,78 @@ export function compile_program_cli(args: ptr<ProcStrs>) -> i32 {
         }
         if mine and s_eq(a, "--tune") {
             tune = true
+        } elif mine and s_eq(a, "--strip") {
+            strip = true
+        } elif mine and (s_eq(a, "--symbol-key") or s_eq(a, "--symbol-map") or s_eq(a, "--keep-symbol")) {
+            let v: string = if i + 1 < sl_len(args) { sl_get(args, i + 1) } else { "" }
+            if s_len(v) == 0 {
+                error(a + " needs a value")
+                return 1
+            }
+            if s_eq(a, "--symbol-key") {
+                key = v
+            } elif s_eq(a, "--symbol-map") {
+                map = v
+            } else {
+                keep = if s_len(keep) == 0 { v } else { keep + "," + v }
+            }
+            i = i + 1
         } else {
             sl_push(rest, a)
         }
         i = i + 1
     }
     let p: Parsed = parse_program_backend(rest)
-    if s_eq(p.backend, "mlir") {
+    let mlir: bool = s_eq(p.backend, "mlir")
+    if mlir and tune {
+        error("--tune works with the C backend")
+        return 1
+    }
+    if s_len(key) > 0 {
         if tune {
-            error("--tune works with the C backend")
+            error("--tune cannot be combined with --symbol-key")
             return 1
         }
-        return compile_program_mlir(p.program)
+        if not is_file(key) {
+            error("--symbol-key: no such file: " + key)
+            return 1
+        }
+        # Build the compiler first, so it is never built with the settings.
+        if s_len(flow_resolve_flowc()) == 0 {
+            return 1
+        }
+        env_set("FLOWC_SYMBOL_KEY", abs_file(key))
+        if s_len(map) > 0 {
+            env_set("FLOWC_SYMBOL_MAP", abs_file(map))
+        }
+        env_set("FLOWC_SYMBOL_KEEP", keep)
+    } elif s_len(map) > 0 or s_len(keep) > 0 {
+        error("--symbol-map and --keep-symbol need --symbol-key")
+        return 1
     }
     if tune {
         return tune_program(p.program, p.program_args)
     }
-    return compile_tuned(p.program)
+    let rc: i32 = if mlir { compile_program_mlir(p.program) } else { compile_tuned(p.program) }
+    if rc != 0 or not strip or s_eq(env("FLOW_EMIT_ONLY"), "1") {
+        return rc
+    }
+    return strip_release(build_root() + "/" + path_stem(p.program, ".flow"))
+}
+
+# Release stripping (#1980): the unstripped executable stays beside the
+# stripped one for symbolication, and is not for distribution.
+function strip_release(exe: string) -> i32 {
+    if not copy_file(exe, exe + ".unstripped") {
+        error("--strip: cannot keep " + exe + ".unstripped")
+        return 1
+    }
+    if run_argv(sl_of2("strip", exe)) != 0 {
+        error("--strip: strip failed on " + exe)
+        return 1
+    }
+    success("Stripped: " + exe + " (private symbols: " + exe + ".unstripped)")
+    return 0
 }
 
 # ---------------------------------------------------------------------------

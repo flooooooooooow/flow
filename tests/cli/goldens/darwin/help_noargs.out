@@ -11,6 +11,8 @@ Options:
                     --lenient   Type errors are warnings
                     --tune -- ARGS  Time a few C builds with ARGS and keep the
                                 fastest for later compiles (FLOW_TUNE=0 ignores it)
+                    --symbol-key FILE  Opaque function names (also --symbol-map,
+                                --keep-symbol); --strip strips the executable
   show-flags [--profile=safety] [--sanitize=...]  Print clang CFLAGS for current profile
   analyze <file.c> [--standard=misra-c-2024|cert-c] [--fail-on-violation]
                     Scan generated C for MISRA/CERT patterns (#277)

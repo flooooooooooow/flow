@@ -436,7 +436,7 @@ export function flowc_emit_runtime_module(module: string, c_out: string) -> i32 
     cmd_env(c, "FLOWC_IN", module)
     let tmp: string = c_out + "." + s_itoa(pid()) + ".tmp"
     cmd_env(c, "FLOWC_OUT", tmp)
-    let rc: i32 = run_without_env(c, sl_of2("FLOWC_BUNDLE", "FLOWC_EXPORT"))
+    let rc: i32 = run_without_env(c, sl_of3("FLOWC_BUNDLE", "FLOWC_EXPORT", "FLOWC_SYMBOL_KEY"))
     if rc != 0 {
         rm_f(tmp)
         return rc
@@ -1004,7 +1004,7 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         cmd_env(fc, "FLOWC_IN", f)
         cmd_env(fc, "FLOWC_OUT", tmp + "/rt_" + base + ".c")
         proc_stdout_capture_merged(fc)
-        let rc: i32 = run_without_env_capture(fc, sl_of2("FLOWC_BUNDLE", "FLOWC_EXPORT"), tmp + "/rt_" + base + ".log")
+        let rc: i32 = run_without_env_capture(fc, sl_of3("FLOWC_BUNDLE", "FLOWC_EXPORT", "FLOWC_SYMBOL_KEY"), tmp + "/rt_" + base + ".log")
         if rc != 0 {
             error("flowc could not build runtime module " + base + ".flow")
             errs(read_text(tmp + "/rt_" + base + ".log"))
