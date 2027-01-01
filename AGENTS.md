@@ -21,7 +21,7 @@ Scoped work whose intended behaviour is clear may proceed autonomously. New
 syntax or semantics, compatibility breaks, public API contracts,
 ownership and lifetime rules, effect semantics, release policy and security
 policy need an explicit design decision first. Record open ones in
-`docs/project/Questions.md`.
+`docs/project/questions/`, one file each.
 
 Decisions the owner has already made, such as who merges and what to do when
 blocked, are in `docs/project/standing-decisions.md`. Act on them without
@@ -351,6 +351,7 @@ they happen.
 | `compiler/bootstrap/flowc_stage_a.c`, `compiler/bootstrap/flowc_stage_a.srchash` | Generated from all of `compiler/src/` as one translation unit, plus the hash of those sources | Never hand-merge or include them in a compiler-source pull request. The integration workflow opens a snapshot pull request after a source merge. |
 | `docs/demos/overview.md` | Generated from `docs/demos/catalog.json` by `./flow tool demo_overview` | Edit the catalog, never the page. After merging `main`, run `./flow tool demo_overview` and commit its output. A stale page is the most common CI failure (`demo_overview_is_derived_from_catalog` in `tests/scripts/demo_gallery_docs.flow`, run by `./flow test-scripts`). |
 | `docs/nav.json` | Its demo sections are generated from the catalog; the rest is edited by hand in many pull requests | After a catalog change run `./flow tool demo_nav`. Add hand entries in place, without re-sorting. Check with `./flow tool wiki_nav`. |
+| `docs/project/Questions.md` | Every design question was added at the same place | Add a file to `docs/project/questions/` (see its README). |
 | `docs/library/stdlib-api.md` | Generated from `lib/stdlib` | Regenerate with `./flow tool gen_stdlib_docs`; CI runs `--check`. |
 | `tests/tools/lsp/completion.expected`, `tests/tools/lsp/completion.accepted.diff` | Generated from the language server's replies; every `lib/stdlib` export adds a completion item | One item per line, so different items merge cleanly. Regenerate with `./flow tool tests/tools/lsp/run.flow --update`. On a conflict take `main`'s copy and run `--update` again. |
 | The fixture goldens in `compiler/fixtures/mlir/` (`*.mlir`, `*.gpu.mlir`, `*.w32.mlir`, `*.out`), the digest files under `compiler/fixtures/mlir/corpus.d/` and other golden files | Most MLIR changes move some goldens. Each corpus program has its own digest file, so two pull requests conflict only when both move the same program | Change only the goldens for programs your change affects. On a conflict in a digest file, take `main`'s copy and record that program again with `--record-case`. See "Goldens" below. |

@@ -1047,6 +1047,7 @@
   "unlisted": {
     "coverage_plan.md": "internal test-coverage plan, not reader documentation",
     "discord-webhooks.md": "operations runbook for the project's Discord integration",
+    "project/questions/": "one record per design question, added by pull requests; the folder's README explains them",
     "project/ci-runners.md": "operations runbook for the self-hosted CI runners",
     "project/direct-push.md": "how listed documentation files land on main without a pull request",
     "project/ISSUE_CLOSEOUT.md": "internal issue-closure process",
