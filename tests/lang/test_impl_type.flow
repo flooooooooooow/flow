@@ -66,10 +66,6 @@ function main() -> i32 {
     if Rect.area(Rect.scaled(r, 2)) != 48 {
         return 4
     }
-    # The declared name is an ordinary function.
-    if Rect_area(r) != 12 {
-        return 5
-    }
     if Kind.count() != 3 {
         return 6
     }

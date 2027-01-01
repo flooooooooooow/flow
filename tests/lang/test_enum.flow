@@ -25,9 +25,9 @@ enum Direction {
 function main() -> i32 {
     # Use i32 to hold the enum tag values (works with both
     # bootstrap C-style enum and Python tagged union)
-    let red: i32 = Color_Red as i32
-    let green: i32 = Color_Green as i32
-    let blue: i32 = Color_Blue as i32
+    let red: i32 = Color.Red as i32
+    let green: i32 = Color.Green as i32
+    let blue: i32 = Color.Blue as i32
 
     if red != 0 {
         printf("FAIL: Red should be 0, got %d\n", red)
@@ -42,10 +42,10 @@ function main() -> i32 {
         return 3
     }
 
-    let n: i32 = Direction_North as i32
-    let s: i32 = Direction_South as i32
-    let e: i32 = Direction_East as i32
-    let w: i32 = Direction_West as i32
+    let n: i32 = Direction.North as i32
+    let s: i32 = Direction.South as i32
+    let e: i32 = Direction.East as i32
+    let w: i32 = Direction.West as i32
 
     if n != 0 or s != 1 or e != 2 or w != 3 {
         printf("FAIL: Direction values wrong: %d %d %d %d\n", n, s, e, w)

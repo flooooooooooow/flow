@@ -481,10 +481,10 @@ function authored_truncation_control(tools: AuthoredFixture, clang: string) -> b
     let fixture: string = t_root() + "/" + AUTHOR_FIXTURES + "staged"
     let plain: Bytes = snapshot(staged + AUTHORED_LLVM, AUTHORED_LLVM_CAP)
     if plain.len <= 0 { return false }
-    let mutant: string = s_replace(plain.data as string, "%5 = trunc i32 %4 to i8", "%5 = trunc nuw i32 %4 to i8")
+    let mutant: string = s_replace(plain.data as string, "%7 = trunc i32 %6 to i8", "%7 = trunc nuw i32 %6 to i8")
     let flagged: Bytes = typed_cert_text(mutant)
     let mut graph: AuthoredLlvm
-    # At x=2 the first truncation discards high bits from 5*2+250=260.
+    # At x=2 the truncation of the sum discards a high bit of 5*2+250=260.
     # Plain trunc keeps 4 and the staged result is 85. With nuw, the
     # discarded bit makes that SSA value poison even with identical codegen.
     if !a_true("staged raw LLVM evaluates the wrapping case x=2", authored_llvm(plain, "increment", &graph) &&

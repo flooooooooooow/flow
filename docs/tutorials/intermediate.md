@@ -111,7 +111,7 @@ function Point_show(p: Point) -> void {
 
 function main() -> i32 {
     let p: Point = Point { x: 3, y: 4 }
-    Point_show(p)
+    Point.show(p)
     printf("\n")
     return 0
 }
@@ -144,7 +144,7 @@ function Point_compare(a: Point, b: Point) -> i32 {
 function main() -> i32 {
     let a: Point = Point { x: 1, y: 2 }
     let b: Point = Point { x: 1, y: 9 }
-    printf("cmp=%d\n", Point_compare(a, b))
+    printf("cmp=%d\n", Point.compare(a, b))
     return 0
 }
 ```
@@ -161,7 +161,7 @@ function Person_show(p: Person) -> void {
 }
 
 function print_person(p: Person) -> void {
-    Person_show(p)
+    Person.show(p)
     printf("\n")
 }
 
