@@ -1,0 +1,54 @@
+# A pointer to a row of a const array of arrays, kept after the function that
+# took it has returned (#2641, #2676). Exit 0 on success.
+
+const GRID: array<array<i32, 4>, 3> = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]
+
+struct View { p: ptr<i32>, n: i32 }
+
+function at(t: ptr<i32>, i: i32) -> ptr<i32> { return &t[i] }
+function at_sized(t: array<i32, 4>, i: i32) -> ptr<i32> { return &t[i] }
+
+function in_local() -> ptr<i32> {
+    let p: ptr<i32> = GRID[1]
+    return p
+}
+function in_struct(i: i32) -> View { return View { p: GRID[i], n: 4 } }
+function in_call() -> ptr<i32> { return at(GRID[2], 1) }
+function in_sized_call() -> ptr<i32> { return at_sized(GRID[2], 3) }
+function address() -> ptr<i32> { return &GRID[1][2] }
+
+# Used only inside the function.
+function sum(i: i32) -> i32 {
+    let row: ptr<i32> = GRID[i]
+    let mut s: i32 = 0
+    for k in 0..4 { s = s + row[k] }
+    return s
+}
+
+# Uses the stack the functions above have left.
+function churn(n: i32) -> i32 {
+    let mut a: array<i32, 512> = []
+    for i in 0..512 { a[i] = n + i }
+    let mut s: i32 = 0
+    for i in 0..512 { s = s + a[i] }
+    return s
+}
+
+function main() -> i32 {
+    let a: ptr<i32> = in_local()
+    let b: View = in_struct(2)
+    let c: ptr<i32> = in_call()
+    let d: ptr<i32> = in_sized_call()
+    let e: ptr<i32> = address()
+    if churn(1000) != 642816 { return 1 }
+    if a[0] != 5 or a[3] != 8 { return 2 }
+    if b.p[0] != 9 or b.p[3] != 12 { return 3 }
+    if c[0] != 10 { return 4 }
+    if d[0] != 12 { return 5 }
+    if e[0] != 7 { return 6 }
+    let mut t: i32 = 0
+    for i in 0..100000 { t = (t + sum(i % 3) + in_struct(1).p[0]) % 1000 }
+    # Three rows add up to 78, 33333 times, then 10, and 100000 fives.
+    if t != 984 { return 7 }
+    return 0
+}
