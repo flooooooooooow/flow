@@ -1,0 +1,45 @@
+# A struct literal may leave out a field that has a default. The default is
+# a literal, a constant or an enum variant.
+
+const WIDTH: i32 = 80
+
+enum Mode { Off, On }
+
+enum Job { Run(i32), Idle }
+
+struct P { x: i32 = 3, y: i32 }
+
+struct Config {
+    width: i32 = WIDTH,
+    offset: i32 = -2,
+    moons: u64 = 1,
+    scale: f64 = 1.5,
+    live: bool = true,
+    name: string = "plain",
+    mode: Mode = Mode.On,
+    job: Job = Job.Idle
+}
+
+function main() -> i32 {
+    let p: P = P { y: 1 }
+    if p.x != 3 or p.y != 1 { return 1 }
+    let q: P = P { x: 9, y: 2 }
+    if q.x != 9 or q.y != 2 { return 2 }
+
+    let c: Config = Config {}
+    if c.width != 80 or c.offset != -2 { return 3 }
+    if c.moons != 1 { return 4 }
+    if c.scale != 1.5 or c.live == false { return 5 }
+    if c.name != "plain" { return 6 }
+    if c.mode != Mode.On { return 7 }
+    if c.job != Job.Idle { return 8 }
+
+    let d: Config = Config { width: 10, mode: Mode.Off, job: Job.Run(4) }
+    if d.width != 10 or d.offset != -2 { return 9 }
+    if d.mode != Mode.Off { return 10 }
+
+    # A record update takes a missing field from its base.
+    let e: Config = Config { ..d, offset: 7 }
+    if e.width != 10 or e.offset != 7 { return 11 }
+    return 0
+}

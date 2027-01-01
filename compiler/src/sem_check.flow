@@ -7560,6 +7560,80 @@ function sem_check_struct_layout(c: ptr<Sem>, name: string, node: i32) {
     }
 }
 
+# 1 when `name` is a `const` of the program or an `Enum_Variant` constant.
+function sem_names_constant(c: ptr<Sem>, name: string) -> bool {
+    let mut i: i32 = 0
+    while i < c.ar.len {
+        let k: i32 = sem_nk(c, i)
+        if k == AST_CONST and sem_s_eq(sem_nname(c, i), name) {
+            return true
+        }
+        if k == AST_ENUM {
+            let mut v: i32 = sem_na(c, i)
+            while v != AST_NONE {
+                if sem_s_eq(sem_nname(c, i) + "_" + sem_nname(c, v), name) {
+                    return true
+                }
+                v = sem_nnext(c, v)
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# A default that both backends can write at every literal: a literal, a
+# constant or an enum variant.
+function sem_is_constant_default(c: ptr<Sem>, e: i32) -> bool {
+    let k: i32 = sem_nk(c, e)
+    if k == AST_INT or k == AST_FLOAT or k == AST_BOOL or k == AST_STRING {
+        return true
+    }
+    if k == AST_UNARY {
+        return sem_is_constant_default(c, sem_na(c, e))
+    }
+    if k == AST_IDENT {
+        return sem_is_variable(c, e) == false or sem_names_constant(c, sem_nname(c, e))
+    }
+    # A variant of an enum with payloads is a struct literal or a call of
+    # its constructor with no argument.
+    if k == AST_STRUCT_LIT {
+        return sem_sm_has(c.enum_decls, sem_nname(c, e))
+    }
+    if k == AST_CALL and sem_na(c, e) == AST_NONE {
+        # The constructor is `Enum_Variant`.
+        let callee: ptr<u8> = sem_nname(c, e) as ptr<u8>
+        let mut p: i32 = 0
+        while callee[p] != 0 {
+            if callee[p] == 95 and sem_sm_has(c.enum_decls, sem_s_span(callee, 0, p) + "__Tag") {
+                return true
+            }
+            p = p + 1
+        }
+    }
+    return false
+}
+
+# The default of each field of a struct is a constant of the field's type.
+function sem_check_field_defaults(c: ptr<Sem>, name: string, node: i32) {
+    let mut f: i32 = sem_na(c, node)
+    while f != AST_NONE {
+        let value: i32 = c.ar.nodes[f].c
+        if value != AST_NONE {
+            let fname: string = sem_nname(c, f)
+            sem_set_pos(c, f)
+            let expected: i32 = sem_parse_type(c, sem_pt_of_ast(c, sem_na(c, f)))
+            let actual: i32 = sem_check_expression(c, value)
+            if sem_is_constant_default(c, value) == false {
+                sem_err(c, "Struct '" + name + "' field '" + fname + "': a default must be a literal, a constant or an enum variant")
+            } elif sem_nb(c, node) == AST_NONE and sem_can_coerce(c, sem_null_as(c, value, actual, expected), expected) == false {
+                sem_err(c, "Struct '" + name + "' field '" + fname + "': the default does not have the field's type")
+            }
+        }
+        f = sem_nnext(c, f)
+    }
+}
+
 function sem_check_declarations(c: ptr<Sem>) {
     # Check reuse is off for a program with an @cImport: a walk there also
     # depends on the header's text.
@@ -7583,6 +7657,7 @@ function sem_check_declarations(c: ptr<Sem>) {
             }
         } elif k == DK_STRUCT {
             sem_check_struct_layout(c, sem_decl_name(c, i), sem_decl_node(c, i))
+            sem_check_field_defaults(c, sem_decl_name(c, i), sem_decl_node(c, i))
         } elif k == DK_CONST {
             sem_check_const(c, i)
         } elif k == DK_STATIC {
