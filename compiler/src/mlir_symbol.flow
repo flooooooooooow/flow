@@ -10,7 +10,8 @@
 # `mlg_libc_mode` resolves a declared signature and stays in the facade.
 
 import .ast { AST_NONE }
-import .cgen { flowc_cgen_is_libc_symbol, flowc_cgen_is_flow_api }
+import .cgen { flowc_cgen_is_flow_api }
+import .c_names { flowc_cgen_is_libc_symbol }
 import .mlir_core {
     Mlg, MLG_MAX_FNS,
     mlg_refuse, mlg_putc, mlg_s, mlg_i, mlg_span, mlg_ns, mlg_ne, mlg_span_eq, mlg_span_is
