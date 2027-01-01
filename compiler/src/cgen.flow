@@ -5941,6 +5941,50 @@ function flowc_cgen_infer_value_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
     return ty
 }
 
+# True when the name at `id` is the variable of a `for` around it. `decl` is
+# the let or param of that name in scope; a later loop hides it.
+function flowc_cgen_is_loop_name(arena: AstArena, src: ptr<u8>, id: i32, decl: i32) -> bool {
+    let at: i32 = arena.nodes[id].name_start
+    for f in 0..arena.len {
+        if arena.nodes[f].kind == AST_FOR and at >= arena.nodes[f].start and at < arena.nodes[f].end and (decl == AST_NONE or arena.nodes[f].start > arena.nodes[decl].start) and flowc_cgen_span_eq(src, at, arena.nodes[id].name_end, arena.nodes[f].name_start, arena.nodes[f].name_end) == 1 {
+            return true
+        }
+    }
+    return false
+}
+
+# True when the value is known to be a float from its own scope. A variable
+# of the same name in another function does not count (#2808).
+function flowc_cgen_is_float_val(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, depth: i32) -> bool {
+    if id == AST_NONE or depth > 32 {
+        return false
+    }
+    let kind: i32 = arena.nodes[id].kind
+    if kind == AST_FLOAT {
+        return true
+    }
+    if kind == AST_UNARY {
+        return arena.nodes[id].ival == TOK_MINUS and flowc_cgen_is_float_val(w, arena, src, arena.nodes[id].a, depth + 1)
+    }
+    if kind == AST_BINOP {
+        return flowc_cgen_binop_is_arith(arena.nodes[id].ival) == 1 and (flowc_cgen_is_float_val(w, arena, src, arena.nodes[id].a, depth + 1) or flowc_cgen_is_float_val(w, arena, src, arena.nodes[id].b, depth + 1))
+    }
+    if kind == AST_IDENT {
+        let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
+        if flowc_cgen_is_loop_name(arena, src, id, decl) {
+            return false
+        }
+        if decl != AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
+            return flowc_cgen_is_float_val(w, arena, src, arena.nodes[decl].b, depth + 1)
+        }
+    }
+    if kind == AST_CALL and flowc_cgen_expr_prim(w, arena, src, id) == FLOWC_PRIM_F64 {
+        return true
+    }
+    let ty: i32 = flowc_cgen_infer_value_type(w, arena, src, id, 0)
+    return ty != AST_NONE and flowc_cgen_ty_is_float_name(arena, src, ty) == 1
+}
+
 # The base of a field read is a pointer: what flowc_cgen_expr_is_ptr
 # resolves, plus a cast to ptr<...> and a call of a function this module
 # defines that returns ptr<...> (#1065).
@@ -13968,7 +14012,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             let rt: i32 = flowc_cgen_infer_value_type(w, arena, src, ra, 0)
             let lf: i32 = flowc_cgen_ty_is_float_name(arena, src, lt)
             let rf: i32 = flowc_cgen_ty_is_float_name(arena, src, rt)
-            if lf == 1 or rf == 1 or flowc_cgen_expr_prim(w, arena, src, la) == FLOWC_PRIM_F64 or flowc_cgen_expr_prim(w, arena, src, ra) == FLOWC_PRIM_F64 {
+            if flowc_cgen_is_float_val(w, arena, src, la, 0) or flowc_cgen_is_float_val(w, arena, src, ra, 0) {
                 let single: bool = lf == 1 and rf == 1 and
                     flowc_cgen_span_is(src, arena.nodes[lt].name_start, arena.nodes[lt].name_end, "f32") == 1 and
                     flowc_cgen_span_is(src, arena.nodes[rt].name_start, arena.nodes[rt].name_end, "f32") == 1
