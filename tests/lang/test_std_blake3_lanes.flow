@@ -1,0 +1,39 @@
+# std.blake3 hashes four chunks at once when the input is long. This compares
+# it with the form that has no lanes, at every length around 16, 64, 1024,
+# 4096 and 8192 bytes, and at longer inputs.
+import "stdlib/blake3.flow"
+
+function same(data: span<u8>) -> bool {
+    let mut a: [u8; 32]
+    let mut b: [u8; 32]
+    blake3(data, a[0..32])
+    blake3_one_lane(data, b[0..32])
+    for i in 0 to 32 {
+        if a[i] != b[i] { return false }
+    }
+    return true
+}
+
+function main() -> i32 {
+    let mut input: [u8; 40000]
+    let mut x: u32 = 2463534242
+    for i in 0 to 40000 {
+        x = x ^ (x << 13)
+        x = x ^ (x >> 17)
+        x = x ^ (x << 5)
+        input[i] = (x >> 11) as u8
+    }
+    let edges: [i32; 5] = [16, 64, 1024, 4096, 8192]
+    for e in 0 to 5 {
+        for d in 0 to 35 {
+            let n: i32 = edges[e] + d - 17
+            if n < 0 { continue }
+            if not same(input[0..n]) { return 1 + e }
+        }
+    }
+    for k in 5 to 39 {
+        if not same(input[0..k * 1024]) { return 10 }
+        if not same(input[1..k * 1024 + 2]) { return 11 }
+    }
+    return 0
+}

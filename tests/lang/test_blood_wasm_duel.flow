@@ -35,6 +35,25 @@ function level(i: i64) -> string {
     return "debug"
 }
 
+function needle(k: i64) -> string {
+    if k == 0 { return "GET /api/v1/users" }
+    if k == 1 { return "POST /api/v1/orders" }
+    if k == 2 { return "401 Unauthorized" }
+    if k == 3 { return "500 Internal Server Error" }
+    if k == 4 { return "timeout after" }
+    if k == 5 { return "connection reset" }
+    if k == 6 { return "cache miss" }
+    if k == 7 { return "TLS handshake" }
+    if k == 8 { return "rate limit" }
+    if k == 9 { return "permission denied" }
+    if k == 10 { return "not found" }
+    if k == 11 { return "invalid token" }
+    if k == 12 { return "cold start" }
+    if k == 13 { return "queue depth" }
+    if k == 14 { return "heap grow" }
+    return "checksum mismatch"
+}
+
 function main() -> i32 {
     # 4 MiB from xorshift64*.
     let rand: ptr<u8> = malloc(4194304) as ptr<u8>
@@ -74,5 +93,18 @@ function main() -> i32 {
     }
     if n != 6143230 { return 2 }
     if b_bench_json_ndjson(text, n as i32, 0, 1) != 1914450096090144537 { return 3 }
+    let log: ptr<u8> = malloc(8000000) as ptr<u8>
+    let mut o: i64 = 0
+    for r in 0 to 50609 {
+        let k: i64 = r as i64
+        o = o + (snprintf(&log[o], 256, "2026-12-09T10:%02lld:%02lld.%03lldZ level=%s svc=api-%lld msg=%s %s %s %s ",
+            k % 60, (k * 7) % 60, (k * 13) % 1000, level(k), k % 17, word(k), word(k * 3), word(k * 7), word(k * 11)) as i64)
+        if k % 37 == 0 {
+            o = o + (snprintf(&log[o], 64, "%s ", needle((k / 37) % 16)) as i64)
+        }
+        o = o + (snprintf(&log[o], 64, "dur=%lldms id=%lld\n", k % 500, k) as i64)
+    }
+    if o != 4670098 { return 8 }
+    if b_bench_regex_teddy(log, o as i32, 0, 1) != 16875476589529824599 { return 9 }
     return 0
 }

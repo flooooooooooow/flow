@@ -1,0 +1,10 @@
+b_bench_csv_parse base 82.59 new 60.89 ms for 64
+b_bench_csv_count base 204.37 new 23.60 ms for 159
+b_bench_blake3 base 147.96 new 58.97 ms for 19
+b_bench_sha256 base 78.00 new 63.50 ms for 5
+b_bench_regex_teddy base - new 20.70 ms for 3
+b_bench_csv_parse base 82.71 new 62.13 ms for 64
+b_bench_csv_count base 206.57 new 23.63 ms for 159
+b_bench_blake3 base 147.57 new 58.90 ms for 19
+b_bench_sha256 base 77.97 new 63.64 ms for 5
+b_bench_regex_teddy base - new 20.73 ms for 3
