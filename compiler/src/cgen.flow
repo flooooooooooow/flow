@@ -3930,9 +3930,9 @@ function flowc_cgen_is_dot_call(arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     return 1
 }
 
-# The next `#mpl Trait for Type {` marker at or after `from`. span gets the
-# trait name in [0, 1] and the type name in [2, 3]. Returns where to look
-# next, or -1.
+# The next `#mpl Trait for Type {` or `#mpl Type {` marker at or after `from`.
+# span gets the trait name in [0, 1], empty for the second form, and the type
+# name in [2, 3]. Returns where to look next, or -1.
 function flowc_cgen_next_impl_marker(src: ptr<u8>, from: i32, span: ptr<i32>) -> i32 {
     let mut i: i32 = from
     while src[i] != 0 {
@@ -3959,6 +3959,12 @@ function flowc_cgen_next_impl_marker(src: ptr<u8>, from: i32, span: ptr<i32>) ->
                     k = k + 1
                 }
                 span[3] = k
+                return k
+            }
+            if src[k] == 123 and span[1] > span[0] {
+                span[2] = span[0]
+                span[3] = span[1]
+                span[1] = span[0]
                 return k
             }
         }
@@ -4056,9 +4062,13 @@ function flowc_cgen_method_names(arena: AstArena, src: ptr<u8>, marks: ptr<i32>,
             while k < nmarks * 4 {
                 n = flowc_cgen_copy_span(out, n, src, marks[k + 2], marks[k + 3])
                 out[n] = 95
-                n = flowc_cgen_copy_span(out, n + 1, src, marks[k], marks[k + 1])
-                out[n] = 95
-                n = flowc_cgen_copy_span(out, n + 1, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+                n = n + 1
+                if marks[k + 1] > marks[k] {
+                    n = flowc_cgen_copy_span(out, n, src, marks[k], marks[k + 1])
+                    out[n] = 95
+                    n = n + 1
+                }
+                n = flowc_cgen_copy_span(out, n, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
                 out[n] = 10
                 n = n + 1
                 k = k + 4
@@ -4128,7 +4138,11 @@ function flowc_cgen_bind_methods(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
                 }
                 let ne: i32 = cursor
                 cursor = cursor + 1
-                if known == 1 and flowc_cgen_span_eq(src, st[0], st[1], marks[k + 2], marks[k + 3]) == 1 and
+                # A method of `impl Type` gives way to a function of its name.
+                let shadowed: bool = marks[k + 1] == marks[k] and
+                    (flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end) != AST_NONE or
+                     flowc_cgen_wsig_find(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end) >= 0)
+                if shadowed == false and known == 1 and flowc_cgen_span_eq(src, st[0], st[1], marks[k + 2], marks[k + 3]) == 1 and
                    (flowc_cgen_find_fn(arena, src, ns, ne) != AST_NONE or flowc_cgen_wsig_find(w, src, ns, ne) >= 0) {
                     # Two traits with this method leave the call ambiguous.
                     if found == 0 {

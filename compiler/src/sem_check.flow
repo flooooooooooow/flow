@@ -4294,6 +4294,42 @@ function sem_effect_name_for_receiver(c: ptr<Sem>, recv: i32) -> string {
     return null as string
 }
 
+# `Type_method` when the receiver is a `Type` or points to one, a module has
+# `impl Type`, and that function is declared.
+function sem_own_method(c: ptr<Sem>, recv_type: i32, method: string) -> string {
+    let mut st: i32 = recv_type
+    if sem_tkind(c, st) == TK_POINTER and sem_telem(c, st) >= 0 {
+        st = sem_telem(c, st)
+    }
+    if sem_tkind(c, st) != TK_STRUCT {
+        return null as string
+    }
+    let sname: string = sem_tname(c, st)
+    let full: string = sname + "_" + method
+    if sem_lookup(c, full) < 0 {
+        return null as string
+    }
+    let head: string = "#mpl " + sname + " {"
+    let h: ptr<u8> = head as ptr<u8>
+    let mut m: i32 = 0
+    while m < c.nm {
+        let src: ptr<u8> = c.m_src[m]
+        let mut i: i32 = 0
+        while src[i] != 0 {
+            let mut k: i32 = 0
+            while h[k] != 0 and src[i + k] == h[k] {
+                k = k + 1
+            }
+            if h[k] == 0 {
+                return full
+            }
+            i = i + 1
+        }
+        m = m + 1
+    }
+    return null as string
+}
+
 # _impl_method_for_receiver
 function sem_impl_method_for_receiver(c: ptr<Sem>, recv_type: i32, method: string) -> string {
     let mut sname: string = null as string
@@ -4401,6 +4437,15 @@ function sem_check_method_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     if im as ptr<u8> != null {
         sem_resolved_calls_add(c, im)
         return sem_check_function_call(c, im, all, e, stmt)
+    }
+    # A method of `impl Type` (#2517). A function of the method's name wins,
+    # as it did before.
+    if sem_lookup(c, method) < 0 {
+        let own: string = sem_own_method(c, recv_type, method)
+        if own as ptr<u8> != null {
+            sem_resolved_calls_add(c, own)
+            return sem_check_function_call(c, own, all, e, stmt)
+        }
     }
     let mut ok_dynamic: bool = false
     let method_ty: i32 = sem_lookup(c, method)
@@ -6646,7 +6691,7 @@ function sem_warn_enum_exhaustiveness(c: ptr<Sem>, s: i32, enum_name: string) {
     }
     sem_sv_sort(missing)
     if missing.len > 0 {
-        sem_warn(c, "Non-exhaustive match: enum '" + enum_name + "' patterns do not cover variant(s) " + sem_sv_join(missing, ", ") + " (add the missing variant(s) or `_`/`default`)")
+        sem_match_gap(c, s, "Non-exhaustive match: enum '" + enum_name + "' patterns do not cover variant(s) " + sem_sv_join(missing, ", ") + " (add the missing variant(s) or `_`/`default`)")
     }
 }
 
@@ -6700,7 +6745,7 @@ function sem_warn_match_exhaustiveness(c: ptr<Sem>, s: i32, value_type: i32) {
     }
     if all_bool and saw_bool {
         if (sem_iv_has(cov_bools, 0) and sem_iv_has(cov_bools, 1)) == false {
-            sem_warn(c, "Non-exhaustive match: bool patterns do not cover both `true` and `false` (add the missing value or `_`/`default`)")
+            sem_match_gap(c, s, "Non-exhaustive match: bool patterns do not cover both `true` and `false` (add the missing value or `_`/`default`)")
         }
         return
     }
@@ -6714,7 +6759,7 @@ function sem_warn_match_exhaustiveness(c: ptr<Sem>, s: i32, value_type: i32) {
             i = i + 1
         }
         if uniq.len == 0 {
-            sem_warn(c, "Non-exhaustive match: integer patterns are all guarded or empty; add `_` or `default` for the remaining values")
+            sem_match_gap(c, s, "Non-exhaustive match: integer patterns are all guarded or empty; add `_` or `default` for the remaining values")
             return
         }
         let mut lo: i32 = uniq.data[0]
@@ -6736,11 +6781,21 @@ function sem_warn_match_exhaustiveness(c: ptr<Sem>, s: i32, value_type: i32) {
         } else {
             msg = msg + "; contiguous cover [" + sem_s_itoa(lo as i64) + ", " + sem_s_itoa(hi as i64) + "]"
         }
-        sem_warn(c, msg + "; values outside that span also uncovered (add `_` or `default`)")
+        sem_match_gap(c, s, msg + "; values outside that span also uncovered (add `_` or `default`)")
     }
 }
 
 # _check_match_stmt
+
+function sem_match_gap(c: ptr<Sem>, s: i32, msg: string) {
+    # A match that gives a value has to have an arm for every case (#2517).
+    if sem_nival(c, s) == 1 {
+        sem_err(c, msg)
+    } else {
+        sem_warn(c, msg)
+    }
+}
+
 function sem_check_match_stmt(c: ptr<Sem>, s: i32) -> i32 {
     let vt: i32 = sem_check_expression(c, sem_na(c, s))
     let mut result: i32 = sem_tmk(c, TK_VOID)

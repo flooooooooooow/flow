@@ -5197,14 +5197,25 @@ function mlg_bind_impl_method(m: ptr<Mlg>, t: i32, recv: i32) {
             let tl: i32 = span[1] - span[0]
             let yl: i32 = span[3] - span[2]
             let ml: i32 = mlg_ne(m, t) - mlg_ns(m, t)
+            # `impl Type` has no trait, and its method gives way to a function
+            # of its name.
+            let own: bool = tl == 0
+            let mut shadowed: bool = false
             let mut i: i32 = 0
+            while own and i < m[0].nfn {
+                let g: i32 = m[0].fn_node[i]
+                shadowed = shadowed or mlg_span_eq(m, mlg_ns(m, g), mlg_ne(m, g), mlg_ns(m, t), mlg_ne(m, t)) == 1
+                i = i + 1
+            }
+            let mid: i32 = if own { 1 } else { tl + 2 }
+            i = if shadowed { m[0].nfn } else { 0 }
             while i < m[0].nfn {
                 let f: i32 = m[0].fn_node[i]
                 let fs: i32 = mlg_ns(m, f)
-                if mlg_ne(m, f) - fs == yl + tl + ml + 2 and m[0].src[fs + yl] == 95 and m[0].src[fs + yl + tl + 1] == 95 and
+                if mlg_ne(m, f) - fs == yl + ml + mid and m[0].src[fs + yl] == 95 and m[0].src[fs + yl + mid - 1] == 95 and
                    mlg_span_eq(m, fs, fs + yl, span[2], span[3]) == 1 and
-                   mlg_span_eq(m, fs + yl + 1, fs + yl + tl + 1, span[0], span[1]) == 1 and
-                   mlg_span_eq(m, fs + yl + tl + 2, mlg_ne(m, f), mlg_ns(m, t), mlg_ne(m, t)) == 1 {
+                   (own or mlg_span_eq(m, fs + yl + 1, fs + yl + tl + 1, span[0], span[1]) == 1) and
+                   mlg_span_eq(m, fs + yl + mid, mlg_ne(m, f), mlg_ns(m, t), mlg_ne(m, t)) == 1 {
                     # Two traits with this method leave the call ambiguous.
                     if found != AST_NONE and mlg_span_eq(m, mlg_ns(m, found), mlg_ne(m, found), fs, mlg_ne(m, f)) == 0 {
                         return

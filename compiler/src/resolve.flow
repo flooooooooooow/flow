@@ -32,6 +32,7 @@ import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place
 import .refine { flowc_refine_expand_with_in_place, flowc_refine_exports, flowc_refine_pick }
 import .array_size { flowc_array_size_any, flowc_array_size_exports, flowc_array_size_expand_in_place }
 import .embed { flowc_embed_expand_in_place }
+import .forms_lower { flowc_forms_expand_in_place }
 import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place, flowc_task_blocks_reset }
@@ -370,7 +371,12 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
     if me < 0 {
         return me
     }
-    let m0: i32 = flowc_expand_stages_in_place(src, me, cap, 15)
+    let m1: i32 = flowc_expand_stages_in_place(src, me, cap, 15)
+    if m1 < 0 {
+        return m1
+    }
+    # Short forms (#2517), once the DSLs have written their Flow.
+    let m0: i32 = flowc_forms_expand_in_place(src, m1, cap)
     if m0 < 0 {
         return m0
     }
@@ -1318,6 +1324,8 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
         return n
     }
     let mut o: i32 = 0
+    # Newlines added for one-line blocks, not yet given back.
+    let mut added: i32 = 0
     i = 0
     bol = 1
     while i < n and o >= 0 {
@@ -1397,6 +1405,13 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
                         }
                         h = h + 1
                     }
+                    # A block written on the header's line starts on the
+                    # next, or the comment would take it with it (#2517).
+                    let rest: i32 = flowc_impl_skip_ws(src, lb + 1, n)
+                    if one_line == 1 and rest < n and src[rest] != 10 and src[rest] != 13 and src[rest] != 35 {
+                        o = flowc_impl_put(out, o, cap, 10)
+                        added = added + 1
+                    }
                     # The body, depth 1 inside the impl braces.
                     let mut k: i32 = lb + 1
                     let mut depth: i32 = 1
@@ -1437,12 +1452,23 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
                                     o = flowc_impl_put_trait_calls(out, o, cap, src, lb + 1, k, ts, te, ys, ye)
                                 }
                                 k = k + 1
+                                # Give an added line back at a blank one.
+                                if added > 0 and k + 1 < n and src[k] == 10 and src[k + 1] == 10 {
+                                    added = added - 1
+                                    k = k + 1
+                                }
                                 continue
                             }
                         }
                         let mut prev_ident: i32 = 0
                         if k > 0 {
                             prev_ident = flowc_impl_is_ident(src[k - 1] as i32)
+                        }
+                        # `Self` is the implementing type.
+                        if prev_ident == 0 and flowc_impl_at_kw(src, k, n, "Self") == 1 {
+                            o = flowc_impl_put_span(out, o, cap, src, ys, ye)
+                            k = k + 4
+                            continue
                         }
                         if depth == 1 and prev_ident == 0 and flowc_impl_at_kw(src, k, n, "function") == 1 {
                             # function NAME(  ->  function Type_Trait_NAME(,
@@ -1464,6 +1490,17 @@ export function flowc_impl_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i3
                                 k = lp + 1
                                 # A bare `self` is typed as the implementing type.
                                 let ss: i32 = flowc_impl_skip_ws(src, k, n)
+                                # `&self` is a pointer to it.
+                                if ss < n and src[ss] == 38 and flowc_impl_at_kw(src, ss + 1, n, "self") == 1 {
+                                    let next: i32 = flowc_impl_skip_ws(src, ss + 5, n)
+                                    if next < n and (src[next] == 44 or src[next] == 41) {
+                                        o = flowc_impl_put_span(out, o, cap, src, k, ss)
+                                        o = flowc_impl_put_str(out, o, cap, "self: ptr<")
+                                        o = flowc_impl_put_span(out, o, cap, src, ys, ye)
+                                        o = flowc_impl_put(out, o, cap, 62)
+                                        k = ss + 5
+                                    }
+                                }
                                 if flowc_impl_at_kw(src, ss, n, "self") == 1 {
                                     let after: i32 = flowc_impl_skip_ws(src, ss + 4, n)
                                     if after < n and (src[after] == 44 or src[after] == 41) {

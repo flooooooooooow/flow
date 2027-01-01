@@ -1,0 +1,16 @@
+# Which short forms of #2517 does the language take?
+
+**Status:** decided
+
+**Context:** #2517 lists new forms. None of the ones below built before, so a
+program that built keeps its meaning.
+
+**Options:**
+1. Take `for x in xs`, `xs[..b]`, the bit assignments, `'a'`, `0b1010` and
+   `1_000_000`.
+2. Leave them out.
+
+Keywords as names, `using` and statements split at a capital letter are left
+out. They change how existing text reads.
+
+**Answer:** option 1. The owner asked for the whole of #2517 on 2027-01-01.
