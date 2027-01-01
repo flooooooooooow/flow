@@ -1,0 +1,48 @@
+# Flow Standard Library: tuples
+#
+# `import std.tuple` lets a file write a tuple of 2 to 6 values:
+#
+#   import std.tuple
+#
+#   function divmod(a: u64, b: u64) -> (u64, u64) {
+#       return (a / b, a % b)
+#   }
+#
+#   let (q, r) = divmod(7, 2)
+#
+# `(A, B)` is short for `Tuple2<A, B>` and `(a, b)` for a call of `tuple2`.
+# The fields are `_0`, `_1` and so on. The `_of` functions take a tuple of
+# one size and give it back, which is how `let (a, b) = t` checks that the
+# names and the values match in number.
+
+export struct Tuple2<A, B> { _0: A, _1: B }
+export struct Tuple3<A, B, C> { _0: A, _1: B, _2: C }
+export struct Tuple4<A, B, C, D> { _0: A, _1: B, _2: C, _3: D }
+export struct Tuple5<A, B, C, D, E> { _0: A, _1: B, _2: C, _3: D, _4: E }
+export struct Tuple6<A, B, C, D, E, F> { _0: A, _1: B, _2: C, _3: D, _4: E, _5: F }
+
+export function tuple2<A, B>(a: A, b: B) -> Tuple2<A, B> {
+    return Tuple2<A, B> { _0: a, _1: b }
+}
+
+export function tuple3<A, B, C>(a: A, b: B, c: C) -> Tuple3<A, B, C> {
+    return Tuple3<A, B, C> { _0: a, _1: b, _2: c }
+}
+
+export function tuple4<A, B, C, D>(a: A, b: B, c: C, d: D) -> Tuple4<A, B, C, D> {
+    return Tuple4<A, B, C, D> { _0: a, _1: b, _2: c, _3: d }
+}
+
+export function tuple5<A, B, C, D, E>(a: A, b: B, c: C, d: D, e: E) -> Tuple5<A, B, C, D, E> {
+    return Tuple5<A, B, C, D, E> { _0: a, _1: b, _2: c, _3: d, _4: e }
+}
+
+export function tuple6<A, B, C, D, E, F>(a: A, b: B, c: C, d: D, e: E, f: F) -> Tuple6<A, B, C, D, E, F> {
+    return Tuple6<A, B, C, D, E, F> { _0: a, _1: b, _2: c, _3: d, _4: e, _5: f }
+}
+
+export function tuple2_of<A, B>(t: Tuple2<A, B>) -> Tuple2<A, B> { return t }
+export function tuple3_of<A, B, C>(t: Tuple3<A, B, C>) -> Tuple3<A, B, C> { return t }
+export function tuple4_of<A, B, C, D>(t: Tuple4<A, B, C, D>) -> Tuple4<A, B, C, D> { return t }
+export function tuple5_of<A, B, C, D, E>(t: Tuple5<A, B, C, D, E>) -> Tuple5<A, B, C, D, E> { return t }
+export function tuple6_of<A, B, C, D, E, F>(t: Tuple6<A, B, C, D, E, F>) -> Tuple6<A, B, C, D, E, F> { return t }

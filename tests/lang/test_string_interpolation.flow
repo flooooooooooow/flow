@@ -1,0 +1,28 @@
+# `"${expr}"` in a string is the value of expr, joined to the text (#2199).
+# Shell text such as `${TMPDIR:-/tmp}` is not an expression and stays text.
+# `$${` writes a literal `${` in a string that interpolates.
+#
+# Returns 0, or the number of the failing check.
+
+extern {
+    function strcmp(a: string, b: string) -> i32
+}
+
+struct Moon { count: u64 }
+
+function price(qty: u64) -> u64 {
+    return if qty >= 10 { 20 } else { 25 }
+}
+
+function main() -> i32 {
+    let tag: string = "${price(3)} USD each"
+    if strcmp(tag, "25 USD each") != 0 { return 1 }
+    let m: Moon = Moon { count: 3 }
+    if strcmp("moons: ${m.count}", "moons: 3") != 0 { return 2 }
+    if strcmp("${m.count}${price(12)}", "320") != 0 { return 3 }
+    if strcmp("sum ${m.count + 2}.", "sum 5.") != 0 { return 4 }
+    let name: string = "io"
+    if strcmp("$${name} is ${name}", "$${name} is io") == 0 { return 5 }
+    if strcmp("${TMPDIR:-/tmp}", "$${TMPDIR:-/tmp}") == 0 { return 6 }
+    return 0
+}
