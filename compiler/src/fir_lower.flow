@@ -398,16 +398,41 @@ function fir_term(g: ptr<FirGen>, k: i32, mode: i32, off: i32) {
     fir_puts(g, ")")
 }
 
-# One statement of each of `lanes` accumulators for tap k.
+# `__fmul<a>_<k>`, the product of one step of accumulator a.
+function fir_product_name(g: ptr<FirGen>, a: i32, k: i32) {
+    fir_num(g, "__fmul", a, "_")
+    if k < 0 {
+        fir_puts(g, "n")
+    } else {
+        fir_int(g, k)
+    }
+}
+
+# One statement of each of `lanes` accumulators for tap k. A strict filter
+# names the product, so no compiler fuses it with the sum: fusion differs by
+# target and by how a loop was vectorized, and every form must round alike.
+# A relaxed one leaves the expression whole.
 function fir_step_tap(g: ptr<FirGen>, k: i32, mode: i32, lanes: i32) {
     let mut a: i32 = 0
     while a < lanes {
+        if g.relaxed == 0 {
+            fir_puts(g, " let ")
+            fir_product_name(g, a, k)
+            fir_puts(g, ": ")
+            fir_elem(g)
+            fir_puts(g, " = ")
+            fir_term(g, k, mode, a)
+        }
         fir_puts(g, " ")
         fir_acc(g, a)
         fir_puts(g, " = ")
         fir_acc(g, a)
         fir_puts(g, " + ")
-        fir_term(g, k, mode, a)
+        if g.relaxed == 0 {
+            fir_product_name(g, a, k)
+        } else {
+            fir_term(g, k, mode, a)
+        }
         a = a + 1
     }
 }
@@ -616,6 +641,17 @@ function fir_phase_sample(g: ptr<FirGen>, mode: i32, k: i32) {
     fir_sample(g, mode, k, 0)
 }
 
+# The product of the looped phase kernel: tap __fq + __fk * L.
+function fir_phase_product(g: ptr<FirGen>, mode: i32) {
+    if g.constant == 1 {
+        fir_puts(g, "__fh")
+    } else {
+        fir_span(g, g.tap_s, g.tap_e)
+    }
+    fir_num(g, "[__fq + __fk * ", g.rate, "] * ")
+    fir_phase_sample(g, mode, 0 - 1)
+}
+
 function fir_emit_phases(g: ptr<FirGen>, mode: i32) {
     let l: i32 = g.rate
     let straight: i32 = if g.taps <= 64 and l <= 8 { 1 } else { 0 }
@@ -632,11 +668,25 @@ function fir_emit_phases(g: ptr<FirGen>, mode: i32) {
             fir_phase_sample(g, mode, 0)
             let mut k: i32 = 1
             while p + k * l < g.taps {
+                if g.relaxed == 0 {
+                    fir_puts(g, " let ")
+                    fir_product_name(g, p, p + k * l)
+                    fir_puts(g, ": ")
+                    fir_elem(g)
+                    fir_puts(g, " = ")
+                    fir_coeff(g, p + k * l)
+                    fir_puts(g, " * ")
+                    fir_phase_sample(g, mode, k)
+                }
                 fir_num(g, " __fir_a0_", p, " = ")
                 fir_num(g, "__fir_a0_", p, " + ")
-                fir_coeff(g, p + k * l)
-                fir_puts(g, " * ")
-                fir_phase_sample(g, mode, k)
+                if g.relaxed == 0 {
+                    fir_product_name(g, p, p + k * l)
+                } else {
+                    fir_coeff(g, p + k * l)
+                    fir_puts(g, " * ")
+                    fir_phase_sample(g, mode, k)
+                }
                 k = k + 1
             }
             fir_puts(g, " ")
@@ -659,14 +709,17 @@ function fir_emit_phases(g: ptr<FirGen>, mode: i32) {
     }
     fir_phase_sample(g, mode, 0)
     fir_num(g, " let mut __fk: i32 = 1 while __fq + __fk * ", l, " < ")
-    fir_num(g, "", g.taps, " { __fir_a0 = __fir_a0 + ")
-    if g.constant == 1 {
-        fir_puts(g, "__fh")
+    fir_num(g, "", g.taps, " {")
+    if g.relaxed == 0 {
+        fir_puts(g, " let __fmul: ")
+        fir_elem(g)
+        fir_puts(g, " = ")
+        fir_phase_product(g, mode)
+        fir_puts(g, " __fir_a0 = __fir_a0 + __fmul")
     } else {
-        fir_span(g, g.tap_s, g.tap_e)
+        fir_puts(g, " __fir_a0 = __fir_a0 + ")
+        fir_phase_product(g, mode)
     }
-    fir_num(g, "[__fq + __fk * ", l, "] * ")
-    fir_phase_sample(g, mode, 0 - 1)
     fir_puts(g, " __fk = __fk + 1 } ")
     fir_y(g)
     fir_num(g, "[__fi * ", l, " + __fq] = __fir_a0 }")
@@ -722,12 +775,24 @@ function fir_vec_term(g: ptr<FirGen>, k: i32, a: i32) {
 function fir_vec_step(g: ptr<FirGen>, k: i32) {
     let mut a: i32 = 0
     while a < g.sums {
+        if g.relaxed == 0 {
+            fir_puts(g, " let ")
+            fir_product_name(g, a, k)
+            fir_puts(g, ": ")
+            fir_vec_type(g)
+            fir_puts(g, " = ")
+            fir_vec_term(g, k, a)
+        }
         fir_puts(g, " ")
         fir_acc(g, a)
         fir_puts(g, " = ")
         fir_acc(g, a)
         fir_puts(g, " + ")
-        fir_vec_term(g, k, a)
+        if g.relaxed == 0 {
+            fir_product_name(g, a, k)
+        } else {
+            fir_vec_term(g, k, a)
+        }
         a = a + 1
     }
 }

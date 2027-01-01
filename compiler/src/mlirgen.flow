@@ -9014,13 +9014,9 @@ function mlg_is_fir_sum(m: ptr<Mlg>, x: i32) -> i32 {
         return 0
     }
     let ns: i32 = mlg_ns(m, x)
-    # `__bq` begins the values of a `@biquad_bank` section.
-    return if mlg_has_prefix(m, ns, "__fir_a", 7) == 1 or mlg_has_prefix(m, ns, "__bq", 4) == 1 { 1 } else { 0 }
-}
-
-function mlg_has_prefix(m: ptr<Mlg>, ns: i32, prefix: string, len: i32) -> i32 {
+    let prefix: string = "__fir_a"
     let pp: ptr<u8> = prefix as ptr<u8>
-    for i in 0 to len {
+    for i in 0 to 7 {
         if m[0].src[ns + i] != pp[i] {
             return 0
         }

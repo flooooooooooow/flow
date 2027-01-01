@@ -171,7 +171,8 @@ function reference(h: ptr<f32>, t: i32, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n
         let s: f32 = x[i]
         let mut acc: f32 = h[0] * s
         for k in 1 to t {
-            acc = acc + h[k] * z[k - 1]
+            let pm3 = h[k] * z[k - 1]
+            acc = acc + pm3
         }
         let mut j: i32 = t - 2
         while j > 0 {
@@ -252,7 +253,8 @@ function reference64(h: ptr<f64>, t: i32, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>,
         let s: f64 = x[i]
         let mut acc: f64 = h[0] * s
         for k in 1 to t {
-            acc = acc + h[k] * z[k - 1]
+            let pm4 = h[k] * z[k - 1]
+            acc = acc + pm4
         }
         let mut j: i32 = t - 2
         while j > 0 {

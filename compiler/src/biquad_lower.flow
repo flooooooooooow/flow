@@ -270,96 +270,122 @@ function bq_save(g: ptr<FirGen>, s: i32) {
 }
 
 # One section on __fv.
+# `__bqm<s>_<k> = COEFF * FACTOR`, a product of section s. It is named so
+# that no compiler fuses it with a sum: every structure, order and target
+# then rounds alike.
+function bq_product(g: ptr<FirGen>, s: i32, k: i32) {
+    fir_num(g, " let __bqm", s, "_")
+    fir_int(g, k)
+    fir_puts(g, ": ")
+    bq_type(g)
+    fir_puts(g, " = ")
+    bq_name(g, "__c", s, k)
+    fir_puts(g, " * ")
+}
+
+# The name of that product.
+function bq_made(g: ptr<FirGen>, s: i32, k: i32) {
+    fir_num(g, "__bqm", s, "_")
+    fir_int(g, k)
+}
+
+# ` NAME<s> = NAME<s> OP __bqm<s>_<k>`
+function bq_add(g: ptr<FirGen>, name: string, s: i32, op: string, k: i32) {
+    fir_puts(g, " ")
+    fir_puts(g, name)
+    fir_num(g, "", s, " = ")
+    fir_puts(g, name)
+    fir_int(g, s)
+    fir_puts(g, op)
+    bq_made(g, s, k)
+}
+
+function bq_declare(g: ptr<FirGen>, word: string, name: string, s: i32) {
+    fir_puts(g, word)
+    fir_puts(g, name)
+    fir_num(g, "", s, ": ")
+    bq_type(g)
+    fir_puts(g, " = ")
+}
+
+# ` __bqs<s>_<j> = __bqs<s>_<i>` and the like, ending in `from`.
+function bq_set(g: ptr<FirGen>, s: i32, j: i32) {
+    fir_puts(g, " ")
+    bq_name(g, "__bqs", s, j)
+    fir_puts(g, " = ")
+}
+
 function bq_section(g: ptr<FirGen>, s: i32) {
     if g.form == BQ_DF1 {
-        fir_num(g, " let mut __bqy", s, ": ")
-        bq_type(g)
-        fir_puts(g, " = ")
-        bq_name(g, "__c", s, 0)
-        fir_puts(g, " * __bqv")
+        bq_product(g, s, 0)
+        fir_puts(g, "__bqv")
+        bq_declare(g, " let mut ", "__bqy", s)
+        bq_made(g, s, 0)
         for j in 0 to 4 {
-            fir_num(g, " __bqy", s, " = ")
-            fir_num(g, "__bqy", s, if j < 2 { " + " } else { " - " })
-            bq_name(g, "__c", s, j + 1)
-            fir_puts(g, " * ")
+            bq_product(g, s, j + 1)
             bq_name(g, "__bqs", s, j)
+            bq_add(g, "__bqy", s, if j < 2 { " + " } else { " - " }, j + 1)
         }
-        fir_puts(g, " ")
-        bq_name(g, "__bqs", s, 1)
-        fir_puts(g, " = ")
+        bq_set(g, s, 1)
         bq_name(g, "__bqs", s, 0)
-        fir_puts(g, " ")
-        bq_name(g, "__bqs", s, 0)
-        fir_puts(g, " = __bqv ")
-        bq_name(g, "__bqs", s, 3)
-        fir_puts(g, " = ")
+        bq_set(g, s, 0)
+        fir_puts(g, "__bqv")
+        bq_set(g, s, 3)
         bq_name(g, "__bqs", s, 2)
-        fir_puts(g, " ")
-        bq_name(g, "__bqs", s, 2)
-        fir_num(g, " = __bqy", s, "")
+        bq_set(g, s, 2)
+        fir_num(g, "__bqy", s, "")
         fir_num(g, " __bqv = __bqy", s, "")
         return
     }
     if g.form == BQ_DF2 {
-        fir_num(g, " let mut __bqw", s, ": ")
-        bq_type(g)
-        fir_puts(g, " = __bqv")
+        bq_declare(g, " let mut ", "__bqw", s)
+        fir_puts(g, "__bqv")
         for j in 0 to 2 {
-            fir_num(g, " __bqw", s, " = ")
-            fir_num(g, "__bqw", s, " - ")
-            bq_name(g, "__c", s, 3 + j)
-            fir_puts(g, " * ")
+            bq_product(g, s, 3 + j)
             bq_name(g, "__bqs", s, j)
+            bq_add(g, "__bqw", s, " - ", 3 + j)
         }
-        fir_num(g, " let mut __bqy", s, ": ")
-        bq_type(g)
-        fir_puts(g, " = ")
-        bq_name(g, "__c", s, 0)
-        fir_num(g, " * __bqw", s, "")
+        bq_product(g, s, 0)
+        fir_num(g, "__bqw", s, "")
+        bq_declare(g, " let mut ", "__bqy", s)
+        bq_made(g, s, 0)
         for j in 0 to 2 {
-            fir_num(g, " __bqy", s, " = ")
-            fir_num(g, "__bqy", s, " + ")
-            bq_name(g, "__c", s, 1 + j)
-            fir_puts(g, " * ")
+            bq_product(g, s, 1 + j)
             bq_name(g, "__bqs", s, j)
+            bq_add(g, "__bqy", s, " + ", 1 + j)
         }
-        fir_puts(g, " ")
-        bq_name(g, "__bqs", s, 1)
-        fir_puts(g, " = ")
+        bq_set(g, s, 1)
         bq_name(g, "__bqs", s, 0)
-        fir_puts(g, " ")
-        bq_name(g, "__bqs", s, 0)
-        fir_num(g, " = __bqw", s, "")
+        bq_set(g, s, 0)
+        fir_num(g, "__bqw", s, "")
         fir_num(g, " __bqv = __bqy", s, "")
         return
     }
-    fir_num(g, " let __bqy", s, ": ")
-    bq_type(g)
-    fir_puts(g, " = ")
+    bq_product(g, s, 0)
+    fir_puts(g, "__bqv")
+    bq_declare(g, " let ", "__bqy", s)
     bq_name(g, "__bqs", s, 0)
     fir_puts(g, " + ")
-    bq_name(g, "__c", s, 0)
-    fir_puts(g, " * __bqv")
-    fir_num(g, " let __bqt", s, ": ")
-    bq_type(g)
-    fir_puts(g, " = ")
+    bq_made(g, s, 0)
+    bq_product(g, s, 1)
+    fir_puts(g, "__bqv")
+    bq_declare(g, " let ", "__bqt", s)
     bq_name(g, "__bqs", s, 1)
     fir_puts(g, " + ")
-    bq_name(g, "__c", s, 1)
-    fir_puts(g, " * __bqv ")
-    bq_name(g, "__bqs", s, 0)
-    fir_num(g, " = __bqt", s, " - ")
-    bq_name(g, "__c", s, 3)
-    fir_num(g, " * __bqy", s, "")
-    fir_num(g, " let __bqu", s, ": ")
-    bq_type(g)
-    fir_puts(g, " = ")
-    bq_name(g, "__c", s, 2)
-    fir_puts(g, " * __bqv ")
-    bq_name(g, "__bqs", s, 1)
-    fir_num(g, " = __bqu", s, " - ")
-    bq_name(g, "__c", s, 4)
-    fir_num(g, " * __bqy", s, "")
+    bq_made(g, s, 1)
+    bq_product(g, s, 3)
+    fir_num(g, "__bqy", s, "")
+    bq_set(g, s, 0)
+    fir_num(g, "__bqt", s, " - ")
+    bq_made(g, s, 3)
+    bq_product(g, s, 2)
+    fir_puts(g, "__bqv")
+    bq_product(g, s, 4)
+    fir_num(g, "__bqy", s, "")
+    bq_set(g, s, 1)
+    bq_made(g, s, 2)
+    fir_puts(g, " - ")
+    bq_made(g, s, 4)
     fir_num(g, " __bqv = __bqy", s, "")
 }
 
