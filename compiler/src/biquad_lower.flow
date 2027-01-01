@@ -431,5 +431,7 @@ function bq_declaration(g: ptr<FirGen>, at: i32) -> i32 {
 }
 
 export function flowc_biquad_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    return fir_run(src, n, cap, "biquad", bq_declaration)
+    # Typed here, so that this module compiles on its own.
+    let one: (ptr<FirGen>, i32) -> i32 = bq_declaration
+    return fir_run(src, n, cap, "biquad", one)
 }

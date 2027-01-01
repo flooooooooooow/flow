@@ -20,7 +20,7 @@ import .token { TOK_MINUS, TOK_EQEQ, TOK_NE }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parse_patch_paths, flowc_parser_print_error, Parser
 }
-import .fileio { flowc_io_ftell, flowc_io_fseek, flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose, flowc_io_replace, flowc_io_remove, flowc_io_record_dep }
+import .fileio { flowc_io_ftell, flowc_io_fseek, flowc_env_replace, flowc_read_file, flowc_write_file, flowc_src_cap, flowc_source_file, flowc_ast_cap, flowc_io_exists, flowc_io_mkdir, flowc_io_fopen, flowc_io_fread, flowc_io_fwrite, flowc_io_fclose, flowc_io_replace, flowc_io_remove, flowc_io_record_dep }
 import .denotation { flowc_den_hash_bytes, flowc_den_mix }
 import .version { FLOWC_VERSION_MAJOR, FLOWC_VERSION_MINOR, FLOWC_VERSION_PATCH }
 import .field_dsl { flowc_field_expand_in_place }
@@ -681,7 +681,7 @@ function flowc_xenum_dep(path: ptr<u8>) -> i32 {
     if buf == null {
         return row
     }
-    let n: i32 = flowc_read_file(ps, buf, cap - 1)
+    let n: i32 = flowc_read_file(flowc_source_file(ps), buf, cap - 1)
     if n > 0 {
         buf[n] = 0
         let room: i32 = FLOWC_XENUM_TEXT_CAP - flowc_xenum_tlen
@@ -729,7 +729,7 @@ function flowc_xenum_consts(row: i32) -> void {
     let buf: ptr<u8> = malloc(cap as i64)
     let from: ptr<u8> = malloc(FLOWC_XENUM_IMPORT_CAP as i64)
     if buf != null and from != null {
-        let n: i32 = flowc_read_file(ps, buf, cap - 1)
+        let n: i32 = flowc_read_file(flowc_source_file(ps), buf, cap - 1)
         if n > 0 {
             buf[n] = 0
             let fromn: i32 = flowc_xenum_imported(ps, buf, n, from, FLOWC_XENUM_IMPORT_CAP, 3)
@@ -1600,7 +1600,7 @@ function flowc_xgen_note_module(mod: i32, arena: AstArena, root: i32, src: ptr<u
         return
     }
     let start: i32 = flowc_xgen_text_len
-    let mid: i32 = flowc_resolve_add_templates(arena, root, src, nsrc, flowc_xgen_text, FLOWC_XGEN_TEXT_CAP, start)
+    let mid: i32 = flowc_resolve_add_templates(arena, root, src, nsrc, flowc_xgen_text, FLOWC_XGEN_TEXT_CAP, start, "")
     let end: i32 = flowc_resolve_add_enums(arena, root, src, nsrc, flowc_xgen_text, FLOWC_XGEN_TEXT_CAP, mid)
     flowc_xgen_off[mod] = start
     flowc_xgen_len[mod] = end - start
@@ -1695,7 +1695,7 @@ function flowc_xgen_apply(path: string, src: ptr<u8>, n: i32, cap: i32) -> i32 {
 # generic declarations of a parsed module appended to tpl[0, tpl_len), and
 # the inference over src[0, n) for what sits before `bound`.
 export function flowc_resolve_generic_decls(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, tpl: ptr<u8>, tpl_cap: i32, tpl_len: i32) -> i32 {
-    let mid: i32 = flowc_resolve_add_templates(arena, root, src, own_len, tpl, tpl_cap, tpl_len)
+    let mid: i32 = flowc_resolve_add_templates(arena, root, src, own_len, tpl, tpl_cap, tpl_len, "")
     return flowc_resolve_add_enums(arena, root, src, own_len, tpl, tpl_cap, mid)
 }
 
@@ -1719,7 +1719,7 @@ export function flowc_resolve_infer_below(src: ptr<u8>, n: i32, cap: i32, bound:
 # pass over the module (gather, topo, typecheck, emit) sees the same
 # source. Returns the byte count, or -1 on I/O or DSL error.
 function flowc_resolve_read_source(path: string, src: ptr<u8>, cap: i32) -> i32 {
-    let n: i32 = flowc_read_file(path, src, cap)
+    let n: i32 = flowc_read_file(flowc_source_file(path), src, cap)
     if n <= 0 {
         return n
     }
@@ -4856,7 +4856,60 @@ export function flowc_resolve_topo(
 # later module's source, so its monomorphizer sees the templates; the cgen
 # guards each instantiation so two modules using `Chan<i32>` define it once.
 # The Python host sees one merged program, so this matches it.
-function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, tpl: ptr<u8>, tpl_cap: i32, tpl_len: i32) -> i32 {
+# With FLOWC_DEBUG_INFO=1 a comment `#@line N PATH` stands before a template,
+# so the #line of its statements names the module that wrote it. Returns the
+# new length.
+function flowc_resolve_mark_line(src: ptr<u8>, s: i32, path: string, tpl: ptr<u8>, cap: i32, len: i32) -> i32 {
+    let on: ptr<u8> = getenv("FLOWC_DEBUG_INFO") as ptr<u8>
+    let p: ptr<u8> = path as ptr<u8>
+    if on == null or on[0] != 49 or p == null or p[0] == 0 {
+        return len
+    }
+    let mut plen: i32 = 0
+    while p[plen] != 0 {
+        plen = plen + 1
+    }
+    if len + plen + 24 >= cap {
+        return len
+    }
+    let mut line: i32 = 1
+    let mut i: i32 = 0
+    while i < s {
+        if src[i] == 10 {
+            line = line + 1
+        }
+        i = i + 1
+    }
+    let head: ptr<u8> = "#@line " as ptr<u8>
+    let mut n: i32 = len
+    i = 0
+    while i < 7 {
+        tpl[n] = head[i]
+        n = n + 1
+        i = i + 1
+    }
+    let mut unit: i32 = 1
+    while line / unit >= 10 {
+        unit = unit * 10
+    }
+    while unit > 0 {
+        tpl[n] = (48 + line / unit % 10) as u8
+        n = n + 1
+        unit = unit / 10
+    }
+    tpl[n] = 32
+    n = n + 1
+    i = 0
+    while i < plen {
+        tpl[n] = p[i]
+        n = n + 1
+        i = i + 1
+    }
+    tpl[n] = 10
+    return n + 1
+}
+
+function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, tpl: ptr<u8>, tpl_cap: i32, tpl_len: i32, path: string) -> i32 {
     let mut n: i32 = tpl_len
     let mut item: i32 = arena.nodes[root].a
     while item != AST_NONE {
@@ -4877,6 +4930,7 @@ function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, o
         if is_tpl == 1 and s >= 0 and e > s and e <= own_len and n + (e - s) + 2 < tpl_cap {
             tpl[n] = 10
             n = n + 1
+            n = flowc_resolve_mark_line(src, s, path, tpl, tpl_cap - (e - s) - 2, n)
             let mut i: i32 = s
             while i < e {
                 tpl[n] = src[i]
@@ -5687,7 +5741,7 @@ function flowc_resolve_emit_one(
     flowc_prof_note_source(src, nsrc, p.arena.len)
 
     if tpl != null {
-        tpl_len[0] = flowc_resolve_add_templates(p.arena, root, src, own, tpl, tpl_cap, tpl_len[0])
+        tpl_len[0] = flowc_resolve_add_templates(p.arena, root, src, own, tpl, tpl_cap, tpl_len[0], path)
     }
     if nsrc > ext0 {
         flowc_resolve_unlink_from(p.arena, root, ext0)
@@ -5736,7 +5790,7 @@ function flowc_resolve_list_fns(path: string, mi: i32, buf: ptr<u8>, cap: i32, l
         src[zi] = 0
         zi = zi + 1
     }
-    let nsrc: i32 = flowc_read_file(path, src, flowc_resolve_src_cap - 1)
+    let nsrc: i32 = flowc_read_file(flowc_source_file(path), src, flowc_resolve_src_cap - 1)
     if nsrc <= 0 {
         free(src)
         return 0 - 1
@@ -5975,7 +6029,7 @@ function flowc_bundle_semcheck(
         let mpath: string = (all_store + (i * FLOWC_RESOLVE_PATH_CAP)) as string
         # The old path spellings are read from the text on disk: the
         # expansions and the parser write the new spelling as the old one.
-        flowc_old_paths_scan(mpath, tmp, flowc_read_file(mpath, tmp, flowc_resolve_src_cap - 1))
+        flowc_old_paths_scan(mpath, tmp, flowc_read_file(flowc_source_file(mpath), tmp, flowc_resolve_src_cap - 1))
         let mut zi: i32 = 0
         while zi < flowc_resolve_src_cap {
             tmp[zi] = 0

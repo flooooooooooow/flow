@@ -1,0 +1,28 @@
+# The `#line` of a generic function names the module that wrote it, and
+# `flow debug --break FILE:LINE` is taken.
+
+import "tools/flow_cli/sys.flow"
+import std.process { ProcCmd, proc_arg }
+
+function main() -> i32 {
+    let out: string = mktemp_dir(env_or("TMPDIR", "/tmp") + "/flow-debug-modules.XXXXXX")
+    let c: ptr<ProcCmd> = cmd(sl_of3("./flow", "debug", "tests/scripts/fixtures/debug_modules/main.flow"))
+    proc_arg(c, "--break")
+    proc_arg(c, "pick.flow:3")
+    proc_arg(c, "--no-launch")
+    cmd_env(c, "FLOW_BUILD_ROOT", out)
+    let said: string = capture_merged(c)
+    if last_status() != 0 {
+        errln(said)
+        return 1
+    }
+    let code: string = read_text(out + "/main.debug.c")
+    rm_rf(out)
+    # `let chosen` is line 3 of pick.flow.
+    let at: i32 = s_find(code, "debug_modules/pick.flow\"", 0)
+    if at < 0 or not s_contains(code, "debug_modules/pick.flow\"\n") or not s_contains(code, "#line 3 ") {
+        errln(code)
+        return 2
+    }
+    return 0
+}

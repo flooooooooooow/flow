@@ -49,14 +49,14 @@ quick fix.
 
 ## 2. Diagnostic wording and the checker behind it
 
-Parse errors come from the flowc parser and type findings from the Stage-A
-checker (`compiler/src/typecheck.flow`), not from the Python parser and
-`TypeChecker`. The messages are flowc's:
+Parse errors come from the flowc parser in the server. Type findings come
+from the compiler that `flow lsp` names in `FLOW_LSP_FLOWC`, run over the
+editor's text (`FLOWC_TEXT`), so they are the errors a build gives, with
+source `flowc`. The findings of `flow lint` come with them as warnings.
+The parse messages are flowc's:
 
 | Python | Native |
 |---|---|
-| `Undefined variable 'x'` | `unbound ident 'x'` |
-| `Undefined function 'f'` | `unbound call 'f'` |
 | `Unterminated block: expected '}' before end of file` at 0:0 | `parse error: unexpected end of file` at the end |
 | `Error: Expected TokenType.LBRACE, got TokenType.FAT_ARROW ...` | `parse error: unexpected token '=>'` |
 | `Unexpected declaration: TokenType.IDENTIFIER` | `parse error: unexpected identifier 'xs'` |
@@ -64,14 +64,8 @@ checker (`compiler/src/typecheck.flow`), not from the Python parser and
 Ranges are the same in these cases except the end-of-file error, which
 flowc places where the file ends.
 
-The Python checker also reported `Function 'use_norm' returns void but
-should return f64` (and the same for `main` in `stdlib_add.flow`) for
-functions that do return a value. flowc does not report these.
-(`definition`, `references_rename`, `hover`, `completion`,
-`diagnostics`, `formatting`.)
-
-`fixtures/attr.flow` declares `let v: vec = 0`. The Python parser rejected
-the bare `vec`; flowc accepts it, so the file has no diagnostics.
+`fixtures/attr.flow` declares `let v: vec = 0`. The compiler reports that
+`vec` is not a declared type.
 
 ## 3. Idiom hints
 

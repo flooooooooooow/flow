@@ -1,0 +1,14 @@
+fiber_suspend|OK
+gomaxprocs|maxprocs=2 (expect 2)
+gomaxprocs|sum=100 (expect 100)
+gomaxprocs|OK
+fiber_netpoll|pipe poll -> 1 (expect 1)
+fiber_netpoll|OK
+tcp_echo_once|sent=4 recv_server=4 echo_client=4
+tcp_echo_once|tcp echo ok
+http_hello|OK
+http_fiber|selftest -> 1
+http_fiber|OK
+fiber_fanout|checksum=1249999975000000 want=1249999975000000
+chan_pingpong|flow_chan_pingpong n=1000000 buf=64 ms=
+chan_pingpong_fiber|flow_fiber_chan_pingpong n=1000000 buf=64 ms=
