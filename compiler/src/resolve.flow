@@ -210,7 +210,7 @@ function flowc_resolve_unsafe_import_error(mpath: string, src: ptr<u8>, s: i32, 
     putchar(10)
 }
 
-const FLOWC_RESOLVE_MAX_MODS: i32 = 128
+const FLOWC_RESOLVE_MAX_MODS: i32 = 256
 const FLOWC_RESOLVE_PATH_CAP: i32 = 256
 # The source buffers' size: 1 MiB, or more when the entry file needs it
 # (flowc_resolve_size_for, called by each bundle entry point).
