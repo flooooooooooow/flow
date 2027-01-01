@@ -333,6 +333,8 @@ function main() -> i32 {
     hdrs(hdr, "cap_state")
     compile_module(host, "task_blocks", "")
     hdrs(hdr, "task_blocks")
+    compile_module(host, "sugar", "")
+    hdrs(hdr, "sugar")
     compile_module(host, "shader_dsl", "bytebuf")
     hdrs(hdr, "shader_dsl")
 
