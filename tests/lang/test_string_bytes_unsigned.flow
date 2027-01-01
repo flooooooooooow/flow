@@ -29,7 +29,8 @@ function main() -> i32 {
     if b != 169 { return 3 }
     let wide: i32 = s[1]
     if wide != 195 { return 4 }
-    if s[1] + s[2] != 364 { return 5 }
+    if (s[1] as i32) + (s[2] as i32) != 364 { return 5 }
+    if s[1] + s[2] != 108 { return 9 }
     let r: Named = Named { name: s }
     if r.name[1] != 195 { return 6 }
     if s[1] / 2 != 97 { return 7 }

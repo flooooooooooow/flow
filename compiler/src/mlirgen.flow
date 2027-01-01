@@ -436,6 +436,97 @@ function mlg_ft_unsigned(m: ptr<Mlg>, ft: i32) -> i32 {
     return 0
 }
 
+# 8, 16, 32 or 64 when ft is an unsigned integer type, else 0. An alias
+# (`type Idx = u8`) is as unsigned as its base.
+function mlg_ft_uint_bits(m: ptr<Mlg>, ft: i32) -> i32 {
+    let mut t: i32 = ft
+    let mut depth: i32 = 0
+    while t != FT_NONE and depth < 16 {
+        if mlg_ft_name_is(m, t, "u8") == 1 { return 8 }
+        if mlg_ft_name_is(m, t, "u16") == 1 { return 16 }
+        if mlg_ft_name_is(m, t, "u32") == 1 { return 32 }
+        if mlg_ft_name_is(m, t, "u64") == 1 { return 64 }
+        if t < 0 or mlg_kind(m, t) != AST_TYPE or m[0].arena.nodes[t].a != AST_NONE {
+            return 0
+        }
+        let mut base: i32 = AST_NONE
+        let mut i: i32 = 0
+        while i < m[0].nal and base == AST_NONE {
+            let al: i32 = m[0].al_node[i]
+            if mlg_span_eq(m, mlg_ns(m, t), mlg_ne(m, t), mlg_ns(m, al), mlg_ne(m, al)) == 1 {
+                base = m[0].arena.nodes[al].a
+            }
+            i = i + 1
+        }
+        if base == AST_NONE {
+            return 0
+        }
+        t = base
+        depth = depth + 1
+    }
+    return 0
+}
+
+# The width of two operands: -1 stands for an integer literal, which takes
+# the other side's type, and 0 for a value that is not unsigned.
+function mlg_join_uint_bits(l: i32, r: i32) -> i32 {
+    if l == 0 or r == 0 { return 0 }
+    if l > r { return l }
+    return r
+}
+
+# The width of the unsigned type that expression e has, 0 when it has none,
+# -1 when it is built from integer literals. Arithmetic on unsigned values
+# stays in their type and wraps (#2541).
+function mlg_uint_bits(m: ptr<Mlg>, e: i32, depth: i32) -> i32 {
+    if e == AST_NONE or depth > 4096 {
+        return 0
+    }
+    let kind: i32 = mlg_kind(m, e)
+    if kind == AST_INT {
+        return 0 - 1
+    }
+    if kind == AST_BINOP {
+        let op: i32 = m[0].arena.nodes[e].ival
+        let l: i32 = mlg_uint_bits(m, m[0].arena.nodes[e].a, depth + 1)
+        if op == TOK_SHL or op == TOK_SHR {
+            return l
+        }
+        if op == TOK_PLUS or op == TOK_MINUS or op == TOK_STAR or op == TOK_SLASH or op == TOK_PERCENT or op == TOK_AMP or op == TOK_BAR or op == TOK_CARET {
+            return mlg_join_uint_bits(l, mlg_uint_bits(m, m[0].arena.nodes[e].b, depth + 1))
+        }
+        return 0
+    }
+    if kind == AST_UNARY {
+        let uop: i32 = m[0].arena.nodes[e].ival
+        if uop == TOK_MINUS or uop == TOK_TILDE {
+            return mlg_uint_bits(m, m[0].arena.nodes[e].a, depth + 1)
+        }
+        if uop == TOK_STAR {
+            let pft: i32 = mlg_expr_ft(m, m[0].arena.nodes[e].a)
+            if mlg_ft_is_pointer(m, pft) == 1 {
+                return mlg_ft_uint_bits(m, m[0].arena.nodes[pft].a)
+            }
+        }
+        return 0
+    }
+    if kind == AST_IF_EXPR {
+        return mlg_join_uint_bits(mlg_uint_bits(m, m[0].arena.nodes[e].b, depth + 1), mlg_uint_bits(m, m[0].arena.nodes[e].c, depth + 1))
+    }
+    # A byte of a string is a u8.
+    if kind == AST_INDEX and m[0].arena.nodes[e].ival != 1 and mlg_expr_is_string(m, m[0].arena.nodes[e].a) == 1 {
+        return 8
+    }
+    return mlg_ft_uint_bits(m, mlg_expr_ft(m, e))
+}
+
+function mlg_uint_mt(bits: i32) -> i32 {
+    if bits == 8 { return MT_I8 }
+    if bits == 16 { return MT_I16 }
+    if bits == 32 { return MT_I32 }
+    return MT_I64
+}
+
 function mlg_ft_is_pointer(m: ptr<Mlg>, ft: i32) -> i32 {
     if mlg_ft_name_is(m, ft, "ptr") == 1 and m[0].arena.nodes[ft].a != AST_NONE {
         return 1
@@ -2430,6 +2521,11 @@ function mlg_expr_ft(m: ptr<Mlg>, e: i32) -> i32 {
         if op == TOK_PLUS and (mlg_ft_is_string(m, lf) == 1 or mlg_ft_is_string(m, rf) == 1) {
             return mlg_named_ft(m, 0, "string")
         }
+        let ubits: i32 = mlg_uint_bits(m, e, 0)
+        if ubits == 8 { return mlg_named_ft(m, 2, "u8") }
+        if ubits == 16 { return mlg_named_ft(m, 9, "u16") }
+        if ubits == 32 { return mlg_named_ft(m, 10, "u32") }
+        if ubits == 64 { return mlg_named_ft(m, 8, "u64") }
         let want: i32 = mlg_expr_mt(m, e)
         if mlg_ft_plain(m, lf) == 1 and mlg_ft_to_mt(m, lf, e) == want {
             return lf
@@ -2445,11 +2541,7 @@ function mlg_expr_ft(m: ptr<Mlg>, e: i32) -> i32 {
             return mlg_named_ft(m, 4, "bool")
         }
         if uop == TOK_MINUS or uop == TOK_TILDE {
-            let operand_ft: i32 = mlg_expr_ft(m, m[0].arena.nodes[e].a)
-            if mlg_ft_name_is(m, operand_ft, "u8") == 1 {
-                return mlg_named_ft(m, 1, "i32")
-            }
-            return operand_ft
+            return mlg_expr_ft(m, m[0].arena.nodes[e].a)
         }
         return FT_NONE
     }
@@ -2803,15 +2895,18 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
             # A vector literal takes the other operand's type (mlg_emit_binop).
             return rt
         }
-        return mlg_resolve_operand(lt, rt)
+        let common: i32 = mlg_resolve_operand(lt, rt)
+        if mlg_is_int_mt(common) == 1 {
+            let ubits: i32 = mlg_uint_bits(m, e, 0)
+            if ubits > 0 {
+                return mlg_uint_mt(ubits)
+            }
+        }
+        return common
     }
     if kind == AST_UNARY {
         if m[0].arena.nodes[e].ival == TOK_AMP {
             return MT_PTR
-        }
-        let uop: i32 = m[0].arena.nodes[e].ival
-        if (uop == TOK_MINUS or uop == TOK_TILDE) and mlg_ft_name_is(m, mlg_expr_ft(m, m[0].arena.nodes[e].a), "u8") == 1 {
-            return MT_I32
         }
         return mlg_expr_mt(m, m[0].arena.nodes[e].a)
     }
@@ -6782,8 +6877,7 @@ function mlg_is_ptr_array(m: ptr<Mlg>, arr: i32, av: i32) -> i32 {
 }
 
 # 1 when index expression ie holds an unsigned value of w bits. An operator
-# is unsigned when an unsigned operand is at least as wide as its result, as
-# in C: `u16 - 1` is a signed int and `u32 - 1` is unsigned.
+# is unsigned when an unsigned operand is at least as wide as its result.
 function mlg_index_unsigned(m: ptr<Mlg>, ie: i32, iv: i32, w: i32) -> i32 {
     let kind: i32 = mlg_kind(m, ie)
     if kind == AST_BINOP or kind == AST_UNARY {
@@ -9144,6 +9238,49 @@ function mlg_vector_compare_op(op: i32, is_float: i32, uns: i32) -> string {
     return if uns == 1 { "arith.cmpi uge" } else { "arith.cmpi sge" }
 }
 
+# Pointer `l` moved by the integer `r`.
+function mlg_emit_ptr_offset(m: ptr<Mlg>, e: i32, op: i32, l: i32, r: i32) -> i32 {
+    # Pointer arithmetic scales by the pointee, as in C. A `for` variable
+    # is an index: `s.cyl + k` went through ptrtoint to i32 and back.
+    let pv: i32 = mlg_emit_expr(m, l)
+    let it: i32 = mlg_expr_mt(m, r)
+    let mut iv: i32 = mlg_emit_expr(m, r)
+    mlg_mark_index(m, r, iv)
+    iv = mlg_cast(m, iv, it, MT_I64)
+    if op == TOK_MINUS {
+        let z: i32 = mlg_const_int(m, 0, MT_I64)
+        let neg: i32 = mlg_new_val(m, MT_I64)
+        mlg_line(m)
+        mlg_v(m, neg)
+        mlg_s(m, " = arith.subi ")
+        mlg_v(m, z)
+        mlg_s(m, ", ")
+        mlg_v(m, iv)
+        mlg_s(m, " : i64")
+        mlg_nl(m)
+        iv = neg
+    }
+    let mut et: i32 = MT_I8
+    let pft: i32 = mlg_expr_ft(m, l)
+    if mlg_ft_is_pointer(m, pft) == 1 {
+        let e2: i32 = mlg_ft_to_mt(m, m[0].arena.nodes[pft].a, e)
+        if e2 != MT_NONE and e2 != MT_VOID {
+            et = e2
+        }
+    }
+    let g: i32 = mlg_new_val(m, MT_PTR)
+    mlg_line(m)
+    mlg_v(m, g)
+    mlg_s(m, " = llvm.getelementptr ")
+    mlg_v(m, pv)
+    mlg_s(m, "[")
+    mlg_v(m, iv)
+    mlg_s(m, "] : (!llvm.ptr, i64) -> !llvm.ptr, ")
+    mlg_put_type(m, et)
+    mlg_nl(m)
+    return g
+}
+
 function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
     let op: i32 = m[0].arena.nodes[e].ival
     let l: i32 = m[0].arena.nodes[e].a
@@ -9186,46 +9323,12 @@ function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
         mlg_nl(m)
         return ne
     }
+    # `n + p` is `p + n`, as in C (#2541).
+    if op == TOK_PLUS and mlg_expr_mt(m, r) == MT_PTR and (mlg_is_int_mt(mlg_expr_mt(m, l)) == 1 or mlg_expr_mt(m, l) == MT_INDEX) {
+        return mlg_emit_ptr_offset(m, e, op, r, l)
+    }
     if (op == TOK_PLUS or op == TOK_MINUS) and mlg_expr_mt(m, l) == MT_PTR and (mlg_is_int_mt(mlg_expr_mt(m, r)) == 1 or mlg_expr_mt(m, r) == MT_INDEX) {
-        # Pointer arithmetic scales by the pointee, as in C. A `for` variable
-        # is an index: `s.cyl + k` went through ptrtoint to i32 and back.
-        let pv: i32 = mlg_emit_expr(m, l)
-        let it: i32 = mlg_expr_mt(m, r)
-        let mut iv: i32 = mlg_emit_expr(m, r)
-        mlg_mark_index(m, r, iv)
-        iv = mlg_cast(m, iv, it, MT_I64)
-        if op == TOK_MINUS {
-            let z: i32 = mlg_const_int(m, 0, MT_I64)
-            let neg: i32 = mlg_new_val(m, MT_I64)
-            mlg_line(m)
-            mlg_v(m, neg)
-            mlg_s(m, " = arith.subi ")
-            mlg_v(m, z)
-            mlg_s(m, ", ")
-            mlg_v(m, iv)
-            mlg_s(m, " : i64")
-            mlg_nl(m)
-            iv = neg
-        }
-        let mut et: i32 = MT_I8
-        let pft: i32 = mlg_expr_ft(m, l)
-        if mlg_ft_is_pointer(m, pft) == 1 {
-            let e2: i32 = mlg_ft_to_mt(m, m[0].arena.nodes[pft].a, e)
-            if e2 != MT_NONE and e2 != MT_VOID {
-                et = e2
-            }
-        }
-        let g: i32 = mlg_new_val(m, MT_PTR)
-        mlg_line(m)
-        mlg_v(m, g)
-        mlg_s(m, " = llvm.getelementptr ")
-        mlg_v(m, pv)
-        mlg_s(m, "[")
-        mlg_v(m, iv)
-        mlg_s(m, "] : (!llvm.ptr, i64) -> !llvm.ptr, ")
-        mlg_put_type(m, et)
-        mlg_nl(m)
-        return g
+        return mlg_emit_ptr_offset(m, e, op, l, r)
     }
     if op == TOK_MINUS and mlg_expr_mt(m, l) == MT_PTR and mlg_expr_mt(m, r) == MT_PTR {
         # Pointer difference in elements (C's ptrdiff_t).
@@ -9350,6 +9453,14 @@ function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
     if op == TOK_SHL or op == TOK_SHR {
         uns = 0
         if mlg_is_unsigned_expr(m, l, lv) == 1 and (lt != MT_I8 or ot != MT_I32) { uns = 1 }
+    }
+    # The width an unsigned result wraps to (#2541), 0 for any other.
+    let mut wrap_bits: i32 = 0
+    if is_float == 0 and is_vec == 0 and mlg_is_int_mt(ot) == 1 and mlg_is_cmp_op(op) == 0 {
+        wrap_bits = mlg_uint_bits(m, e, 0)
+        if wrap_bits > 0 {
+            uns = 1
+        }
     }
     if mlg_checks(m) == 1 and is_float == 0 and is_vec == 0 and mlg_is_int_mt(ot) == 1 and ot != MT_I1 {
         # The C backend's FLOW_CHECKED_DIV / _MOD / _SHL / _SHR.
@@ -9502,6 +9613,12 @@ function mlg_emit_binop(m: ptr<Mlg>, e: i32) -> i32 {
     if uns == 1 and is_cmp == 0 {
         mlg_set_vuns(m, res, 1)
     }
+    # Computed wider than its type, as a u8 beside a literal is: cut it back.
+    if wrap_bits > 0 and mlg_width(ot) > wrap_bits {
+        let cut: i32 = mlg_cast(m, res, ot, mlg_uint_mt(wrap_bits))
+        mlg_set_vuns(m, cut, 1)
+        return cut
+    }
     return res
 }
 
@@ -9522,12 +9639,6 @@ function mlg_emit_unary(m: ptr<Mlg>, e: i32) -> i32 {
     }
     let mut av: i32 = mlg_emit_expr(m, a)
     let mut t: i32 = mlg_val_mt(m, av, a)
-    if (op == TOK_MINUS or op == TOK_TILDE) and t == MT_I8 and mlg_ft_name_is(m, mlg_expr_ft(m, a), "u8") == 1 {
-        mlg_set_vuns(m, av, 1)
-        av = mlg_cast(m, av, t, MT_I32)
-        t = MT_I32
-        mlg_set_vuns(m, av, 0)
-    }
     if op == TOK_MINUS and mlg_cplx_kind(m, t) != 0 {
         let ce: i32 = mlg_cplx_elem(m, t)
         let nr: i32 = mlg_cplx_op(m, "arith.negf", mlg_cplx_part(m, av, t, 0), V_NONE, ce)
@@ -9559,6 +9670,9 @@ function mlg_emit_unary(m: ptr<Mlg>, e: i32) -> i32 {
         mlg_s(m, " : ")
         mlg_put_type(m, t)
         mlg_nl(m)
+        if mlg_uint_bits(m, e, 0) > 0 {
+            mlg_set_vuns(m, r2, 1)
+        }
         return r2
     }
     if op == TOK_BANG {
@@ -9602,7 +9716,7 @@ function mlg_emit_unary(m: ptr<Mlg>, e: i32) -> i32 {
     mlg_s(m, " : ")
     mlg_put_type(m, t)
     mlg_nl(m)
-    if mlg_vuns(m, av) == 1 {
+    if mlg_vuns(m, av) == 1 or mlg_uint_bits(m, e, 0) > 0 {
         mlg_set_vuns(m, r4, 1)
     }
     return r4
@@ -12559,7 +12673,8 @@ function mlg_emit_let(m: ptr<Mlg>, st: i32) {
     if ty == FT_AUTO {
         # `let x = e`: x takes the type of e.
         ty = mlg_expr_ft(m, init)
-        if mlg_kind(m, init) == AST_IF_EXPR and mlg_ft_name_is(m, mlg_expr_ft(m, m[0].arena.nodes[init].b), "u8") == 1 { ty = mlg_named_ft(m, 1, "i32") }
+        # Only two u8 arms make a u8 binding. Any other second arm widens.
+        if mlg_kind(m, init) == AST_IF_EXPR and mlg_ft_name_is(m, mlg_expr_ft(m, m[0].arena.nodes[init].b), "u8") == 1 and mlg_uint_bits(m, m[0].arena.nodes[init].c, 0) != 8 { ty = mlg_named_ft(m, 1, "i32") }
         let byte_ty: i32 = mlg_u8_binding_ft(m, init)
         if byte_ty != FT_NONE { ty = byte_ty }
         if mlg_ft_plain(m, ty) == 0 {
@@ -27442,7 +27557,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         sv_node: mlg_alloc_i32(MLG_MAX_FNS), nsv: 0,
         clone_memo: null, clone_src: null, clone_len: 0,
         span_st: 0 - 1, sp_elem: mlg_alloc_i32(MLG_MAX_FNS), sp_node: mlg_alloc_i32(MLG_MAX_FNS),
-        nsp: 0, i64_ft: AST_NONE, sft: mlg_alloc_i32(9),
+        nsp: 0, i64_ft: AST_NONE, sft: mlg_alloc_i32(11),
         clo_st: 0 - 1, lam_buf: malloc(MLG_SIDE_CAP as i64), lam_len: 0,
         cb_buf: malloc(MLG_SIDE_CAP as i64), cb_len: 0,
         cb_fn: mlg_alloc_i32(MLG_MAX_FNS), ncb: 0, nlambda: 0,
