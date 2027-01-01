@@ -97,7 +97,7 @@ export function star_click() { hero_star_click(&hero.star, false) }
 # ---- Bars ----------------------------------------------------------------------
 
 export function bench_start() { bench = lasting<BenchState>(bench_new("")) }
-export function bench_size(w: f32, h: f32, dpr: f32) { bench.w = w bench.h = h bench.dpr = minf(2.0, dpr) }
+export function bench_size(w: f32, h: f32, dpr: f32, phone: i32) { bench.w = w bench.h = h bench.dpr = minf(2.0, dpr) bench.phone = phone == 1 }
 export function bench_pick(tab: i32) { stage_bench_pick(bench, tab as u32) }
 export function bench_tick(ms: f32) {
     let dt: f32 = ms / 1000.0
@@ -194,6 +194,46 @@ export function drum_tap(id: i32) -> bool {
     drum.tapped = id as u32
     drum.tap_age = 0.0
     return (drum.rows[drum.beat as i32][row] & bit) != 0
+}
+
+# Render a mono hit at 48 kHz. The browser resamples on playback.
+let mut hit_samples: [f32; 13440] = [0.0; 13440]
+export function drum_samples() -> ptr<f32> { return &hit_samples[0] }
+export function drum_render(row: i32) -> i32 {
+    if row < 0 or row > 3 { return 0 }
+    let lengths: array<i32, 4> = [13440, 7680, 2400, 10560]
+    let levels: array<f64, 4> = [0.5, 0.22, 0.12, 0.16]
+    let n: i32 = lengths[row]
+    let mut phase: f64 = 0.0
+    let mut pitch: f64 = 1.0
+    let mut noise: u32 = 173
+    let mut low: f64 = 0.0
+    for i in 0 to n {
+        let left: f64 = 1.0 - (i as f64) / (n as f64)
+        let mut sample: f64 = 0.0
+        if row == 0 or row == 3 {
+            let hz: f64 = if row == 0 { 44.0 + 106.0 * pitch } else { 78.0 + 4.0 * pitch }
+            phase += hz / 48000.0
+            if phase >= 1.0 { phase -= 1.0 }
+            pitch *= 0.9992
+            sample = sin(6.283185307179586 * phase)
+            if row == 3 {
+                sample = if phase < 0.25 { phase * 4.0 } else { if phase < 0.75 { 2.0 - phase * 4.0 } else { phase * 4.0 - 4.0 } }
+            }
+        } else {
+            noise = noise * 1664525 + 1013904223
+            let white: f64 = (noise as f64) / 2147483648.0 - 1.0
+            let cutoff: f64 = if row == 1 { 0.11 } else { 0.57 }
+            low += cutoff * (white - low)
+            sample = white - low
+        }
+        hit_samples[i] = (sample * levels[row] * left * left * left) as f32
+    }
+    return n
+}
+
+export function drum_neighbor(id: i32, dx: i32, dy: i32) -> i32 {
+    return ((id / 8 + dy + 4) % 4) * 8 + (id + dx + 8) % 8
 }
 
 export function drum_row(row: i32) -> i32 { return drum.rows[drum.beat as i32][row] as i32 }
@@ -351,6 +391,10 @@ export function graph_tick(ms: f32) {
 
 # ---- Months ------------------------------------------------------------------------------------
 
+export function months_quarter(v: i32) -> i32 {
+    if v < 1 or v > 12 { return 0 }
+    return (v + 2) / 3
+}
 export function months_start() { months = lasting<RefineState>(refine_new("")) }
 export function months_size(w: f32, h: f32, dpr: f32) { months.w = w months.h = h months.dpr = dpr }
 export function months_go(value: i32) {

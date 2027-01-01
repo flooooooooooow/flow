@@ -9,9 +9,12 @@ Regeneration compiles the seed with the system C compiler, asks it to bundle
 outputs match. The seed remains stable while the generated snapshot changes.
 The normal build uses the checked-in snapshot and needs only a C compiler.
 
-The seed derives from Flow commit `85bc44466`, with its trailing blank line
+The seed derives from Flow commit `30698a195`, with its trailing blank lines
 normalized. Its SHA-256 is
-`be4d6ee6f7f50c6e24832f886b726510118489f528ab979889a346ea22fd4693`.
+`4a712e1993558ff99d9819b8c41ba2193664a2e94410a96c8fadf7a2790a7674`.
+It replaced the seed from `85bc44466` on 2026-12-31. That one could write at
+most 4 MiB of C, and the compiler had reached 4,187,732 bytes. This one can
+write 64 MiB. The old seed built it.
 The seed can be rotated when it can no longer compile the current compiler
 sources. A rotation changes the seed, its checksum and this revision record in
 one reviewed change. It must pass the same offline and fixed-point proofs as

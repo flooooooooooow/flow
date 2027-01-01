@@ -1,0 +1,5 @@
+# Bad info
+
+```flow no-run=" "
+function main() -> i32 { return 0 }
+```

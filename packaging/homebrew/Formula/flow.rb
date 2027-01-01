@@ -19,13 +19,15 @@ class Flow < Formula
     mkdir_p "build/cli"
     system ENV.cc, "-O2", "-w", "-o", "compiler/build/flowc_bootstrap",
            "compiler/bootstrap/flowc_stage_a.c", "-lm"
-    system "env",
-           "FLOWC_BUNDLE=1",
-           "FLOWC_DIR=.",
-           "FLOWC_TYPECHECK=1",
-           "FLOWC_IN=tools/flow_cli/main.flow",
-           "FLOWC_OUT=#{buildpath}/build/cli/flow.c",
-           "./compiler/build/flowc_bootstrap"
+    with_env(
+      FLOWC_BUNDLE:    "1",
+      FLOWC_DIR:       ".",
+      FLOWC_TYPECHECK: "1",
+      FLOWC_IN:        "tools/flow_cli/main.flow",
+      FLOWC_OUT:       "#{buildpath}/build/cli/flow.c",
+    ) do
+      system "./compiler/build/flowc_bootstrap"
+    end
     system ENV.cc, "-O1", "-w", "-o", "build/cli/flow", "build/cli/flow.c", "-lm"
     rm "build/cli/flow.c"
 
@@ -51,7 +53,7 @@ class Flow < Formula
     chmod 0555, libexec/"build"
 
     cc = OS.mac? ? "cc" : ENV.cc
-    path_prefix = OS.linux? ? "#{Formula["gcc"].opt_bin}:" : ""
+    path_prefix = OS.linux? ? "#{formula_opt_bin("gcc")}:" : ""
 
     # Compiled programs go under the user cache; FLOW_BUILD_ROOT stays
     # overridable. On Linux, put Homebrew gcc on PATH and pin CC.

@@ -1,72 +1,135 @@
-# ACTIONS-INTENDED: restores the flowc and flow CLI binaries that ci.yml jobs share.
+# ACTIONS-INTENDED: restores the flowc and flow CLI binaries that the workflows share.
 name: Restore flow build cache
 description: >-
-  Restore compiler/build/flowc_bootstrap, build/cli/flow and
-  build/flow-tools/flowc, keyed on the content of every file they are built
-  from, and mark them current so the flow stub and `flow tool` reuse them.
+  Restore the compiler built from compiler/src with its generated C, and the
+  flow CLI, each keyed on the content of every file it is built from. Mark
+  them current so the flow stub and `flow tool` reuse them.
+
+inputs:
+  build:
+    description: >-
+      What to do when the compiler is not in the cache. 'true' builds and
+      saves it. 'false' leaves the job to build what it needs.
+    default: 'true'
 
 outputs:
   cache-hit:
-    description: "'true' when the binaries were restored"
-    value: ${{ steps.restore.outputs.cache-hit }}
-  key:
-    description: The cache key, for the job that saves it
-    value: ${{ steps.key.outputs.key }}
-  paths:
-    description: The cached paths, one per line
-    value: ${{ steps.key.outputs.paths }}
+    description: "'true' when the compiler was restored"
+    value: ${{ steps.compiler.outputs.cache-hit }}
 
 runs:
   using: composite
   steps:
-    # The key covers the inputs of all three binaries: compiler sources, the
-    # pinned seed and checksum, the bootstrap script, the stub that builds the
-    # CLI, the CLI sources and everything they can import (lib/ and
-    # compiler/src/bytebuf.flow), plus the runner image and
-    # the C compiler that built them. There are no restore-keys: a binary is
-    # only ever restored for exactly the sources it was built from.
+    # Three entries, so that a change rebuilds only what it reaches:
+    #   seed      the pinned seed, compiled. It changes when the seed rotates.
+    #   compiler  flowc and the C it emits for itself. Its inputs are
+    #             compiler/src, the seed, the bootstrap script and the two
+    #             standard modules that compiler/src imports.
+    #             `./flow tool ci_gating` fails when an import is missing here.
+    #   cli       the flow command, which also reads tools/flow_cli and lib/.
+    # Every key holds the runner image and the C compiler. There are no
+    # restore-keys: a binary is only restored for the sources it was built from.
     - id: key
       shell: bash
       run: |
         cc_id="$(cc --version 2>/dev/null | head -n 1 | sha256sum | cut -c1-16)"
-        echo "key=flow-bin-v2-${ImageOS:-unknown}-${RUNNER_ARCH}-${cc_id}-${{ hashFiles('flow', 'compiler/src/**', 'compiler/bootstrap/flowc_seed.c', 'compiler/bootstrap/flowc_seed.sha256', 'compiler/bootstrap/flowc_seed.version', 'compiler/scripts/bootstrap_from_c.sh', 'tools/flow_cli/**', 'lib/**') }}" >> "$GITHUB_OUTPUT"
+        host="${ImageOS:-unknown}-${RUNNER_ARCH}-${cc_id}"
+        compiler="${{ hashFiles('compiler/src/**', 'compiler/bootstrap/flowc_seed.c', 'compiler/bootstrap/flowc_seed.sha256', 'compiler/bootstrap/flowc_seed.version', 'compiler/scripts/bootstrap_from_c.sh', '.github/actions/flow-bin-cache/action.yml', 'lib/stdlib/process.flow', 'lib/stdlib/bytebuf.flow') }}"
         {
-          echo "paths<<EOF"
-          echo "compiler/build/flowc_bootstrap"
-          echo "build/cli/flow"
-          echo "build/flow-tools/flowc"
-          echo "EOF"
+          echo "seed=flow-seed-v1-${host}-${{ hashFiles('compiler/bootstrap/flowc_seed.c') }}"
+          echo "compiler=flow-compiler-v1-${host}-${compiler}"
+          echo "cli=flow-cli-v1-${host}-${compiler:0:20}-${{ hashFiles('flow', 'tools/flow_cli/**', 'lib/**') }}"
         } >> "$GITHUB_OUTPUT"
 
-    - id: restore
+    - id: compiler
       uses: actions/cache/restore@v6
       with:
-        path: ${{ steps.key.outputs.paths }}
-        key: ${{ steps.key.outputs.key }}
+        path: |
+          compiler/build/flowc_bootstrap
+          compiler/bootstrap/flowc_stage_a.c
+          compiler/bootstrap/flowc_stage_a.srchash
+        key: ${{ steps.key.outputs.compiler }}
 
-    # A restored file keeps the mtime it had when it was saved, which is
-    # older than this checkout, so the stub and `flow tool` would rebuild
-    # it. The key matched the content of every input, so it is current.
-    # The restored flowc_bootstrap was regenerated from this compiler/src,
-    # so the stamp says so and the flow command takes that binary.
-    - if: steps.restore.outputs.cache-hit == 'true'
-      shell: bash
-      run: |
-        touch compiler/build/flowc_bootstrap build/cli/flow build/flow-tools/flowc
-        (cd compiler/src && LC_ALL=C && cksum *.flow) | cksum > compiler/bootstrap/flowc_stage_a.srchash
-        echo "flow build cache: restored flowc_bootstrap, the flow CLI and the tool flowc"
+    - id: seed
+      if: steps.compiler.outputs.cache-hit != 'true' && inputs.build == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          compiler/build/flowc_seed
+          compiler/build/flowc_seed.id
+        key: ${{ steps.key.outputs.seed }}
 
-    - if: steps.restore.outputs.cache-hit != 'true'
+    # The checked-in snapshot must still compile these sources. That check
+    # has its own files, so it runs beside the regeneration. A self-hosted
+    # runner has memory for one at a time.
+    - if: steps.compiler.outputs.cache-hit != 'true' && inputs.build == 'true'
       shell: bash
+      env:
+        CFLAGS: -O1 -fwrapv
       run: |
         chmod +x ./flow compiler/scripts/*.sh
-        ./compiler/scripts/bootstrap_from_c.sh
-        env -u FLOWC_IN -u FLOWC_OUT "$(./flow tool compiler/scripts/flowc_host.flow)"
-        ./compiler/scripts/bootstrap_from_c.sh --regen
-        ./flow tool --path python_ratchet
+        mkdir -p compiler/build
+        cp compiler/bootstrap/flowc_stage_a.c "$RUNNER_TEMP/snapshot.c"
+        log="$RUNNER_TEMP/snapshot-check.log"
+        check=(env "BOOT_C=$RUNNER_TEMP/snapshot.c" ./compiler/scripts/bootstrap_from_c.sh --check-snapshot)
+        if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+          "${check[@]}" > "$log" 2>&1 || { cat "$log"; exit 1; }
+          ./compiler/scripts/bootstrap_from_c.sh --regen
+        else
+          "${check[@]}" > "$log" 2>&1 &
+          pid=$!
+          ./compiler/scripts/bootstrap_from_c.sh --regen
+          wait "$pid" || { cat "$log"; exit 1; }
+        fi
+        tail -n 2 "$log"
 
-    - if: steps.restore.outputs.cache-hit != 'true'
+    - if: steps.compiler.outputs.cache-hit != 'true' && inputs.build == 'true' && steps.seed.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
+      continue-on-error: true
       with:
-        path: ${{ steps.key.outputs.paths }}
-        key: ${{ steps.key.outputs.key }}
+        path: |
+          compiler/build/flowc_seed
+          compiler/build/flowc_seed.id
+        key: ${{ steps.key.outputs.seed }}
+
+    - if: steps.compiler.outputs.cache-hit != 'true' && inputs.build == 'true'
+      uses: actions/cache/save@v6
+      continue-on-error: true
+      with:
+        path: |
+          compiler/build/flowc_bootstrap
+          compiler/bootstrap/flowc_stage_a.c
+          compiler/bootstrap/flowc_stage_a.srchash
+        key: ${{ steps.key.outputs.compiler }}
+
+    - id: cli
+      if: steps.compiler.outputs.cache-hit == 'true' || inputs.build == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: build/cli/flow
+        key: ${{ steps.key.outputs.cli }}
+
+    # Restored files keep the time they were saved, which is older than this
+    # checkout. Each key matched the content of every input, so they are
+    # current: touch them in the order they depend on each other. `flow tool`
+    # uses the same compiler under its own name.
+    - if: steps.compiler.outputs.cache-hit == 'true' || inputs.build == 'true'
+      shell: bash
+      run: |
+        mkdir -p build/flow-tools build/cli
+        touch compiler/bootstrap/flowc_stage_a.c compiler/bootstrap/flowc_stage_a.srchash
+        touch compiler/build/flowc_bootstrap
+        cp compiler/build/flowc_bootstrap build/flow-tools/flowc
+        if [[ "${{ steps.cli.outputs.cache-hit }}" == true ]]; then
+          touch build/cli/flow
+        else
+          chmod +x ./flow
+          ./flow version
+        fi
+
+    - if: (steps.compiler.outputs.cache-hit == 'true' || inputs.build == 'true') && steps.cli.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      continue-on-error: true
+      with:
+        path: build/cli/flow
+        key: ${{ steps.key.outputs.cli }}

@@ -12,7 +12,7 @@ const INPUTS: string = "runner.flow subject.flow dependency.flow runtime.c flow_
 # Includes the Windows profiling and host-IO prelude, and the flow_mem_off
 # test of the memory profiler hooks, and the FLOW_CHECKED_ONCE macro. Channel
 # bodies are unchanged.
-const LAYOUT_HASH: string = "bcc6cb9044a4ab9b2984eccfe0f2d4ece17a3c8656df249f3bd20371df227a4d"
+const LAYOUT_HASH: string = "a18094017869acff5b1e1b37575998017888693acbe1222bcd51967d05d35f5a"
 const TAIL_ADVANCE: string = "  ch->tail = FLOW_CHECKED_MOD(((ch->tail + 1)), (ch->capacity));"
 const STALLED_TAIL: string = "  ch->tail = ch->tail;"
 const CLOSED_RECV: string = "  if (ch->closed || ch->size == 0) {"

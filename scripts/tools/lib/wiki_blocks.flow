@@ -163,7 +163,7 @@ function wk_shlex(info: string, err: ptr<string>) -> ptr<StrList> {
 }
 
 function wk_known_key(key: string) -> bool {
-    return ft_eq(key, "ignore") or ft_eq(key, "preamble") or ft_eq(key, "from") or ft_eq(key, "id") or ft_eq(key, "uses")
+    return ft_eq(key, "ignore") or ft_eq(key, "no-run") or ft_eq(key, "preamble") or ft_eq(key, "from") or ft_eq(key, "id") or ft_eq(key, "uses")
 }
 
 function wk_known_flag(flag: string) -> bool {
@@ -201,6 +201,10 @@ function wk_parse_info(bl: ptr<WkBlocks>, info: string) -> string {
             }
             if ft_eq(key, "ignore") {
                 ignore_reason = value
+            }
+            if ft_eq(key, "no-run") and ft_len(uc_strip(value)) == 0 {
+                bl[0].error = "InfoStringError: no-run= needs a written reason in " + ft_repr(info)
+                return null as string
             }
         } elif wk_known_flag(uc_lower_str(word)) == false {
             bl[0].error = "InfoStringError: unknown flag " + ft_repr(word) + " in " + ft_repr(info)

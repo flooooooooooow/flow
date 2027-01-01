@@ -1,4 +1,4 @@
-// The slips with Blood's code, and the pictures that stand up from the page.
+// The slips with Blood's code, and the extended examples.
 const plain = (n) => (n === 0 ? '0' : n < 0.1 ? n.toFixed(3) : n < 100 ? n.toFixed(2).replace(/\.?0+$/, '') : n.toFixed(1));
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -50,14 +50,6 @@ export function slips(still) {
     follow(card);
   }
 
-  // The first slip on screen shows itself once, so the tabs explain themselves.
-  if (still.matches || !cards.length) return;
-  new IntersectionObserver(([e], me) => {
-    if (!e.isIntersecting) return;
-    me.disconnect();
-    cards[0].classList.add('vs-peek');
-    cards[0].addEventListener('animationend', () => cards[0].classList.remove('vs-peek'), { once: true });
-  }, { threshold: 0.6 }).observe(cards[0]);
 }
 
 // The listing that belongs to the chosen tab of the section.
@@ -104,12 +96,13 @@ const SHOWS = [
 
 export function pictures({ flow, said, part, ratio, still }) {
   document.querySelectorAll('.pop-stage').forEach((stage) => picture(stage));
-  stand([...document.querySelectorAll('.next')], still);
+
 
   // Each picture is drawn by pop_draw in ../art/pop.flow.
   function picture(stage) {
     const which = Number(stage.dataset.show), show = SHOWS[which];
     const canvas = stage.querySelector('canvas'), knob = stage.querySelector('input'), out = stage.querySelector('output');
+    const trace = stage.querySelector('.slider-call');
     let told = 0;
     const means = () => { stage.querySelector('.pop-means').textContent = show.means(Number(knob.value)); };
     const me = part(canvas, {
@@ -117,7 +110,8 @@ export function pictures({ flow, said, part, ratio, still }) {
       tick: (ms, now) => {
         if (!canvas.clientWidth) return;
         flow.pop_draw(which, canvas.clientWidth, canvas.clientHeight, ratio(), ms, Number(knob.value));
-        if (now - told > 160 || now < told) { told = now; out.textContent = show.says(said()); }
+        if (now - told > 160 || now < told) { told = now; out.textContent = show.says(said());
+          if (trace.parentElement.open) trace.textContent = 'pop_draw(' + [which, canvas.clientWidth, canvas.clientHeight, ratio(), ms, Number(knob.value)].join(', ') + ')'; }
       },
     });
     knob.addEventListener('input', () => {
@@ -129,23 +123,6 @@ export function pictures({ flow, said, part, ratio, still }) {
     means();
     show.turn?.(flow, Number(knob.value));
   }
-}
-
-// A demo lies flat in the page and stands up as it is scrolled to.
-function stand(all, still) {
-  if (still.matches) return;
-  let asked = false;
-  const look = () => {
-    asked = false;
-    for (const el of all) {
-      const top = el.offsetParent.getBoundingClientRect().top + el.offsetTop;
-      el.style.setProperty('--q', clamp((innerHeight * 0.98 - top) / (innerHeight * 0.34), 0, 1).toFixed(3));
-    }
-  };
-  const ask = () => { if (!asked) { asked = true; requestAnimationFrame(look); } };
-  addEventListener('scroll', ask, { passive: true });
-  addEventListener('resize', ask);
-  look();
 }
 
 // ---- Ways to run the heart -----------------------------------------------------

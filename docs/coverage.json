@@ -231,6 +231,7 @@
     "stdlib:https": "library/http.md",
     "stdlib:interrupt": "library/stdlib-api.md",
     "stdlib:io": "library/stdlib-api.md",
+    "stdlib:json_index": "library/stdlib-api.md",
     "stdlib:json_path": "library/json-path.md",
     "stdlib:json_pull": "library/stdlib-api.md",
     "stdlib:keys": "library/tiny-pointers.md",

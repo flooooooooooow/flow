@@ -2,33 +2,41 @@
 # blood-lang.org/examples.blood.txt).
 #
 # Blood loads 32 bytes with `std.simd.u8x32` and compares them at once.
-# `U8x32` from `lib/stdlib/simd.flow` is the same block: `u8x32_eq` compares
-# 32 bytes and `u8x32_any` tests the result once. Each is a fixed loop that
-# clang turns into vector compares. README.md shows how to read the
-# generated assembly.
+# `vec32<u8>` is the same block in Flow, and `==` compares all 32. The load
+# takes the span and a position. It stops the program when any of the 32
+# bytes is outside the span. README.md shows how to read the assembly.
 
-import "stdlib/simd.flow"
-
-function has_byte(data: ptr<u8>, len: i32, b: u8) -> bool {
-    let needle: U8x32 = u8x32_splat(b)
-    let mut pos: i32 = 0
-    while pos + 32 <= len {
-        if u8x32_any(u8x32_eq(u8x32_load(&data[pos]), needle)) { return true }
-        pos = pos + 32
+function has_byte(data: span<u8>, b: u8) -> bool {
+    let needle = b as vec32<u8>
+    let mut pos = 0
+    while pos + 32 <= data.len {
+        if vec_any(vec_load<vec32<u8>>(data, pos) == needle) { return true }
+        pos += 32
     }
-    while pos < len {
+    while pos < data.len {
         if data[pos] == b { return true }
-        pos = pos + 1
+        pos += 1
     }
     return false
 }
 
 function main() -> i32 {
     # "SIMD finds a byte in the vector and the tail"
-    let data: ptr<u8> = "abcdefghijklmnopqrstuvwxyz0123456" as ptr<u8>
-    if !has_byte(data, 33, 97) { return 1 }    # 'a', in the block
-    if !has_byte(data, 33, 54) { return 2 }    # '6', in the tail
-    if has_byte(data, 33, 33) { return 3 }     # '!', absent
+    let text: ptr<u8> = "abcdefghijklmnopqrstuvwxyz0123456" as ptr<u8>
+    let data: span<u8> = text[0..33]
+    if !has_byte(data, 97) { return 1 }    # 'a', in the block
+    if !has_byte(data, 54) { return 2 }    # '6', in the tail
+    if has_byte(data, 33) { return 3 }     # '!', absent
+    # For each prefix, put the only match immediately outside it, then inside.
+    let mut bytes: [u8; 99] = [0; 99]
+    for offset in 0 to 32 {
+        for n in 0 to 66 {
+            bytes[offset + n] = 255
+            if has_byte(bytes[offset..offset + n], 255) { return 4 }
+            if !has_byte(bytes[offset..offset + n + 1], 255) { return 5 }
+            bytes[offset + n] = 0
+        }
+    }
     println("has_byte: block and tail both searched")
     return 0
 }

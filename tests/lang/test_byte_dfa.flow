@@ -107,6 +107,22 @@ function check_pattern(pattern: string, which: i32) -> i32 {
         }
     }
     if bd_count_lines(d, all, total) != matching { return which * 10 + 6 }
+    # An input longer than a span is searched in windows that end on a
+    # newline. Small windows find the same lines.
+    let whole: i32 = d.window
+    for size in 160 to 176 {
+        d.window = size
+        if bd_count_lines(d, all, total) != matching { return which * 10 + 6 }
+    }
+    let mut at: i64 = 0
+    while at >= 0 {
+        let small: i64 = bd_find(d, all, at, total)
+        d.window = whole
+        if small != bd_find(d, all, at, total) { return which * 10 + 6 }
+        d.window = 160
+        at = if small < 0 { small } else { small + 1 }
+    }
+    d.window = whole
 
     # Walk the lines one at a time: each hit is a whole line, in order.
     let mut pos: i64 = 0
@@ -128,7 +144,7 @@ function check_pattern(pattern: string, which: i32) -> i32 {
 }
 
 function main() -> i32 {
-    let patterns: array<string, 19> = [
+    let patterns: array<string, 24> = [
         "svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}",
         "ERROR",
         "ab+c",
@@ -147,9 +163,14 @@ function main() -> i32 {
         "c.*ms=8",
         "e.*aa",
         "d.*abcab[xy]",
-        "x.*a(a|b)*c"
+        "x.*a(a|b)*c",
+        "[a-c]+ms=[89]",
+        "a.*svc-[01]{2}.*e",
+        "(ab|cd).*ms=\\d{2}",
+        "[ab]*svc-0[0-9]?x",
+        "(a|b)+[c-e][c-e]x"
     ]
-    for k in 0 to 19 {
+    for k in 0 to 24 {
         let rc: i32 = check_pattern(patterns[k], k + 1)
         if rc != 0 { return rc }
     }
@@ -168,6 +189,13 @@ function main() -> i32 {
     # After the `a` of `a(a|b)*c` one byte moves on, `c`, but `b` stays put
     # where a matcher of `ac` would start again: no literal.
     if bd_literal_skips(bd_compile("x.*a(a|b)*c")) != 0 { return 209 }
+    # The search starts from the part that says the most: `ms=[89]` and two
+    # digits here. A pattern that is one literal keeps the scan for it, and
+    # two single letters say too little.
+    if bd_part_len(bd_compile("svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}")) != 6 { return 210 }
+    if bd_part_len(lit) != 0 { return 211 }
+    if bd_part_len(bd_compile("a.*b")) != 0 { return 212 }
+    if bd_part_len(bd_compile("[a-c]+ms=[89]")) != 4 { return 213 }
     # A match does not cross a newline.
     let two: ptr<u8> = "ab\ncd" as ptr<u8>
     if bd_find(bd_compile("b.*c"), two, 0, 5) >= 0 { return 204 }

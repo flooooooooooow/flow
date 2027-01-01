@@ -90,7 +90,7 @@
 <div class="vs-flow"><div class="ic-diff">{{edits}}</div></div>
 <ul class="vs-why">
   <li>flowc keeps the parse of each module and the check of each function.</li>
-  <li>building this program again reads 18 stored records and parses nothing.</li>
+  <li>building this program again finds every parse it needs on disk and parses nothing.</li>
   <li>flowc is written in Flow. it compiles itself on every change, and the outputs have to match.</li>
 </ul>
 <!-- card: refinements -->
@@ -139,17 +139,25 @@
 <!-- card: proof -->
 <div class="vs-flow">{{code bytes}}</div>
 <ul class="vs-why">
-  <li><code>U8x32</code> is a struct in the standard library. clang turns it into vector compares.</li>
-  <li>blood is ahead here: it checks a wide load for you. in Flow the loop's length test is yours to get right.</li>
+  <li><code>vec32&lt;u8&gt;</code> is a type, so <code>==</code> compares 32 bytes at once.</li>
+  <li>the load takes the span, and stops if any of the 32 bytes is outside it.</li>
 </ul>
 <!-- next: bench -->
-<h3>blood's lead over the same libraries: what its page says, and what this Mac measured.</h3>
+<h3>Blood's own programs against Flow's, on a rented AMD EPYC</h3>
+<div class="claims claims-wide">{{x86}}<p>medians of 20 alternating pairs, both sides built for x86-64-v3. a second run named the same leader in every row. <a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-x86-a">every pair and version</a>.</p></div>
+<h3>Historical results on one Mac</h3>
 <div class="claims">{{claims}}</div>
 <ul class="vs-why">
+  <li><a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31">every pair, input and command</a> behind the ms rows. Blood is ahead on regex there. Flow is ahead on both queries and on <a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-decimals">decimals</a>. the Mac was busy.</li>
+  <li>Flow maps the decimals file and Blood reads it into a buffer. over twenty passes that hardly counts. there the two parsers are level on the Mac, and blood's is 8% ahead of the MLIR build on the EPYC.</li>
   <li>two leads came out smaller here, simdjson and libjpeg-turbo. two came out larger, and ripgrep held.</li>
   <li>blood's benchmark repo names a cloud AMD EPYC and this is an M4 Max, which moves all five.</li>
-  <li>Flow took Blood's table layouts and parsers, with credit, and moved level or ahead. the lead belonged to the algorithm.</li>
-  <li>most of the JSON row is a checksum, and Flow's test program skips a copy that Blood's makes.</li>
+  <li>Flow took Blood's table layouts and parsers, with credit.</li>
+  <li>a row is level when the runs do not settle who is ahead.</li>
+  <li>most of the JSON row is a checksum. the two test programs do not write it the same way, and Flow's skips a copy that Blood's makes.</li>
+  <li>Flow's test programs read through raw pointers, which nothing checks. Blood's are checked. checked Flow versions are next.</li>
+  <li>the size tab is six small functions. Blood's page claims 1.36x over Rust for six bigger workloads, which Flow has not built yet.</li>
+  <li>the library tabs and the cycle rows are best runs of Blood 0.0.28 and of Flow at 08984b873, 03d0eebe2 and 52805ba2a, December 2026.</li>
 </ul>
 <!-- who -->
 <section id="who" class="bs-band"><div class="bs-rail"><h2>who flow is for</h2><p>people who think in more than one way.</p></div>
@@ -240,7 +248,7 @@ PASS metal examples/heart/thousand.flow</div><p class="way-why">one heart on eac
     </ul><p>around it an ecosystem is starting: a package registry, and a compiler written in Flow. it is early, and there is room to build the piece you wish existed.</p></div>
     <div><h3>what is blood good for?</h3>
       <p class="who-nothing">nothing, when you have flow.</p>
-      <p>fine. it has a native UI library, it checks wide loads, and it checks moves against views. we have seen them. they are on the list.</p>
+      <p>fine. it has a native UI library, and it checks moves against views. we have seen both. they are on the list.</p>
       <p>it also wrote some lovely table layouts. we took those.</p></div>
   </div>
   <div class="who-thanks"><h3>thank you, blood</h3>

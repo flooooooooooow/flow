@@ -1,10 +1,9 @@
-# effects-mode: permissive
 # Effects-native concurrency — ThreadedAsync over real pthreads
 # Run: ./flow run examples/concurrency/threaded_async.flow
 
 import "stdlib/async.flow"
 
-function fetch_all(n: i32) -> i32 {
+function fetch_all(n: i32) -> i32 with Async {
     let mut total: i32 = 0
     for i in 0 to n {
         async_spawn(i)

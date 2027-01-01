@@ -1,7 +1,7 @@
 # Blood's examples in Flow
 
 [Blood](https://blood-lang.org/) publishes eleven checked examples. This
-directory ports each of them to Flow, then adds five programs that go
+directory ports each of them to Flow, then adds seven programs that go
 further.
 
 [Flow vs Blood](../../docs/comparisons/blood.md) shows each one beside its
@@ -14,6 +14,8 @@ assertions of the Blood test, with the same values. `airlock.flow`, `vault.flow`
 runs them.
 
 ## Running
+
+Run `./flow tool blood_compare` to list complete file lengths, check the generated page and run the Flow ports. The command checks local examples. It does not time Blood.
 
 ```
 flow test --project examples/blood/airlock.flow
@@ -63,7 +65,7 @@ It needs `emcc`. With `--check` it needs only a C compiler, and fails when
 
 Blood's `examples` file holds three programs. They are three files here.
 
-## Six more
+## Seven more
 
 | Program | What it adds |
 | --- | --- |
@@ -85,7 +87,6 @@ These started here and now live in the standard library.
 | `lib/stdlib/modelcheck.flow` | Breadth-first search over a model's states. Returns a proof, or the shortest path to a broken state. |
 | `lib/stdlib/proptest.flow` | A tape of random choices, a runner, and a shrinker that drops and lowers choices while the property still fails. |
 | `lib/stdlib/tasks.flow` | Tasks on a virtual clock under four rules, with cancellation and cleanup. |
-| `lib/stdlib/simd.flow` | `U8x32`, a block of 32 bytes: load, splat, compare, any, count, first. |
 
 ## What Flow derives
 
@@ -111,7 +112,7 @@ questions are in [Questions.md](../../docs/project/Questions.md).
 | `layer` with fields and parameters | A `capability` with its state in module statics |
 | `fails { IoError }` with `?` | `enum Result<T, E>` declared in the file. `?` reads an `Ok` and returns an `Err`. An effect row has no `fails` clause |
 | `test "..." (seed, random)` with shrinking | `prop_check` from `lib/stdlib/proptest.flow`, with `@derive(Draw, Show)` on the enum |
-| `std.simd.u8x32` | `U8x32` from `lib/stdlib/simd.flow`: fixed 32-byte loops that clang compiles to vector compares. Blood's is a vector type in the language |
+| `std.simd.u8x32` | `vec32<u8>`, a vector type in the language. `vec_load` from a span checks all 32 bytes |
 | `-> view str` with a lifetime check | The view is returned. In strict mode a `span` of a local cannot leave its function, through calls in the same module. A `string` is unchecked |
 
 Blood's home page also shows a drum machine on its UI library and a fluid

@@ -321,6 +321,14 @@ export function flowc_host(root: string) -> string {
     if s_len(given) > 0 {
         return given
     }
+    # The stamp says that the bootstrap C is what this compiler/src emits for
+    # itself. Its binary is then the compiler asked for.
+    if is_file(root + "/" + BOOT_STAMP) and not flowc_snapshot_lags(root) {
+        let current: string = flowc_ensure(root, true)
+        if s_len(current) > 0 {
+            return under(root, current)
+        }
+    }
     let files: ptr<ProcStrs> = sl_of1(root + "/" + BOOT_C)
     sl_extend(files, glob_sorted(root + "/compiler/src", ".flow"))
     let key: string = cksum_key(files)

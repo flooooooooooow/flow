@@ -3,12 +3,13 @@
 # The parser reads one event at a time from a buffer and allocates nothing.
 # A key or a string is reported as the bytes between its quotes, with a flag
 # that says whether any of them is an escape. Text with no escape can be used
-# where it lies. `json_pull_text` writes the unescaped bytes of the others.
+# where it lies. The buffer is a span, so a read past its end stops the
+# program. `json_pull_text` writes the unescaped bytes of the others.
 #
-#   let mut p: JsonPull = json_pull_new(buf, n)
+#   let mut p: JsonPull = json_pull_new(buf[0..n])
 #   let mut ev: i32 = json_pull_next(&p)
 #   while ev != JP_END and ev != JP_ERROR {
-#       if ev == JP_STRING { use(&buf[p.at], p.len) }
+#       if ev == JP_STRING { use(p.buf[p.at..p.at + p.len]) }
 #       ev = json_pull_next(&p)
 #   }
 #
@@ -49,7 +50,8 @@ const JP_S_AFTER_ARR: i32 = 5
 const JP_S_DONE: i32 = 6
 
 export struct JsonPull {
-    buf: ptr<u8>,
+    buf: span<u8>,
+    # Its length.
     n: i64,
     # Offset of the next byte to read.
     pos: i64,
@@ -66,10 +68,10 @@ export struct JsonPull {
     kinds: [u8; 1024]
 }
 
-export function json_pull_new(buf: ptr<u8>, n: i64) -> JsonPull {
+export function json_pull_new(buf: span<u8>) -> JsonPull {
     let mut p: JsonPull
     p.buf = buf
-    p.n = n
+    p.n = buf.len as i64
     p.pos = 0
     p.at = 0
     p.len = 0
@@ -81,8 +83,11 @@ export function json_pull_new(buf: ptr<u8>, n: i64) -> JsonPull {
 }
 
 @always_inline
-function jp_word(buf: ptr<u8>, p: i64) -> u64 {
-    return (buf[p] as u64) | ((buf[p + 1] as u64) << 8) | ((buf[p + 2] as u64) << 16) | ((buf[p + 3] as u64) << 24) | ((buf[p + 4] as u64) << 32) | ((buf[p + 5] as u64) << 40) | ((buf[p + 6] as u64) << 48) | ((buf[p + 7] as u64) << 56)
+function jp_word(buf: span<u8>, p: i64) -> u64 {
+    let mut w: u64 = 0
+    let word: span<u8> = buf[p..p + 8]
+    memcpy((&w) as ptr<u8>, &word[0], 8)
+    return w
 }
 
 # The top bit of each byte of w that ends a run of plain string bytes: a
@@ -99,29 +104,17 @@ function jp_stops(w: u64) -> u64 {
 # What the 64 bytes at buf[i] hold: bit 0 for a quote, a control character
 # or a byte above 0x7F, bit 1 for a backslash.
 @always_inline
-function jp_block_flags(buf: ptr<u8>, i: i64) -> i32 {
-    let mut hit: i32 = 0
-    let mut slash: i32 = 0
-    let mut k: i64 = 0
-    while k < 64 {
-        let b: u8 = buf[i + k]
-        # Signed bytes below 32 include every non-ASCII byte.
-        hit = hit | ((b == 0x22) as i32) | (((b as i8) < 0x20) as i32)
-        slash = slash | ((b == 0x5C) as i32)
-        k = k + 1
-    }
-    return hit | (slash << 1)
+function jp_block_flags(buf: span<u8>, i: i64) -> i32 {
+    let v = vec_load<vec64<u8>>(buf, i)
+    let stop = (v < (32 as vec64<u8>)) | (v >= (128 as vec64<u8>)) | (v == (34 as vec64<u8>))
+    let slash = v == (92 as vec64<u8>)
+    if not vec_any(stop | slash) { return 0 }
+    return (vec_any(stop) as i32) | ((vec_any(slash) as i32) << 1)
 }
 
 @always_inline
-function jp_block_has_slash(buf: ptr<u8>, i: i64) -> bool {
-    let mut slash: i32 = 0
-    let mut k: i64 = 0
-    while k < 64 {
-        slash = slash | ((buf[i + k] == 0x5C) as i32)
-        k = k + 1
-    }
-    return slash != 0
+function jp_block_has_slash(buf: span<u8>, i: i64) -> bool {
+    return vec_any(vec_load<vec64<u8>>(buf, i) == (92 as vec64<u8>))
 }
 
 # The top bit of each byte of w that is a backslash.
@@ -135,7 +128,7 @@ function jp_slashes(w: u64) -> u64 {
 # there are not one: a stray continuation byte, an overlong form, a
 # surrogate, a code point above U+10FFFF or a sequence cut short.
 @always_inline
-function jp_utf8_len(buf: ptr<u8>, i: i64, n: i64) -> i64 {
+function jp_utf8_len(buf: span<u8>, i: i64, n: i64) -> i64 {
     let b0: i32 = buf[i] as i32
     if b0 < 0x80 {
         return 1
@@ -188,7 +181,7 @@ function jp_utf8_len(buf: ptr<u8>, i: i64, n: i64) -> i64 {
 # and leaves p.pos after the closing quote. False on an error, with p.pos
 # at the byte that is wrong.
 function jp_string(p: ptr<JsonPull>) -> bool {
-    let buf: ptr<u8> = p.buf
+    let buf: span<u8> = p.buf
     let n: i64 = p.n
     let start: i64 = p.pos + 1
     let mut i: i64 = start
@@ -201,8 +194,9 @@ function jp_string(p: ptr<JsonPull>) -> bool {
         # it, because the length of a string is hard to predict.
         let mut found: bool = false
         if i + 16 <= n {
-            let k0: i32 = bits_ctz64(jp_stops(jp_word(buf, i))) >> 3
-            let k1: i32 = bits_ctz64(jp_stops(jp_word(buf, i + 8))) >> 3
+            let two: span<u8> = buf[i..i + 16]
+            let k0: i32 = bits_ctz64(jp_stops(jp_word(two, 0))) >> 3
+            let k1: i32 = bits_ctz64(jp_stops(jp_word(two, 8))) >> 3
             let mut k: i32 = k0
             if k0 == 8 {
                 k = 8 + k1
@@ -269,7 +263,7 @@ function jp_string(p: ptr<JsonPull>) -> bool {
 
 # Read a number at p.pos. Sets at, len and integer.
 function jp_number(p: ptr<JsonPull>) -> bool {
-    let buf: ptr<u8> = p.buf
+    let buf: span<u8> = p.buf
     let n: i64 = p.n
     let start: i64 = p.pos
     let mut i: i64 = start
@@ -346,7 +340,7 @@ function jp_after_value(p: ptr<JsonPull>) -> void {
 
 @always_inline
 function jp_skip_space(p: ptr<JsonPull>) -> void {
-    let buf: ptr<u8> = p.buf
+    let buf: span<u8> = p.buf
     let n: i64 = p.n
     let mut i: i64 = p.pos
     if i < n and buf[i] > 0x20 {
@@ -376,7 +370,7 @@ function jp_skip_space(p: ptr<JsonPull>) -> void {
 # JP_NUMBER the text is `p.len` bytes at `p.buf[p.at]`.
 export function json_pull_next(p: ptr<JsonPull>) -> i32 {
     jp_skip_space(p)
-    let buf: ptr<u8> = p.buf
+    let buf: span<u8> = p.buf
     let mut st: i32 = p.state
     if st == JP_S_DONE {
         if p.pos == p.n {
@@ -497,7 +491,9 @@ export function json_pull_next(p: ptr<JsonPull>) -> i32 {
 # The last number as a double, correctly rounded.
 export function json_pull_f64(p: ptr<JsonPull>) -> f64 {
     let mut v: f64 = 0.0
-    let _used: i64 = float_parse(&p.buf[p.at], p.len, &v)
+    # The byte after the number ends it, so the parser may see the rest of the
+    # text. With 32 bytes to read it takes its short path.
+    let _used: i64 = float_parse(p.buf[p.at..p.buf.len], &v)
     return v
 }
 
@@ -514,7 +510,7 @@ function jp_hex(c: i32) -> i32 {
     return 0 - 1
 }
 
-function jp_hex4(buf: ptr<u8>, i: i64, end: i64) -> i32 {
+function jp_hex4(buf: span<u8>, i: i64, end: i64) -> i32 {
     if i + 4 > end {
         return 0 - 1
     }
@@ -532,7 +528,7 @@ function jp_hex4(buf: ptr<u8>, i: i64, end: i64) -> i32 {
 # four bytes. Sets `next` to the byte after the escape. Returns the number of
 # bytes written, or -1 for an escape that JSON does not have.
 @always_inline
-function jp_escape(buf: ptr<u8>, at: i64, end: i64, out: ptr<u8>, next: ptr<i64>) -> i64 {
+function jp_escape(buf: span<u8>, at: i64, end: i64, out: span<mut u8>, next: ptr<i64>) -> i64 {
     let mut i: i64 = at
     let mut o: i64 = 0
     if i + 1 >= end {
@@ -604,12 +600,18 @@ function jp_escape(buf: ptr<u8>, at: i64, end: i64, out: ptr<u8>, next: ptr<i64>
     return o
 }
 
+# Copy `from` over `to`, which has the same length.
+@always_inline
+function jp_copy(to: span<mut u8>, from: span<u8>) {
+    let _c: ptr<u8> = memcpy(&to[0], &from[0], from.len as i64)
+}
+
 # Write the last key or string to `out` with its escapes decoded, as UTF-8.
-# `out` needs room for p.len bytes: decoded text is never longer than its
+# `out` needs p.len elements at most: decoded text is never longer than its
 # source. Returns the number of bytes written, or -1 for an escape that
 # JSON does not have or a surrogate with no partner.
-export function json_pull_text(p: ptr<JsonPull>, out: ptr<u8>) -> i64 {
-    let buf: ptr<u8> = p.buf
+export function json_pull_text(p: ptr<JsonPull>, out: span<mut u8>) -> i64 {
+    let buf: span<u8> = p.buf
     let end: i64 = p.at + p.len
     let mut i: i64 = p.at
     let mut o: i64 = 0
@@ -619,7 +621,7 @@ export function json_pull_text(p: ptr<JsonPull>, out: ptr<u8>) -> i64 {
         let mut j: i64 = i
         while j + 64 <= end {
             if jp_block_has_slash(buf, j) { break }
-            let _b: ptr<u8> = memcpy(&out[o + (j - i)], &buf[j], 64)
+            jp_copy(out[o + (j - i)..o + (j - i) + 64], buf[j..j + 64])
             j = j + 64
         }
         if j > i {
@@ -641,14 +643,14 @@ export function json_pull_text(p: ptr<JsonPull>, out: ptr<u8>) -> i64 {
             j = j + 1
         }
         if j > i {
-            let _c: ptr<u8> = memcpy(&out[o], &buf[i], j - i)
+            jp_copy(out[o..o + (j - i)], buf[i..j])
             o = o + (j - i)
             i = j
             # The scan already found the next escape or the end.
             if i == end { break }
         }
         let mut next: i64 = 0
-        let w: i64 = jp_escape(buf, i, end, &out[o], &next)
+        let w: i64 = jp_escape(buf, i, end, out[o..out.len], &next)
         if w < 0 {
             return 0 - 1
         }
@@ -661,9 +663,8 @@ export function json_pull_text(p: ptr<JsonPull>, out: ptr<u8>) -> i64 {
 # The text of a key or string in pieces, with its escapes decoded. A run with
 # no escape is a view of the input, so nothing is copied. See json_pieces.
 export struct JsonPieces {
-    at: ptr<u8>,
-    len: i64,
-    buf: ptr<u8>,
+    text: span<u8>,
+    buf: span<u8>,
     pos: i64,
     end: i64,
     small: [u8; 4]
@@ -673,15 +674,15 @@ export struct JsonPieces {
 # Read the last key or string in pieces. It suits a reader that hashes,
 # compares or writes the text: json_pull_text needs a buffer and a copy.
 export function json_pieces(p: ptr<JsonPull>) -> JsonPieces {
-    return JsonPieces { at: p.buf, len: 0, buf: p.buf, pos: p.at, end: p.at + p.len, small: [0, 0, 0, 0] }
+    return JsonPieces { text: p.buf[0..0], buf: p.buf, pos: p.at, end: p.at + p.len, small: [0, 0, 0, 0] }
 }
 
 @always_inline
-# Move to the next piece: `t.len` bytes at `t.at`, valid until the next call.
+# Move to the next piece: `t.text`, valid until the next call.
 # Returns 1 for a piece, 0 at the end of the text and -1 for an escape that
 # JSON does not have.
 export function json_piece_next(t: ptr<JsonPieces>) -> i32 {
-    let buf: ptr<u8> = t.buf
+    let buf: span<u8> = t.buf
     let end: i64 = t.end
     let i: i64 = t.pos
     if i >= end {
@@ -704,18 +705,16 @@ export function json_piece_next(t: ptr<JsonPieces>) -> i32 {
         j = j + 1
     }
     if j > i {
-        t.at = &buf[i]
-        t.len = j - i
+        t.text = buf[i..j]
         t.pos = j
         return 1
     }
     let mut next: i64 = 0
-    let w: i64 = jp_escape(buf, i, end, &t.small[0], &next)
+    let w: i64 = jp_escape(buf, i, end, t.small[0..4], &next)
     if w < 0 {
         return 0 - 1
     }
-    t.at = &t.small[0]
-    t.len = w
+    t.text = t.small[0..w]
     t.pos = next
     return 1
 }

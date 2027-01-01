@@ -1,0 +1,9 @@
+flow 5c018860099bd6feac6c40d8e5651593961acb10
+blood 0.0.28, source c3b7430d145ebedb7248e0b92a86780d14c8c211, benchmarks 063b003
+2027-01-01 00:07:07 UTC
+CPU(s):                                  4
+Model name:                              AMD EPYC 9V74 80-Core Processor
+L2 cache:                                2 MiB (2 instances)
+L3 cache:                                32 MiB (1 instance)
+cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+Ubuntu LLVM version 22.1.8

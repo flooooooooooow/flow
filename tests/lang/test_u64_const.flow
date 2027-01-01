@@ -1,0 +1,17 @@
+# A module constant holds every u64, written in hex or decimal.
+
+const ALL: u64 = 0xFFFFFFFFFFFFFFFF
+const TOP: u64 = 0x8000000000000000
+const DECIMAL: u64 = 18446744073709551615
+const LARGEST_I64: i64 = 9223372036854775807
+const NEGATIVE: i64 = -9223372036854775807
+const WIDE_U32: u32 = 0xFFFFFFFF
+
+function main() -> i32 {
+    if ALL >> 63 != 1 or ALL + 1 != 0 { return 1 }
+    if TOP >> 63 != 1 or TOP << 1 != 0 { return 2 }
+    if DECIMAL != ALL { return 3 }
+    if LARGEST_I64 + NEGATIVE != 0 { return 4 }
+    if WIDE_U32 >> 31 != 1 { return 5 }
+    return 0
+}

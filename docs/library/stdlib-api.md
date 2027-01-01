@@ -76,11 +76,11 @@ Async primitives via algebraic effects  Call sites perform `Async` / `AsyncIO` o
 | `cont_arm_resume` | `(value: i32) -> void` | - |
 | `cont_resume` | `(value: i32) -> i32` | - |
 | `cont_has_pending` | `() -> i32` | - |
-| `async_delay` | `(ms: i32) -> void` | Thin helpers (same ops; clearer call sites) |
-| `async_spawn` | `(task_id: i32) -> void` | - |
-| `async_join` | `(task_id: i32) -> i32` | - |
-| `async_sleep_ms` | `(ms: i32) -> void` | - |
-| `async_poll_read` | `(fd: i32, timeout_ms: i32) -> i32` | - |
+| `async_delay` | `(ms: i32) -> void with Async` | Thin helpers (same ops; clearer call sites) |
+| `async_spawn` | `(task_id: i32) -> void with Async` | - |
+| `async_join` | `(task_id: i32) -> i32 with Async` | - |
+| `async_sleep_ms` | `(ms: i32) -> void with AsyncIO` | - |
+| `async_poll_read` | `(fd: i32, timeout_ms: i32) -> i32 with AsyncIO` | - |
 
 ### `audio/clock.flow`
 
@@ -1227,6 +1227,7 @@ std.byte_dfa: a regular expression compiled to a byte table, for searching lines
 | `bd_prefix_len` | `(d: ptr<ByteDfa>) -> i32` | - |
 | `bd_state_count` | `(d: ptr<ByteDfa>) -> i32` | - |
 | `bd_literal_skips` | `(d: ptr<ByteDfa>) -> i32` | How many states search for a whole literal: see bd_mark_literal. |
+| `bd_part_len` | `(d: ptr<ByteDfa>) -> i32` | How many bytes the run has that a search looks for first, or 0. |
 | `bd_find` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> i64` | Offset of the byte that completes the first match at or after `from`, or -1. bd_next_line widens the offset to its line. |
 | `bd_next_line` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> LineHit` | The first line at or after `from` that has a match: `start` is its first byte and `end` is the offset of its newline, or n when the last line has none. Search again from `end + 1`. |
 | `bd_count_lines` | `(d: ptr<ByteDfa>, buf: ptr<u8>, n: i64) -> i64` | The number of lines in buf[0 .. n) that have a match. |
@@ -1790,7 +1791,7 @@ std.float_format: f64 to text with a chosen number of digits.  float_fixed(v, di
 
 ### `float_parse.flow`
 
-std.float_parse: decimal text to f64, correctly rounded.  float_parse(p, n, out)    reads the number at the start of the n bytes at
+std.float_parse: decimal text to f64, correctly rounded.  float_parse(p, out)       reads the number at the start of the span p,
 
 **Structs:** `F64Parse`
 
@@ -1800,10 +1801,10 @@ std.float_parse: decimal text to f64, correctly rounded.  float_parse(p, n, out)
 |------|-----------|------|
 | `float_pow5_word` | `(i: i32) -> u64` | Word i of the table of powers of five, for the test that checks it. |
 | `float_bits_from_decimal` | `(w: u64, q: i64) -> u64` | The bits of the double nearest w * 10^q, sign clear. w is at most 19 digits. |
-| `float_parse` | `(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64` | - |
-| `float_line_end` | `(p: ptr<u8>, n: i64) -> i64` | - |
-| `float_parse_span` | `(p: ptr<u8>, n: i64, out: ptr<f64>) -> bool` | - |
-| `parse_f64_bytes` | `(p: ptr<u8>, n: i64) -> F64Parse` | ok when the n bytes at p are one number and nothing else. |
+| `float_line_end` | `(p: span<u8>) -> i64` | - |
+| `float_parse_span` | `(p: span<u8>, out: ptr<f64>) -> bool` | - |
+| `float_parse` | `(p: span<u8>, out: ptr<f64>) -> i64` | - |
+| `parse_f64_bytes` | `(p: span<u8>) -> F64Parse` | ok when p is one number and nothing else. |
 | `parse_f64` | `(s: string) -> F64Parse` | ok when the string is one number and nothing else. |
 
 ### `fmm2d.flow`
@@ -2862,6 +2863,28 @@ Buffered file I/O for short jobs (#747).  Reads and writes use fread/fwrite of a
 | `io_read_text` | `(path: string) -> FileRead` | Read the file as UTF-8 text. Same buffered path as `io_read_file`, then a linear well-formedness scan. On invalid UTF-8, ok is false and `data` still holds the raw bytes so the caller can inspect them. A missing file is ok = false with len = 0. |
 | `io_read_into` | `(path: string, buf: ptr<u8>, cap: i64) -> i64` | Read up to `cap` bytes into a caller-owned buffer. Returns the number of bytes stored, or -1 on open failure. The buffer is not NUL-terminated. |
 
+### `json_index.flow`
+
+std.json_index: where the parts of a JSON text are.  A JSON parser spends most of its time finding things: the end of a string,
+
+**Structs:** `JsonIndex`
+
+**Constants:**
+
+- `JSON_INDEX_AHEAD: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `json_index` | `(src: ptr<u8>, n: i32) -> JsonIndex` | The index of the n bytes at src. The bytes have to stay until it is closed. |
+| `ji_need` | `(ix: ptr<JsonIndex>) -> void` | - |
+| `ji_more` | `(ix: ptr<JsonIndex>) -> bool` | - |
+| `ji_place` | `(ix: ptr<JsonIndex>, k: i32) -> i32` | - |
+| `ji_byte` | `(ix: ptr<JsonIndex>, k: i32) -> u8` | - |
+| `ji_skip` | `(ix: ptr<JsonIndex>, k: i32) -> void` | - |
+| `ji_close` | `(ix: ptr<JsonIndex>) -> void` | - |
+
 ### `json_path.flow`
 
 JSONPath (RFC 9535): find values in JSON text.  let m: JsonMatches = json_path(text, "$.store.book[?@.price < 10].title")
@@ -2903,12 +2926,12 @@ std.json_pull: a pull parser for JSON text.  The parser reads one event at a tim
 
 | Name | Signature | Docs |
 |------|-----------|------|
-| `json_pull_new` | `(buf: ptr<u8>, n: i64) -> JsonPull` | - |
+| `json_pull_new` | `(buf: span<u8>) -> JsonPull` | - |
 | `json_pull_next` | `(p: ptr<JsonPull>) -> i32` | The next event: one of the JP_ constants. After JP_KEY, JP_STRING and JP_NUMBER the text is `p.len` bytes at `p.buf[p.at]`. |
 | `json_pull_f64` | `(p: ptr<JsonPull>) -> f64` | The last number as a double, correctly rounded. |
-| `json_pull_text` | `(p: ptr<JsonPull>, out: ptr<u8>) -> i64` | Write the last key or string to `out` with its escapes decoded, as UTF-8. `out` needs room for p.len bytes: decoded text is never longer than its source. Returns the number of bytes written, or -1 for an escape that JSON does not have or a surrogate with no partner. |
+| `json_pull_text` | `(p: ptr<JsonPull>, out: span<mut u8>) -> i64` | Write the last key or string to `out` with its escapes decoded, as UTF-8. `out` needs p.len elements at most: decoded text is never longer than its source. Returns the number of bytes written, or -1 for an escape that JSON does not have or a surrogate with no partner. |
 | `json_pieces` | `(p: ptr<JsonPull>) -> JsonPieces` | Read the last key or string in pieces. It suits a reader that hashes, compares or writes the text: json_pull_text needs a buffer and a copy. |
-| `json_piece_next` | `(t: ptr<JsonPieces>) -> i32` | Move to the next piece: `t.len` bytes at `t.at`, valid until the next call. Returns 1 for a piece, 0 at the end of the text and -1 for an escape that JSON does not have. |
+| `json_piece_next` | `(t: ptr<JsonPieces>) -> i32` | Move to the next piece: `t.text`, valid until the next call. Returns 1 for a piece, 0 at the end of the text and -1 for an escape that JSON does not have. |
 
 ### `keys.flow`
 
@@ -3841,7 +3864,9 @@ std.simd: 32 bytes at a time.  U8x32 is a block of 32 bytes. Each operation is a
 | Name | Signature | Docs |
 |------|-----------|------|
 | `u8x32_load` | `(p: ptr<u8>) -> U8x32` | - |
+| `u8x32_load` | `(data: span<u8>, at: i32) -> U8x32` | The first and the last byte are read with their checks, so all 32 are inside. |
 | `u8x32_store` | `(v: U8x32, p: ptr<u8>) -> void` | - |
+| `u8x32_store` | `(v: U8x32, data: span<u8>, at: i32) -> void` | - |
 | `u8x32_splat` | `(x: u8) -> U8x32` | - |
 | `u8x32_eq` | `(a: U8x32, b: U8x32) -> U8x32` | - |
 | `u8x32_lt` | `(a: U8x32, b: U8x32) -> U8x32` | - |

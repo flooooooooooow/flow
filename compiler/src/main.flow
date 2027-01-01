@@ -50,7 +50,8 @@ import .old_paths { flowc_old_paths_scan, flowc_old_paths_report }
 import .resolve {
     flowc_resolve_sibling_path, flowc_bundle_emit, flowc_bundle_typecheck, flowc_bundle_typecheck_fatal,
     flowc_resolve_dirname, flowc_expand_all_in_place, flowc_expand_stages_in_place,
-    flowc_semcheck_imports, flowc_expand_for_mlir_in_place, flowc_sem_reuse_open, flowc_sem_reuse_close
+    flowc_semcheck_imports, flowc_expand_for_mlir_in_place, flowc_sem_reuse_open, flowc_sem_reuse_close,
+    flowc_expand_for_parse
 }
 import .type_id {
     flowc_type_family_id, flowc_type_schema_id, flowc_type_transport_safe,
@@ -75,11 +76,13 @@ extern {
     function printf(fmt: string, val: i32) -> i32
     function puts(s: string) -> i32
     function malloc(size: i64) -> ptr<u8>
+    function calloc(count: i64, size: i64) -> ptr<u8>
     function free(p: ptr<u8>) -> void
     function strlen(s: string) -> i64
     function getenv(name: string) -> string
     function strcmp(a: string, b: string) -> i32
     function atoi(s: string) -> i32
+    function memcmp(a: ptr<void>, b: ptr<void>, n: i64) -> i32
 }
 
 # Non-null and non-empty getenv result → 1, else 0.
@@ -305,6 +308,17 @@ function flowc_emit_mode() -> i32 {
     return rc
 }
 
+# The most C one program can have, in bytes.
+const FLOWC_C_OUT_CAP: i32 = 67108864
+
+# Say so when an emit failed because the program is too large. The text holds
+# no zero byte, so a written last byte means the buffer is full.
+function flowc_say_if_full(out: ptr<u8>, out_cap: i32) -> void {
+    if out[out_cap - 1] != 0 {
+        printf("flowc emit: the program is more than %d bytes of C, the most flowc writes\n", out_cap)
+    }
+}
+
 function flowc_emit_body() -> i32 {
     let in_path: string = getenv("FLOWC_IN")
     let out_path: string = getenv("FLOWC_OUT")
@@ -341,24 +355,20 @@ function flowc_emit_body() -> i32 {
         return flowc_fmt_mode(in_path, 1)
     }
 
-    # 4 MiB: the self-hosted compiler bundle passed 1 MiB of C once the
-    # dynamics, flow-block, shader, package, effects and proof modules joined it.
+    # The compiler's own C reached 4.1 MB in December 2026 (#2653). The buffer
+    # takes memory only for the part that is written.
     # MLIR text runs larger: Python writes a `[v; N]` literal out N times
     # (the evoleco grids reach 104 MB).
-    let mut out_cap: i32 = 4194304
+    let mut out_cap: i32 = FLOWC_C_OUT_CAP
     if flowc_want_mlir() == 1 {
         out_cap = 268435456
     }
-    let out: ptr<u8> = malloc(out_cap as i64)
+    let out: ptr<u8> = calloc(out_cap as i64, 1)
     if out == null {
         puts("flowc emit: malloc out failed")
         return 1
     }
     let mut zi: i32 = 0
-    while zi < out_cap {
-        out[zi] = 0
-        zi = zi + 1
-    }
 
     let mut nout: i32 = 0
     let want_mlir: i32 = flowc_want_mlir()
@@ -443,6 +453,7 @@ function flowc_emit_body() -> i32 {
             free(dir_buf)
             if nout <= 0 {
                 puts("flowc emit: bundle emit failed")
+                flowc_say_if_full(out, out_cap)
                 free(out)
                 return 1
             }
@@ -617,6 +628,7 @@ function flowc_emit_body() -> i32 {
                 flowc_prof_carve(FLOWC_PROF_CODEGEN, FLOWC_PROF_MONO, m0, FLOWC_PROF_LOWERING, l0)
                 if nout <= 0 {
                     puts("flowc emit: cgen failed")
+                    flowc_say_if_full(out, out_cap)
                     free(out)
                     flowc_parser_free(p)
                     free(src)
@@ -650,9 +662,106 @@ function flowc_emit_body() -> i32 {
     return rc
 }
 
-# FLOWC_BACKEND=fmt: format FLOWC_IN as written (no DSL expansion, no
-# typecheck) and write it to FLOWC_OUT, or stdout. The source must parse;
-# a file flowc cannot parse is left alone and the mode returns 1.
+# 1 when `plain[0..n)` parses; else 0, after printing the parse error when
+# `say` is 1.
+function flowc_fmt_parses(plain: ptr<u8>, n: i32, in_path: string, say: i32) -> i32 {
+    let mut p: Parser = flowc_parser_new(plain, n, n + 4096)
+    p.keep_source = 1
+    let root: i32 = flowc_parse_program(&p)
+    let mut ok: i32 = 1
+    if root < 0 or p.err != 0 {
+        ok = 0
+        if say == 1 {
+            flowc_parser_print_error(p, in_path)
+        }
+    }
+    flowc_parser_free(p)
+    return ok
+}
+
+# The token and comment stream of the program the compiler parses for the
+# text `src[0..n)` of `in_path`: the source expansions run on a copy, the
+# copy is parsed, and its stream is written to a new buffer whose length
+# goes to `len`. Returns null when an expansion refuses the text (it has
+# then said why, and `len` is -1) or when the result does not parse (`len`
+# is 0).
+function flowc_fmt_expanded(in_path: string, src: ptr<u8>, n: i32, len: ptr<i32>) -> ptr<u8> {
+    let cap: i32 = 8388608
+    len[0] = 0
+    let full: ptr<u8> = malloc(cap as i64)
+    if full == null {
+        puts("flowc fmt: malloc src failed")
+        len[0] = 0 - 1
+        return null
+    }
+    memcpy(full, src, (n + 1) as i64)
+    let m: i32 = flowc_expand_for_parse(in_path, full, n, cap - 1)
+    if m < 0 {
+        len[0] = 0 - 1
+        free(full)
+        return null
+    }
+    full[m] = 0
+    if flowc_fmt_parses(full, m, in_path, 0) == 0 {
+        free(full)
+        return null
+    }
+    let dump_cap: i32 = m * 4 + 65536
+    let dump: ptr<u8> = malloc(dump_cap as i64)
+    if dump == null {
+        puts("flowc fmt: malloc out failed")
+        len[0] = 0 - 1
+        free(full)
+        return null
+    }
+    len[0] = flowc_fmt_token_dump(full, m, dump, dump_cap)
+    free(full)
+    if len[0] < 0 {
+        puts("flowc fmt: output overflow")
+        free(dump)
+        return null
+    }
+    return dump
+}
+
+# The stream of the expansion of a file that needed one, else a null `text`.
+struct FmtExpanded { text: ptr<u8>, len: i32 }
+
+# 1 when the source parses. A file that uses a syntax the compiler expands
+# before it parses (`dsys`, `field`, `shader fill`, `derive`, ...) does not
+# parse as written; `exp` then receives the stream of its expansion,
+# which the formatted text has to reproduce.
+function flowc_fmt_accepts(in_path: string, src: ptr<u8>, n: i32, exp: ptr<FmtExpanded>) -> i32 {
+    exp[0].text = null
+    # The parser reads a copy without the refinements. The text that is
+    # formatted keeps them.
+    let plain: ptr<u8> = malloc((n + 1) as i64)
+    if plain == null {
+        puts("flowc fmt: malloc src failed")
+        return 0
+    }
+    memcpy(plain, src, (n + 1) as i64)
+    flowc_refine_relax_in_place(plain, n)
+    let mut ok: i32 = flowc_fmt_parses(plain, n, in_path, 0)
+    if ok == 0 {
+        let mut len: i32 = 0
+        exp[0].text = flowc_fmt_expanded(in_path, src, n, &len)
+        exp[0].len = len
+        if exp[0].text != null {
+            ok = 1
+        } elif len == 0 {
+            # Not Flow either way. Report it against the text as written.
+            let _said: i32 = flowc_fmt_parses(plain, n, in_path, 1)
+        }
+    }
+    free(plain)
+    return ok
+}
+
+# FLOWC_BACKEND=fmt: format FLOWC_IN as written (no typecheck) and write it
+# to FLOWC_OUT, or stdout. The source must parse, as written or after the
+# source expansions; a file flowc cannot parse is left alone and the mode
+# returns 1. The layout always works on the text as written.
 # FLOWC_BACKEND=tokens (`dump` = 1): write the token and comment stream the
 # formatter keeps instead, without parsing (compiler/scripts/fmt_check.flow).
 function flowc_fmt_mode(in_path: string, dump: i32) -> i32 {
@@ -669,29 +778,12 @@ function flowc_fmt_mode(in_path: string, dump: i32) -> i32 {
         return 1
     }
     src[nsrc] = 0
+    let mut exp: FmtExpanded = FmtExpanded { text: null, len: 0 }
     if dump == 0 {
-        # The parser reads a copy without the refinements. The text that is
-        # formatted keeps them.
-        let plain: ptr<u8> = malloc((nsrc + 1) as i64)
-        if plain == null {
-            puts("flowc fmt: malloc src failed")
+        if flowc_fmt_accepts(in_path, src, nsrc, &exp) == 0 {
             free(src)
             return 1
         }
-        memcpy(plain, src, (nsrc + 1) as i64)
-        flowc_refine_relax_in_place(plain, nsrc)
-        let mut p: Parser = flowc_parser_new(plain, nsrc, nsrc + 4096)
-        p.keep_source = 1
-        let root: i32 = flowc_parse_program(&p)
-        if root < 0 or p.err != 0 {
-            flowc_parser_print_error(p, in_path)
-            flowc_parser_free(p)
-            free(plain)
-            free(src)
-            return 1
-        }
-        flowc_parser_free(p)
-        free(plain)
     }
     # Indentation can grow a line; every token keeps its bytes.
     let out_cap: i32 = nsrc * 4 + 65536
@@ -712,6 +804,28 @@ function flowc_fmt_mode(in_path: string, dump: i32) -> i32 {
         puts("flowc fmt: output overflow")
         free(out)
         return 1
+    }
+    # An expansion reads lines and spacing, so the new layout has to expand
+    # to the same program as the old one.
+    if exp.text != null {
+        out[nout] = 0
+        let mut again_len: i32 = 0
+        let again: ptr<u8> = flowc_fmt_expanded(in_path, out, nout, &again_len)
+        let mut same: i32 = 0
+        if again != null and again_len == exp.len {
+            if memcmp(again, exp.text, exp.len as i64) == 0 {
+                same = 1
+            }
+        }
+        if again != null {
+            free(again)
+        }
+        free(exp.text)
+        if same == 0 {
+            puts("flowc fmt: the layout would change the expanded program; file left alone")
+            free(out)
+            return 1
+        }
     }
     let mut rc: i32 = 0
     let mut dest: string = "/dev/stdout"

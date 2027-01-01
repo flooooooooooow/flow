@@ -11,6 +11,23 @@ Format:
 
 ## Open Questions
 
+### 2026-12-31: Effects of the `stdlib/async` helpers (#2479)
+
+**Context:** `async_delay`, `async_spawn`, `async_join`, `async_sleep_ms` and
+`async_poll_read` performed `Async` and `AsyncIO` operations and declared no
+effect, so no strict program could import `lib/stdlib/async.flow`.
+
+**Options:**
+1. Declare `with Async` and `with AsyncIO` on the helpers. This changes a
+   public effect contract.
+2. Keep them as they are and have importers use permissive effects.
+
+**Answer (owner, 2026-12-31):** option 1. `async_delay`, `async_spawn` and
+`async_join` declare `with Async`. `async_sleep_ms` and `async_poll_read`
+declare `with AsyncIO`.
+
+**Resolved:** 2026-12-31.
+
 ### Model construction and stepping with dot calls
 
 Should Flow add `Model.new()` and `model.step(dt)` as additive spellings for generated flow-model operations?
