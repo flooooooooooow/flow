@@ -115,6 +115,25 @@ function check_pragma_is_lenient() -> i32 {
     return builds(sl_of3("./flow", "compile", path), "wrong_pragma")
 }
 
+# An operation with no handler stops a build unless the file says
+# `# effects-mode: permissive`, which `flow run` reads as the tests do.
+function check_permissive_effects_run() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    let text: string = "effect Log {\n    function level() -> i32\n}\nfunction f() -> i32 { return Log.level() }\nfunction main() -> i32 { return f() }\n"
+    if t_run_argv(sl_of3("./flow", "compile", program("effect_strict", text))) == 0 {
+        outln("flow compile built an unhandled effect")
+        return T_FAIL
+    }
+    let rc: i32 = t_run_argv(sl_of3("./flow", "run", program("effect_permissive", "# effects-mode: permissive\n" + text)))
+    if not a_eq_int(rc, 0, "exit status") {
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("run_strict_flag")
     t_end("strict_run_stops", check_strict_run_stops())
@@ -123,6 +142,7 @@ function main() -> i32 {
     t_end("default_stops", check_default_stops())
     t_end("lenient_wins_when_last", check_lenient_wins_when_last())
     t_end("pragma_is_lenient", check_pragma_is_lenient())
+    t_end("permissive_effects_run", check_permissive_effects_run())
     t_done()
     return 0
 }

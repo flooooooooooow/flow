@@ -277,14 +277,6 @@ export function strip_root(p: string) -> string {
 # Program lists for test-runtime and test-lang
 # ---------------------------------------------------------------------------
 
-# A test whose first three lines carry `# effects-mode: permissive` opts out
-# of strict effect handling (#1165): it is compiled with
-# FLOWC_PERMISSIVE_EFFECTS=1 and run with FLOW_PERMISSIVE_EFFECTS=1. test,
-# test-runtime and test-lang all read the pragma through this function.
-export function effects_permissive(program: string) -> bool {
-    return s_contains(head_lines(program, 3), "effects-mode: permissive")
-}
-
 # Set both effect variables for a permissive program, otherwise put back what
 # the caller's environment had.
 function effects_env(permissive: bool, had_c: bool, saved_c: string, had_r: bool, saved_r: string) {

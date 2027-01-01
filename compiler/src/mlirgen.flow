@@ -10061,6 +10061,11 @@ function mlg_accessor_target(m: ptr<Mlg>, fnode: i32) -> i32 {
     if mlg_is_module_global(m, mlg_ns(m, name), mlg_ne(m, name)) == 0 {
         return AST_NONE
     }
+    # Returning an array as a span converts it, which the bare name does not.
+    let rt: i32 = m[0].arena.nodes[fnode].b
+    if rt != AST_NONE and mlg_ft_is_span(m, rt) == 1 and mlg_ft_is_span(m, mlg_expr_ft(m, v)) == 0 {
+        return AST_NONE
+    }
     return v
 }
 

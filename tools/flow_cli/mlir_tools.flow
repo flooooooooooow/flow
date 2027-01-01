@@ -365,6 +365,9 @@ export function flow_emit_mlir(args: ptr<ProcStrs>) -> i32 {
     cmd_env(c, "FLOWC_CHECKS", env_or("FLOWC_CHECKS", "1"))
     cmd_env(c, "FLOWC_ROOT", env_or("FLOWC_ROOT", root()))
     cmd_env(c, "FLOWC_IN", input)
+    if effects_permissive(input) {
+        cmd_env(c, "FLOWC_PERMISSIVE_EFFECTS", "1")
+    }
     cmd_env(c, "FLOWC_OUT", work + "/program.mlir")
     cmd_env(c, "FLOWC_CEMBED_OUT", work + "/program.c")
     if gpu {

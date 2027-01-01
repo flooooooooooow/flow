@@ -12,6 +12,7 @@
 # results observable so the loops cannot be removed.
 
 extern {
+    function crealf(z: c64) -> f32
     function printf(fmt: string, a: f64, b: f64) -> i32
     function clock() -> i64
 }

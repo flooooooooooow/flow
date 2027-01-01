@@ -41,13 +41,13 @@ function fill_instances(out: ptr<f32>, width: f32, height: f32, snake_x: ptr<i32
     let start_x: f32 = (width - board_w) * 0.5 + tile * 0.5
     let start_y: f32 = (height - board_h) * 0.5 + tile * 0.5
 
-    let i: i32 = 0
+    let mut i: i32 = 0
     while i < grid_w * grid_h {
         let r: i32 = i / grid_w
         let c: i32 = i - r * grid_w
-        let kind: i32 = 0
+        let mut kind: i32 = 0
         if c == food_x && r == food_y { kind = 2 }
-        let s: i32 = 0
+        let mut s: i32 = 0
         while s < snake_len {
             if snake_x[s] == c && snake_y[s] == r { kind = 1 }
             s = s + 1
@@ -84,24 +84,24 @@ function main() -> i32 {
 
     let snake_x: array<i32, 400> = [0]
     let snake_y: array<i32, 400> = [0]
-    let snake_len: i32 = 3
+    let mut snake_len: i32 = 3
     snake_x[0] = 10; snake_y[0] = 10
     snake_x[1] = 9; snake_y[1] = 10
     snake_x[2] = 8; snake_y[2] = 10
 
-    let food_x: i32 = 5
-    let food_y: i32 = 5
-    let dir_x: i32 = 1
-    let dir_y: i32 = 0
+    let mut food_x: i32 = 5
+    let mut food_y: i32 = 5
+    let mut dir_x: i32 = 1
+    let mut dir_y: i32 = 0
     let rng_buf: array<i32, 1> = [7]
     let rng_ptr: ptr<i32> = rng_buf
 
-    let left_down: bool = false
-    let right_down: bool = false
-    let up_down: bool = false
-    let down_down: bool = false
+    let mut left_down: bool = false
+    let mut right_down: bool = false
+    let mut up_down: bool = false
+    let mut down_down: bool = false
 
-    let tick: i32 = 0
+    let mut tick: i32 = 0
     let tick_interval: i32 = 8
 
     while flow_vk_2048_should_close() == 0 && abi_renderer_begin_frame(renderer) == 1 {
@@ -127,8 +127,8 @@ function main() -> i32 {
                 snake_x[1] = 9; snake_y[1] = 10
                 snake_x[2] = 8; snake_y[2] = 10
             } else {
-                let hit: bool = false
-                let s: i32 = 0
+                let mut hit: bool = false
+                let mut s: i32 = 0
                 while s < snake_len {
                     if snake_x[s] == hx && snake_y[s] == hy { hit = true }
                     s = s + 1
@@ -139,7 +139,7 @@ function main() -> i32 {
                     snake_x[1] = 9; snake_y[1] = 10
                     snake_x[2] = 8; snake_y[2] = 10
                 } else {
-                    let i: i32 = snake_len
+                    let mut i: i32 = snake_len
                     while i > 0 {
                         snake_x[i] = snake_x[i - 1]
                         snake_y[i] = snake_y[i - 1]

@@ -44,9 +44,9 @@ function push_tile(inst: ptr<f32>, idx: i32, x: f32, y: f32, size: f32, r: f32, 
 }
 
 function fill_rect_tiles(inst: ptr<f32>, idx: i32, x0: f32, y0: f32, cols: i32, rows: i32, tile: f32, r: f32, g: f32, b: f32) -> i32 {
-    let i: i32 = 0
-    let j: i32 = 0
-    let out: i32 = idx
+    let mut i: i32 = 0
+    let mut j: i32 = 0
+    let mut out: i32 = idx
     while j < rows {
         i = 0
         while i < cols {
@@ -75,12 +75,12 @@ function layout_box_fill(state: ptr<UiLayoutState>, instances: ptr<f32>, count: 
 function layout_box_fixed(state: ptr<UiLayoutState>, instances: ptr<f32>, count: ptr<i32>, w: i32, h: i32, align_x: i32, align_y: i32, r: f32, g: f32, b: f32) -> void {
     let rect: UiRect = ui_box(state)
     if rect.w <= 0 || rect.h <= 0 { return }
-    let cw: i32 = w
-    let ch: i32 = h
+    let mut cw: i32 = w
+    let mut ch: i32 = h
     if cw > rect.w { cw = rect.w }
     if ch > rect.h { ch = rect.h }
-    let dx: i32 = 0
-    let dy: i32 = 0
+    let mut dx: i32 = 0
+    let mut dy: i32 = 0
     if align_x == ALIGN_END { dx = rect.w - cw }
     if align_x == ALIGN_CENTER { dx = (rect.w - cw) / 2 }
     if align_y == ALIGN_END { dy = rect.h - ch }
@@ -93,11 +93,11 @@ function layout_box_fixed(state: ptr<UiLayoutState>, instances: ptr<f32>, count:
 function layout_box_auto(state: ptr<UiLayoutState>, instances: ptr<f32>, count: ptr<i32>, align_x: i32, align_y: i32, r: f32, g: f32, b: f32) -> void {
     let rect: UiRect = ui_box(state)
     if rect.w <= 0 || rect.h <= 0 { return }
-    let size: i32 = rect.w
+    let mut size: i32 = rect.w
     if rect.h < size { size = rect.h }
     size = (size * 8) / 10
-    let dx: i32 = 0
-    let dy: i32 = 0
+    let mut dx: i32 = 0
+    let mut dy: i32 = 0
     if align_x == ALIGN_END { dx = rect.w - size }
     if align_x == ALIGN_CENTER { dx = (rect.w - size) / 2 }
     if align_y == ALIGN_END { dy = rect.h - size }
