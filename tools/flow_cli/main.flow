@@ -52,9 +52,19 @@ function is(c: string, name: string) -> bool {
     return s_eq(c, name)
 }
 
-# `flow test`: project tests (tools/project_test) inside a project, the
-# compiler's tier sweep at the root of the Flow repository or with
-# --compiler. `--project` forces the project runner.
+# Whether `flow test` was given a program to test.
+function names_a_program(args: ptr<ProcStrs>) -> bool {
+    for i in 0..sl_len(args) {
+        if s_ends(sl_get(args, i), ".flow") {
+            return true
+        }
+    }
+    return false
+}
+
+# `flow test`: project tests (tools/project_test) inside a project or for a
+# named program, the compiler's tier sweep at the root of the Flow repository
+# or with --compiler. `--project` forces the project runner.
 function cmd_test(args: ptr<ProcStrs>) -> i32 {
     let first: string = sl_get(args, 0)
     if s_eq(first, "--compiler") {
@@ -64,7 +74,7 @@ function cmd_test(args: ptr<ProcStrs>) -> i32 {
     let mut project: bool = true
     if s_eq(first, "--project") {
         rest = sl_tail(args, 1)
-    } elif is_file(root() + "/flow.toml") and s_eq(cwd_physical(), root()) {
+    } elif is_file(root() + "/flow.toml") and s_eq(cwd_physical(), root()) and not names_a_program(args) {
         project = false
     }
     if not project {

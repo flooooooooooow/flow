@@ -1,0 +1,23 @@
+# `flow test FILE` at the root of the repository tests that file, under
+# --strict too. It used to ignore the file and run the compiler's sweep (#2660).
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, ProcStrs }
+
+function checks() -> i32 {
+    let args: ptr<ProcStrs> = sl_of3("./flow", "test", "--strict")
+    sl_push(args, "examples/blood/airlock.flow")
+    let c: ptr<ProcCmd> = t_cmd(args)
+    if t_run(c) != 0 { return T_FAIL }
+    return if a_contains(read_text(t_out()), "2 passed; 0 failed") { T_PASS } else { T_FAIL }
+}
+
+function main() -> i32 {
+    t_begin("test_names_a_program")
+    t_start()
+    t_end("runs_the_named_file", checks())
+    t_done()
+    return 0
+}
