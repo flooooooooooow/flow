@@ -4054,6 +4054,18 @@ FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format a
 | `repeat` | `(s: string, times: i32) -> string` | - |
 | `pad_right` | `(s: string, width: i32) -> string` | s with spaces after it, or before it, to fill `width` bytes. |
 | `pad_left` | `(s: string, width: i32) -> string` | - |
+| `text_new` | `() -> Text` | - |
+| `text_reserve` | `(self: ptr<Text>, more: i32) -> void` | - |
+| `text_add_bytes` | `(self: ptr<Text>, p: ptr<u8>, n: i32) -> void` | - |
+| `text_add` | `(self: ptr<Text>, s: string) -> void` | - |
+| `text_add_byte` | `(self: ptr<Text>, c: i32) -> void` | - |
+| `text_fill` | `(self: ptr<Text>, c: i32, n: i32) -> void` | n times the byte c. Nothing when n is not above 0. |
+| `text_add_int` | `(self: ptr<Text>, v: i64) -> void` | - |
+| `text_add_float` | `(self: ptr<Text>, v: f64, digits: i32) -> void` | v with `digits` significant digits at most, as C's %g. |
+| `text_clear` | `(self: ptr<Text>) -> void` | - |
+| `text_view` | `(self: Text) -> string` | The text so far. It is valid until the next change. |
+| `text_copy` | `(self: Text) -> string` | The text so far as a string of its own. |
+| `text_release` | `(self: ptr<Text>) -> void` | - |
 
 ### `sum.flow`
 

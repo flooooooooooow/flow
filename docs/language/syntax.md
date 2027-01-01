@@ -183,7 +183,8 @@ function main() -> i32 {
 
     let xs: array<i32, 4> = [1, 2, 3, 4]
     for x in xs { println(x) }
-    for i, x in xs[..2] { println(i, x) }
+    let head: &[i32] = xs[..2]
+    for i, x in head { println(i, x) }
     return 0
 }
 ```
