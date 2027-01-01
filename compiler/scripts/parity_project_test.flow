@@ -496,7 +496,7 @@ function find_wrappers(dir: string, rel: string, out: ptr<ProcStrs>) {
         if s_starts(n, ".flow_test_") {
             sl_push(out, rel + "/" + n)
         }
-        if is_dir(p) and not is_link(p) {
+        if not s_eq(n, "build") and is_dir(p) and not is_link(p) {
             find_wrappers(p, rel + "/" + n, out)
         }
         i = i + 1

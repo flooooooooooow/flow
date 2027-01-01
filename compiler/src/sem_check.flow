@@ -330,6 +330,56 @@ function sem_extern_is_variadic(c: ptr<Sem>, fnode: i32) -> bool {
 }
 
 # A FunctionDecl from an AST_FN of the current module.
+# The names `src` declares, put into `out`: the word after a declaring word,
+# the variants of an enum, and what an `export { a, b }` lists. One pass.
+# "@cimport" marks a module whose C header declares names flowc does not see.
+export function sem_source_names(src: ptr<u8>, n: i32, out: ptr<SemStrMap>) {
+    let mut lx: Lexer = flowc_lexer_new(src, n)
+    let mut tk: Token = flowc_lexer_next(&lx)
+    let mut prev: string = ""
+    # 1 after `enum` or `export {`, 2 inside its braces.
+    let mut listing: i32 = 0
+    let mut depth: i32 = 0
+    let mut parens: i32 = 0
+    while tk.kind != TOK_EOF {
+        let text: string = sem_s_span(src, tk.start, tk.end)
+        if sem_s_eq(prev, "function") or sem_s_eq(prev, "struct") or sem_s_eq(prev, "enum") or sem_s_eq(prev, "const") or sem_s_eq(prev, "let") or sem_s_eq(prev, "mut") or sem_s_eq(prev, "type") or sem_s_eq(prev, "effect") or sem_s_eq(prev, "trait") or sem_s_eq(prev, "capability") or sem_s_eq(prev, "unit") or sem_s_eq(prev, "theorem") or sem_s_eq(prev, "axiom") or sem_s_eq(prev, "lemma") or sem_s_eq(prev, "claim") {
+            sem_sm_put(out, text, 1)
+        }
+        if sem_s_eq(text, "cImport") and sem_s_eq(prev, "@") {
+            sem_sm_put(out, "@cimport", 1)
+        }
+        if sem_s_eq(text, "enum") or (sem_s_eq(text, "{") and sem_s_eq(prev, "export")) {
+            listing = 1
+        }
+        if listing > 0 {
+            if sem_s_eq(text, "{") {
+                listing = 2
+                depth = depth + 1
+            } elif sem_s_eq(text, "}") {
+                depth = depth - 1
+                if depth <= 0 {
+                    listing = 0
+                    depth = 0
+                }
+            } elif sem_s_eq(text, "(") {
+                parens = parens + 1
+            } elif sem_s_eq(text, ")") {
+                parens = parens - 1
+            } elif listing == 2 and parens == 0 {
+                sem_sm_put(out, text, 1)
+            }
+        }
+        prev = text
+        tk = flowc_lexer_next(&lx)
+    }
+}
+
+# A name the compiler provides, which a module may list without declaring.
+export function sem_is_builtin_name(name: string) -> bool {
+    return sem_builtin_kind(name) != 0
+}
+
 # `&T` parses as `T`: say so, and name what to write. `&[T]` is a span and
 # its type starts at the `&`.
 function sem_check_no_reference(c: ptr<Sem>, tnode: i32) {
@@ -6190,6 +6240,15 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
         }
     }
     let ek: i32 = sem_tkind(c, expected2)
+    if ek == TK_STRUCT {
+        let held: string = sem_struct_borrow_origin(c, init)
+        if held as ptr<u8> != null {
+            sem_sm_put(c.span_origin, "\x02" + name, sem_sv_len(c.origin_pool))
+            sem_sv_push(c.origin_pool, held)
+        } elif sem_sm_has(c.span_origin, "\x02" + name) {
+            sem_sm_put(c.span_origin, "\x02" + name, 0 - 1)
+        }
+    }
     if ek == TK_SPAN or ek == TK_POINTER or ek == TK_STRING {
         let made: i32 = sem_strip_casts(c, init)
         if made >= 0 and sem_is_function_call(c, made) {
@@ -6258,6 +6317,39 @@ function sem_local_storage_discard(c: ptr<Sem>, name: string) {
 }
 
 # _check_return_stmt
+# The local that a span field of the struct value `e` points into: a literal
+# written in place, or a variable that was given one. Null when none.
+function sem_struct_borrow_origin(c: ptr<Sem>, e: i32) -> string {
+    if e < 0 {
+        return null as string
+    }
+    if sem_is_variable(c, e) {
+        return sem_span_origin_get(c, "\x02" + sem_nname(c, e))
+    }
+    if sem_nk(c, e) != AST_STRUCT_LIT {
+        return null as string
+    }
+    let se: i32 = sem_struct_entry(c, sem_struct_lit_name(c, e))
+    if se < 0 {
+        return null as string
+    }
+    let mut fv: i32 = sem_na(c, e)
+    while fv != AST_NONE {
+        let mut i: i32 = 0
+        while i < sem_se_nfields(c, se) {
+            if sem_s_eq(sem_se_field_name(c, se, i), sem_nname(c, fv)) and sem_is_span(c, sem_parse_type(c, sem_se_field_type(c, se, i))) {
+                let origin: string = sem_local_borrow_origin(c, sem_na(c, fv))
+                if origin as ptr<u8> != null {
+                    return origin
+                }
+            }
+            i = i + 1
+        }
+        fv = sem_nnext(c, fv)
+    }
+    return null as string
+}
+
 function sem_check_return_stmt(c: ptr<Sem>, s: i32) -> i32 {
     let mut v: i32 = sem_na(c, s)
     # `return void` is a bare return to the Python parser.
@@ -6296,6 +6388,12 @@ function sem_check_return_stmt(c: ptr<Sem>, s: i32) -> i32 {
                 if fv >= 0 and sem_nk(c, fv) == AST_FIELD_ACCESS and sem_is_variable(c, sem_na(c, fv)) {
                     sem_shold_report(c, sem_nname(c, sem_na(c, fv)), s)
                 }
+            }
+        }
+        if reported == false and rk == TK_STRUCT {
+            let held: string = sem_struct_borrow_origin(c, v)
+            if held as ptr<u8> != null {
+                sem_err(c, "span outlives borrowed storage `" + held + "`" + sem_location_suffix(c, s))
             }
         }
         if reported == false and c.current_function_name as ptr<u8> != null and rk == TK_STRUCT and sem_is_variable(c, sem_strip_casts(c, v)) {
@@ -7447,7 +7545,7 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     i = 0
     while i < sem_fi_nparams(c, fi) {
         let pt: i32 = sem_parse_type(c, sem_fi_param_type(c, fi, i))
-        if c.has_cimport == false and tps.len == 0 {
+        if c.has_cimport == false {
             let und_p: string = sem_unknown_in(c, pt, tps, 0)
             if sem_s_len(und_p) > 0 {
                 sem_err(c, "Parameter '" + sem_fi_param_name(c, fi, i) + "' of function '" + fname + "' has unknown type '" + und_p + "', which is not declared in this scope" + sem_near_type(c, und_p))
@@ -8189,6 +8287,29 @@ function sem_is_c_type_name(n: string) -> bool {
     return len > 2 and sem_s_eq(sem_s_from(n, len - 2), "_t")
 }
 
+# The names the compiler makes out of other names: function types
+# (`fn_i32__i32`), vectors, and instances of a generic type (`Box_i32`).
+function sem_is_made_type_name(c: ptr<Sem>, n: string) -> bool {
+    if (sem_s_starts(n, "fn_") or sem_s_starts(n, "cfn_")) and sem_s_contains(n, "__") {
+        return true
+    }
+    if sem_s_starts(n, "memref_") or sem_s_starts(n, "array_") or sem_s_starts(n, "capability_") or sem_is_span_type_name(n) {
+        return true
+    }
+    if sem_s_starts(n, "vec") or sem_s_starts(n, "mat") or sem_s_starts(n, "tensor") or sem_s_starts(n, "dyn") {
+        return true
+    }
+    let len: i32 = sem_s_len(n)
+    let mut i: i32 = 1
+    while i < len {
+        if sem_s_byte(n, i) == 95 and sem_sm_has(c.generic_struct_types, sem_s_slice(n, 0, i)) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
 # The first name in the checked type `t` that nothing declares, or "".
 function sem_unknown_in(c: ptr<Sem>, t: i32, tparams: ptr<SemStrVec>, depth: i32) -> string {
     let tys: ptr<SemTys> = c.t
@@ -8206,8 +8327,7 @@ function sem_unknown_in(c: ptr<Sem>, t: i32, tparams: ptr<SemStrVec>, depth: i32
     if sem_s_len(n) == 0 or sem_s_eq(n, "auto") or sem_s_eq(n, "Self") or sem_is_c_type_name(n) {
         return ""
     }
-    # A name made of other names (a function, vector or generic type).
-    if sem_s_contains(n, "_") or sem_s_starts(n, "vec") or sem_s_starts(n, "mat") or sem_s_starts(n, "tensor") or sem_s_starts(n, "dyn") {
+    if sem_is_made_type_name(c, n) {
         return ""
     }
     if sem_sv_has(tparams, n) or sem_sm_has(c.opaque_c_types, n) or sem_cimport_knows(c, n) {
