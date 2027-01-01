@@ -28,10 +28,12 @@ function setup() -> bool {
     return git("init -q -b main") == 0 and git("add -A") == 0 and git("commit -q -m base") == 0
 }
 
-# Starts a branch from main, for one case.
+# Makes the scratch repository and a branch, for one case. The harness
+# gives every case its own directory.
 function fresh(name: string) {
-    git("checkout -q -f main")
-    git("clean -fdq")
+    if not setup() {
+        outln("could not make the scratch repository")
+    }
     git("checkout -q -b " + name)
 }
 
@@ -97,14 +99,14 @@ function deletion() -> i32 {
     return refused("only edits and new files")
 }
 
-function symlink() -> i32 {
+function linked_file() -> i32 {
     fresh("symlink")
     symlink_replace("../../main.c", tree() + "/docs/guides/link.md")
     commit("link")
     return refused("not a regular file")
 }
 
-function executable() -> i32 {
+function executable_file() -> i32 {
     fresh("executable")
     set_mode(tree() + "/README.md", 493)
     commit("mode")
@@ -131,10 +133,6 @@ function skip_ci() -> i32 {
 
 function main() -> i32 {
     t_begin("direct_push")
-    if not setup() {
-        outln("could not make the scratch repository")
-        return 1
-    }
     t_start()
     t_end("listed_files", listed_files())
     t_start()
@@ -146,9 +144,9 @@ function main() -> i32 {
     t_start()
     t_end("deletion", deletion())
     t_start()
-    t_end("symlink", symlink())
+    t_end("symlink", linked_file())
     t_start()
-    t_end("executable", executable())
+    t_end("executable", executable_file())
     t_start()
     t_end("two_commits", two_commits())
     t_start()
