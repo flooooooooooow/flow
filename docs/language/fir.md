@@ -189,6 +189,10 @@ because the program says so, and `hz=` is not checked against it. The
 `distinct type` has to be in the file that declares the filter. A distinct span
 has no `.len` of its own: cast it back with `x as span<f32>`.
 
+A generic struct of your own can carry the number itself. `Stream<f32, 48000>`
+and `Stream<f32, 44100>` are different types. Filters do not take such a struct
+as a signal yet.
+
 ## Banks
 
 `@fir_bank(channels=C, ...)` and `@biquad_bank(channels=C, ...)` run one

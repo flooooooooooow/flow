@@ -353,6 +353,30 @@ function flowc_parser_eat_gt(p: ptr<Parser>) -> i32 {
 
 # Plain name, ptr<T> (a=inner, ival=0), array<T, N> (a=inner, ival=N),
 # or function pointer (A, B) -> R (a=param chain, b=return type).
+# A number in a program type's arguments, as in `Stream<f32, 48000>`, is a
+# type argument of its own, so each number makes a different type (#2766).
+# The argument is an AST_TYPE named by the digits.
+function flowc_parse_number_type(p: ptr<Parser>) -> i32 {
+    let id: i32 = flowc_ast_alloc(&p[0].arena, AST_TYPE, p[0].cur.start, p[0].cur.end)
+    if id == AST_NONE {
+        flowc_parser_fail(p)
+        return AST_NONE
+    }
+    p[0].arena.nodes[id].name_start = p[0].cur.start
+    p[0].arena.nodes[id].name_end = p[0].cur.end
+    flowc_parser_advance(p)
+    return id
+}
+
+# Whether a number may be a type argument after the expression name at
+# `start..end`. A program type always takes one. A call takes one written as
+# `first<f32, 48000>(a)`, with `<` against the name and a type before it, so
+# that `i < 5` stays a comparison.
+function flowc_parser_number_arg(p: Parser, start: i32, end: i32, before: i32) -> bool {
+    let first: u8 = p.lex.input[start]
+    return (first >= 65 and first <= 90) or (before != AST_NONE and p.lex.input[end] == 60)
+}
+
 function flowc_parse_type(p: ptr<Parser>) -> i32 {
     let mut node: i32 = AST_NONE
     if flowc_parser_enter(p) == 1 {
@@ -578,7 +602,10 @@ function flowc_parse_type_nested(p: ptr<Parser>) -> i32 {
             saw_mut = 1
             flowc_parser_advance(p)
         }
-        let inner: i32 = flowc_parse_type(p)
+        # Built-in types are lower case and read a number as a size.
+        let first: u8 = p[0].lex.input[start]
+        let program_type: bool = first >= 65 and first <= 90
+        let inner: i32 = if program_type and flowc_parser_check(p[0], TOK_INT) == 1 { flowc_parse_number_type(p) } else { flowc_parse_type(p) }
         if inner == AST_NONE {
             return AST_NONE
         }
@@ -591,7 +618,7 @@ function flowc_parse_type_nested(p: ptr<Parser>) -> i32 {
         }
         if flowc_parser_check(p[0], TOK_COMMA) == 1 {
             flowc_parser_advance(p)
-            if flowc_parser_check(p[0], TOK_INT) == 1 {
+            if flowc_parser_check(p[0], TOK_INT) == 1 and not program_type {
                 # array<T, N> — size parameter.
                 let n: i32 = flowc_parse_int_span(p[0].lex.input, p[0].cur.start, p[0].cur.end)
                 p[0].arena.nodes[id].ival = n
@@ -599,7 +626,7 @@ function flowc_parse_type_nested(p: ptr<Parser>) -> i32 {
             } else {
                 # Multiple type args: parse next type, chain via next.
                 let mut last: i32 = inner
-                let next_ty: i32 = flowc_parse_type(p)
+                let next_ty: i32 = if program_type and flowc_parser_check(p[0], TOK_INT) == 1 { flowc_parse_number_type(p) } else { flowc_parse_type(p) }
                 if next_ty == AST_NONE {
                     return AST_NONE
                 }
@@ -607,7 +634,7 @@ function flowc_parse_type_nested(p: ptr<Parser>) -> i32 {
                 last = next_ty
                 while flowc_parser_check(p[0], TOK_COMMA) == 1 {
                     flowc_parser_advance(p)
-                    let nt: i32 = flowc_parse_type(p)
+                    let nt: i32 = if program_type and flowc_parser_check(p[0], TOK_INT) == 1 { flowc_parse_number_type(p) } else { flowc_parse_type(p) }
                     if nt == AST_NONE {
                         return AST_NONE
                     }
@@ -855,7 +882,9 @@ function flowc_parse_atom(p: ptr<Parser>) -> i32 {
                                         pending_type_args = flowc_ast_chain_push(&p[0].arena, pending_type_args, ty)
                                     }
                                 } else {
-                                    if flowc_parser_check(p[0], TOK_DOT) == 1 {
+                                    if flowc_parser_check(p[0], TOK_INT) == 1 and flowc_parser_number_arg(p[0], name_s, name_e, pending_type_args) {
+                                        pending_type_args = flowc_ast_chain_push(&p[0].arena, pending_type_args, flowc_parse_number_type(p))
+                                    } elif flowc_parser_check(p[0], TOK_DOT) == 1 {
                                         flowc_parser_advance(p)
                                     } else {
                                         ok = 0
@@ -1253,6 +1282,8 @@ function flowc_parse_postfix(p: ptr<Parser>) -> i32 {
                         if ty != AST_NONE {
                             type_args = flowc_ast_chain_push(&p[0].arena, type_args, ty)
                         }
+                    } elif flowc_parser_check(p[0], TOK_INT) == 1 and flowc_parser_number_arg(p[0], p[0].arena.nodes[base].name_start, p[0].arena.nodes[base].name_end, type_args) {
+                        type_args = flowc_ast_chain_push(&p[0].arena, type_args, flowc_parse_number_type(p))
                     } elif flowc_parser_check(p[0], TOK_DOT) == 1 {
                         flowc_parser_advance(p)
                     } else {

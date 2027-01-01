@@ -1,0 +1,25 @@
+# Different numbers in a type's arguments are different types (#2766). The
+# number used to be dropped, so 44.1 kHz passed where 48 kHz was asked for.
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd }
+
+const PROGRAM: string = "struct Stream<T, R> { v: T }\nfunction want48(x: Stream<f32, 48000>) -> i32 { return 48 }\nfunction from44(x: Stream<f32, 44100>) -> i32 { return want48(x) }\nfunction main() -> i32 { return 0 }\n"
+
+function checks() -> i32 {
+    let src: string = t_tmp() + "/wrong_number.flow"
+    if not write_text(src, PROGRAM) { return T_FAIL }
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "run", src))
+    if t_run(c) == 0 { return T_FAIL }
+    return if a_contains(read_text(t_out()) + read_text(t_err()), "No matching overload for function 'want48'") { T_PASS } else { T_FAIL }
+}
+
+function main() -> i32 {
+    t_begin("number_type_args")
+    t_start()
+    t_end("different_numbers_differ", checks())
+    t_done()
+    return 0
+}
