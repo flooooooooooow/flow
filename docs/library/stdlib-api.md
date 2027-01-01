@@ -1182,13 +1182,14 @@ std.bits: the bit operations a processor has an instruction for.  bits_ctz64(x),
 
 ### `blake3.flow`
 
-std.blake3: the BLAKE3 hash, keyed hash and key derivation, each with a 32-byte digest. The algorithm is the one of the BLAKE3 paper and its reference implementation, one compression at a time.
+std.blake3: the BLAKE3 hash, keyed hash and key derivation, each with a 32-byte digest. The algorithm is the one of the BLAKE3 paper and its reference implementation.
 
 **Functions:**
 
 | Name | Signature | Docs |
 |------|-----------|------|
 | `blake3` | `(data: span<u8>, out: span<mut u8>) -> void` | The digest of `data`, into the first 32 bytes of `out`. |
+| `blake3_one_lane` | `(data: span<u8>, out: span<mut u8>) -> void` | blake3 with one compression at a time: the plain form. |
 | `blake3_keyed` | `(key: span<u8>, data: span<u8>, out: span<mut u8>) -> void` | The keyed hash. `key` holds 32 bytes. |
 | `blake3_derive_key` | `(context: span<u8>, material: span<u8>, out: span<mut u8>) -> void` | A key of 32 bytes derived from `material` for the purpose named by `context`. |
 
@@ -1228,7 +1229,7 @@ BLAS/LAPACK bindings via Apple Accelerate (or OpenBLAS on Linux) Import: import 
 
 std.byte_dfa: a regular expression compiled to a byte table, for searching lines in large inputs.
 
-**Structs:** `ByteDfa`, `LineHit`
+**Structs:** `ByteDfa`, `LineHit`, `ByteLits`, `ByteMatch`
 
 **Functions:**
 
@@ -1243,6 +1244,9 @@ std.byte_dfa: a regular expression compiled to a byte table, for searching lines
 | `bd_find` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> i64` | Offset of the byte that completes the first match at or after `from`, or -1. bd_next_line widens the offset to its line. |
 | `bd_next_line` | `(d: ptr<ByteDfa>, buf: ptr<u8>, from: i64, n: i64) -> LineHit` | The first line at or after `from` that has a match: `start` is its first byte and `end` is the offset of its newline, or n when the last line has none. Search again from `end + 1`. |
 | `bd_count_lines` | `(d: ptr<ByteDfa>, buf: ptr<u8>, n: i64) -> i64` | The number of lines in buf[0 .. n) that have a match. |
+| `bd_lits_new` | `() -> ByteLits` | - |
+| `bd_lits_add` | `(s: ptr<ByteLits>, lit: span<u8>) -> i32` | Add a string. Its number, or -1 for an empty one or a full set. A string added twice keeps its first number in matches. |
+| `bd_lits_find` | `(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch` | The leftmost match at or after `from`, the longest that starts there. For matches that do not overlap, search again from at + len. |
 
 ### `bytebuf.flow`
 
@@ -1394,7 +1398,8 @@ std.csv: CSV text as RFC 4180 writes it, read where it lies.  csv_next reads one
 | `csv_reader` | `(buf: span<u8>, sep: u8) -> CsvReader` | - |
 | `csv_next` | `(r: ptr<CsvReader>) -> i32` | - |
 | `csv_unescape` | `(r: ptr<CsvReader>, out: span<mut u8>) -> i32` | Write the last field with each doubled quote made one. The number of bytes, or -1 when `out` is too short. |
-| `csv_count` | `(buf: span<u8>, sep: u8) -> CsvCount` | - |
+| `csv_count` | `(buf: span<u8>, sep: u8) -> CsvCount` | The counts of `buf`, as reading it with csv_next gives them. |
+| `csv_count_events` | `(buf: span<u8>, sep: u8) -> CsvCount` | csv_count by reading one event at a time: the plain form. |
 
 ### `deflate.flow`
 
@@ -4465,6 +4470,46 @@ Vulkan Flow wrapper (macOS + MoltenVK demo bridge)
 | `renderer_set_trace` | `(r: Renderer, trace_on: bool) -> Renderer` | - |
 | `renderer_set_validation` | `(r: Renderer, validation_on: bool) -> Renderer` | - |
 | `renderer_run` | `(r: Renderer) -> i32` | - |
+
+### `widgets.flow`
+
+std.widgets: labels, buttons, sliders, text fields and lists for a native window, on the rectangles of std.ui_layout.
+
+**Structs:** `WidgetInput`, `WidgetDraw`, `Widgets`
+
+**Constants:**
+
+- `WIDGET_RECT: i32`
+- `WIDGET_TEXT: i32`
+- `WIDGET_BACKSPACE: i32`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `widgets_new` | `() -> Widgets` | - |
+| `widgets_begin` | `(ui: ptr<Widgets>, input: WidgetInput) -> void` | - |
+| `widgets_end` | `(ui: ptr<Widgets>) -> void` | - |
+| `widgets_inside` | `(r: UiRect, x: i32, y: i32) -> bool` | True when (x, y) is in the rectangle. |
+| `widgets_label` | `(ui: ptr<Widgets>, r: UiRect, text: string) -> void` | - |
+| `widgets_button` | `(ui: ptr<Widgets>, id: i32, r: UiRect, label: string) -> bool` | True in the frame the pointer is let go over the button it was pressed on. |
+| `widgets_slider` | `(ui: ptr<Widgets>, id: i32, r: UiRect, value: ptr<f32>) -> bool` | A value from 0 to 1, set by a press and a drag. True when it changed. |
+| `widgets_field` | `(ui: ptr<Widgets>, id: i32, r: UiRect, buf: span<mut u8>) -> bool` | A line of ASCII text in `buf`, which is kept ended by a zero byte. A press in the rectangle gives it the keys. True when the text changed. |
+| `widgets_list` | `(ui: ptr<Widgets>, id: i32, r: UiRect, items: ptr<string>, count: i32, row: i32, selected: ptr<i32>) -> bool` | Rows of `row` pixels, one for each item that fits. A press on a row selects it. True when the selection changed. |
+
+### `widgets_window.flow`
+
+std.widgets_window: a gfx window for std.widgets. It reads the pointer and the keys of the window and paints the list of a frame.
+
+**Structs:** `WidgetKeys`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `widgets_keys_new` | `() -> WidgetKeys` | - |
+| `widgets_window_input` | `(g: Gfx, keys: ptr<WidgetKeys>) -> WidgetInput` | The input of this frame. One new key a frame. A second one pressed at the same time comes in the next frame. |
+| `widgets_window_paint` | `(g: Gfx, ui: ptr<Widgets>) -> void` | - |
 
 ### `wire.flow`
 

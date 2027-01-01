@@ -20,7 +20,7 @@ function frame(ui: ptr<Widgets>, app: ptr<App>, x: i32, y: i32, down: bool, key:
     if widgets_button(ui, 1, ui_next_rect(&layout), "go") { app.clicks = app.clicks + 1 }
     let _moved: bool = widgets_slider(ui, 2, ui_next_rect(&layout), &app.level)
     let _edited: bool = widgets_field(ui, 3, ui_next_rect(&layout), app.typed[0..8])
-    let _picked: bool = widgets_list(ui, 4, ui_next_rect(&layout), items[0..3], 16, &app.selected)
+    let _picked: bool = widgets_list(ui, 4, ui_next_rect(&layout), &items[0], 3, 16, &app.selected)
     ui_column_end(&layout)
     ui_layout_end(&layout)
     widgets_end(ui)

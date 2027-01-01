@@ -162,17 +162,17 @@ export function widgets_field(ui: ptr<Widgets>, id: i32, r: UiRect, buf: span<mu
 
 # Rows of `row` pixels, one for each item that fits. A press on a row selects
 # it. True when the selection changed.
-export function widgets_list(ui: ptr<Widgets>, id: i32, r: UiRect, items: span<string>, row: i32, selected: ptr<i32>) -> bool {
+export function widgets_list(ui: ptr<Widgets>, id: i32, r: UiRect, items: ptr<string>, count: i32, row: i32, selected: ptr<i32>) -> bool {
     let mut changed: bool = false
     if widgets_grab(ui, id, r) and ui.input.down and row > 0 {
         let at: i32 = (ui.input.y - r.y) / row
-        if ui.input.y >= r.y and at < items.len and at != selected[0] {
+        if ui.input.y >= r.y and at < count and at != selected[0] {
             selected[0] = at
             changed = true
         }
     }
     widgets_put(ui, WIDGET_RECT, r, 0x202028, "")
-    for i in 0 to items.len {
+    for i in 0 to count {
         if row <= 0 or (i + 1) * row > r.h { break }
         let line: UiRect = UiRect { x: r.x, y: r.y + i * row, w: r.w, h: row }
         if i == selected[0] { widgets_put(ui, WIDGET_RECT, line, 0x2F5F9F, "") }
