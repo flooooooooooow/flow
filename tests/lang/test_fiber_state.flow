@@ -51,7 +51,7 @@ function counts(arg: ptr<void>) -> void {
     state_note(if good { 1 } else { 0 }, moved)
 }
 
-function round() {
+function one_round() {
     flow_fiber_set_maxprocs(4)
     flow_fiber_init()
     for k in 0..64 {
@@ -66,7 +66,7 @@ function main() -> i32 {
     # for a move. Every fiber of every round must keep its values.
     let mut rounds: i32 = 0
     while rounds < 20 and (rounds < 2 or state_moves() == 0) {
-        round()
+        one_round()
         rounds = rounds + 1
     }
     if state_goods() != rounds * 64 { return 1 }
