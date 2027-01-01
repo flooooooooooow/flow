@@ -1141,7 +1141,7 @@ function flowc_cgen_tree_uses_name(arena: AstArena, src: ptr<u8>, id: i32, ns: i
     if k == AST_IDENT {
         return flowc_cgen_span_eq(src, ns, ne, arena.nodes[id].name_start, arena.nodes[id].name_end)
     }
-    if k == AST_INT or k == AST_FLOAT or k == AST_BOOL or k == AST_STRING {
+    if k == AST_INT or k == AST_FLOAT or k == AST_BOOL or k == AST_STRING or k == AST_TYPE {
         return 0
     }
     if flowc_cgen_chain_uses_name(arena, src, arena.nodes[id].a, ns, ne) == 1 {
@@ -16310,6 +16310,11 @@ function flowc_cgen_tree_has_kind(arena: AstArena, id: i32, kind: i32, depth: i3
         if arena.nodes[cur].kind == kind {
             return 1
         }
+        # A type holds no statement, and its c is a tag and no node.
+        if arena.nodes[cur].kind == AST_TYPE {
+            cur = arena.nodes[cur].next
+            continue
+        }
         if flowc_cgen_tree_has_kind(arena, arena.nodes[cur].a, kind, depth + 1) == 1 {
             return 1
         }
@@ -16330,7 +16335,8 @@ function flowc_cgen_ident_written_except(arena: AstArena, src: ptr<u8>, id: i32,
     }
     let mut cur: i32 = id
     while cur != AST_NONE {
-        if cur != skip {
+        # A type writes nothing, and its c is a tag and no node.
+        if cur != skip and arena.nodes[cur].kind != AST_TYPE {
             let k: i32 = arena.nodes[cur].kind
             if k == AST_ASSIGN {
                 let lhs: i32 = arena.nodes[cur].a
