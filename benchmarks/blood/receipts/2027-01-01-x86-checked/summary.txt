@@ -1,0 +1,14 @@
+# flow 12.442 ms, blood 12.854 ms, ratio 0.963, 95% 0.929 to 0.972: flow ahead
+# flow 4.391 ms, blood 2.833 ms, ratio 1.550, 95% 1.540 to 1.566: blood ahead
+# flow 27.514 ms, blood 23.596 ms, ratio 1.167, 95% 1.162 to 1.172: blood ahead
+# flow 23.946 ms, blood 20.481 ms, ratio 1.165, 95% 1.155 to 1.184: blood ahead
+# flow 32.791 ms, blood 40.328 ms, ratio 0.813, 95% 0.807 to 0.818: flow ahead
+# flow 604.370 ms, blood 482.038 ms, ratio 1.254, 95% 1.252 to 1.255: blood ahead
+# flow 6.249 ms, blood 5.813 ms, ratio 1.073, 95% 1.068 to 1.077: blood ahead
+# flow 8.476 ms, blood 12.765 ms, ratio 0.664, 95% 0.663 to 0.666: flow ahead
+# flow 3.333 ms, blood 2.816 ms, ratio 1.184, 95% 1.169 to 1.195: blood ahead
+# flow 22.398 ms, blood 23.980 ms, ratio 0.933, 95% 0.928 to 0.937: flow ahead
+# flow 19.776 ms, blood 21.005 ms, ratio 0.942, 95% 0.933 to 0.950: flow ahead
+# flow 31.264 ms, blood 40.529 ms, ratio 0.772, 95% 0.770 to 0.774: flow ahead
+# flow 571.918 ms, blood 482.871 ms, ratio 1.185, 95% 1.184 to 1.187: blood ahead
+# flow 6.126 ms, blood 5.810 ms, ratio 1.052, 95% 1.049 to 1.057: blood ahead
