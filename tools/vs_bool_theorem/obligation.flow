@@ -144,7 +144,18 @@ export function extract_bool_obligation(p: ptr<Parser>, root: i32, obligation: p
     if body == AST_NONE || nodes[body].kind != AST_BLOCK {
         return false
     }
-    let claim: i32 = nodes[body].a
+    # The body is one claim, or one `if` without `else` around one claim.
+    let mut claim: i32 = nodes[body].a
+    let mut guard: i32 = AST_NONE
+    if claim != AST_NONE && nodes[claim].kind == AST_IF {
+        let then_block: i32 = nodes[claim].b
+        if nodes[claim].next != AST_NONE || nodes[claim].c != AST_NONE || then_block == AST_NONE ||
+            nodes[then_block].kind != AST_BLOCK {
+            return false
+        }
+        guard = nodes[claim].a
+        claim = nodes[then_block].a
+    }
     if claim == AST_NONE || nodes[claim].kind != AST_THEREFORE || nodes[claim].next != AST_NONE {
         return false
     }
@@ -154,6 +165,7 @@ export function extract_bool_obligation(p: ptr<Parser>, root: i32, obligation: p
 
     obligation.param_count = 0
     obligation.instruction_count = 0
+    obligation.guard_count = 0
     let mut prm: i32 = nodes[theorem].a
     while prm != AST_NONE {
         let ty: i32 = nodes[prm].a
@@ -176,6 +188,12 @@ export function extract_bool_obligation(p: ptr<Parser>, root: i32, obligation: p
         prm = nodes[prm].next
     }
 
+    if guard != AST_NONE {
+        if lower_bool_expr(p, guard, obligation, names) < 0 {
+            return false
+        }
+        obligation.guard_count = obligation.instruction_count
+    }
     return lower_bool_expr(p, nodes[claim].a, obligation, names) >= 0
 }
 

@@ -117,6 +117,7 @@ function check_generated_tables() -> bool {
     # operand and at the root. Comparing the whole word also checks padding.
     for params in 0..4 {
         obligation.param_count = params
+        obligation.guard_count = 0
         for left_atom in 0..(params + 2) {
             for right_atom in 0..(params + 2) {
                 for op in 0..4 {
@@ -147,6 +148,7 @@ function check_shape_bounds() -> bool {
     let mut obligation: BoolObligation
     let mut table: BoolTruthTable
     obligation.param_count = 0
+    obligation.guard_count = 0
     obligation.instruction_count = 0
     if check_bool_obligation(&obligation, &table) { return false }
     obligation.instruction_count = -1
@@ -259,7 +261,29 @@ function check_conditional_operands() -> bool {
     return !check_bool_obligation(&obligation, &table)
 }
 
+function check_guard_boundary() -> bool {
+    let mut obligation: BoolObligation
+    let mut table: BoolTruthTable
+    if !extract_source("theorem guarded(a: bool, b: bool) { if a and b { therefore a } }", &obligation) ||
+        obligation.guard_count != 3 || !checked_word_is(&obligation, 15) {
+        return false
+    }
+    # A boundary inside a tree, past the end or below zero is rejected.
+    let bad: [i32; 4] = [2, 4, 1, -1]
+    for i in 0..4 {
+        obligation.guard_count = bad[i]
+        if check_bool_obligation(&obligation, &table) { return false }
+    }
+    # The conclusion cannot consume the assumption.
+    obligation.instruction_count = 0
+    let guard: i32 = append_instruction(&obligation, BoolOp.True, -1, -1)
+    let _not: i32 = append_instruction(&obligation, BoolOp.Not, guard, -1)
+    obligation.guard_count = 1
+    return !check_bool_obligation(&obligation, &table)
+}
+
 function main() -> i32 {
+    if !check_guard_boundary() { return 12 }
     if !check_conditional_operands() { return 10 }
     if !check_truth_table("theorem branch(a: bool, b: bool, c: bool) { therefore if a { b } else { c } }",
         "bool,bool,bool", "x0 x1 and x0 not x2 and or") { return 11 }

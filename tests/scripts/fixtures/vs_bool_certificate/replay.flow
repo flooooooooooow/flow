@@ -150,7 +150,7 @@ function main() -> i32 {
     let mut obligation: BoolObligation
     let mut names: [BoolParamName; 12]
     if !reparse_bool_source(source.data, source.len as i32, &obligation, &names[0]) ||
-        !check_typed_extraction(source, &obligation, &names[0]) { return reject("source outside typed theorem fragment") }
+        obligation.guard_count != 0 || !check_typed_extraction(source, &obligation, &names[0]) { return reject("source outside typed theorem fragment") }
     let mut table: BoolTruthTable
     if !check_bool_obligation(&obligation, &table) || !check_tree(&cursor, source.data as string, &obligation, &names[0]) {
         return reject("typed obligation mismatch")
