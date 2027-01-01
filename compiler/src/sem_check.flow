@@ -35,6 +35,7 @@ import .token {
     TOK_BAR, TOK_CARET, TOK_SHL, TOK_SHR, TOK_IN, KW_DBG, KW_EXPECT
 }
 import .parser { Parser, flowc_parser_new, flowc_parse_expr }
+import .fileio { flowc_read_file, flowc_source_file, flowc_src_cap }
 import .sem_lint { sem_lint_on, sem_lint_program }
 import .sem_cheader { sem_header_names }
 import .sem_util {
@@ -9724,6 +9725,151 @@ function sem_print_diag(c: ptr<Sem>, i: i32, what: string) {
     sem_print_at(c, sem_iv_get(c.err_mod, i), sem_iv_get(c.err_pos, i), what, sem_sv_get(c.errors, i))
 }
 
+# The checker reads a module after its source rewrites (inferred type
+# arguments, payload match arms), which move text along a line. A column is
+# mapped back to the file the user wrote by matching the two lines token by
+# token (#2517).
+const SEM_COL_TOKS: i32 = 512
+
+# Token starts and ends of the line at src[0..], up to a newline or a
+# comment. Returns the count, at most SEM_COL_TOKS.
+function sem_line_tokens(src: ptr<u8>, starts: ptr<i32>, ends: ptr<i32>) -> i32 {
+    let mut n: i32 = 0
+    let mut i: i32 = 0
+    while src[i] != 0 and src[i] != 10 and src[i] != 35 and n < SEM_COL_TOKS {
+        let c: i32 = src[i]
+        if c == 32 or c == 9 or c == 13 {
+            i = i + 1
+            continue
+        }
+        starts[n] = i
+        if sem_col_word(c) {
+            while sem_col_word(src[i]) {
+                i = i + 1
+            }
+        } elif c == 34 {
+            i = i + 1
+            while src[i] != 0 and src[i] != 10 and src[i] != 34 {
+                if src[i] == 92 and src[i + 1] != 0 {
+                    i = i + 1
+                }
+                i = i + 1
+            }
+            if src[i] == 34 {
+                i = i + 1
+            }
+        } else {
+            i = i + 1
+        }
+        ends[n] = i
+        n = n + 1
+    }
+    return n
+}
+
+function sem_col_word(c: i32) -> bool {
+    return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95
+}
+
+function sem_col_same(a: ptr<u8>, a0: i32, a1: i32, b: ptr<u8>, b0: i32, b1: i32) -> bool {
+    if a1 - a0 != b1 - b0 {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < a1 - a0 {
+        if a[a0 + i] != b[b0 + i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+# Column `col` of line `ln` of module m, as a column of the file on disk.
+function sem_user_col(c: ptr<Sem>, m: i32, pos: i32, ln: i32, col: i32) -> i32 {
+    let cap: i32 = flowc_src_cap(c.m_path[m], 4194304)
+    let file: ptr<u8> = malloc(cap as i64)
+    if file == null {
+        return col
+    }
+    let n: i32 = flowc_read_file(flowc_source_file(c.m_path[m]), file, cap - 1)
+    let mut out: i32 = col
+    if n > 0 {
+        file[n] = 0
+        let mut at: i32 = 0
+        let mut line: i32 = 1
+        while line < ln and at < n {
+            if file[at] == 10 {
+                line = line + 1
+            }
+            at = at + 1
+        }
+        let now: ptr<u8> = c.m_src[m] + (pos - (col - 1))
+        let was: ptr<u8> = file + at
+        let mut i: i32 = 0
+        while was[i] != 0 and was[i] != 10 and was[i] == now[i] {
+            i = i + 1
+        }
+        # The same text up to the column needs no mapping.
+        if line == ln and i < col - 1 {
+            out = sem_map_col(now, was, col)
+        }
+    }
+    free(file)
+    return out
+}
+
+# The column of `was` for column `col` of `now`, through the longest common
+# run of tokens. `col` itself when the two lines have too little in common.
+function sem_map_col(now: ptr<u8>, was: ptr<u8>, col: i32) -> i32 {
+    let bytes: i64 = (SEM_COL_TOKS as i64) * 4
+    let ns: ptr<i32> = malloc(bytes) as ptr<i32>
+    let ne: ptr<i32> = malloc(bytes) as ptr<i32>
+    let ws: ptr<i32> = malloc(bytes) as ptr<i32>
+    let we: ptr<i32> = malloc(bytes) as ptr<i32>
+    let a: i32 = sem_line_tokens(now, ns, ne)
+    let b: i32 = sem_line_tokens(was, ws, we)
+    let w: i32 = b + 1
+    # best[i * w + j]: the common tokens of now[i..] and was[j..].
+    let best: ptr<i32> = calloc(((a + 1) * w) as i64, 4) as ptr<i32>
+    let mut i: i32 = a - 1
+    while i >= 0 {
+        let mut j: i32 = b - 1
+        while j >= 0 {
+            if sem_col_same(now, ns[i], ne[i], was, ws[j], we[j]) {
+                best[i * w + j] = best[(i + 1) * w + j + 1] + 1
+            } elif best[(i + 1) * w + j] >= best[i * w + j + 1] {
+                best[i * w + j] = best[(i + 1) * w + j]
+            } else {
+                best[i * w + j] = best[i * w + j + 1]
+            }
+            j = j - 1
+        }
+        i = i - 1
+    }
+    let mut out: i32 = col
+    let mut j: i32 = 0
+    i = 0
+    while i < a and j < b and ns[i] <= col - 1 and best[0] * 2 >= b {
+        if sem_col_same(now, ns[i], ne[i], was, ws[j], we[j]) {
+            # The last matched token at or before the column.
+            out = ws[j] + (col - 1 - ns[i]) + 1
+            i = i + 1
+            j = j + 1
+        } elif best[(i + 1) * w + j] >= best[i * w + j + 1] {
+            i = i + 1
+        } else {
+            j = j + 1
+        }
+    }
+    free(ns as ptr<u8>)
+    free(ne as ptr<u8>)
+    free(ws as ptr<u8>)
+    free(we as ptr<u8>)
+    free(best as ptr<u8>)
+    return out
+}
+
 function sem_print_at(c: ptr<Sem>, m: i32, pos: i32, what: string, msg: string) {
     let mut path: string = "<input>"
     let mut ln: i32 = 1
@@ -9732,6 +9878,7 @@ function sem_print_at(c: ptr<Sem>, m: i32, pos: i32, what: string, msg: string) 
         path = c.m_path[m]
         ln = sem_line_of(c, m, pos)
         col = sem_col_of(c, m, pos)
+        col = sem_user_col(c, m, pos, ln, col)
     }
     printf("%s:%d:%d: %s: %s\n", path, ln, col, what, msg)
 }
