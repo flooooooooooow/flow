@@ -16,10 +16,10 @@
 # the set is left unchecked; a name outside it is an ordinary undefined
 # name, as it was for the Python checker.
 
+import .fileio { flowc_io_popen }
 import .sem_util { SemStrMap, sem_sm_put, sem_s_len, sem_s_starts, sem_s_span, sem_s_span_is, sem_s_eq }
 
 extern {
-    function popen(cmd: string, mode: string) -> ptr<void>
     function pclose(fp: ptr<void>) -> i32
     function fgets(buf: ptr<u8>, n: i32, fp: ptr<void>) -> ptr<u8>
     function malloc(n: i64) -> ptr<void>
@@ -55,7 +55,7 @@ function ch_command(pre: string, header: string, dir: string) -> string {
 # Add every identifier of `cmd`'s output to `names`; with `defines`, only
 # the names of object-like `#define` lines. Returns the bytes read.
 function ch_scan(cmd: string, names: ptr<SemStrMap>, defines: bool) -> i32 {
-    let fp: ptr<void> = popen(cmd, "r")
+    let fp: ptr<void> = flowc_io_popen(cmd, "r")
     if fp == null {
         return 0
     }
@@ -241,7 +241,7 @@ export function sem_header_macro_value(includes: string, dir: string, name: stri
     let cmd: string = "printf '%s\\n' '" + includes + "' 'long long flowc_c_value = (long long)(" + name + ");' '_Static_assert(__builtin_classify_type(" + name + ") == __builtin_classify_type(0), \"integer\");' | clang -x c -S -emit-llvm -O0 -o - -I '" + dir + "' -I /usr/include -I /usr/local/include - 2>/dev/null"
     let mut v: i64 = 0
     let mut st: i32 = 0
-    let fp: ptr<void> = popen(cmd, "r")
+    let fp: ptr<void> = flowc_io_popen(cmd, "r")
     if fp != null {
         let buf: ptr<u8> = malloc(8192) as ptr<u8>
         let mut found: i32 = 0

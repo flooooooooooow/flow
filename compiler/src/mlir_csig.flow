@@ -12,10 +12,10 @@
 import .mlir_core {
     MT_NONE, MT_I1, MT_I8, MT_I16, MT_I32, MT_I64, MT_I128, MT_F32, MT_F64, MT_PTR, MT_VOID
 }
+import .fileio { flowc_io_popen }
 import .sem_util { sem_s_len, sem_s_span_is, sem_s_starts }
 
 extern {
-    function popen(cmd: string, mode: string) -> ptr<void>
     function pclose(fp: ptr<void>) -> i32
     function malloc(n: i64) -> ptr<void>
     function fgets(buf: ptr<u8>, n: i32, fp: ptr<void>) -> ptr<u8>
@@ -103,7 +103,7 @@ export function csig_parse(text: string) -> CSig {
 function csig_ask(includes: string, dir: string, name: string) -> CSig {
     let cmd: string = "printf '%s\\n' '" + includes + "' 'void *flowc_c_function = (void *)&" + name + ";' | clang -x c -S -emit-llvm -O0 -o - -I '" + dir + "' -I /usr/include -I /usr/local/include - 2>/dev/null"
     let mut sig: CSig = csig_parse("")
-    let fp: ptr<void> = popen(cmd, "r")
+    let fp: ptr<void> = flowc_io_popen(cmd, "r")
     if fp == null { return sig }
     let mut buf: [u8; 4096] = [0; 4096]
     let mut found: bool = false

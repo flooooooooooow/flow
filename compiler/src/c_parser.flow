@@ -14,8 +14,9 @@
 # popen/pclose/fgets/malloc/free/strlen are provided by stdio.h/stdlib.h.
 # We declare them here only for Flow type checking; c_generator skips
 # emitting conflicting prototypes.
+import .fileio { flowc_io_popen }
+
 extern {
-    function popen(cmd: ptr<u8>, mode: ptr<u8>) -> ptr<void>
     function pclose(fp: ptr<void>) -> i32
     function fgets(buf: ptr<u8>, n: i32, fp: ptr<void>) -> ptr<u8>
     function malloc(n: i32) -> ptr<u8>
@@ -122,7 +123,7 @@ export function flowc_cparser_preprocess_with_dirs(header: ptr<u8>, header_len: 
     }
     cmd_buf[pos] = 0
 
-    let fp: ptr<void> = popen(cmd_buf, "r" as ptr<u8>)
+    let fp: ptr<void> = flowc_io_popen(cmd_buf as string, "r")
     free(cmd_buf)
     if fp == null {
         return 0

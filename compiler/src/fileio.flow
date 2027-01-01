@@ -19,6 +19,26 @@ export function flowc_stderr_write(text: string, size: i64) -> i64 {
     return write(2, text, size)
 }
 
+@cEmbed("#include <stdlib.h>
+#if defined(_WIN32)
+/* The commands the compiler runs are written for sh, and the C library here
+ * gives a command to cmd.exe. So sh, from MSYS2 or Git for Windows, reads the
+ * command from the environment. A path under /usr stays as it is written:
+ * the headers MSYS2 keeps there belong to its own programs. */
+static const char *flowc_shell_command(const char *cmd) {
+  _putenv_s(\"FLOWC_SHELL_COMMAND\", cmd);
+  if (getenv(\"MSYS2_ARG_CONV_EXCL\") == 0) { _putenv_s(\"MSYS2_ARG_CONV_EXCL\", \"/usr/\"); }
+  return \"sh -c \\\"eval \\\\\\\"$FLOWC_SHELL_COMMAND\\\\\\\"\\\"\";
+}
+#else
+static const char *flowc_shell_command(const char *cmd) { return cmd; }
+#endif
+")
+
+extern {
+    function flowc_shell_command(cmd: string) -> string
+}
+
 extern {
     function fopen(path: string, mode: string) -> ptr<void>
     function fclose(fp: ptr<void>) -> i32
@@ -219,11 +239,16 @@ export function flowc_ast_cap(n: i32, floor: i32) -> i32 {
     return floor
 }
 
+# Start a shell command and read its output through the stream.
+export function flowc_io_popen(cmd: string, mode: string) -> ptr<void> {
+    return popen(flowc_shell_command(cmd), mode)
+}
+
 # Run a shell command and capture stdout into buf.
 # Returns bytes read, or -1 on error.
 # Caller should NUL-terminate the buffer if needed.
 export function flowc_io_popen_read(cmd: string, buf: ptr<u8>, cap: i32) -> i32 {
-    let fp: ptr<void> = popen(cmd, "r")
+    let fp: ptr<void> = flowc_io_popen(cmd, "r")
     if fp == null {
         return -1
     }
@@ -241,5 +266,5 @@ export function flowc_io_popen_read(cmd: string, buf: ptr<u8>, cap: i32) -> i32 
 
 # Run a shell command via system(). Returns exit code.
 export function flowc_io_system(cmd: string) -> i32 {
-    return system(cmd)
+    return system(flowc_shell_command(cmd))
 }
