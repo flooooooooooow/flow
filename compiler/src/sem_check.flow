@@ -9766,7 +9766,12 @@ function sem_col_word(c: i32) -> bool {
     return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95
 }
 
-function sem_col_same(a: ptr<u8>, a0: i32, a1: i32, b: ptr<u8>, b0: i32, b1: i32) -> bool {
+function sem_col_same(a: ptr<u8>, a0: i32, end: i32, b: ptr<u8>, b0: i32, b1: i32) -> bool {
+    # A rewritten private name is the name written: `x__flowc_m1` is `x`.
+    let mut a1: i32 = end
+    if a1 - a0 > b1 - b0 and a1 - a0 > b1 - b0 + 9 and sem_s_span_is(a, a0 + b1 - b0, a0 + b1 - b0 + 9, "__flowc_m") {
+        a1 = a0 + b1 - b0
+    }
     if a1 - a0 != b1 - b0 {
         return false
     }
@@ -9865,6 +9870,25 @@ function sem_map_col(now: ptr<u8>, was: ptr<u8>, col: i32) -> i32 {
     return out
 }
 
+# `msg` with the names as written: a private name that two modules share is
+# rewritten to `name__flowc_m<i>` before it is read (resolve.flow).
+function sem_as_written(msg: string) -> string {
+    let mut out: string = msg
+    let mut at: i32 = sem_s_find(out, "__flowc_m", 0)
+    while at >= 0 {
+        let mut end: i32 = at + 9
+        while end < sem_s_len(out) and sem_s_is_digit(sem_s_byte(out, end)) {
+            end = end + 1
+        }
+        if end == at + 9 {
+            return out
+        }
+        out = sem_s_slice(out, 0, at) + sem_s_from(out, end)
+        at = sem_s_find(out, "__flowc_m", at)
+    }
+    return out
+}
+
 function sem_print_at(c: ptr<Sem>, m: i32, pos: i32, what: string, msg: string) {
     let mut path: string = "<input>"
     let mut ln: i32 = 1
@@ -9875,7 +9899,7 @@ function sem_print_at(c: ptr<Sem>, m: i32, pos: i32, what: string, msg: string) 
         col = sem_col_of(c, m, pos)
         col = sem_user_col(c, m, pos, ln, col)
     }
-    printf("%s:%d:%d: %s: %s\n", path, ln, col, what, msg)
+    printf("%s:%d:%d: %s: %s\n", path, ln, col, what, sem_as_written(msg))
 }
 
 export function sem_error_count(c: ptr<Sem>) -> i32 {

@@ -4,6 +4,29 @@ const SHARED: i32 = 500
 struct Node { pad: i64, value: i32 }
 struct Public { other: i32 }
 
+struct Caps { LIMIT: i32, SHARED: i32 }
+
+# A string over two lines that holds the names.
+export function blue_text() -> string {
+    return "LIMIT Node
+LIMIT"
+}
+
+function same(LIMIT: i32) -> i32 { return LIMIT + 1 }
+
+export function blue_names() -> i32 {
+    let c = Caps { LIMIT: 1, SHARED: 2 }
+    let n: Node = Node {
+        pad: 2,
+        value: LIMIT
+    }
+    let outer: i32 = same(5) + c.LIMIT + c.SHARED + n.value
+    let LIMIT: i32 = 7
+    let mut total: i32 = outer + LIMIT
+    total = total + "${LIMIT}".len()
+    return total
+}
+
 export function blue() -> i32 {
     let n: Node = Node { pad: 1, value: LIMIT }
     let p: ptr<Node> = &n

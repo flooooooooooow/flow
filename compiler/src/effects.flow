@@ -607,12 +607,33 @@ export function flowc_eff_diag_s(s: string) {
     printf("%s", s)
 }
 
+# The length of the name at src[s, e) as written: a private name that two
+# modules share was rewritten to `name__flowc_m<i>` (resolve.flow).
+function flowc_eff_written(src: ptr<u8>, s: i32, e: i32) -> i32 {
+    let mut d: i32 = e
+    while d > s and src[d - 1] >= 48 and src[d - 1] <= 57 {
+        d = d - 1
+    }
+    if d == e or d - s <= 9 {
+        return e - s
+    }
+    let tag: ptr<u8> = "__flowc_m" as ptr<u8>
+    let mut i: i32 = 0
+    while i < 9 {
+        if src[d - 9 + i] != tag[i] {
+            return e - s
+        }
+        i = i + 1
+    }
+    return d - 9 - s
+}
+
 export function flowc_eff_diag_span(src: ptr<u8>, s: i32, e: i32) {
-    printf("%.*s", e - s, src + s)
+    printf("%.*s", flowc_eff_written(src, s, e), src + s)
 }
 
 export function flowc_eff_diag_buf(buf: ptr<u8>, p: i32, n: i32) {
-    printf("%.*s", n, buf + p)
+    printf("%.*s", flowc_eff_written(buf, p, p + n), buf + p)
 }
 
 export function flowc_eff_diag_int(v: i32) {
