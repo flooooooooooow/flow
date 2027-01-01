@@ -58,6 +58,10 @@ Flow 2.1.0, with compiler 0.12.0.
   enums. The C used its type before declaring it. A function named as the value of a field, in a
   struct literal or an assignment, is stored as a function value. It was stored as a bare pointer, and
   the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
+- `flow fmt` formats files that use `dsys`, `dynamics`, `field` and `represent` blocks, `shader fill`
+  files with `fn` helpers, `derive Name { }` templates and `let Option.Some(x) = value else { ... }`
+  (#2588). It refused them. It parses what the compiler expands the file to, and checks that the new
+  layout expands to the same program. Covered by `compiler/fixtures/fmt/`.
 - `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
   several machines.
 - C backend: a trap flushes stdout before it aborts, so lines printed before a failed bounds,

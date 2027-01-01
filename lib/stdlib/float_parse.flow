@@ -1,15 +1,15 @@
 # std.float_parse: decimal text to f64, correctly rounded.
 #
-#   float_parse(p, n, out)    reads the number at the start of the n bytes at
-#                             p, writes it to out, and returns how many bytes
-#                             it used. 0 means no number starts there.
-#   float_parse_span(p, n, out)  reads the number that is exactly the n
-#                             bytes at p. The fast call when the end is
-#                             known.
-#   float_line_end(p, n)      the offset of the first newline, or n.
-#   parse_f64_bytes(p, n)     ok when the n bytes are one number and nothing
-#                             else.
+#   float_parse(p, out)       reads the number at the start of the span p,
+#                             writes it to out, and returns how many bytes it
+#                             used. 0 means no number starts there.
+#   float_parse_span(p, out)  reads the number that is all of p. The fast
+#                             call when the end is known.
+#   float_line_end(p)         the offset of the first newline, or p.len.
+#   parse_f64_bytes(p)        ok when p is one number and nothing else.
 #   parse_f64(s)              the same for a string.
+#
+# The text is a span, so a read past its end stops the program.
 #
 # A number is an optional `-`, digits with an optional `.` and more digits,
 # and an optional exponent: `e` or `E`, an optional sign, digits. At least
@@ -745,11 +745,12 @@ function fp_ctz(x: u64) -> i64 {
     return bits_ctz64(x) as i64
 }
 
-# The eight bytes at p as one word, first byte lowest. One load.
+# The eight bytes at text[at ..] as one word, first byte lowest. One load.
 @always_inline
-function fp_load8(p: ptr<u8>) -> u64 {
+function fp_load8(text: span<u8>, at: i64) -> u64 {
+    let word: span<u8> = text[at..at + 8]
     let mut v: u64 = 0
-    memcpy((&v) as ptr<void>, p as ptr<void>, 8)
+    memcpy((&v) as ptr<void>, (&word[0]) as ptr<void>, 8)
     return v
 }
 
@@ -837,9 +838,9 @@ function fp_from_bits(bits: u64, neg: bool, out: ptr<f64>) -> void {
 }
 
 # More than 19 significant digits. `from` is the first digit or `.`, `to`
-# is one past the last, `e` is the written exponent, `used` is the length
-# of the whole number.
-function fp_many_digits(p: ptr<u8>, used: i64, from: i64, to: i64, e: i64, neg: bool, out: ptr<f64>) -> void {
+# is one past the last, `e` is the written exponent, p is the
+# whole number.
+function fp_many_digits(p: span<u8>, from: i64, to: i64, e: i64, neg: bool, out: ptr<f64>) -> void {
     let mut i: i64 = from
     # Leading zeros carry no digits.
     let mut after_dot: bool = false
@@ -888,16 +889,18 @@ function fp_many_digits(p: ptr<u8>, used: i64, from: i64, to: i64, e: i64, neg: 
         return
     }
     # The dropped digits decide the rounding: strtod reads them all.
-    let copy: ptr<u8> = malloc(used + 1) as ptr<u8>
-    memcpy(copy as ptr<void>, p as ptr<void>, used)
-    copy[used] = 0
-    out[0] = strtod(copy as string, null)
-    free(copy as ptr<void>)
+    let room: ptr<u8> = malloc(p.len as i64 + 1) as ptr<u8>
+    let copy: span<mut u8> = room[0..p.len + 1]
+    for k in 0 to p.len { copy[k] = p[k] }
+    copy[p.len] = 0
+    out[0] = strtod(room as string, null)
+    free(room as ptr<void>)
 }
 
 # float_parse for any shape of number, a digit or eight at a time.
 @noinline
-function fp_parse_any(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64 {
+function fp_parse_any(p: span<u8>, out: ptr<f64>) -> i64 {
+    let n: i64 = p.len as i64
     let mut i: i64 = 0
     let mut neg: bool = false
     if n > 0 and p[0] == 45 {
@@ -920,7 +923,7 @@ function fp_parse_any(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64 {
         i = i + 1
         let frac: i64 = i
         while i + 8 <= n {
-            let v: u64 = fp_load8(&p[i])
+            let v: u64 = fp_load8(p, i)
             if (((v + 0x4646464646464646) | (v - 0x3030303030303030)) & 0x8080808080808080) != 0 {
                 break
             }
@@ -928,7 +931,7 @@ function fp_parse_any(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64 {
             i = i + 8
         }
         if i + 8 <= n {
-            let v: u64 = fp_load8(&p[i])
+            let v: u64 = fp_load8(p, i)
             let t: u64 = ((v + 0x4646464646464646) | (v - 0x3030303030303030)) & 0x8080808080808080
             let k: i64 = fp_ctz(t) >> 3
             if k > 0 {
@@ -990,7 +993,7 @@ function fp_parse_any(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64 {
             k = k + 1
         }
         if digits - lead > 19 {
-            fp_many_digits(p, i, from, to, e, neg, out)
+            fp_many_digits(p[0..i], from, to, e, neg, out)
             return i
         }
     }
@@ -1019,19 +1022,20 @@ const FP_TEN16: [u64; 17] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000,
 const FP_KEEP_LO: [u64; 17] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF00000000000000, 0xFFFF000000000000, 0xFFFFFF0000000000, 0xFFFFFFFF00000000, 0xFFFFFFFFFF000000, 0xFFFFFFFFFFFF0000, 0xFFFFFFFFFFFFFF00, 0xFFFFFFFFFFFFFFFF]
 const FP_KEEP_HI: [u64; 17] = [0, 0xFF00000000000000, 0xFFFF000000000000, 0xFFFFFF0000000000, 0xFFFFFFFF00000000, 0xFFFFFFFFFF000000, 0xFFFFFFFFFFFF0000, 0xFFFFFFFFFFFFFF00, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF]
 
-# The offset of the first newline in the n bytes at p, or n. One comparison
+# The offset of the first newline in p, or its length. One comparison
 # covers a line of up to 31 bytes.
 @always_inline
-export function float_line_end(p: ptr<u8>, n: i64) -> i64 {
-    if n >= 32 {
-        let marks: u64 = vec_mask(vec_load<vec32<u8>>(p) == (10 as vec32<u8>))
+export function float_line_end(p: span<u8>) -> i64 {
+    if p.len >= 32 {
+        let marks: u64 = vec_mask(vec_load<vec32<u8>>(p, 0) == (10 as vec32<u8>))
         if marks != 0 { return bits_ctz64(marks) as i64 }
     }
-    return fp_long_line_end(p, n)
+    return fp_long_line_end(p)
 }
 
 @noinline
-function fp_long_line_end(p: ptr<u8>, n: i64) -> i64 {
+function fp_long_line_end(p: span<u8>) -> i64 {
+    let n: i64 = p.len as i64
     let mut i: i64 = 0
     while i < n and p[i] != 10 {
         i = i + 1
@@ -1039,14 +1043,15 @@ function fp_long_line_end(p: ptr<u8>, n: i64) -> i64 {
     return i
 }
 
-# The common shape of a number that is exactly the n bytes at p: a sign,
+# The common shape of a number that is all of p: a sign,
 # one to three digits, a point and one to sixteen more digits. It is read
 # with no loop. The digits after the point are the last sixteen bytes, taken
 # as two words, and the words before them are masked off. Nothing here
 # depends on a digit except the final rounding, so one number does not hold
 # up the next. False for any other shape, with out untouched.
 @always_inline
-function fp_span_fast(p: ptr<u8>, n: i64, out: ptr<f64>) -> bool {
+function fp_span_fast(p: span<u8>, out: ptr<f64>) -> bool {
+    let n: i64 = p.len as i64
     if n < 16 {
         return false
     }
@@ -1055,7 +1060,7 @@ function fp_span_fast(p: ptr<u8>, n: i64, out: ptr<f64>) -> bool {
     if neg {
         start = 1
     }
-    let q: ptr<u8> = p + start
+    let q: span<u8> = p[start..n]
     # Four bytes hold the digits before the point and the point. The upper
     # half is filled with digits so a count of 4 means no point was seen.
     let v4: u64 = ((q[0] as u64) | ((q[1] as u64) << 8) | ((q[2] as u64) << 16) | ((q[3] as u64) << 24)) | 0x3030303000000000
@@ -1070,8 +1075,8 @@ function fp_span_fast(p: ptr<u8>, n: i64, out: ptr<f64>) -> bool {
     }
     let klo: u64 = FP_KEEP_LO[r]
     let khi: u64 = FP_KEEP_HI[r]
-    let lo: u64 = fp_load8(&p[n - 16]) ^ 0x3030303030303030
-    let hi: u64 = fp_load8(&p[n - 8]) ^ 0x3030303030303030
+    let lo: u64 = fp_load8(p, n - 16) ^ 0x3030303030303030
+    let hi: u64 = fp_load8(p, n - 8) ^ 0x3030303030303030
     # A byte that is no digit is above 9 after the xor.
     let bad: u64 = ((((lo + 0x7676767676767676) | lo) & klo) | (((hi + 0x7676767676767676) | hi) & khi)) & 0x8080808080808080
     if bad != 0 {
@@ -1085,26 +1090,27 @@ function fp_span_fast(p: ptr<u8>, n: i64, out: ptr<f64>) -> bool {
 
 # Any shape of number, out of line.
 @noinline
-function fp_span_slow(p: ptr<u8>, n: i64, out: ptr<f64>) -> bool {
-    return n > 0 and fp_parse_any(p, n, out) == n
+function fp_span_slow(p: span<u8>, out: ptr<f64>) -> bool {
+    return p.len > 0 and fp_parse_any(p, out) == p.len as i64
 }
 
-# Reads the number that is exactly the n bytes at p into out. False when
+# Reads the number that is all of p into out. False when
 # the bytes are not one number. A caller that knows where the number ends,
 # from float_line_end or from a field separator, should call this and not
 # float_parse: the usual shapes are read without a loop.
 @always_inline
-export function float_parse_span(p: ptr<u8>, n: i64, out: ptr<f64>) -> bool {
-    if fp_span_fast(p, n, out) {
+export function float_parse_span(p: span<u8>, out: ptr<f64>) -> bool {
+    if fp_span_fast(p, out) {
         return true
     }
-    return fp_span_slow(p, n, out)
+    return fp_span_slow(p, out)
 }
 
-# The number the k digits at p spell, k from 1 to 8. Eight bytes are read.
+# The number the k digits at p[at ..] spell, k from 1 to 8. Eight bytes are
+# read.
 @always_inline
-function fp_digits(p: ptr<u8>, k: i64) -> u64 {
-    return fp_eight((fp_load8(p) ^ 0x3030303030303030) << ((64 - 8 * k) as u64))
+function fp_digits(p: span<u8>, at: i64, k: i64) -> u64 {
+    return fp_eight((fp_load8(p, at) ^ 0x3030303030303030) << ((64 - 8 * k) as u64))
 }
 
 @always_inline
@@ -1112,7 +1118,7 @@ function fp_sign(v: f64, neg: bool) -> f64 {
     return if neg { -v } else { v }
 }
 
-# The number at the start of 32 readable bytes. Returns how many bytes it
+# The number at the start of 32 bytes. Returns how many bytes it
 # used, or 0 for a shape it does not read.
 #
 # One comparison marks the bytes that are no digit. The first mark is the
@@ -1124,11 +1130,12 @@ function fp_sign(v: f64, neg: bool) -> f64 {
 # division rounds them. Longer numbers and exponents take the product with a
 # power of five.
 @always_inline
-function fp_parse_32(p: ptr<u8>, out: ptr<f64>) -> i64 {
+function fp_parse_32(p: span<u8>, out: ptr<f64>) -> i64 {
+    let n: i64 = 32
     let neg: bool = p[0] == 45
     let start: i64 = neg as i64
-    let marks: u64 = vec_mask((vec_load<vec32<u8>>(p) - (48 as vec32<u8>)) > (9 as vec32<u8>)) >> (start as u64)
-    let q: ptr<u8> = p + start
+    let marks: u64 = vec_mask((vec_load<vec32<u8>>(p, 0) - (48 as vec32<u8>)) > (9 as vec32<u8>)) >> (start as u64)
+    let q: span<u8> = p[start..n]
     let k: i64 = bits_ctz64(marks) as i64
     if k == 0 or k > 15 { return 0 }
     let mut stop: i64 = k
@@ -1139,19 +1146,19 @@ function fp_parse_32(p: ptr<u8>, out: ptr<f64>) -> i64 {
         stop = bits_ctz64(marks & (marks - 1)) as i64
         r = stop - k - 1
         if r < 1 or r > 16 { return 0 }
-        let head: u64 = fp_digits(q, k)
+        let head: u64 = fp_digits(q, 0, k)
         if r <= 8 {
-            w = head * FP_TEN[r] + fp_digits(&q[k + 1], r)
+            w = head * FP_TEN[r] + fp_digits(q, k + 1, r)
             if (q[stop] | 32) != 101 {
                 out[0] = fp_sign((w as f64) / FP_POW10[r], neg)
                 return start + stop
             }
         } else {
             if k > 3 { return 0 }
-            w = (head * 100000000 + fp_digits(&q[k + 1], 8)) * FP_TEN[r - 8] + fp_digits(&q[k + 9], r - 8)
+            w = (head * 100000000 + fp_digits(q, k + 1, 8)) * FP_TEN[r - 8] + fp_digits(q, k + 9, r - 8)
         }
     } else {
-        w = if k <= 8 { fp_digits(q, k) } else { fp_digits(q, 8) * FP_TEN[k - 8] + fp_digits(&q[8], k - 8) }
+        w = if k <= 8 { fp_digits(q, 0, k) } else { fp_digits(q, 0, 8) * FP_TEN[k - 8] + fp_digits(q, 8, k - 8) }
         if (q[stop] | 32) != 101 {
             out[0] = fp_sign(w as f64, neg)
             return start + stop
@@ -1163,7 +1170,7 @@ function fp_parse_32(p: ptr<u8>, out: ptr<f64>) -> i64 {
         let at: i64 = stop + 1 + ((sign == 45 or sign == 43) as i64)
         let count: i64 = bits_ctz64(marks >> (at as u64)) as i64
         if count < 1 or count > 3 or at + count > 30 { return 0 }
-        let x: i64 = fp_digits(&q[at], count) as i64
+        let x: i64 = fp_digits(q, at, count) as i64
         e = if sign == 45 { e - x } else { e + x }
         stop = at + count
     }
@@ -1171,28 +1178,30 @@ function fp_parse_32(p: ptr<u8>, out: ptr<f64>) -> i64 {
     return start + stop
 }
 
-# Reads the number at the start of the n bytes at p into out. Returns the
+# Reads the number at the start of p into out. Returns the
 # bytes used, or 0 when no number starts there.
 @always_inline
-export function float_parse(p: ptr<u8>, n: i64, out: ptr<f64>) -> i64 {
-    if n >= 32 {
-        let used: i64 = fp_parse_32(p, out)
+export function float_parse(p: span<u8>, out: ptr<f64>) -> i64 {
+    if p.len >= 32 {
+        let used: i64 = fp_parse_32(p[0..32], out)
         if used > 0 { return used }
     }
-    return fp_parse_any(p, n, out)
+    return fp_parse_any(p, out)
 }
 
-# ok when the n bytes at p are one number and nothing else.
-export function parse_f64_bytes(p: ptr<u8>, n: i64) -> F64Parse {
+# ok when p is one number and nothing else.
+export function parse_f64_bytes(p: span<u8>) -> F64Parse {
+    let n: i64 = p.len as i64
     let mut v: f64 = 0.0
-    if fp_span_fast(p, n, &v) {
+    if fp_span_fast(p, &v) {
         return F64Parse { ok: true, value: v, len: n }
     }
-    let used: i64 = float_parse(p, n, &v)
+    let used: i64 = float_parse(p, &v)
     return F64Parse { ok: used > 0 and used == n, value: v, len: used }
 }
 
 # ok when the string is one number and nothing else.
 export function parse_f64(s: string) -> F64Parse {
-    return parse_f64_bytes(s as ptr<u8>, strlen(s))
+    let p: ptr<u8> = s as ptr<u8>
+    return parse_f64_bytes(p[0..strlen(s)])
 }

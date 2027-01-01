@@ -364,7 +364,7 @@ function main() -> i32 {
             want = "stub"
         }
         # A shader beside ordinary code: the code is kept.
-        if s_eq(f, "tests/lang/test_shader_beside_code.flow") {
+        if s_eq(f, "tests/lang/test_shader_beside_code.flow") or s_eq(f, "compiler/fixtures/fmt/shader.flow") {
             want = "other"
         }
         let got: string = pl_cat(WORK + "/flowc/" + k + ".expand")

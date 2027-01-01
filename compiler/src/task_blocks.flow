@@ -60,6 +60,12 @@ let mut tb_next: i32 = 0
 # How many addresses have been taken ahead of a block, for their names.
 let mut tb_seq: i32 = 0
 
+# The names of one program are numbered from 0 again. The formatter expands
+# the same text twice and compares the two results.
+export function flowc_task_blocks_reset() -> void {
+    tb_seq = 0
+}
+
 function tb_is_ident(c: i32) -> i32 {
     if c >= 97 and c <= 122 { return 1 }
     if c >= 65 and c <= 90 { return 1 }

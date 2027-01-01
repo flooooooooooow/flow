@@ -30,6 +30,10 @@ function run_parts(jobs: i32) -> i32 {
     while k < jobs {
         let c: ptr<ProcCmd> = cmd(sl_of3("./flow", "tool", "tests/scripts/biology_corpus.flow"))
         cmd_env(c, "FLOW_BIO_JOBS", "1")
+        # `flow record` writes runtime_flow/gfx_record.c under the build root
+        # for every program. In a shared root one part rewrote it while the
+        # C compiler of another was reading it, and clang crashed.
+        cmd_env(c, "FLOW_BUILD_ROOT", t_tmp() + "/build-" + s_itoa(k))
         cmd_env(c, "FLOW_SHARDS", s_itoa(bio_shards * jobs))
         cmd_env(c, "FLOW_SHARD", s_itoa(bio_shard + bio_shards * k))
         cmds[k] = c
