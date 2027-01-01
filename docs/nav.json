@@ -413,6 +413,10 @@
           "path": "language/functions.md"
         },
         {
+          "label": "FIR filters",
+          "path": "language/fir.md"
+        },
+        {
           "label": "Modules",
           "path": "language/modules.md"
         },
