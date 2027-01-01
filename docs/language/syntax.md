@@ -174,15 +174,18 @@ stage form.
 ## Short forms
 
 ```flow
-let mask: u32 = 0xFFFF_FFFF
-let bits: i32 = 0b1010
-let letter: i32 = 'a'
-let mut flags: u32 = 12
-flags &= 10          # also |=  ^=  <<=  >>=
+function main() -> i32 {
+    let mask: u32 = 0xFFFF_FFFF
+    let bits: i32 = 0b1010
+    let letter: i32 = 'a'
+    let mut flags: u32 = 12
+    flags &= 10          # also |=  ^=  <<=  >>=
 
-let xs: array<i32, 4> = [1, 2, 3, 4]
-for x in xs { println(x) }
-for i, x in xs[..2] { println(i, x) }
+    let xs: array<i32, 4> = [1, 2, 3, 4]
+    for x in xs { println(x) }
+    for i, x in xs[..2] { println(i, x) }
+    return 0
+}
 ```
 
 A character is its code, an `i32`. `xs[..b]` starts at zero. `for x in xs`

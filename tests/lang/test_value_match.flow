@@ -56,7 +56,8 @@ function main() -> i32 {
     if x != 2 { return 6 }
     let mut sum: i32 = 0
     for i in 0..6 {
-        let d: i32 = match i { 1 => { continue } 4 => { break } _ => i }
+        let k: i32 = i
+        let d: i32 = match k { 1 => { continue } 4 => { break } _ => k }
         sum += d
     }
     if sum != 5 { return 7 }
