@@ -5257,9 +5257,8 @@ function flowc_eru_close() -> i32 {
 #include <stdio.h>
 #if !defined(_WIN32)
 #include <sys/mman.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-#include <unistd.h>
+extern int fork(void);
+extern int waitpid(int, int *, int);
 #ifndef MAP_NORESERVE
 #define MAP_NORESERVE 0
 #endif
@@ -5268,13 +5267,13 @@ uint8_t *flowc_par_map(int64_t n) {
   return p == MAP_FAILED ? 0 : (uint8_t *)p;
 }
 void flowc_par_unmap(uint8_t *p, int64_t n) { munmap(p, (size_t)n); }
-int32_t flowc_par_fork(void) { fflush(0); return (int32_t)fork(); }
+int32_t flowc_par_fork(void) { fflush(0); return fork(); }
 int32_t flowc_par_wait(int32_t pid) {
   int st = 0;
   if (waitpid(pid, &st, 0) != pid) { return 1; }
-  return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+  return (st & 0x7f) == 0 ? (st >> 8) & 0xff : 1;
 }
-void flowc_par_exit(int32_t code) { fflush(0); _exit(code); }
+void flowc_par_exit(int32_t code) { fflush(0); _Exit(code); }
 #else
 uint8_t *flowc_par_map(int64_t n) { (void)n; return 0; }
 void flowc_par_unmap(uint8_t *p, int64_t n) { (void)p; (void)n; }
