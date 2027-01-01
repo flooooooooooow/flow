@@ -32,7 +32,8 @@ class Flow < Formula
     rm "build/cli/flow.c"
 
     libexec.install "compiler", "lib", "runtime", "tools", "scripts", "registry",
-                    "build", "flow", "flow-lsp", "flow.toml", "VERSION"
+                    "flow", "flow-lsp", "flow.toml", "VERSION"
+    (libexec/"prebuilt").install "build/cli"
     libexec.install "examples" if (buildpath/"examples").exist?
 
     chmod 0755, libexec/"flow"
@@ -40,17 +41,18 @@ class Flow < Formula
 
     # The Cellar is read-only after install. Drop the stub's user-cache
     # fallback so it keeps using the prebuilt CLI and bootstrap compiler.
+    inreplace libexec/"flow", "cache=$root/build\n", "cache=$root/prebuilt\n"
     inreplace libexec/"flow",
               '[ -w "$root" ] || cache=${XDG_CACHE_HOME:-$HOME/.cache}/flow', ""
     inreplace libexec/"flow",
               '[ -w "$root" ] || boot=$cache/flowc_bootstrap', ""
 
-    # Mirror the Nix store contract: keep libexec/build immutable so the
-    # CLI's cache_dir (tools/flow_cli/toolchain.flow) falls back to the
-    # user cache. An existing owner-writable build/ fools brew test's
-    # landlock sandbox (unix write bits still look ok) into a path it
-    # cannot create run directories in.
-    chmod 0555, libexec/"build"
+    # The CLI keeps its cache in build/ when it can, and in the user cache
+    # when it cannot (cache_dir in tools/flow_cli/toolchain.flow). A file with
+    # that name sends it to the user cache. A read-only directory did too, but
+    # Homebrew could not delete what was in it on uninstall or upgrade.
+    (libexec/"build").write "The cache is in the user's cache directory.\n"
+    chmod 0444, libexec/"build"
 
     cc = OS.mac? ? "cc" : ENV.cc
     path_prefix = OS.linux? ? "#{formula_opt_bin("gcc")}:" : ""
