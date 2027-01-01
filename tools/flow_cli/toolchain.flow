@@ -9,6 +9,7 @@
 
 import "tools/flow_cli/sys.flow"
 import "tools/flow_cli/flowc_build.flow"
+import "tools/flow_cli/split_build.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs }
 
 # ---------------------------------------------------------------------------
@@ -1314,6 +1315,37 @@ function link_trimmed(probe: ptr<ProcStrs>, exe_file: string) -> bool {
 }
 
 # Link generated C with the runtime archive. Status.
+# The link of flowc_link_c with the program's C compiled in cached groups.
+# False when any step fails, and the caller links the C file whole.
+function link_split(cc: string, opt: string, inc: ptr<ProcStrs>, native: ptr<ProcStrs>, c_file: string, exe_file: string) -> bool {
+    let cflags: ptr<ProcStrs> = sl_new()
+    sl_extend(cflags, COLLECTED_CFLAGS)
+    sl_push(cflags, opt)
+    sl_extend(cflags, CONC_CFLAGS)
+    sl_push(cflags, "-I" + TC_ROOT + "/runtime")
+    sl_extend(cflags, inc)
+    resolve_llvm_path()
+    let objects: ptr<ProcStrs> = split_compile(llvm_path(), cache_dir("flowc_split"), cflags, c_file)
+    if objects == null {
+        errln("flow: split build failed, building the file whole")
+        return false
+    }
+    let a: ptr<ProcStrs> = sl_of1(cc)
+    sl_extend(a, objects)
+    sl_extend(a, native)
+    sl_push(a, TC_RT_ARCHIVE)
+    sl_extend(a, GPU_LDFLAGS)
+    sl_extend(a, CONC_LDFLAGS)
+    sl_extend(a, COLLECTED_LDFLAGS)
+    sl_push2(a, "-o", exe_file)
+    sl_push(a, "-lm")
+    if run_argv(a) != 0 {
+        errln("flow: split link failed, building the file whole")
+        return false
+    }
+    return true
+}
+
 export function flowc_link_c(c_file: string, exe_file: string, program: string) -> i32 {
     collect_cflags()
     let cc: string = cc_bin()
@@ -1350,6 +1382,12 @@ export function flowc_link_c(c_file: string, exe_file: string, program: string) 
     if not flowc_runtime_archive(driver, cc) {
         error("C compilation/linking failed (flowc host): no runtime archive")
         return 1
+    }
+
+    # FLOW_SPLIT_BUILD=1 compiles the C in cached groups (split_build.flow).
+    # Any failure there leaves the ordinary whole-file link below.
+    if s_eq(env("FLOW_SPLIT_BUILD"), "1") and link_split(cc, opt, inc, native, c_file, exe_file) {
+        return 0
     }
 
     if link_trimmed(link_cc_base(cc, opt, inc, native, c_file, exe_file), exe_file) { return 0 }

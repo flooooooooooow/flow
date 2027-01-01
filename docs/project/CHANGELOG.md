@@ -4,6 +4,10 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- `FLOW_SPLIT_BUILD=1` compiles the generated C in groups, several at a time, and caches each object under
+  `build/flowc_split`. For development builds: calls between groups are not inlined. `FLOW_SPLIT_GROUPS`
+  (32) and `FLOW_SPLIT_JOBS` (8) set the sizes. It needs `clang`, `llvm-split` and `opt`, and builds the
+  file whole when a step fails.
 - `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in
   `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
 - MLIR backend: a loop counter combined with a 64-bit or 128-bit value gives a result of that width.
