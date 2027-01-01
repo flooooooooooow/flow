@@ -82,7 +82,7 @@ function fl_opaque_end(src: ptr<u8>, i: i32, n: i32) -> i32 {
     }
     if src[i] == 34 {
         let mut k: i32 = i + 1
-        while k < n and src[k] != 34 and src[k] != 10 {
+        while k < n and src[k] != 34 {
             if src[k] == 92 {
                 k = k + 1
             }
