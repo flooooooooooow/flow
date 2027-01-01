@@ -1,5 +1,7 @@
 # Flow vs Blood
 
+[Open the interactive comparison](https://flow.quilio.dev/docs/vs-blood/). Use the Blood tab to switch between implementations.
+
 We ported Blood's published examples to Flow. The work exposed gaps in
 Flow's compiler and libraries. The examples below show which tests pass
 and where the languages offer different guarantees.
@@ -13,10 +15,6 @@ The Flow column is cut from the files in
 each asserts the values the Blood test asserts, and CI runs them. The Blood
 column is quoted from blood-lang.org. Blood is MIT licensed, copyright 2026
 Anomaly.
-
-[Blood's own page, ported to Flow](https://flow.quilio.dev/docs/vs-blood/), has a
-tab in each section. Pull it to turn Blood's page back and see the Flow
-version, with a live picture behind most of them.
 
 [← All language comparisons](../comparison.md)
 
@@ -1336,7 +1334,16 @@ tears the note.
 
 Each row is tracked in [#2199](https://github.com/flooooooooooow/flow/issues/2199).
 
-## why flow
+## How Flow models a program
+
+Flow is a general-purpose programming language. Its compiler is written in Flow.
+Consider what happens when you edit a file. At a fixed revision, a parser maps
+source text to a syntax tree. In an editor, each keystroke produces a new
+revision. The same parser works in both settings. The editor decides when to
+run it and which state to carry forward.
+
+When elapsed time matters to the calculation itself, a `flow` block lets you
+write the equations directly. A value that stays fixed can remain a constant.
 
 Both languages have typed effects, a model checker, property tests, task
 blocks and derive. The differences below matter when choosing a language.
@@ -1354,13 +1361,9 @@ blocks and derive. The differences below matter when choosing a language.
   repository takes pull requests, which Blood's does not.
 
 
-## when blood is the better choice
+## Packages and measured performance
 
-Choose Blood today for the size of its package set. It is also faster in the
+Blood has a larger package catalog. It is also faster in the
 checked x86-64 runs above at counting matches, walking the JSON document and
 parsing decimals over 20 passes. Blood is in early pre-alpha, and its site says
 there is no backward compatibility before 1.0.
-
-Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),
-for effect handlers over a C-compatible core, and for the MLIR and GPU
-targets.

@@ -5,7 +5,8 @@ Choose a language to compare programming models, deployment constraints and avai
 <nav class="comparison-menu" aria-label="Language comparisons">
 <a href="comparison.md">Overview</a>
 <a href="comparison.md#benchmarks">Benchmarks</a>
-<a href="comparison.md#blood">Blood</a>
+<a href="https://flow.quilio.dev/docs/vs-blood/">Flow vs Blood</a>
+<a href="comparison.md#blood">Blood study</a>
 <a href="comparison.md#mojo">Mojo</a>
 <a href="comparison.md#c">C</a>
 <a href="comparison.md#cpp">C++</a>
@@ -23,7 +24,7 @@ Choose a language to compare programming models, deployment constraints and avai
 
 | Compare with Flow | What to examine | Measurements |
 | --- | --- | --- |
-| [Blood](comparison.md#blood) | Checked examples, lifetimes and effects | [Paired runs](comparisons/blood.md#paired-runs-on-x86-64) |
+| [Blood](https://flow.quilio.dev/docs/vs-blood/) | [Code examples, lifetimes and effects](comparisons/blood.md) | [Paired runs](comparisons/blood.md#paired-runs-on-x86-64) |
 | [Mojo](comparison.md#mojo) | Numerical kernels and Python integration | [CPU kernels](comparisons/mojo.md#cpu-results) |
 | [C](comparison.md#c) | Memory, real-time work and the C ABI | [Runtime and build](comparison.md#benchmarks) |
 | [C++](comparison.md#cpp) | Ownership, audio frameworks and SDKs | No matched run |
@@ -528,11 +529,11 @@ Rattle uses Bazel to organize code, specifications and proofs. Its guide describ
 
 Rattle states goals of tenfold faster debug compilation than Rust and incremental edit-to-binary latency below 100 milliseconds. Its published application examples include preliminary performance claims. These are upstream goals and measurements, with different workloads from Flow's [historical kernel report](../benchmarks/RESULTS.md). There is no matched Flow/Rattle corpus here, so a shared speed ranking would be unsupported. See the [Rattle README](https://github.com/anthropics/rattle).
 
-Rattle is a substantial reference for verification research. Flow is worth evaluating for deployed numerical and audio models where its existing source constructs help. Funding could expand either project's engineering capacity, but a credible parity forecast needs accepted proof obligations, a measured implementation rate and independent validation. Commit volume cannot supply that missing evidence.
+Rattle is a substantial reference for verification research. For Flow, start with the guarantees your program needs and check which ones the compiler enforces. Funding could expand either project's engineering capacity, but a credible parity forecast needs accepted proof obligations, a measured implementation rate and independent validation. Commit volume cannot supply that missing evidence.
 
 ## Blood
 
-[Flow vs Blood](comparisons/blood.md) compares published examples with the corresponding Flow tests. The [paired runs](comparisons/blood.md#paired-runs-on-x86-64) separate backend choices from workload differences.
+[Open the interactive Flow vs Blood comparison](https://flow.quilio.dev/docs/vs-blood/). Use the Blood tab on each example to compare the two implementations. The [written study](comparisons/blood.md) links each example to its Flow test. The [paired runs](comparisons/blood.md#paired-runs-on-x86-64) separate backend choices from workload differences.
 
 ## Funding and outlook
 
