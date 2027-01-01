@@ -23,7 +23,6 @@ function keeper(extra: ptr<ProcStrs>, path_first: string) -> i32 {
     if s_len(path_first) > 0 {
         cmd_env(c, "PATH", path_first + ":" + env("PATH"))
         cmd_env(c, "FAKE_GH_LOG", path_first + "/calls.log")
-        cmd_env(c, "FAKE_GH_BODY", path_first + "/body.md")
         cmd_env(c, "FAKE_GH_ROWS", t_root() + "/" + FIX + "act.tsv")
     }
     return t_run(c)
@@ -230,9 +229,9 @@ function check_summary_and_usage() -> i32 {
 }
 
 # A gh that answers from the fixture and logs its arguments, one call per
-# line. It refuses every enqueue with jump, and every enqueue of 302. The
-# file is written at run time into the scratch directory.
-function fake_gh(issue_number: string) -> string {
+# line. It refuses every enqueue with jump, and every enqueue of 302 with
+# `refusal`. The file is written at run time into the scratch directory.
+function fake_gh(refusal: string) -> string {
     let dir: string = t_tmp() + "/bin"
     let _m: bool = mkdir_p(dir)
     let mut body: string = "#!/bin/sh\n"
@@ -242,9 +241,7 @@ function fake_gh(issue_number: string) -> string {
     body = body + "  *'commits?path=compiler/src'*) echo 2026-01-02T00:00:00Z; exit 0 ;;\n"
     body = body + "  *'commits?path=compiler/bootstrap'*) echo 2026-01-03T00:00:00Z; exit 0 ;;\n"
     body = body + "  *enqueuePullRequest*jump=true*) echo 'gh: jump refused' >&2; exit 1 ;;\n"
-    body = body + "  *enqueuePullRequest*id=PR_node302*) echo 'gh: not mergeable' >&2; exit 1 ;;\n"
-    body = body + "  'issue list'*) echo '" + issue_number + "'; exit 0 ;;\n"
-    body = body + "  'issue create'*|'issue edit'*) cat > \"$FAKE_GH_BODY\"; exit 0 ;;\n"
+    body = body + "  *enqueuePullRequest*id=PR_node302*) echo 'gh: " + refusal + "' >&2; exit 1 ;;\n"
     body = body + "esac\n"
     body = body + "exit 0\n"
     let _w: bool = write_text(dir + "/gh", body)
@@ -253,7 +250,7 @@ function fake_gh(issue_number: string) -> string {
 }
 
 function check_acts_through_gh() -> i32 {
-    let dir: string = fake_gh("")
+    let dir: string = fake_gh("not mergeable")
     let extra: ptr<ProcStrs> = sl_of2("--repo", "octo/flow")
     # 302 is refused, so the run exits 1 after finishing the other rows.
     if keeper(extra, dir) != 1 {
@@ -268,6 +265,7 @@ function check_acts_through_gh() -> i32 {
     if not a_contains(log, "-f id=PR_node301 -f head=0000000000000000000000000000000000000301 -F jump=false") { return T_FAIL }
     if not a_row(t, "302", "ENQUEUE", "enqueue: FAILED") { return T_FAIL }
     if not a_contains(read_text(t_err()), "cannot enqueue #302: gh: not mergeable") { return T_FAIL }
+    if not a_not_contains(t, "QUEUE_KEEPER_TOKEN") { return T_FAIL }
     if not a_row(t, "303", "NEEDS_AGENT", "+needs-agent: ok") { return T_FAIL }
     if not a_contains(log, "pr edit 303 --repo octo/flow --add-label needs-agent") { return T_FAIL }
     if not a_row(t, "304", "ENQUEUE", "-stacked: ok") { return T_FAIL }
@@ -287,9 +285,8 @@ function check_acts_through_gh() -> i32 {
 }
 
 function check_dry_run_changes_nothing() -> i32 {
-    let dir: string = fake_gh("")
+    let dir: string = fake_gh("not mergeable")
     let extra: ptr<ProcStrs> = sl_of3("--repo", "octo/flow", "--dry-run")
-    sl_push(extra, "--status-issue")
     if keeper(extra, dir) != 0 {
         outln("expected exit 0, got " + s_itoa(t_rc()))
         outln(read_text(t_err()))
@@ -307,22 +304,33 @@ function check_dry_run_changes_nothing() -> i32 {
     return T_PASS
 }
 
-function check_status_issue() -> i32 {
-    # No issue yet: the keeper creates one.
-    let dir: string = fake_gh("")
-    let extra: ptr<ProcStrs> = sl_of3("--repo", "octo/flow", "--status-issue")
-    let _a: i32 = keeper(extra, dir)
-    let log: string = read_text(dir + "/calls.log")
-    if not a_contains(log, "issue create --repo octo/flow --title Loop status --body-file -") { return T_FAIL }
-    if not a_file_contains(dir + "/body.md", "| #303 | NEEDS_AGENT | checks failed | `feat/red` | +needs-agent: ok |") { return T_FAIL }
-    if not a_file_contains(dir + "/body.md", "(UTC)") { return T_FAIL }
-    # Issue 42 is open: the keeper replaces its body.
-    let dir2: string = fake_gh("42")
-    rm_f(dir2 + "/calls.log")
-    let _b: i32 = keeper(extra, dir2)
-    let log2: string = read_text(dir2 + "/calls.log")
-    if not a_contains(log2, "issue edit 42 --repo octo/flow --body-file -") { return T_FAIL }
-    if not a_not_contains(log2, "issue create") { return T_FAIL }
+# An acting run puts the table in the job summary and touches no issue.
+function check_job_summary() -> i32 {
+    let dir: string = fake_gh("not mergeable")
+    let summary: string = t_tmp() + "/summary.md"
+    rm_f(summary)
+    rm_f(dir + "/calls.log")
+    let _a: i32 = keeper(sl_of2("--repo", "octo/flow"), dir)
+    if not a_file_contains(summary, "| #303 | NEEDS_AGENT | checks failed | `feat/red` | +needs-agent: ok |") { return T_FAIL }
+    if not a_not_contains(read_text(dir + "/calls.log"), "issue ") { return T_FAIL }
+    if keeper(sl_of1("--status-issue"), dir) != 2 {
+        outln("expected exit 2 for --status-issue, got " + s_itoa(t_rc()))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+# A token that may not enqueue: the output and the summary name the step.
+function check_token_refused() -> i32 {
+    let dir: string = fake_gh("Resource not accessible by integration")
+    let summary: string = t_tmp() + "/summary.md"
+    rm_f(summary)
+    if keeper(sl_of2("--repo", "octo/flow"), dir) != 1 {
+        outln("expected exit 1, got " + s_itoa(t_rc()))
+        return T_FAIL
+    }
+    if not a_contains(read_text(t_out()), "The owner has to add the QUEUE_KEEPER_TOKEN secret") { return T_FAIL }
+    if not a_file_contains(summary, "The owner has to add the QUEUE_KEEPER_TOKEN secret") { return T_FAIL }
     return T_PASS
 }
 
@@ -389,7 +397,9 @@ function main() -> i32 {
     t_start()
     t_end("dry_run_changes_nothing", check_dry_run_changes_nothing())
     t_start()
-    t_end("status_issue", check_status_issue())
+    t_end("job_summary", check_job_summary())
+    t_start()
+    t_end("token_refused", check_token_refused())
     t_start()
     t_end("gh_missing", check_gh_missing())
     t_done()
