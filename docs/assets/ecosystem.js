@@ -20,6 +20,12 @@ function make(tag, text) {
     return node;
 }
 
+const acronyms = new Set('ai api cpu fft gpu dsp http io json ml nn os rf simd tls ui sdl svg tcp udp url utf8 wasm xml'.split(' '));
+function displayName(name) {
+    return name.replace(/^std\./,'').replace(/\.flow$/,'').split(/[._/-]+/).filter(Boolean)
+        .map(word => acronyms.has(word) ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1)).join(' ');
+}
+
 async function inventory() {
     const json = async path => JSON.parse(await fetchPageText(path));
     const [modules, files, registry, demos] = await Promise.all([
@@ -64,7 +70,7 @@ export async function showMap(root, anchor) {
         const link = library?.querySelector('a');
         if (!link || !scope) continue;
         rows.push({layer:'Libraries', domain:domain.textContent, name:link.textContent,
-            url:link.href, detail:scope.textContent, members:[]});
+            url:link.href, alias:link.href.split('/').filter(Boolean).pop(), detail:scope.textContent, members:[]});
     }
     const map = root.querySelector('#flow-map');
     const input = make('input');
@@ -119,7 +125,7 @@ export async function showMap(root, anchor) {
         const q = input.value.trim().toLowerCase();
         const matches = [];
         for (const row of rows) {
-            const fields = [row.name, row.domain, row.layer];
+            const fields = [row.name, displayName(row.name), row.alias || "", row.domain, row.layer];
             if (row.layer === 'Libraries') fields.push(row.detail);
             if (!q || fields.some(v => v.toLowerCase().includes(q))) {
                 matches.push(row);
@@ -142,9 +148,15 @@ export async function showMap(root, anchor) {
         branches(domains,'Domain',group,'domain');
         leaves.replaceChildren(make('small',selected.domain));
         for (const row of list.sort((a,b) => a.name.localeCompare(b.name))) {
-            const a = make('a',row.name);
+            const label = row.name.startsWith('std.') || /[_-]/.test(row.name) || row.layer === 'Implementation'
+                ? displayName(row.name) : row.name;
+            const a = make('a',label);
+            if (label !== row.name) a.title = row.name;
             a.href = row.url;
-            if (row.detail) a.append(make('span',row.detail));
+            if (row.detail && row.layer !== 'Implementation') {
+                const detail = row.detail.startsWith('std.') ? displayName(row.detail) : row.detail;
+                if (!detail.endsWith('.flow')) a.append(make('span',detail));
+            }
             leaves.append(a);
         }
         leaves.scrollTop = 0;
