@@ -6029,6 +6029,25 @@ function flowc_parse_clone_default(p: ptr<Parser>, e: i32) -> i32 {
     return id
 }
 
+# The first struct that has a field with a default, or AST_NONE.
+function flowc_parse_first_default(p: ptr<Parser>) -> i32 {
+    let n: i32 = p[0].arena.len
+    let mut i: i32 = 0
+    while i < n {
+        if p[0].arena.nodes[i].kind == AST_STRUCT {
+            let mut f: i32 = p[0].arena.nodes[i].a
+            while f != AST_NONE {
+                if p[0].arena.nodes[f].c != AST_NONE {
+                    return i
+                }
+                f = p[0].arena.nodes[f].next
+            }
+        }
+        i = i + 1
+    }
+    return AST_NONE
+}
+
 # A struct literal that leaves out a field with a default gets the field
 # here, so the checker and both backends see a complete literal. A record
 # update takes its missing fields from its base.
@@ -6038,11 +6057,16 @@ function flowc_parse_fill_defaults(p: ptr<Parser>) {
     }
     let src: ptr<u8> = p[0].lex.input
     let n: i32 = p[0].arena.len
+    # Most programs have no default. Then no literal is looked at.
+    let first: i32 = flowc_parse_first_default(p)
+    if first == AST_NONE {
+        return
+    }
     let mut i: i32 = 0
     while i < n {
         if p[0].arena.nodes[i].kind == AST_STRUCT_LIT and p[0].arena.nodes[i].c == AST_NONE {
             let mut st: i32 = AST_NONE
-            let mut j: i32 = 0
+            let mut j: i32 = first
             while j < n and st == AST_NONE {
                 if p[0].arena.nodes[j].kind == AST_STRUCT and flowc_parse_span_eq(src, p[0].arena.nodes[i].name_start, p[0].arena.nodes[i].name_end, p[0].arena.nodes[j].name_start, p[0].arena.nodes[j].name_end) == 1 {
                     st = j

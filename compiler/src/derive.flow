@@ -1122,16 +1122,29 @@ function dv_parse_fields(src: ptr<u8>, lb: i32, n: i32, st: ptr<DvStruct>) -> i3
         }
         let ts: i32 = dv_skip_ws(src, j + 1, n)
         let mut depth: i32 = 0
+        # The `=` of a field default, which ends the type.
+        let mut eq: i32 = 0 - 1
         j = ts
         while j < n and (depth > 0 or (src[j] != 44 and src[j] != 10 and src[j] != 125 and src[j] != 35)) {
-            if src[j] == 60 or src[j] == 40 or src[j] == 91 {
+            if src[j] == 61 and depth == 0 and eq < 0 {
+                eq = j
+            } elif src[j] == 34 {
+                # A string default can hold any of these marks.
+                j = j + 1
+                while j < n and src[j] != 34 and src[j] != 10 {
+                    if src[j] == 92 {
+                        j = j + 1
+                    }
+                    j = j + 1
+                }
+            } elif src[j] == 60 or src[j] == 40 or src[j] == 91 {
                 depth = depth + 1
             } elif src[j] == 62 or src[j] == 41 or src[j] == 93 {
                 depth = depth - 1
             }
             j = j + 1
         }
-        let mut te: i32 = j
+        let mut te: i32 = if eq >= 0 { eq } else { j }
         while te > ts and (src[te - 1] == 32 or src[te - 1] == 9 or src[te - 1] == 13) {
             te = te - 1
         }

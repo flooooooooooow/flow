@@ -20,6 +20,10 @@ struct Config {
     job: Job = Job.Idle
 }
 
+# derive reads the type and leaves the default alone.
+@derive(Json)
+struct Label { text: string = "a, b", size: i32 = 4 }
+
 function main() -> i32 {
     let p: P = P { y: 1 }
     if p.x != 3 or p.y != 1 { return 1 }
@@ -41,5 +45,9 @@ function main() -> i32 {
     # A record update takes a missing field from its base.
     let e: Config = Config { ..d, offset: 7 }
     if e.width != 10 or e.offset != 7 { return 11 }
+    let mut label: Label = Label {}
+    if label.text != "a, b" or label.size != 4 { return 12 }
+    if Label_json_decode("{\"text\": \"x\", \"size\": 6}", &label) == false { return 13 }
+    if label.text != "x" or label.size != 6 { return 14 }
     return 0
 }
