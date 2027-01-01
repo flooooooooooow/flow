@@ -330,39 +330,6 @@ function sem_extern_is_variadic(c: ptr<Sem>, fnode: i32) -> bool {
 }
 
 # A FunctionDecl from an AST_FN of the current module.
-export function sem_name_is_claim(name: string) -> bool {
-    return sem_s_contains(name, "-")
-}
-
-# Whether `src` spells `name` where a declaration or a re-export can: after a
-# declaring word, or in a `{ a, b }` list. It errs towards yes.
-export function sem_source_declares(src: ptr<u8>, n: i32, name: string) -> bool {
-    let mut lx: Lexer = flowc_lexer_new(src, n)
-    let mut tk: Token = flowc_lexer_next(&lx)
-    let mut prev: string = ""
-    # The names an `import` asks for declare nothing.
-    let mut importing: bool = false
-    while tk.kind != TOK_EOF {
-        let text: string = sem_s_span(src, tk.start, tk.end)
-        if sem_s_eq(text, "import") {
-            importing = true
-        } elif sem_s_eq(text, "}") or sem_s_eq(text, "function") or sem_s_eq(text, "struct") or sem_s_eq(text, "enum") or sem_s_eq(text, "const") or sem_s_eq(text, "let") or sem_s_eq(text, "export") or sem_s_eq(text, "extern") {
-            importing = false
-        }
-        if sem_s_eq(text, name) and importing == false {
-            if sem_s_eq(prev, "function") or sem_s_eq(prev, "struct") or sem_s_eq(prev, "enum") or sem_s_eq(prev, "const") or sem_s_eq(prev, "let") or sem_s_eq(prev, "mut") or sem_s_eq(prev, "type") {
-                return true
-            }
-            if sem_s_eq(prev, "effect") or sem_s_eq(prev, "trait") or sem_s_eq(prev, "capability") or sem_s_eq(prev, "unit") or sem_s_eq(prev, "{") or sem_s_eq(prev, ",") or sem_s_eq(prev, "|") {
-                return true
-            }
-        }
-        prev = text
-        tk = flowc_lexer_next(&lx)
-    }
-    return false
-}
-
 # `&T` parses as `T`: say so, and name what to write. `&[T]` is a span and
 # its type starts at the `&`.
 function sem_check_no_reference(c: ptr<Sem>, tnode: i32) {
