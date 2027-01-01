@@ -1200,6 +1200,7 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         e = e + 1
     }
     if not runtime_jobs(unemitted, unemitted_logs, jobs, sl_of3("FLOWC_BUNDLE", "FLOWC_EXPORT", "FLOWC_SYMBOL_KEY")) {
+        job_done()
         rm_rf(tmp)
         return false
     }
@@ -1233,9 +1234,11 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         o = o + 1
     }
     if not runtime_jobs(missed, missed_logs, jobs, sl_new()) {
+        job_done()
         rm_rf(tmp)
         return false
     }
+    job_done()
     let mut q: i32 = 0
     while keep and q < sl_len(missed_objs) {
         rt_keep(store, sl_get(missed_keys, q), sl_get(missed_objs, q))

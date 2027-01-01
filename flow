@@ -15,7 +15,7 @@ cache=$root/build
 bin=$cache/cli/flow
 boot=$root/compiler/build/flowc_bootstrap
 [ -w "$root" ] || boot=$cache/flowc_bootstrap
-if [ ! -x "$bin" ] || [ -n "$(find "$root/tools/flow_cli" "$root/lib/stdlib/process.flow" "$root/lib/stdlib/os.flow" "$root/lib/stdlib/bytebuf.flow" "$root/compiler/src/bytebuf.flow" "$root/compiler/bootstrap/flowc_stage_a.c" -newer "$bin" 2>/dev/null | head -n 1)" ]; then
+if [ ! -x "$bin" ] || [ -n "$(find "$root/tools/flow_cli" "$root/lib/stdlib/process.flow" "$root/lib/stdlib/os.flow" "$root/lib/stdlib/bytebuf.flow" "$root/compiler/src/bytebuf.flow" "$root/compiler/src/jobs.flow" "$root/compiler/bootstrap/flowc_stage_a.c" -newer "$bin" 2>/dev/null | head -n 1)" ]; then
     mkdir -p "$cache/cli" "$(dirname "$boot")"
     if [ ! -x "$boot" ] || [ -n "$(find "$root/compiler/bootstrap/flowc_stage_a.c" -newer "$boot")" ]; then
         echo "flow: building flowc from compiler/bootstrap/flowc_stage_a.c..." >&2
