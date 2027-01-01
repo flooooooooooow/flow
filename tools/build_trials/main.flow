@@ -325,21 +325,7 @@ function usage() -> i32 {
 function main() -> i32 {
     let mut base: Side = Side { name: "base", dir: "", bin: "", commit: "", env: sl_new() }
     let mut other: Side = Side { name: "new", dir: "", bin: "", commit: "", env: sl_new() }
-    let mut t: Trial = Trial { mode: "flow", file: "", edit: "", timer: "", real_cc: "", meter: "" }@@OLD
-label,state,side,trial,ms,cc_ms,exit\n
-@@NEW
-label,state,side,trial,ms,cc_ms,exit,cpu_ms,rss_mb,c_bytes,exe_bytes,loc,ast_nodes,parse_hits,parse_misses,checked,check_reused,emitted,emit_reused,lower_us,codegen_us,flowc_ms,emit_children\n@@OLD
-    out(header)
-@@NEW
-    out(header)
-    # A copy of this program measures each build, as `install` removes build/.
-    t.meter = abs_dir(path_dirname(out_file)) + "/" + path_basename(out_file) + ".meter"
-    if run_argv(sl_of3("cp", proc_argv(0), t.meter)) != 0 {
-        return usage()
-    }
-    let compiler_src: string = "compiler/src/profile.flow"
-    let compiler_base: string = read_text(base.dir + "/" + compiler_src)
-    let compiler_new: string = read_text(other.dir + "/" + compiler_src)
+    let mut t: Trial = Trial { mode: "flow", file: "", edit: "", timer: "", real_cc: "", meter: "" }
     let mut states: string = "cold,warm,leaf,signature"
     let mut trials: i32 = 20
     let mut out_file: string = "trials.csv"
@@ -423,10 +409,18 @@ label,state,side,trial,ms,cc_ms,exit,cpu_ms,rss_mb,c_bytes,exe_bytes,loc,ast_nod
     header = header + "# new=" + other.commit + " env=" + sl_join(other.env, " ") + "\n"
     header = header + "# harness=" + head_of(".", "tools/build_trials") + "\n"
     header = header + "# " + machine() + ", " + s_chomp_all(capture(cmd(sl_of3("date", "-u", "+%FT%TZ")))) + "\n"
-    if not write_text(out_file, header + "label,state,side,trial,ms,cc_ms,exit\n") {
+    if not write_text(out_file, header + "label,state,side,trial,ms,cc_ms,exit,cpu_ms,rss_mb,c_bytes,exe_bytes,loc,ast_nodes,parse_hits,parse_misses,checked,check_reused,emitted,emit_reused,lower_us,codegen_us,flowc_ms,emit_children\n") {
         return usage()
     }
     out(header)
+    # A copy of this program measures each build, as `install` removes build/.
+    t.meter = abs_dir(path_dirname(out_file)) + "/" + path_basename(out_file) + ".meter"
+    if run_argv(sl_of3("cp", proc_argv(0), t.meter)) != 0 {
+        return usage()
+    }
+    let compiler_src: string = "compiler/src/profile.flow"
+    let compiler_base: string = read_text(base.dir + "/" + compiler_src)
+    let compiler_new: string = read_text(other.dir + "/" + compiler_src)
 
     let status: ptr<i32> = malloc(4) as ptr<i32>
     let began: i64 = now_ns()
@@ -473,14 +467,9 @@ label,state,side,trial,ms,cc_ms,exit,cpu_ms,rss_mb,c_bytes,exe_bytes,loc,ast_nod
                 let ms: i32 = timed(side, t, state, status, said)
                 values[s * trials + n] = ms
                 let cc: i32 = if s_len(t.timer) > 0 and not s_eq(state, "run") { covered_ms(side.dir + "/.trial-cc") } else { 0 }
-                let _a: bool = append_text(out_file, label + "," + state + "," + side.name + "," + s_itoa(n + 1) + "," + s_itoa(ms) + "," + s_itoa(cc) + "," + s_itoa(status[0]) + columns(side, t, sl_get(said, 0)) + "\n")@@OLD
-                if status[0] != 0 {
-                    result = 2
-@@NEW
+                let _a: bool = append_text(out_file, label + "," + state + "," + side.name + "," + s_itoa(n + 1) + "," + s_itoa(ms) + "," + s_itoa(cc) + "," + s_itoa(status[0]) + columns(side, t, sl_get(said, 0)) + "\n")
                 if status[0] != 0 {
                     errln(sl_get(said, 0))
-                    result = 2
-                if status[0] != 0 {
                     result = 2
                 }
                 s = s + 1
