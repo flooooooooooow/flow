@@ -17,6 +17,7 @@ checkout's `build` folder. A read-only install uses
 | Runtime archive | `build/flowc_runtime/KEY` | all of the above together | linked as it is | built from the two caches above | a new `KEY` folder | 512 MB |
 | C compiler identity | `build/flowc_cc` | path, size and time of the compiler binary | its bytes are not hashed again | hashed | count of files | one small file per compiler |
 | Split build objects | `build/flowc_split` | each group's IR, the C compiler and its flags | not compiled | compiled | `FLOW_SPLIT_BUILD=1` only | 512 MB |
+| Split build ThinLTO | `build/flowc_split/lto` | kept by the linker | not optimised again | optimised at link | an edit has invalidated every entry in trials so far | pruned by the linker |
 | Split build executable | `<exe>.flowstamp` | the preprocessed C, the compilers, the flags | nothing is linked | linked | `split build: unchanged, executable reused` | one per executable |
 | Tools | `build/tools`, `build/flow-tools` | times of the program, its imports and the compiler | the binary runs | rebuilt | the build's own output | one per tool |
 | JIT objects | `~/.cache/flow/jit` | program path, backend, compiler and settings, with a dependency stamp | not compiled again | compiled | rebuild time | not bounded |

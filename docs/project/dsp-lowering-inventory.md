@@ -43,7 +43,7 @@ x86-64 and AArch64.
 | Item | Status |
 | --- | --- |
 | Audit with source locations | done, this page |
-| Classify and reconcile with #1668 | partial: no subissues filed |
+| Classify and reconcile with #1668 | done: #2766, #2767, #2768 |
 | C and Flow baselines, flags, fixtures, harness | done: `tools/fir_bench/main.flow` |
 | CPU features and assembly dumps with the baselines | missing |
 | Which FIR-G analyses can be reused | done: none is needed |

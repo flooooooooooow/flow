@@ -1,11 +1,7 @@
 # Bounded replay of two explicit Log events and the complete scalar return.
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
-import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_timeout_ms, proc_wait }
-
-extern {
-    function creat(path: string, mode: u32) -> i32
-}
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_stderr, proc_timeout_ms, proc_wait, PROC_CAPTURE }
 
 const SOURCE: string = "tests/scripts/fixtures/c_effect_public_trace/subject.flow"
 const FRAME_SIZE: i32 = 28
@@ -57,8 +53,9 @@ function capture(driver: string, cc: string, source: string, stem: string) -> bo
 
     # The process owns the descriptor. Preserve exact stdout bytes for EOF.
     let run: ptr<ProcCmd> = command(sl_of1(binary))
-    run.out_fd = creat(at(stem + ".trace"), 384)
+    run.out_fd = create_fd(at(stem + ".trace"))
     if not a_true("open trace for " + stem, run.out_fd >= 0) { return false }
+    proc_stderr(run, PROC_CAPTURE)
     let result: ptr<ProcResult> = proc_wait(proc_spawn(run))
     if not a_eq_int(result.exit_code, 0, "execute " + stem) or
         not a_eq(result.stderr, "", stem + " stderr") {

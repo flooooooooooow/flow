@@ -31,6 +31,13 @@ flow tool qualify_release --promote-rc --dry-run --out build/qualify
 flow tool qualify_release --print-tag-command
 ```
 
+A release tag cannot be moved once it is pushed. Run the macOS steps on the
+release branch first, and tag only when they pass:
+
+```bash
+gh workflow run macos-qualification.yml --ref RELEASE_BRANCH
+```
+
 Also run, before a final tag:
 
 ```bash

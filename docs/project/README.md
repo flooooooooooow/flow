@@ -1,6 +1,6 @@
 # Contribute to Flow
 
-Choose a task below. For your first change, start with a small issue you can reproduce locally.
+[Help without coding](https://flow.quilio.dev/help/). Try a lesson, run a browser check or draft a suggestion with Freebuff. For a code change, start with a small issue you can reproduce locally.
 
 <nav class="reference-paths" aria-label="Contributor guides">
 <a href="CONTRIBUTING.md"><strong>Your first pull request</strong><span>Claim an issue, build Flow and submit a regression test.</span></a>

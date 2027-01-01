@@ -1602,7 +1602,7 @@ function exe_key(cc: string, cflags: ptr<ProcStrs>, native: ptr<ProcStrs>, c_fil
     let f: ptr<Fnv> = fnv_start(14695981039346656037)
     fnv_str(f, cc_identity(cc) + "\n" + cc_identity(llvm_path() + "/clang"))
     fnv_str(f, sl_join(cflags, "\n") + "\n" + sl_join(GPU_LDFLAGS, "\n") + "\n" + sl_join(CONC_LDFLAGS, "\n") + "\n" + sl_join(COLLECTED_LDFLAGS, "\n"))
-    fnv_str(f, TC_RT_ARCHIVE + "\n" + env("FLOW_SPLIT_GROUPS"))
+    fnv_str(f, TC_RT_ARCHIVE + "\n" + env("FLOW_SPLIT_GROUPS") + "\n" + env("FLOW_SPLIT_LTO"))
     fnv_file(f, pre)
     rm_f(pre)
     return fnv_text(f)
@@ -1630,12 +1630,21 @@ function link_split(cc: string, opt: string, inc: ptr<ProcStrs>, native: ptr<Pro
         return true
     }
     rm_f(stamp)
-    let objects: ptr<ProcStrs> = split_compile(llvm_path(), cache_dir("flowc_split"), cflags, c_file)
+    let cache: string = cache_dir("flowc_split")
+    let lto: ptr<ProcStrs> = split_lto_linker(llvm_path(), cache, cc)
+    let thin: bool = sl_len(lto) > 0
+    let objects: ptr<ProcStrs> = split_compile(llvm_path(), cache, cflags, c_file, thin)
     if objects == null {
         errln("flow: split build failed, building the file whole")
         return false
     }
-    let a: ptr<ProcStrs> = sl_of1(cc)
+    let a: ptr<ProcStrs> = sl_new()
+    if thin {
+        sl_extend(a, lto)
+        sl_push(a, opt)
+    } else {
+        sl_push(a, cc)
+    }
     sl_extend(a, objects)
     sl_extend(a, native)
     sl_push(a, TC_RT_ARCHIVE)
@@ -1648,6 +1657,7 @@ function link_split(cc: string, opt: string, inc: ptr<ProcStrs>, native: ptr<Pro
         errln("flow: split link failed, building the file whole")
         return false
     }
+    if thin { info("split build: linked with ThinLTO") }
     if s_len(key) > 0 {
         let _w: bool = write_text(stamp, exe_stamp(key, exe_file))
     }
@@ -2096,7 +2106,7 @@ function split_object(clang: string, ll: string, object: string) -> bool {
     sl_extend(cflags, COLLECTED_CFLAGS)
     sl_extend(cflags, target_flags())
     sl_push2(cflags, "-fno-omit-frame-pointer", "-Wno-override-module")
-    let objects: ptr<ProcStrs> = split_compile(TC_LLVM, cache_dir("flowc_split"), cflags, ll)
+    let objects: ptr<ProcStrs> = split_compile(TC_LLVM, cache_dir("flowc_split"), cflags, ll, false)
     if objects == null {
         errln("flow: split build failed, compiling the IR whole")
         return false

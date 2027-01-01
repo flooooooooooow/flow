@@ -242,7 +242,8 @@ flow wasm FILE \
 | `FLOW_REGISTRY_PATH=FILE` | local registry index override |
 | `FLOW_REGISTRY_URL=URL` | remote JSON registry override |
 | `FLOW_HOME=DIR` | Flow package/cache home override |
-| `FLOW_SPLIT_BUILD=1` | development builds: compile the generated C in cached groups, and keep an executable whose inputs did not change; needs `clang`, `llvm-split` and `opt`, and calls between groups are not inlined, so the program can run slower |
+| `FLOW_SPLIT_BUILD=1` | development builds: compile the generated C in cached groups, and keep an executable whose inputs did not change; needs `clang`, `llvm-split` and `opt`; the link uses ThinLTO to inline across groups, on macOS with the LLVM tree's `libLTO` and on Linux with its `ld.lld`, and without either the program can run slower |
+| `FLOW_SPLIT_LTO=0` | split build: link plain objects, which links sooner and runs slower |
 | `FLOW_SPLIT_GROUPS=N` | groups of a split build, 32 by default |
 | `FLOW_SPLIT_JOBS=N` | groups compiled at a time, 8 by default, never more than the cores or one per 256 MB free |
 | `FLOW_RUNTIME_JOBS=N` | jobs that build the runtime archive, 4 by default, at most 32, with the same core and memory limit |

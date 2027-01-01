@@ -9,7 +9,7 @@ name: Main trace
 # out pull request code.
 on:
   workflow_run:
-    workflows: [CI, Tier 1 platform qualification, Windows compiler qualification]
+    workflows: [CI, Tier 1 platform qualification, Windows compiler qualification, macOS qualification]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -26,7 +26,7 @@ jobs:
     name: Trace main
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.event == 'push' &&
+      (contains(fromJSON('["push","schedule"]'), github.event.workflow_run.event) &&
        contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion))
     # One group for each traced workflow, on the job. A group on the whole
     # workflow also took in the runs that have nothing to trace, and GitHub

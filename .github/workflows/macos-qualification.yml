@@ -1,0 +1,21 @@
+# ACTIONS-INTENDED: public repository; standard free macOS runner, once a day.
+name: macOS qualification
+
+# The Tier 1 steps on macOS arm64. Pull requests and the merge queue run no
+# macOS jobs (#1883), so this is where a break that only a Mac shows is found
+# before a release. main-trace.yml opens an issue when it fails. Before a
+# release, start it by hand on the branch to be tagged.
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS
+    uses: ./.github/workflows/platform-qualification.yml
+    with:
+      os: macos-15

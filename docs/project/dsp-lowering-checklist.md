@@ -20,7 +20,7 @@ Every line of the plan in issue #1993 and its state. `done`, `partial` or
 | Line | State | Evidence |
 | --- | --- | --- |
 | Audit with source locations and targets | done | [inventory](dsp-lowering-inventory.md) |
-| Classify capabilities, reconcile with #1668, split into subissues | partial | [inventory](dsp-lowering-inventory.md). No subissues were filed |
+| Classify capabilities, reconcile with #1668, split into subissues | done | [inventory](dsp-lowering-inventory.md), #2766, #2767, #2768 |
 | Scalar C and Flow baselines, flags, CPU features, assembly, fixtures, harness | partial | [fir_bench](../../tools/fir_bench/main.flow), [benchmarks](dsp-lowering-benchmarks.md). Assembly is counted for one case and no dumps are kept |
 | Which FIR-G analyses to reuse | done | [inventory](dsp-lowering-inventory.md): none is needed |
 
@@ -28,10 +28,10 @@ Every line of the plan in issue #1993 and its state. `done`, `partial` or
 
 | Line | State | Evidence |
 | --- | --- | --- |
-| Typed streams, sample rates, channels, state, convolution, recurrence, resampling, blocks | not met | [fir.md](../language/fir.md) states them. `hz=` and `channels=` are integers on a declaration, and no type carries them |
+| Typed streams, sample rates, channels, state, convolution, recurrence, resampling, blocks | not met | [fir.md](../language/fir.md) states them. `hz=` and `channels=` are integers on a declaration, and no type carries them. #2766 |
 | State reset, continuity, coefficient updates, aliasing, alignment, ownership, latency, boundaries | done | [fir.md](../language/fir.md), [test_fir_property](../../tests/lang/test_fir_property.flow), [test_fir_unaligned](../../tests/lang/test_fir_unaligned.flow) |
 | Strict, relaxed and fixed point contracts | done | [fir.md](../language/fir.md), [test_fir_lower](../../tests/lang/test_fir_lower.flow), [test_dsp_forms](../../tests/lang/test_dsp_forms.flow). Error budgets are measured at 33 taps |
-| Preserve domain operations through production IR | not met | filters are expanded to source before parsing, in [fir_lower](../../compiler/src/fir_lower.flow) |
+| Preserve domain operations through production IR | not met | filters are expanded to source before parsing, in [fir_lower](../../compiler/src/fir_lower.flow). #2767 |
 | Recognise primitives and loop forms, keep a fallback | partial | `@fir(auto)` takes one loop shape, [test_fir_rates](../../tests/lang/test_fir_rates.flow) |
 | Verifier, textual dumps, source mapping, recognition tests | partial | `FLOW_DSP_DUMP`, line counts kept, [script tests](../../tests/scripts/fir_lower.flow). There is no IR verifier |
 
@@ -46,7 +46,7 @@ Every line of the plan in issue #1993 and its state. `done`, `partial` or
 | FFT layout, real symmetry, twiddle reuse, radix and plan | partial | radix 2, one plan, [fir_lower](../../compiler/src/fir_lower.flow), [test_fir_rates](../../tests/lang/test_fir_rates.flow) |
 | Oscillator recurrence and lookup under accuracy contracts | done | [dsp_forms](../../compiler/src/dsp_forms.flow), [test_dsp_checked](../../tests/lang/test_dsp_checked.flow), [test_dsp_forms](../../tests/lang/test_dsp_forms.flow) |
 | Fuse stages, remove buffers, constants, dead channels, conversions | partial | `@chain` of two literal sections is one loop, [biquad_lower](../../compiler/src/biquad_lower.flow), [test_dsp_checked](../../tests/lang/test_dsp_checked.flow). Other chains keep a 256 sample buffer. No dead channel removal |
-| Preconditions, equivalence argument, state map, memory, latency, numerics per candidate | partial | comments in [fir_lower](../../compiler/src/fir_lower.flow) and [fir.md](../language/fir.md). No per candidate record |
+| Preconditions, equivalence argument, state map, memory, latency, numerics per candidate | partial | `FLOW_FIR_REMARKS=all` for each `@fir` form, [script tests](../../tests/scripts/fir_lower.flow). `@biquad` and the banks have no record. The equivalence argument is prose in [fir.md](../language/fir.md) |
 | Reject unsafe rewrites | done | overlap fallback and `refused` checks in [script tests](../../tests/scripts/fir_lower.flow) |
 | Mirroring kept distinct from coefficient reversal | done | `form=mirror` and `form=reversed` |
 
@@ -56,7 +56,7 @@ Every line of the plan in issue #1993 and its state. `done`, `partial` or
 | --- | --- | --- |
 | Candidate generation and selection in the production compiler | done | `fir_choose` in [fir_lower](../../compiler/src/fir_lower.flow) |
 | Bounded, deterministic, no rewrite cycles | done | one pass over each declaration, [fir_lower](../../compiler/src/fir_lower.flow) |
-| Cost from instructions, registers, cache, bandwidth and more | not met | measured thresholds on tap count, call length and `memory=` |
+| Cost from instructions, registers, cache, bandwidth and more | not met | measured thresholds on tap count, call length and `memory=`. #2768 |
 | Real time constraints, WCET | partial | no allocation or locks, stack bytes in remarks. No WCET analysis |
 | x86-64 and AArch64 target features, SVE, GPU | partial | a constants column each, equal today. No ISA specific selection |
 | Short and long filters, static and dynamic taps, channels, block size, update rate | partial | `block=`, call length at run time, [fir_lower](../../compiler/src/fir_lower.flow). Update rate is not an input |

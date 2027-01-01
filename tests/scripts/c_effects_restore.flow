@@ -2,11 +2,7 @@
 import "tools/flow_cli/sys.flow"
 import "tools/doc_examples/sha256.flow"
 import "tests/scripts/harness.flow"
-import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_timeout_ms, proc_wait }
-
-extern {
-    function creat(path: string, mode: u32) -> i32
-}
+import std.process { ProcCmd, ProcResult, ProcStrs, proc_spawn, proc_stderr, proc_timeout_ms, proc_wait, PROC_CAPTURE }
 
 const FIXTURES: string = "tests/scripts/fixtures/c_effects_restore/"
 const SOURCE: string = "tests/cgen/cov_effects_multi.flow"
@@ -106,8 +102,9 @@ function replay(model: string, ids: string, trace: string, offered: string, stat
 # Preserve the exact child stdout bytes, including bytes the text harness
 # cannot capture. proc_spawn owns and closes the attached descriptor.
 function capture_stdout(c: ptr<ProcCmd>, path: string, label: string) -> bool {
-    c.out_fd = creat(path, 384)
+    c.out_fd = create_fd(path)
     if not a_true("open capture for " + label, c.out_fd >= 0) { return false }
+    proc_stderr(c, PROC_CAPTURE)
     let result: ptr<ProcResult> = proc_wait(proc_spawn(c))
     if a_eq_int(result.exit_code, 0, label) and a_eq(result.stderr, "", label + " stderr") { return true }
     errln(result.error + result.stderr)

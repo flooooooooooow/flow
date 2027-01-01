@@ -2688,6 +2688,17 @@ function mli_expr_type_node(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, dept
             return arena.nodes[found].b
         }
     }
+    if k == AST_INDEX and arena.nodes[e].ival == 0 {
+        # An element of an array or a span has the type it holds (#2517).
+        let at: i32 = mli_expr_type_node(arena, src, fn, arena.nodes[e].a, depth + 1)
+        if at == AST_NONE or arena.nodes[at].kind != AST_TYPE {
+            return AST_NONE
+        }
+        if mli_span_is(src, arena.nodes[at].name_start, arena.nodes[at].name_end, "array") == 1 or mli_span_is(src, arena.nodes[at].name_start, arena.nodes[at].name_end, "span") == 1 {
+            return arena.nodes[at].a
+        }
+        return AST_NONE
+    }
     if k == AST_FIELD_ACCESS {
         # `base.field`: the declared type of the field, when the base is a
         # struct without type parameters or a pointer to one.
@@ -3371,15 +3382,18 @@ function mli_generic_method(arena: AstArena, src: ptr<u8>, call: i32, gen: ptr<i
         args = te
     } else {
         # `let x = S<A> { ... }` or `let x = make<A>()`, with no type
-        # written: the arguments written there are the receiver's.
-        if arena.nodes[recv].kind != AST_IDENT {
-            return AST_NONE
+        # written: the arguments written there are the receiver's. So are
+        # those on a call that is the receiver, as a bound method is.
+        let mut init: i32 = AST_NONE
+        if arena.nodes[recv].kind == AST_CALL {
+            init = recv
+        } elif arena.nodes[recv].kind == AST_IDENT {
+            let decl: i32 = mli_find_decl(arena, src, fn, arena.nodes[recv].name_start, arena.nodes[recv].name_end, arena.nodes[recv].start)
+            if decl == AST_NONE or arena.nodes[decl].kind != AST_LET or arena.nodes[decl].a != AST_NONE {
+                return AST_NONE
+            }
+            init = arena.nodes[decl].b
         }
-        let decl: i32 = mli_find_decl(arena, src, fn, arena.nodes[recv].name_start, arena.nodes[recv].name_end, arena.nodes[recv].start)
-        if decl == AST_NONE or arena.nodes[decl].kind != AST_LET or arena.nodes[decl].a != AST_NONE {
-            return AST_NONE
-        }
-        let init: i32 = arena.nodes[decl].b
         if init == AST_NONE or arena.nodes[init].b == AST_NONE {
             return AST_NONE
         }
@@ -3414,6 +3428,10 @@ function mli_generic_method(arena: AstArena, src: ptr<u8>, call: i32, gen: ptr<i
             let mut want_ptr: i32 = 0
             if pt != AST_NONE and arena.nodes[pt].a != AST_NONE and mli_span_is(src, arena.nodes[pt].name_start, arena.nodes[pt].name_end, "ptr") == 1 {
                 want_ptr = 1
+            }
+            # A call's result has no address to take.
+            if arena.nodes[recv].kind == AST_CALL and want_ptr - by_ptr != 0 {
+                return AST_NONE
             }
             span[0] = args
             span[1] = want_ptr - by_ptr
@@ -3491,11 +3509,22 @@ function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
                 let mut r: i32 = ns - 1
                 let mut depth: i32 = 0
                 let room: bool = nedits + 2 <= MLI_MAX_EDITS
-                while r > 0 and (depth > 0 or mli_is_ident(src[r - 1] as i32) == 1 or src[r - 1] == 46 or src[r - 1] == 93) {
-                    if src[r - 1] == 93 {
+                let call_recv: bool = arena.nodes[arena.nodes[i].a].kind == AST_CALL
+                let mut angle: i32 = 0
+                while r > 0 {
+                    let c: i32 = src[r - 1] as i32
+                    # The `<...>` of a call that is the receiver.
+                    if call_recv and depth == 0 and c == 62 and src[r] == 40 {
+                        angle = angle + 1
+                    } elif angle > 0 {
+                        if c == 62 { angle = angle + 1 }
+                        if c == 60 { angle = angle - 1 }
+                    } elif c == 93 or (call_recv and c == 41) {
                         depth = depth + 1
-                    } elif src[r - 1] == 91 {
+                    } elif depth > 0 and (c == 91 or (call_recv and c == 40)) {
                         depth = depth - 1
+                    } elif depth == 0 and mli_is_ident(c) == 0 and c != 46 {
+                        break
                     }
                     r = r - 1
                 }
@@ -3747,6 +3776,11 @@ function mli_expand_below(src: ptr<u8>, n: i32, cap: i32, bound: i32) -> i32 {
     free(edit_pos as ptr<u8>)
     free(edit_s as ptr<u8>)
     free(edit_e as ptr<u8>)
+    # Binding a method gives a chained `a.f().g()` a typed receiver, so the
+    # next link is bound by another pass.
+    if ncuts > 0 and result > n {
+        return mli_expand_below(src, result, cap, bound + (result - n))
+    }
     return result
 }
 
