@@ -1,0 +1,27 @@
+# A package name that is also a module of lib/stdlib installs the module in
+# place of the registry's package, so the two sets of names stay apart.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function names_are_apart() -> i32 {
+    let packages: ptr<ProcStrs> = list_dir("registry/packages")
+    if sl_len(packages) < 5 { return T_FAIL }
+    let mut result: i32 = T_PASS
+    for i in 0..sl_len(packages) {
+        let name: string = sl_get(packages, i)
+        if is_file("lib/stdlib/" + name + ".flow") {
+            outln("lib/stdlib/" + name + ".flow takes the name of the registry package " + name)
+            result = T_FAIL
+        }
+    }
+    return result
+}
+
+function main() -> i32 {
+    t_begin("stdlib_names")
+    t_start()
+    t_end("no_module_takes_a_package_name", names_are_apart())
+    t_done()
+    return 0
+}

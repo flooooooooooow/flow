@@ -1,8 +1,8 @@
-# std.list, std.map and the split, lines and join of std.strings (#2517).
+# std.list, std.map and the split, lines and join of std.str (#2517).
 
 import std.list { List, list_new }
 import std.map { Map, map_new }
-import std.strings { split, lines, join }
+import std.str { split, lines, join }
 
 extern { function strcmp(a: string, b: string) -> i32 }
 

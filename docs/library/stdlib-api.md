@@ -4022,36 +4022,9 @@ Initial scalar KL research implementation (Yang et al., arXiv:2611.30835). Posit
 | `stable_kl_logits_f32` | `(p: span<f32>, q: span<f32>, scratch: span<mut f64>) -> StableKLCategorical` | - |
 | `stable_kl_logits_grad_f32` | `(p: span<f32>, q: span<f32>, grad_p: span<mut f32>, grad_q: span<mut f32>, scratch: span<mut f64>) -> StableKLCategorical` | - |
 
-### `string.flow`
+### `str.flow`
 
-FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format and line walking
-
-**Structs:** `ParseI64`, `ParseF64`, `Word`
-
-**Functions:**
-
-| Name | Signature | Docs |
-|------|-----------|------|
-| `str_is_ascii_ws` | `(c: u8) -> bool` | ASCII whitespace that Python's int() accepts: space, tab, LF, VT, FF, CR. |
-| `str_is_ascii_digit` | `(c: u8) -> bool` | - |
-| `str_line_end` | `(s: string, start: i32) -> i32` | Exclusive end of the line starting at `start`: the index of the first LF or CR, or the length, without allocating. `start` past the end yields the length. str_line_next skips CRLF as one terminator. |
-| `str_line_next` | `(s: string, end: i32) -> i32` | Start of the next line after a line that ended at `end`, or -1 if done. LF or CR advances one byte; CRLF advances two bytes. |
-| `str_parse_i64_at` | `(s: string, start: i32) -> ParseI64` | Parse one signed decimal token starting at `start`. Leading ASCII whitespace is skipped, matching Python int(). The token is an optional sign and one or more digits. Overflow of i64 is an error (ok = false); the value never wraps. Trailing junk is left in `end` for the caller to |
-| `str_parse_i64` | `(s: string) -> ParseI64` | Parse `s` as a whole, like Python int() on ASCII: leading and trailing whitespace allowed, anything else is an error. |
-| `str_parse_i32` | `(s: string) -> ParseI64` | - |
-| `str_format_i64` | `(buf: ptr<u8>, cap: i32, v: i64) -> i32` | Write decimal `v` into `buf[0 .. cap)` as a NUL-terminated string. Returns the number of characters written (excluding NUL), or -1 if `cap` is too small. No heap allocation. |
-| `str_format_i32` | `(buf: ptr<u8>, cap: i32, v: i32) -> i32` | - |
-| `str_parse_f64_at` | `(s: string, start: i32) -> ParseF64` | Parse one decimal float token starting at `start`, like Python float() on ASCII: optional sign, digits with an optional fraction, optional exponent, or inf/infinity/nan (case-insensitive). Underscores between digits are accepted. Hex floats are rejected. No heap allocation on the |
-| `str_parse_f64` | `(s: string) -> ParseF64` | Parse `s` as a whole, like Python float() on ASCII: leading and trailing whitespace allowed, anything else is an error. |
-| `str_utf8_next` | `(s: string, i: i32) -> i32` | Byte length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the bytes there are not valid UTF-8. Rejects overlong encodings, surrogates and values above U+10FFFF. Does not allocate. |
-| `str_utf8_valid` | `(s: string) -> bool` | True when `s` is well-formed UTF-8 (including the empty string). Linear scan; no heap. Invalid bytes fail closed. |
-| `str_utf8_at` | `(s: string, i: i32) -> i32` | The code point of the UTF-8 sequence at `s[i]`, or -1 when the bytes there are not valid UTF-8. |
-| `str_is_unicode_ws` | `(c: i32) -> bool` | True for the 25 code points that Unicode gives the White_Space property. |
-| `str_next_word` | `(s: string, from: i32) -> Word` | The first word at or after byte `from`. Words are separated by Unicode white space. Bytes that are not valid UTF-8 belong to a word. let mut w: Word = str_next_word(line, 0) while w.found { |
-
-### `strings.flow`
-
-@module stdlib.strings @means  Everyday work with text: slices, searches, case, padding and `Text`, a buffer that builds a string piece by piece.
+@module stdlib.str @means  Everyday work with text: slices, searches, case, padding and `Text`, a buffer that builds a string piece by piece.
 
 **Structs:** `Text`
 
@@ -4096,6 +4069,33 @@ FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format a
 | `text_view` | `(self: Text) -> string` | The text so far. It is valid until the next change. |
 | `text_copy` | `(self: Text) -> string` | The text so far as a string of its own. |
 | `text_release` | `(self: ptr<Text>) -> void` | - |
+
+### `string.flow`
+
+FLOW String Utilities  Linear scans stay on the caller's buffer: parse, format and line walking
+
+**Structs:** `ParseI64`, `ParseF64`, `Word`
+
+**Functions:**
+
+| Name | Signature | Docs |
+|------|-----------|------|
+| `str_is_ascii_ws` | `(c: u8) -> bool` | ASCII whitespace that Python's int() accepts: space, tab, LF, VT, FF, CR. |
+| `str_is_ascii_digit` | `(c: u8) -> bool` | - |
+| `str_line_end` | `(s: string, start: i32) -> i32` | Exclusive end of the line starting at `start`: the index of the first LF or CR, or the length, without allocating. `start` past the end yields the length. str_line_next skips CRLF as one terminator. |
+| `str_line_next` | `(s: string, end: i32) -> i32` | Start of the next line after a line that ended at `end`, or -1 if done. LF or CR advances one byte; CRLF advances two bytes. |
+| `str_parse_i64_at` | `(s: string, start: i32) -> ParseI64` | Parse one signed decimal token starting at `start`. Leading ASCII whitespace is skipped, matching Python int(). The token is an optional sign and one or more digits. Overflow of i64 is an error (ok = false); the value never wraps. Trailing junk is left in `end` for the caller to |
+| `str_parse_i64` | `(s: string) -> ParseI64` | Parse `s` as a whole, like Python int() on ASCII: leading and trailing whitespace allowed, anything else is an error. |
+| `str_parse_i32` | `(s: string) -> ParseI64` | - |
+| `str_format_i64` | `(buf: ptr<u8>, cap: i32, v: i64) -> i32` | Write decimal `v` into `buf[0 .. cap)` as a NUL-terminated string. Returns the number of characters written (excluding NUL), or -1 if `cap` is too small. No heap allocation. |
+| `str_format_i32` | `(buf: ptr<u8>, cap: i32, v: i32) -> i32` | - |
+| `str_parse_f64_at` | `(s: string, start: i32) -> ParseF64` | Parse one decimal float token starting at `start`, like Python float() on ASCII: optional sign, digits with an optional fraction, optional exponent, or inf/infinity/nan (case-insensitive). Underscores between digits are accepted. Hex floats are rejected. No heap allocation on the |
+| `str_parse_f64` | `(s: string) -> ParseF64` | Parse `s` as a whole, like Python float() on ASCII: leading and trailing whitespace allowed, anything else is an error. |
+| `str_utf8_next` | `(s: string, i: i32) -> i32` | Byte length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the bytes there are not valid UTF-8. Rejects overlong encodings, surrogates and values above U+10FFFF. Does not allocate. |
+| `str_utf8_valid` | `(s: string) -> bool` | True when `s` is well-formed UTF-8 (including the empty string). Linear scan; no heap. Invalid bytes fail closed. |
+| `str_utf8_at` | `(s: string, i: i32) -> i32` | The code point of the UTF-8 sequence at `s[i]`, or -1 when the bytes there are not valid UTF-8. |
+| `str_is_unicode_ws` | `(c: i32) -> bool` | True for the 25 code points that Unicode gives the White_Space property. |
+| `str_next_word` | `(s: string, from: i32) -> Word` | The first word at or after byte `from`. Words are separated by Unicode white space. Bytes that are not valid UTF-8 belong to a word. let mut w: Word = str_next_word(line, 0) while w.found { |
 
 ### `sum.flow`
 

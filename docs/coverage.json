@@ -296,7 +296,7 @@
     "stdlib:state_space": "library/dynamics.md",
     "stdlib:list": "library/stdlib-api.md",
     "stdlib:map": "library/stdlib-api.md",
-    "stdlib:strings": "library/stdlib-api.md",
+    "stdlib:str": "library/stdlib-api.md",
     "stdlib:string": "library/stdlib-api.md",
     "stdlib:sum": "library/stdlib-api.md",
     "stdlib:synth": "library/stdlib-api.md",

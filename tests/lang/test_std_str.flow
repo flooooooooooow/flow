@@ -1,6 +1,6 @@
-# std.strings: searches, slices, case, padding and the Text builder (#2517).
+# std.str: searches, slices, case, padding and the Text builder (#2517).
 
-import std.strings {
+import std.str {
     find, find_from, contains, starts_with, ends_with, slice, trim, upper, lower,
     same_word, compare, repeat, pad_left, pad_right, to_int, Text, text_new, text_add, text_add_int, text_add_byte,
     text_view, text_release

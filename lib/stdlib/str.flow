@@ -1,8 +1,8 @@
-# @module stdlib.strings
+# @module stdlib.str
 # @means  Everyday work with text: slices, searches, case, padding and `Text`,
 #         a buffer that builds a string piece by piece.
 #
-#   import std.strings { trim, Text, text_new, text_add, text_view, text_release }
+#   import std.str { trim, Text, text_new, text_add, text_view, text_release }
 #
 #   let mut out: Text = Text.new()
 #   out.add(trim("  a, b  "))

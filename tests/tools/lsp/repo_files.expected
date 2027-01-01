@@ -85,8 +85,8 @@
 6 item {"name": "some_i32", "kind": 12, "detail": "function", "range": {"start": {"line": 27, "character": 0}, "end": {"line": 27, "character": 17}}, "selectionRange": {"start": {"line": 27, "character": 0}, "end": {"line": 27, "character": 8}}}
 6 item {"name": "none_i32", "kind": 12, "detail": "function", "range": {"start": {"line": 32, "character": 0}, "end": {"line": 32, "character": 17}}, "selectionRange": {"start": {"line": 32, "character": 0}, "end": {"line": 32, "character": 8}}}
 6 item {"name": "is_some", "kind": 12, "detail": "function", "range": {"start": {"line": 37, "character": 0}, "end": {"line": 37, "character": 16}}, "selectionRange": {"start": {"line": 37, "character": 0}, "end": {"line": 37, "character": 7}}}
-6 item {"name": "is_none", "kind": 12, "detail": "function", "range": {"start": {"line": 41, "character": 0}, "end": {"line": 41, "character": 16}}, "selectionRange": {"start": {"line": 41, "character": 0}, "end": {"line": 41, "character": 7}}}
-6 item {"name": "main", "kind": 12, "detail": "function", "range": {"start": {"line": 45, "character": 0}, "end": {"line": 45, "character": 13}}, "selectionRange": {"start": {"line": 45, "character": 0}, "end": {"line": 45, "character": 4}}}
+6 item {"name": "is_none", "kind": 12, "detail": "function", "range": {"start": {"line": 45, "character": 0}, "end": {"line": 45, "character": 16}}, "selectionRange": {"start": {"line": 45, "character": 0}, "end": {"line": 45, "character": 7}}}
+6 item {"name": "main", "kind": 12, "detail": "function", "range": {"start": {"line": 53, "character": 0}, "end": {"line": 53, "character": 13}}, "selectionRange": {"start": {"line": 53, "character": 0}, "end": {"line": 53, "character": 4}}}
 6 end ]}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file://@ROOT@/examples/dynamics/controllability_demo.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "id": 7, "result": [
