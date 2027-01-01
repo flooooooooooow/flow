@@ -4,8 +4,6 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
-- C backend: a function may write a const array it was given (#2642). It gets its own copy and the
-  constant is unchanged. It crashed at `-O0`. A function that only reads is still given the constant.
 - MLIR backend: a pointer into a const array that comes back from a function value stays valid (#2722).
   The array was copied to the caller's frame. It is now copied to static storage when the result can
   carry a pointer.
@@ -15,6 +13,8 @@ All notable changes to FLOW will be documented in this file.
   file types a call of its own overloads the same way. A build without the bundle is unchanged. Covered by `tests/lang/test_overload_result_type_imported.flow`.
 - `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in
   `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
+- C backend: a function may write a const array it was given (#2642). It gets its own copy and the
+  constant is unchanged. It crashed at `-O0`. A function that only reads is still given the constant.
 - MLIR backend: a loop counter combined with a 64-bit or 128-bit value gives a result of that width.
   `big + i` and `(1 as u64) << i` were computed in 32 bits.
 
