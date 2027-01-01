@@ -4,6 +4,8 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- MLIR backend: adding to an address expression such as `&a[0] + n` moves `n` elements (#2702). It moved
+  `n` bytes.
 - `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in
   `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
 - MLIR backend: a loop counter combined with a 64-bit or 128-bit value gives a result of that width.
