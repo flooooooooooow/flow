@@ -1236,6 +1236,40 @@ jobs:
           ./flow compile benchmarks/suite/flow/01_fibonacci.flow
           ./build/01_fibonacci
 
+  # Work kept for the owner, for one agent, or for a discussion first does not
+  # merge by accident (docs/project/reserved-work.md). The tool comes from the
+  # base branch, so a pull request cannot change the rule that judges it. The
+  # merge queue asks again, so a label set after the pull request's own run
+  # still counts.
+  reserved-work:
+    name: Reserved work
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      - uses: ./.github/actions/flow-bin-cache
+      - name: May this merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          if [ ! -f tools/issue_access/main.flow ]; then
+            echo "The base branch has no such rule yet."
+          elif [ -n "$PR" ]; then
+            ./flow tool issue_access check --pr "$PR"
+          else
+            ./flow tool issue_access check --range "$BASE" "$HEAD"
+          fi
+
   ci-ok:
     name: CI
     runs-on: *flow-runner
@@ -1256,6 +1290,7 @@ jobs:
       - smoke
       - biology
       - windows-gfx-stub
+      - reserved-work
     if: always()
     steps:
       - uses: actions/checkout@v7
@@ -1348,6 +1383,7 @@ jobs:
           add lang-tests        '${{ needs.lang-tests.result }}'        "$suite_req"
           add runtime-tests     '${{ needs.lang-tests.outputs.runtime }}' "$suite_req"
           add smoke             '${{ needs.smoke.result }}'             "$smoke_req"
+          add reserved-work     '${{ needs.reserved-work.result }}'     true
           add windows-gfx-stub  '${{ needs.windows-gfx-stub.result }}'  "$gfx_req"
           # meta fields so the embed also carries where to look.
           SERVER="$GITHUB_SERVER_URL"

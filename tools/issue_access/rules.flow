@@ -1,0 +1,112 @@
+# Who may work on an issue, and which pull requests may merge. Pure
+# functions over label lists, so tests/scripts/issue_access.flow reads every
+# rule without the network. docs/project/reserved-work.md describes them.
+#
+# Labels are lists joined by commas, as GitHub returns them. Only people with
+# triage access can set a label, so a contributor cannot lift a rule.
+
+import "tools/flow_cli/sys.flow"
+
+export const IA_OWNER: string = "reserved:owner"
+export const IA_OWNER_OK: string = "owner-ok"
+export const IA_TEAM: string = "reserved:agents"
+export const IA_DISCUSS: string = "discuss-first"
+export const IA_CLAIMED: string = "claimed"
+export const IA_AGENT: string = "agent:"
+
+# The accounts that count as the owner and the owner's agents.
+export const IA_ACCOUNTS: string = "godofecht github-actions google-labs-jules"
+
+export function ia_labels(joined: string) -> ptr<ProcStrs> {
+    return s_split(joined, 44)
+}
+
+export function ia_ours(login: string) -> bool {
+    return sl_has(s_words(IA_ACCOUNTS), login)
+}
+
+# The agent: labels in a list, joined by a space.
+export function ia_agents(labels: ptr<ProcStrs>) -> string {
+    let found: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(labels) {
+        if s_starts(sl_get(labels, i), IA_AGENT) {
+            sl_push(found, sl_get(labels, i))
+        }
+        i = i + 1
+    }
+    return sl_join(found, " ")
+}
+
+# True when the two lists share an agent: label.
+function shares_agent(a: ptr<ProcStrs>, b: ptr<ProcStrs>) -> bool {
+    let names: ptr<ProcStrs> = s_words(ia_agents(a))
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        if sl_has(b, sl_get(names, i)) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# Why a pull request may not merge, or "". `subject` carries the labels: the
+# pull request itself, or an issue it closes or is part of.
+export function ia_merge_refusal(subject: string, labels: ptr<ProcStrs>, pr_labels: ptr<ProcStrs>, author: string) -> string {
+    if sl_has(labels, IA_DISCUSS) {
+        return subject + " is labelled " + IA_DISCUSS + ". Settle it there first, then the owner removes the label."
+    }
+    if sl_has(labels, IA_OWNER) and not sl_has(pr_labels, IA_OWNER_OK) {
+        return subject + " is labelled " + IA_OWNER + ". The owner puts " + IA_OWNER_OK + " on the pull request to let it in."
+    }
+    if sl_has(labels, IA_TEAM) and not ia_ours(author) {
+        return subject + " is labelled " + IA_TEAM + ". It is kept for the owner and the owner's agents."
+    }
+    if s_len(ia_agents(labels)) > 0 and not shares_agent(labels, pr_labels) {
+        return subject + " is for " + ia_agents(labels) + ". The pull request needs that label."
+    }
+    return ""
+}
+
+# Why agent `name` may not start on an issue, or "". `claim_live` says
+# whether the claim behind the claimed label still holds, and `open_pr` is
+# the number of an open pull request for the issue, or "".
+export function ia_claim_refusal(labels: ptr<ProcStrs>, name: string, claim_live: bool, open_pr: string) -> string {
+    if sl_has(labels, IA_DISCUSS) {
+        return "it needs a discussion first. Comment there and take another issue"
+    }
+    if sl_has(labels, IA_OWNER) {
+        return "it is reserved for the owner"
+    }
+    if s_len(ia_agents(labels)) > 0 and not sl_has(labels, IA_AGENT + name) {
+        return "it is for " + ia_agents(labels)
+    }
+    if sl_has(labels, IA_CLAIMED) and claim_live {
+        return "another session has claimed it"
+    }
+    if s_len(open_pr) > 0 {
+        return "pull request #" + open_pr + " is open for it"
+    }
+    return ""
+}
+
+# One word for the list of open issues.
+export function ia_state(labels: ptr<ProcStrs>) -> string {
+    if sl_has(labels, IA_DISCUSS) {
+        return "discuss"
+    }
+    if sl_has(labels, IA_OWNER) {
+        return "owner"
+    }
+    if sl_has(labels, IA_CLAIMED) {
+        return "claimed"
+    }
+    if s_len(ia_agents(labels)) > 0 {
+        return ia_agents(labels)
+    }
+    if sl_has(labels, IA_TEAM) {
+        return "agents"
+    }
+    return "open"
+}

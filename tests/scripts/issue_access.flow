@@ -1,0 +1,144 @@
+# `./flow tool issue_access` keeps reserved work reserved
+# (docs/project/reserved-work.md).
+#
+# The rules are read straight from tools/issue_access/rules.flow. The claim
+# and check commands run with a fake gh first on PATH, which answers from
+# the scratch directory and logs every call. No check reaches the network.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import "tools/issue_access/rules.flow"
+
+# The refusal for an issue with `issue` labels, for a pull request by
+# `author` with `pull` labels.
+function merge(issue: string, pull: string, author: string) -> string {
+    return ia_merge_refusal("#7", ia_labels(issue), ia_labels(pull), author)
+}
+
+function check_discussion_blocks_everyone() -> i32 {
+    if not a_contains(merge("bug,discuss-first", "owner-ok", "godofecht"), "discuss-first") { return T_FAIL }
+    if not a_eq(merge("bug", "", "stranger"), "", "a free issue") { return T_FAIL }
+    return T_PASS
+}
+
+function check_owner_work_waits_for_owner_ok() -> i32 {
+    if not a_contains(merge("reserved:owner", "", "godofecht"), "owner-ok") { return T_FAIL }
+    if not a_eq(merge("reserved:owner", "owner-ok", "godofecht"), "", "with owner-ok") { return T_FAIL }
+    return T_PASS
+}
+
+function check_agent_work_is_kept_from_other_accounts() -> i32 {
+    if not a_contains(merge("reserved:agents", "", "stranger"), "reserved:agents") { return T_FAIL }
+    if not a_eq(merge("reserved:agents", "", "godofecht"), "", "the owner's account") { return T_FAIL }
+    return T_PASS
+}
+
+function check_named_agent_needs_its_label() -> i32 {
+    if not a_contains(merge("agent:compiler", "agent:docs", "godofecht"), "agent:compiler") { return T_FAIL }
+    if not a_eq(merge("agent:compiler,agent:ci", "agent:ci", "godofecht"), "", "one of two agents") { return T_FAIL }
+    return T_PASS
+}
+
+function claim_rule(labels: string, name: string, live: bool, pull: string) -> string {
+    return ia_claim_refusal(ia_labels(labels), name, live, pull)
+}
+
+function check_claim_rules() -> i32 {
+    if not a_contains(claim_rule("discuss-first", "docs", false, ""), "discussion") { return T_FAIL }
+    if not a_contains(claim_rule("reserved:owner", "docs", false, ""), "owner") { return T_FAIL }
+    if not a_contains(claim_rule("agent:compiler", "docs", false, ""), "agent:compiler") { return T_FAIL }
+    if not a_contains(claim_rule("claimed", "docs", true, ""), "another session") { return T_FAIL }
+    if not a_contains(claim_rule("", "docs", false, "12"), "#12") { return T_FAIL }
+    if not a_eq(claim_rule("claimed,agent:docs", "docs", false, ""), "", "an expired claim") { return T_FAIL }
+    return T_PASS
+}
+
+# A gh that answers each read from the environment and logs every call.
+function access(args: string, pull_row: string, labels: string, claim: string, pulls: string) -> i32 {
+    let dir: string = t_tmp() + "/bin"
+    let _m: bool = mkdir_p(dir)
+    let mut body: string = "#!/bin/sh\n"
+    body = body + "echo \"$*\" >> \"$FAKE_GH_LOG\"\n"
+    body = body + "case \"$*\" in\n"
+    body = body + "  *'api graphql'*) printf \"$FAKE_PULL\" ;;\n"
+    body = body + "  *'/comments'*) echo \"$FAKE_CLAIM\" ;;\n"
+    body = body + "  *'/compare/'*) printf \"$FAKE_BATCH\" ;;\n"
+    body = body + "  *'api repos/'*'/issues/9'*) echo down >&2; exit 1 ;;\n"
+    body = body + "  *'api repos/'*'/issues/'*) echo \"$FAKE_LABELS\" ;;\n"
+    body = body + "  'pr list'*) echo \"$FAKE_PULLS\" ;;\n"
+    body = body + "esac\n"
+    let _w: bool = write_text(dir + "/gh", body)
+    let _x: bool = set_mode(dir + "/gh", 493)
+    let _l: bool = write_text(dir + "/calls.log", "")
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "issue_access")
+    sl_extend(argv, s_words(args))
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_env(c, "PATH", dir + ":" + env("PATH"))
+    cmd_env(c, "GITHUB_REPOSITORY", "octo/flow")
+    cmd_env(c, "FAKE_GH_LOG", dir + "/calls.log")
+    cmd_env(c, "FAKE_PULL", pull_row)
+    cmd_env(c, "FAKE_LABELS", labels)
+    cmd_env(c, "FAKE_CLAIM", claim)
+    cmd_env(c, "FAKE_PULLS", pulls)
+    cmd_env(c, "FAKE_BATCH", "41\\n42\\n")
+    return t_run(c)
+}
+
+function calls() -> string {
+    return read_text(t_tmp() + "/bin/calls.log")
+}
+
+function check_the_check_reads_the_linked_issue() -> i32 {
+    if not a_eq(s_itoa(access("check --pr 41", "stranger\\tbug\\t7", "reserved:agents", "", "")), "1", "exit") { return T_FAIL }
+    if not a_contains(read_text(t_out()), "#41 may not merge: #7 is labelled reserved:agents") { return T_FAIL }
+    if not a_eq(s_itoa(access("check --pr 41", "stranger\\tbug\\t7", "bug", "", "")), "0", "exit when free") { return T_FAIL }
+    return T_PASS
+}
+
+# GitHub not answering is a refusal to decide. It never passes.
+function check_an_unread_issue_does_not_pass() -> i32 {
+    if not a_eq(s_itoa(access("check --pr 41", "godofecht\\t\\t9", "", "", "")), "2", "exit") { return T_FAIL }
+    return T_PASS
+}
+
+function check_a_batch_checks_every_pull_request() -> i32 {
+    if not a_eq(s_itoa(access("check --range aaa bbb", "godofecht\\tdiscuss-first\\t", "", "", "")), "1", "exit") { return T_FAIL }
+    if not a_contains(read_text(t_out()), "#41 may not merge") { return T_FAIL }
+    if not a_contains(read_text(t_out()), "#42 may not merge") { return T_FAIL }
+    return T_PASS
+}
+
+function check_claims() -> i32 {
+    if not a_eq(s_itoa(access("claim 7 --agent docs", "", "bug", "none", "")), "0", "exit of a free claim") { return T_FAIL }
+    if not a_contains(calls(), "flow-claim agent=docs hours=24") { return T_FAIL }
+    if not a_contains(calls(), "--add-label claimed") { return T_FAIL }
+    if not a_eq(s_itoa(access("claim 7 --agent docs", "", "claimed", "live", "")), "1", "exit of a live claim") { return T_FAIL }
+    if not a_not_contains(calls(), "--add-label") { return T_FAIL }
+    if not a_eq(s_itoa(access("claim 7 --agent docs", "", "claimed", "expired", "")), "0", "exit of an expired claim") { return T_FAIL }
+    if not a_eq(s_itoa(access("claim 7 --agent docs", "", "bug", "none", "12")), "1", "exit with a pull request open") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("issue_access")
+    t_start()
+    t_end("discussion_blocks_everyone", check_discussion_blocks_everyone())
+    t_start()
+    t_end("owner_work_waits_for_owner_ok", check_owner_work_waits_for_owner_ok())
+    t_start()
+    t_end("agent_work_is_kept_from_other_accounts", check_agent_work_is_kept_from_other_accounts())
+    t_start()
+    t_end("named_agent_needs_its_label", check_named_agent_needs_its_label())
+    t_start()
+    t_end("claim_rules", check_claim_rules())
+    t_start()
+    t_end("the_check_reads_the_linked_issue", check_the_check_reads_the_linked_issue())
+    t_start()
+    t_end("an_unread_issue_does_not_pass", check_an_unread_issue_does_not_pass())
+    t_start()
+    t_end("a_batch_checks_every_pull_request", check_a_batch_checks_every_pull_request())
+    t_start()
+    t_end("claims", check_claims())
+    t_done()
+    return 0
+}

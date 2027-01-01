@@ -8,7 +8,9 @@ human owner to agree to them before you start.
 
 1. Pick an open issue labelled
    [`good first issue`](https://github.com/flooooooooooow/flow/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
-   and comment that you are taking it. Take one at a time.
+   and comment that you are taking it. Take one at a time. Some issues are
+   [reserved or need a discussion first](docs/project/reserved-work.md): their
+   labels say so, and CI keeps a pull request for them from merging.
 2. Fork and clone the repository. You need a C compiler. From the checkout root, run
    `export PATH="$PWD:$PATH"` to select this compiler for the current terminal.
 3. Make the smallest change that fixes the issue, and run the command the issue

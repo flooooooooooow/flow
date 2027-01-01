@@ -12,8 +12,10 @@ The full loop (intake, triage, claim, verify, review, merge, learn) is in
 `docs/project/repository-structure.md`. GitHub issues, pull requests, CI and
 `ROADMAP.md` are the live sources of truth.
 
-Before work, read the issue, recent commits and open pull requests, then the
-neighbouring code and tests. Do not start a second implementation of work a
+Before work, claim the issue: `./flow tool issue_access claim N --agent NAME`.
+It refuses work that is reserved, claimed or waiting for a discussion
+([reserved work](docs/project/reserved-work.md)). Then read the issue, recent
+commits and open pull requests, and the neighbouring code and tests. Do not start a second implementation of work a
 live session or open pull request already covers. If the request is already
 fixed, prove that and stop.
 

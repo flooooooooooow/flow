@@ -1032,6 +1032,10 @@
           "path": "project/queue-keeper.md"
         },
         {
+          "label": "Reserved work",
+          "path": "project/reserved-work.md"
+        },
+        {
           "label": "CI runners",
           "path": "project/ci-runners.md"
         },
