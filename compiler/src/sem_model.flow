@@ -1347,6 +1347,7 @@ export function sem_substitute_pt(c: ptr<Sem>, pt: i32, map_names: ptr<SemStrVec
         t.pt_size[id] = t.pt_size[rep]
         t.pt_elem[id] = t.pt_elem[rep]
         t.pt_args[id] = t.pt_args[rep]
+        t.pt_effects[id] = t.pt_effects[rep]
         return id
     }
     let mut elem: i32 = 0 - 1
@@ -1368,6 +1369,66 @@ export function sem_substitute_pt(c: ptr<Sem>, pt: i32, map_names: ptr<SemStrVec
     return id2
 }
 
+# The function type written at `from` in the instance name `s`, such as the
+# `fn_i32__i32` of `keep_fn_i32__i32`, or -1. Its own name holds the `_` that
+# separates type arguments, so it is found among the types read so far. The
+# longest name wins, and the latest of equal ones is the call's own.
+function sem_fn_type_in_name(c: ptr<Sem>, s: string, from: i32) -> i32 {
+    let rest: string = sem_s_from(s, from)
+    if not (sem_s_starts(rest, "fn_") or sem_s_starts(rest, "cfn_")) {
+        return 0 - 1
+    }
+    let t: ptr<SemTys> = c.t
+    let mut best: i32 = 0 - 1
+    let mut best_len: i32 = 0
+    let mut i: i32 = t.pt_len - 1
+    while i >= 0 {
+        if t.pt_elem[i] >= 0 {
+            let nm: string = t.pt_name[i]
+            let n: i32 = sem_s_len(nm)
+            if n > best_len and (sem_s_starts(nm, "fn_") or sem_s_starts(nm, "cfn_")) and sem_s_contains(nm, "__") and sem_s_starts(rest, nm) {
+                if sem_s_len(rest) == n or sem_s_byte(rest, n) == 95 {
+                    best = i
+                    best_len = n
+                }
+            }
+        }
+        i = i - 1
+    }
+    return best
+}
+
+# The type arguments in the instance name suffix `s`: its parts between `_`,
+# with a function type kept whole.
+export function sem_type_arg_parts(c: ptr<Sem>, s: string) -> ptr<SemStrVec> {
+    let out: ptr<SemStrVec> = sem_sv_new()
+    let n: i32 = sem_s_len(s)
+    let mut at: i32 = 0
+    while at <= n {
+        let f: i32 = sem_fn_type_in_name(c, s, at)
+        let mut end: i32 = at
+        if f >= 0 {
+            end = at + sem_s_len(c.t.pt_name[f])
+        } else {
+            while end < n and sem_s_byte(s, end) != 95 {
+                end = end + 1
+            }
+        }
+        sem_sv_push(out, sem_s_slice(s, at, end))
+        at = end + 1
+    }
+    return out
+}
+
+# The type a part of an instance name stands for.
+export function sem_type_arg_named(c: ptr<Sem>, part: string) -> i32 {
+    let f: i32 = sem_fn_type_in_name(c, part, 0)
+    if f >= 0 and sem_s_eq(c.t.pt_name[f], part) {
+        return f
+    }
+    return sem_pt_mk(c.t, part)
+}
+
 # _generic_type_args_from_name: (base name, type args) or false.
 function sem_generic_args_from_name(c: ptr<Sem>, name: string, out_base: ptr<SemStrVec>, out_args: ptr<SemIntVec>) -> bool {
     let us: i32 = sem_s_index_byte(name, 95)
@@ -1379,7 +1440,7 @@ function sem_generic_args_from_name(c: ptr<Sem>, name: string, out_base: ptr<Sem
     if g < 0 {
         return false
     }
-    let parts: ptr<SemStrVec> = sem_s_split(sem_s_from(name, us + 1), 95)
+    let parts: ptr<SemStrVec> = sem_type_arg_parts(c, sem_s_from(name, us + 1))
     let n: i32 = sem_iv_get(c.se_tplen, g)
     if parts.len < n {
         return false
@@ -1389,7 +1450,7 @@ function sem_generic_args_from_name(c: ptr<Sem>, name: string, out_base: ptr<Sem
     at[0] = 0
     let mut i: i32 = 0
     while i < n {
-        sem_iv_push(out_args, sem_pt_mk(c.t, sem_mangled_type_arg(c, parts, at, 0)))
+        sem_iv_push(out_args, sem_type_arg_named(c, sem_mangled_type_arg(c, parts, at, 0)))
         i = i + 1
     }
     free(at as ptr<u8>)

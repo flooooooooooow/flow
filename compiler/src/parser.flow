@@ -377,6 +377,24 @@ function flowc_parser_number_arg(p: Parser, start: i32, end: i32, before: i32) -
     return (first >= 65 and first <= 90) or (before != AST_NONE and p.lex.input[end] == 60)
 }
 
+# Whether the token at hand starts a type that can be a type argument: a name,
+# or a function type such as `(i32) -> i32`. The arrow after the matching `)`
+# tells a function type from the value in `a < (b + c)`.
+function flowc_parser_type_arg_ahead(p: Parser) -> bool {
+    if p.cur.kind == TOK_IDENT { return true }
+    if p.cur.kind != TOK_LPAREN { return false }
+    let mut lex: Lexer = p.lex
+    let mut depth: i32 = 1
+    while depth > 0 {
+        let t: Token = flowc_lexer_next(&lex)
+        if t.kind == TOK_LPAREN { depth = depth + 1 }
+        if t.kind == TOK_RPAREN { depth = depth - 1 }
+        if t.kind == TOK_EOF or t.kind == TOK_LBRACE or t.kind == TOK_SEMI { return false }
+    }
+    let after: Token = flowc_lexer_next(&lex)
+    return after.kind == TOK_ARROW
+}
+
 function flowc_parse_type(p: ptr<Parser>) -> i32 {
     let mut node: i32 = AST_NONE
     if flowc_parser_enter(p) == 1 {
@@ -876,7 +894,7 @@ function flowc_parse_atom(p: ptr<Parser>) -> i32 {
                             if flowc_parser_check(p[0], TOK_COMMA) == 1 {
                                 flowc_parser_advance(p)
                             } else {
-                                if flowc_parser_check(p[0], TOK_IDENT) == 1 {
+                                if flowc_parser_type_arg_ahead(p[0]) {
                                     let ty: i32 = flowc_parse_type(p)
                                     if ty != AST_NONE {
                                         pending_type_args = flowc_ast_chain_push(&p[0].arena, pending_type_args, ty)
@@ -1277,7 +1295,7 @@ function flowc_parse_postfix(p: ptr<Parser>) -> i32 {
                         flowc_parser_advance(p)
                     } elif flowc_parser_check(p[0], TOK_COMMA) == 1 {
                         flowc_parser_advance(p)
-                    } elif flowc_parser_check(p[0], TOK_IDENT) == 1 {
+                    } elif flowc_parser_type_arg_ahead(p[0]) {
                         let ty: i32 = flowc_parse_type(p)
                         if ty != AST_NONE {
                             type_args = flowc_ast_chain_push(&p[0].arena, type_args, ty)
