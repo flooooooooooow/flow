@@ -5690,6 +5690,16 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
                 if init != AST_NONE and arena.nodes[init].kind == AST_CALL {
                     return flowc_cgen_expr_type_node(w, arena, src, init)
                 }
+                # `let b = a` of a sized array is one too (#2517). The counter
+                # ends a `let` whose value reads the name it declares.
+                if init != AST_NONE and cgen_field_base_depth < 8 and (arena.nodes[init].kind == AST_IDENT or (arena.nodes[init].kind == AST_INDEX and arena.nodes[init].ival == 0) or arena.nodes[init].kind == AST_FIELD_ACCESS) {
+                    cgen_field_base_depth = cgen_field_base_depth + 1
+                    let from: i32 = flowc_cgen_expr_type_node(w, arena, src, init)
+                    cgen_field_base_depth = cgen_field_base_depth - 1
+                    if flowc_cgen_is_sized_array(arena, src, from) == 1 {
+                        return from
+                    }
+                }
             }
             return dt
         }
@@ -6016,6 +6026,14 @@ function flowc_cgen_base_is_ptr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
 
 # 1 if the expression's resolved type is ptr<...>.
 function flowc_cgen_expr_is_ptr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
+    # `q` of `let q = &b`, whose type no node spells.
+    let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
+    if decl != AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
+        let init: i32 = arena.nodes[decl].b
+        if init != AST_NONE and arena.nodes[init].kind == AST_UNARY and arena.nodes[init].ival == TOK_AMP {
+            return 1
+        }
+    }
     let ty: i32 = flowc_cgen_expr_type_node(w, arena, src, id)
     if ty == AST_NONE {
         return 0
@@ -11298,6 +11316,9 @@ function flowc_cgen_checked_array_size(w: ptr<CgenBuf>, arena: AstArena, src: pt
     let mut ty: i32 = AST_NONE
     if decl != AST_NONE {
         ty = arena.nodes[decl].a
+        if ty == AST_NONE {
+            ty = flowc_cgen_expr_type_node(w, arena, src, base)
+        }
     } else {
         # A module static: a `let` outside every function.
         let mut i: i32 = 0
@@ -14023,6 +14044,26 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 flowc_cgen_puts(w, ")(")
                 flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
                 flowc_cgen_puts(w, ")))")
+                return
+            }
+        }
+        # A remainder of floats is C's fmod, as MLIR's `arith.remf` (#2517).
+        if op == TOK_PERCENT {
+            let la: i32 = arena.nodes[id].a
+            let ra: i32 = arena.nodes[id].b
+            let lt: i32 = flowc_cgen_infer_value_type(w, arena, src, la, 0)
+            let rt: i32 = flowc_cgen_infer_value_type(w, arena, src, ra, 0)
+            let lf: i32 = flowc_cgen_ty_is_float_name(arena, src, lt)
+            let rf: i32 = flowc_cgen_ty_is_float_name(arena, src, rt)
+            if lf == 1 or rf == 1 or flowc_cgen_expr_prim(w, arena, src, la) == FLOWC_PRIM_F64 or flowc_cgen_expr_prim(w, arena, src, ra) == FLOWC_PRIM_F64 {
+                let single: bool = lf == 1 and rf == 1 and
+                    flowc_cgen_span_is(src, arena.nodes[lt].name_start, arena.nodes[lt].name_end, "f32") == 1 and
+                    flowc_cgen_span_is(src, arena.nodes[rt].name_start, arena.nodes[rt].name_end, "f32") == 1
+                flowc_cgen_puts(w, if single { "__builtin_fmodf(" } else { "__builtin_fmod(" })
+                flowc_cgen_emit_expr(w, arena, src, la)
+                flowc_cgen_puts(w, ", ")
+                flowc_cgen_emit_expr(w, arena, src, ra)
+                flowc_cgen_putc(w, 41)
                 return
             }
         }
@@ -18217,10 +18258,10 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                 ty = flowc_cgen_infer_value_type(w, arena, src, init, 0)
             }
             # `let b = a` of a sized array is a copy of it (#2517).
-            if ty == AST_NONE and init != AST_NONE and arena.nodes[init].kind == AST_IDENT {
-                let from: i32 = flowc_cgen_scoped_decl(w, arena, src, init)
-                if from != AST_NONE and flowc_cgen_is_sized_array(arena, src, arena.nodes[from].a) == 1 {
-                    ty = arena.nodes[from].a
+            if ty == AST_NONE and init != AST_NONE and arena.nodes[init].kind == AST_IDENT and flowc_cgen_scoped_decl(w, arena, src, init) != AST_NONE {
+                let from: i32 = flowc_cgen_expr_type_node(w, arena, src, init)
+                if flowc_cgen_is_sized_array(arena, src, from) == 1 {
+                    ty = from
                 }
             }
             # `let row = grid[i]` of an array of arrays is a sized array,
@@ -18302,6 +18343,9 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                 named = "  __auto_type "
             } elif ty == AST_NONE and ik == AST_INDEX and arena.nodes[init].ival == 1 {
                 # `let s = p[a..b]` is whatever span the slice makes.
+                named = "  __auto_type "
+            } elif ty == AST_NONE and ik == AST_UNARY and arena.nodes[init].ival == TOK_AMP {
+                # `let q = &b` is a pointer (#2517).
                 named = "  __auto_type "
             } elif ty == AST_NONE and ik == AST_IDENT and flowc_cgen_from_shadow(w, arena, src, init) == 1 {
                 named = "  __auto_type "

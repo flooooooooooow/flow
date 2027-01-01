@@ -1,0 +1,1 @@
+reject `?` in a defer: the function is already returning when a defer runs
