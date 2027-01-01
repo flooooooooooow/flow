@@ -23,14 +23,12 @@ import std.string { str_parse_i64 }
 import std.process { proc_argc, proc_argv }
 
 extern {
-    function memchr(s: ptr<u8>, c: i32, n: i64) -> ptr<u8>
     function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
     function printf(fmt: string, ...) -> i32
 }
 
 struct Part {
-    buf: ptr<u8>,
-    n: i64,
+    text: span<u8>,
     count: u64,
     xsum: u64,
     wsum: u64,
@@ -40,28 +38,23 @@ struct Part {
 # Parses every line of one part.
 function parse_part(arg: ptr<i8>) -> ptr<i8> {
     let p: ptr<Part> = arg as ptr<Part>
-    let buf: ptr<u8> = p.buf
-    let n: i64 = p.n
+    let text: span<u8> = p.text
+    let n: i64 = text.len as i64
     let mut count: u64 = 0
     let mut xsum: u64 = 0
     let mut wsum: u64 = 0
     let mut errs: u64 = 0
     let mut at: i64 = 0
     while at < n {
-        if buf[at] == 10 {
+        if text[at] == 10 {
             at = at + 1
             continue
         }
         let mut v: f64 = 0.0
-        let used: i64 = float_parse(&buf[at], n - at, &v)
-        if used == 0 or (at + used < n and buf[at + used] != 10) {
+        let used: i64 = float_parse(text[at..n], &v)
+        if used == 0 or (at + used < n and text[at + used] != 10) {
             errs = errs + 1
-            let nl: ptr<u8> = memchr(&buf[at], 10, n - at)
-            if nl == null {
-                at = n
-            } else {
-                at = (nl as i64) - (buf as i64) + 1
-            }
+            at = at + float_line_end(text[at..n]) + 1
             continue
         }
         let mut bits: u64 = 0
@@ -100,7 +93,12 @@ function main() -> i32 {
     if threads > 64 {
         threads = 64
     }
-    let buf: ptr<u8> = f.data as ptr<u8>
+    # A span holds up to 2^31 - 1 bytes, and Blood's corpus is 32 MB.
+    if f.len > 2147483647 {
+        return 2
+    }
+    let bytes: ptr<u8> = f.data as ptr<u8>
+    let text: span<u8> = bytes[0..f.len]
     let n: i64 = f.len
     let mut parts: [Part; 64]
     let mut ts: [Thread; 64]
@@ -120,14 +118,12 @@ function main() -> i32 {
                 if end < start {
                     end = start
                 }
-                let nl: ptr<u8> = if end < n { memchr(&buf[end], 10, n - end) } else { null as ptr<u8> }
-                if nl == null {
+                end = end + float_line_end(text[end..n]) + 1
+                if end > n {
                     end = n
-                } else {
-                    end = (nl as i64) - (buf as i64) + 1
                 }
             }
-            parts[k] = Part { buf: buf + start, n: end - start, count: 0, xsum: 0, wsum: 0, errs: 0 }
+            parts[k] = Part { text: text[start..end], count: 0, xsum: 0, wsum: 0, errs: 0 }
             start = end
             k = k + 1
         }

@@ -1,0 +1,10 @@
+# A vector load whose last lane is past the end of the span stops the
+# program, and one that ends at the end does not.
+function main() -> i32 {
+    let mut room: [u8; 40] = [1; 40]
+    let all: span<u8> = room[0..40]
+    let inside = vec_load<vec32<u8>>(all, 8)
+    if inside[31] != 1 { return 1 }
+    let past = vec_load<vec32<u8>>(all, 9)
+    return past[31] as i32
+}

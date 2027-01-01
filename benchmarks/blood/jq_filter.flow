@@ -37,6 +37,7 @@
 
 import "tools/lsp/json.flow"
 import "benchmarks/blood/mapfile.flow"
+import std.json_index { JsonIndex, json_index, ji_more, ji_byte, ji_skip, ji_close }
 import "benchmarks/blood/outbuf.flow"
 import std.process { proc_argc, proc_argv }
 
@@ -97,27 +98,27 @@ struct Val {
 # The compiled filter: expressions, the stages of the pipe, and the entries
 # of the objects it builds.
 struct Prog {
-    src: ptr<u8>,
+    src: span<u8>,
     len: i32,
     pos: i32,
     bad: bool,
-    ek: ptr<i32>,
-    ea: ptr<i32>,
-    eb: ptr<i32>,
-    eop: ptr<i32>,
-    es: ptr<i32>,
-    ee: ptr<i32>,
-    en: ptr<f64>,
+    ek: span<mut i32>,
+    ea: span<mut i32>,
+    eb: span<mut i32>,
+    eop: span<mut i32>,
+    es: span<mut i32>,
+    ee: span<mut i32>,
+    en: span<mut f64>,
     ne: i32,
-    sk: ptr<i32>,
-    sa: ptr<i32>,
-    sn: ptr<i32>,
+    sk: span<mut i32>,
+    sa: span<mut i32>,
+    sn: span<mut i32>,
     ns: i32,
-    oks: ptr<i32>,
-    oke: ptr<i32>,
-    oex: ptr<i32>,
+    oks: span<mut i32>,
+    oke: span<mut i32>,
+    oex: span<mut i32>,
     no: i32,
-    objv: ptr<Val>,
+    objv: span<mut Val>,
     compact: bool,
     raw: bool,
     out: ptr<OutBuf>,
@@ -433,24 +434,33 @@ function parse_term(p: ptr<Prog>) -> void {
     }
 }
 
+# n zeros.
+function i32s(n: i32) -> span<mut i32> {
+    let p: ptr<i32> = calloc(n as i64, 4)
+    return p[0..n]
+}
+
 function compile(filter: string) -> ptr<Prog> {
-    let p: ptr<Prog> = calloc(1, 512) as ptr<Prog>
-    p.src = filter as ptr<u8>
+    let p: ptr<Prog> = calloc(1, sizeof<Prog>() as i64)
+    let text: ptr<u8> = filter as ptr<u8>
     p.len = strlen(filter) as i32
-    p.ek = calloc(MAX_EXPR as i64, 4) as ptr<i32>
-    p.ea = calloc(MAX_EXPR as i64, 4) as ptr<i32>
-    p.eb = calloc(MAX_EXPR as i64, 4) as ptr<i32>
-    p.eop = calloc(MAX_EXPR as i64, 4) as ptr<i32>
-    p.es = calloc(MAX_EXPR as i64, 4) as ptr<i32>
-    p.ee = calloc(MAX_EXPR as i64, 4) as ptr<i32>
-    p.en = calloc(MAX_EXPR as i64, 8) as ptr<f64>
-    p.sk = calloc(MAX_STAGE as i64, 4) as ptr<i32>
-    p.sa = calloc(MAX_STAGE as i64, 4) as ptr<i32>
-    p.sn = calloc(MAX_STAGE as i64, 4) as ptr<i32>
-    p.oks = calloc((MAX_STAGE * MAX_ENTRY) as i64, 4) as ptr<i32>
-    p.oke = calloc((MAX_STAGE * MAX_ENTRY) as i64, 4) as ptr<i32>
-    p.oex = calloc((MAX_STAGE * MAX_ENTRY) as i64, 4) as ptr<i32>
-    p.objv = calloc((MAX_STAGE * MAX_ENTRY) as i64, 32) as ptr<Val>
+    p.src = text[0..p.len]
+    p.ek = i32s(MAX_EXPR)
+    p.ea = i32s(MAX_EXPR)
+    p.eb = i32s(MAX_EXPR)
+    p.eop = i32s(MAX_EXPR)
+    p.es = i32s(MAX_EXPR)
+    p.ee = i32s(MAX_EXPR)
+    let nums: ptr<f64> = calloc(MAX_EXPR as i64, sizeof<f64>() as i64)
+    p.en = nums[0..MAX_EXPR]
+    p.sk = i32s(MAX_STAGE)
+    p.sa = i32s(MAX_STAGE)
+    p.sn = i32s(MAX_STAGE)
+    p.oks = i32s(MAX_STAGE * MAX_ENTRY)
+    p.oke = i32s(MAX_STAGE * MAX_ENTRY)
+    p.oex = i32s(MAX_STAGE * MAX_ENTRY)
+    let vals: ptr<Val> = calloc((MAX_STAGE * MAX_ENTRY) as i64, sizeof<Val>() as i64)
+    p.objv = vals[0..MAX_STAGE * MAX_ENTRY]
     p.fail = ""
     parse_term(p)
     f_ws(p)
@@ -468,7 +478,7 @@ function compile(filter: string) -> ptr<Prog> {
 # --- values -----------------------------------------------------------------
 
 # The number written at src[s .. e).
-function text_num(src: ptr<u8>, s: i32, e: i32) -> f64 {
+function text_num(src: span<u8>, s: i32, e: i32) -> f64 {
     # Up to 15 digits and no fraction: exact as an integer.
     let mut i: i32 = s
     let neg: bool = (src[i] as i32) == 45
@@ -547,7 +557,7 @@ function compare(p: ptr<Prog>, d: ptr<JDoc>, a: Val, b: Val) -> i32 {
     }
     if ra == 4 {
         # The bytes between the quotes. UTF-8 sorts as its code points do.
-        let mut pa: ptr<u8> = p.src
+        let mut pa: span<u8> = p.src
         let mut sa: i32 = a.s
         let mut ea: i32 = a.e
         if a.kind == V_NODE {
@@ -555,7 +565,7 @@ function compare(p: ptr<Prog>, d: ptr<JDoc>, a: Val, b: Val) -> i32 {
             sa = d.nodes[a.node].start + 1
             ea = d.nodes[a.node].end - 1
         }
-        let mut pb: ptr<u8> = p.src
+        let mut pb: span<u8> = p.src
         let mut sb: i32 = b.s
         let mut eb: i32 = b.e
         if b.kind == V_NODE {
@@ -712,7 +722,7 @@ function put_escaped(out: ptr<OutBuf>, c: i32) -> void {
 
 # The string at src[s .. e), which is the text between the quotes. With
 # `quoted` it is written as JSON; without, as its decoded bytes.
-function put_string(out: ptr<OutBuf>, src: ptr<u8>, s: i32, e: i32, quoted: bool) -> void {
+function put_string(out: ptr<OutBuf>, src: span<u8>, s: i32, e: i32, quoted: bool) -> void {
     let mut plain: bool = true
     let mut i: i32 = s
     while plain and i < e {
@@ -724,7 +734,7 @@ function put_string(out: ptr<OutBuf>, src: ptr<u8>, s: i32, e: i32, quoted: bool
     }
     if quoted { ob_putc(out, 34) }
     if plain {
-        ob_put(out, &src[s], (e - s) as i64)
+        ob_put(out, src[s..e])
     } else {
         i = s
         while i < e {
@@ -784,7 +794,7 @@ function put_node(p: ptr<Prog>, d: ptr<JDoc>, id: i32, depth: i32) -> void {
         return
     }
     if k != J_OBJ and k != J_ARR {
-        ob_put(p.out, &d.src[d.nodes[id].start], (d.nodes[id].end - d.nodes[id].start) as i64)
+        ob_put(p.out, d.src[d.nodes[id].start..d.nodes[id].end])
         return
     }
     let open: i32 = if k == J_OBJ { 123 } else { 91 }
@@ -817,7 +827,7 @@ function put_val(p: ptr<Prog>, d: ptr<JDoc>, v: Val, depth: i32) -> void {
     if v.kind == V_NODE {
         put_node(p, d, v.node, depth)
     } elif v.kind == V_NUM {
-        ob_put(p.out, &p.src[v.s], (v.e - v.s) as i64)
+        ob_put(p.out, p.src[v.s..v.e])
     } elif v.kind == V_STR {
         put_string(p.out, p.src, v.s, v.e, true)
     } elif v.kind == V_TRUE {
@@ -943,7 +953,11 @@ function main() -> i32 {
         complain("cannot read the file")
         return 2
     }
-    let mut pos: i64 = 0
+    if f.len > 2147483647 {
+        complain("the file is larger than 2 GiB")
+        return 2
+    }
+    let mut ix: JsonIndex = json_index(f.data, f.len as i32)
     let mut rc: i32 = 0
     let mut failed: bool = false
     # One node table for every value read.
@@ -952,21 +966,19 @@ function main() -> i32 {
     # time: the table holds an element, never the whole array.
     let by_element: bool = p.ns > 0 and p.sk[0] == S_ITER
     let mut in_array: bool = false
-    while pos < f.len and rc == 0 {
-        let c: i32 = f.data[pos] as i32
-        if c == 32 or c == 10 or c == 13 or c == 9 {
-            pos = pos + 1
-        } elif in_array and c == 93 {
+    while rc == 0 and ji_more(&ix) {
+        let c: i32 = ji_byte(&ix, 0) as i32
+        if in_array and c == 93 {
             in_array = false
-            pos = pos + 1
+            ji_skip(&ix, 1)
         } elif in_array and c == 44 {
-            pos = pos + 1
+            ji_skip(&ix, 1)
         } elif by_element and in_array == false and c == 91 {
             in_array = true
             failed = false
-            pos = pos + 1
+            ji_skip(&ix, 1)
         } else {
-            json_parse_into(&d, &f.data[pos], (f.len - pos) as i32)
+            json_read(&d, &ix)
             if d.err != 0 {
                 ob_flush(p.out)
                 complain("the input is not JSON")
@@ -990,7 +1002,6 @@ function main() -> i32 {
                     complain(p.fail)
                     p.fail = ""
                 }
-                pos = pos + (d.pos as i64)
             }
         }
     }
@@ -1000,6 +1011,7 @@ function main() -> i32 {
         rc = 2
     }
     json_free(&d)
+    ji_close(&ix)
     ob_flush(p.out)
     if rc == 0 and failed {
         return 5

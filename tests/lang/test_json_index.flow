@@ -1,0 +1,138 @@
+# std.json_index finds the parts of a JSON text, and json_read builds the same
+# nodes from it as the parser that reads byte by byte.
+
+import std.json_index { JsonIndex, json_index, ji_more, ji_place, ji_byte, ji_skip, ji_close }
+import "tools/lsp/json.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
+    function strlen(s: string) -> i64
+    function printf(f: string, ...) -> i32
+}
+
+const SEED: string = "{\"a\\\"b\": [1, true ,\"x,y\", {}, []], \"a longer key that ends in \\\\\": -12.5e3, \"n\": null}\t[false, {\"k\": {\"deep\": [[\"\\\\\\\"\"]]}}]\r\n \"text\" 7 "
+
+# The place of every part, found one byte at a time.
+function places_agree(src: ptr<u8>, n: i32) -> bool {
+    let mut ix: JsonIndex = json_index(src, n)
+    let mut inside: bool = false
+    let mut escaped: bool = false
+    let mut in_run: bool = false
+    let mut good: bool = true
+    for i in 0 to n {
+        let c: i32 = src[i] as i32
+        let quote: bool = c == 34 and not escaped
+        let mark: bool = c == 123 or c == 125 or c == 91 or c == 93 or c == 58 or c == 44
+        let space: bool = c == 32 or c == 9 or c == 10 or c == 13
+        let run: bool = not inside and not quote and not mark and not space
+        let found: bool = quote or (mark and not inside) or (run and not in_run)
+        if found {
+            if not ji_more(&ix) or ji_place(&ix, 0) != i or ji_byte(&ix, 0) as i32 != c { good = false }
+            ji_skip(&ix, 1)
+        }
+        if quote { inside = not inside }
+        in_run = run
+        escaped = c == 92 and not escaped
+    }
+    if ji_more(&ix) { good = false }
+    ji_close(&ix)
+    return good
+}
+
+# Whether a number or a word has something other than a separator after it.
+# json_read refuses that at once. The other parser reports the next value.
+function runs_on(src: ptr<u8>, d: ptr<JDoc>, n: i32) -> bool {
+    if d.pos >= n or d.nodes[d.root].kind <= J_STR { return false }
+    let c: i32 = src[d.pos] as i32
+    return not (c <= 32 or c == 44 or c == 93 or c == 125 or c == 58 or c == 34 or c == 91 or c == 123)
+}
+
+# Read every value of the text both ways.
+function values_agree(src: ptr<u8>, n: i32) -> bool {
+    let mut ix: JsonIndex = json_index(src, n)
+    let mut a: JDoc = json_doc()
+    let mut b: JDoc = json_doc()
+    let mut base: i32 = 0
+    let mut good: bool = true
+    while good and ji_more(&ix) {
+        json_parse_into(&a, src + base, n - base)
+        json_read(&b, &ix)
+        if a.err != 0 or b.err != 0 {
+            if (a.err != 0) != (b.err != 0) and not (a.err == 0 and runs_on(src + base, &a, n - base)) { good = false }
+            break
+        }
+        if a.n != b.n or base + a.pos != b.pos { good = false }
+        for i in 0 to a.n {
+            let x: JNode = a.nodes[i]
+            let y: JNode = b.nodes[i]
+            if x.kind != y.kind or x.start + base != y.start or x.end + base != y.end { good = false }
+            if x.child != y.child or x.next != y.next { good = false }
+            if x.key_end > 0 and (x.key_start + base != y.key_start or x.key_end + base != y.key_end) { good = false }
+            if x.key_end == 0 and y.key_end != 0 { good = false }
+        }
+        base = base + a.pos
+    }
+    json_free(&a)
+    json_free(&b)
+    ji_close(&ix)
+    return good
+}
+
+function nested(depth: i32) -> bool {
+    let p: ptr<u8> = malloc((depth * 2 + 1) as i64)
+    for i in 0 to depth {
+        p[i] = 91
+        p[depth + 1 + i] = 93
+    }
+    p[depth] = 49
+    return values_agree(p, depth * 2 + 1)
+}
+
+function main() -> i32 {
+    let n: i32 = strlen(SEED) as i32
+    let text: ptr<u8> = malloc(16384)
+    let alphabet: string = "\"\\{}[]:, \n1-ete\t"
+    let kinds: i32 = strlen(alphabet) as i32
+    let mut r: u64 = 88172645463325252
+
+    # Every starting offset in a block, so each part crosses an edge.
+    for shift in 0 to 65 {
+        for i in 0 to shift { text[i] = 32 }
+        memcpy(text + shift, SEED as ptr<u8>, n as i64)
+        if not places_agree(text, shift + n) { return 1 }
+        if not values_agree(text, shift + n) { return 2 }
+    }
+
+    # The same text with bytes changed, cut short.
+    for round in 0 to 40000 {
+        memcpy(text, SEED as ptr<u8>, n as i64)
+        r = r ^ (r << 13)
+        r = r ^ (r >> 7)
+        r = r ^ (r << 17)
+        for k in 0 to ((r >> 60) as i32) & 3 {
+            let at: i32 = ((r >> (k * 16)) as i32 & 0xFFFF) % n
+            let with: i32 = ((r >> (k * 16 + 8)) as i32 & 0xFF) % kinds
+            text[at] = (alphabet as ptr<u8>)[with]
+        }
+        let cut: i32 = if (r & 1) == 0 { n } else { ((r >> 20) as i32 & 0xFFFF) % (n + 1) }
+        if not places_agree(text, cut) { return 3 }
+        if not values_agree(text, cut) {
+            printf("round %d: %.*s\n", round, cut, text)
+            return 4
+        }
+    }
+
+    # More places than the index holds at once.
+    for i in 0 to 16384 { text[i] = if (i & 1) == 0 { 49 } else { 44 } }
+    text[0] = 91
+    text[1] = 49
+    text[16383] = 93
+    if not places_agree(text, 16384) { return 5 }
+    if not values_agree(text, 16384) { return 6 }
+
+    for depth in 195 to 206 {
+        if not nested(depth) { return 7 }
+    }
+    return 0
+}

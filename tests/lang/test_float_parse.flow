@@ -184,26 +184,52 @@ function bits(s: string) -> u64 {
 
 function used(s: string) -> i64 {
     let mut v: f64 = 0.0
-    return float_parse(s as ptr<u8>, strlen(s), &v)
+    let p: ptr<u8> = s as ptr<u8>
+    return float_parse(p[0..strlen(s)], &v)
 }
 
 function same_as_strtod(s: ptr<u8>) -> bool {
     let n: i64 = strlen(s as string)
     let mut v: f64 = 0.0
-    if float_parse(s, n, &v) != n {
+    if float_parse(s[0..n], &v) != n {
         return false
     }
     return bits_of(v) == bits_of(strtod(s as string, null))
 }
 
+# The number inside a longer buffer, where float_parse reads 32 bytes at once:
+# with exactly 32 bytes to read, and with other digits after a separator. It
+# uses the same bytes and gives the same double as the number alone.
+function inside_agrees(s: ptr<u8>) -> bool {
+    let n: i64 = strlen(s as string)
+    let mut want: f64 = 0.0
+    let used_alone: i64 = float_parse(s[0..n], &want)
+    let ends: [u8; 4] = [10, 44, 32, 0]
+    for which in 0 to 4 {
+        let room: i64 = if n < 32 { 32 } else { n + 1 }
+        let line: ptr<u8> = malloc(room) as ptr<u8>
+        for i in 0 to room {
+            let junk: u8 = (43 + (i * 7 + which as i64) % 15) as u8
+            line[i] = if i < n { s[i] } else { if i == n { ends[which] } else { junk } }
+        }
+        let mut got: f64 = 0.0
+        let used_inside: i64 = float_parse(line[0..room], &got)
+        free(line)
+        if used_inside != used_alone { return false }
+        if used_alone > 0 and bits_of(got) != bits_of(want) { return false }
+    }
+    return true
+}
+
 # float_parse_span says what float_parse says about the whole of s, and
 # gives the same bits.
 function span_agrees(s: ptr<u8>) -> bool {
+    if not inside_agrees(s) { return false }
     let n: i64 = strlen(s as string)
     let mut a: f64 = 0.0
     let mut b: f64 = 0.0
-    let whole: bool = n > 0 and float_parse(s, n, &a) == n
-    let ok: bool = float_parse_span(s, n, &b)
+    let whole: bool = n > 0 and float_parse(s[0..n], &a) == n
+    let ok: bool = float_parse_span(s[0..n], &b)
     if ok != whole {
         return false
     }
@@ -275,7 +301,7 @@ function main() -> i32 {
         snprintf(buf, 128, "%.17g", v)
         let n: i64 = strlen(buf as string)
         let mut got: f64 = 0.0
-        if float_parse(buf, n, &got) != n { return 60 }
+        if float_parse(buf[0..n], &got) != n { return 60 }
         if bits_of(got) != b { return 61 }
         if !span_agrees(buf) { return 62 }
     }
@@ -330,10 +356,10 @@ function main() -> i32 {
         }
         buf[o] = 0
         let mut got: f64 = 0.0
-        if !float_parse_span(buf, o as i64, &got) { return 80 }
+        if !float_parse_span(buf[0..o], &got) { return 80 }
         if bits_of(got) != bits_of(strtod(buf as string, null)) { return 81 }
-        if !parse_f64_bytes(buf, o as i64).ok { return 82 }
-        if bits_of(parse_f64_bytes(buf, o as i64).value) != bits_of(got) { return 83 }
+        if !parse_f64_bytes(buf[0..o]).ok { return 82 }
+        if bits_of(parse_f64_bytes(buf[0..o]).value) != bits_of(got) { return 83 }
         # One byte spoiled, anywhere: both readers say the same thing.
         if i % 8 == 0 {
             let at: i32 = (next() % (o as u64)) as i32
@@ -349,7 +375,7 @@ function main() -> i32 {
             buf[at] = kept
         }
     }
-    if float_parse_span(buf, 0, null) { return 85 }
+    if float_parse_span(buf[0..0], null) { return 85 }
 
     # float_line_end: a newline at each offset of a 40-byte buffer, and none.
     for at in 0 to 41 {
@@ -364,7 +390,7 @@ function main() -> i32 {
             if at < n {
                 want = at as i64
             }
-            if float_line_end(buf, n as i64) != want { return 90 }
+            if float_line_end(buf[0..n]) != want { return 90 }
         }
     }
     free(buf as ptr<void>)

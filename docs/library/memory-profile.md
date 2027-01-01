@@ -71,7 +71,8 @@ the inner loop has no profiler branch.
 A `memcpy` whose size is an integer literal from 1 to 16 is a word copy or
 a type pun: reading a `u64` from bytes, or the bits of a double. It stays a
 plain `memcpy`, which the C compiler turns into a register move, and the
-profile does not count it. With `FLOW_MEM_PROFILE` unset every other hook
+profile does not count it. A struct of up to 64 bytes that is returned or
+assigned moves in registers too, and is not counted. With `FLOW_MEM_PROFILE` unset every other hook
 tests one flag and returns.
 
 ## Backends

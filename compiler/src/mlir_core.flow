@@ -51,6 +51,7 @@ export const MLG_MAX_LOCALS: i32 = 4096
 export const MLG_MAX_ARGS: i32 = 64
 export const MLG_MAX_LOOPS: i32 = 64
 export const MLG_MAX_STRS: i32 = 16384
+export const MLG_MAX_KEPT: i32 = 1024
 export const MLG_POOL_CAP: i32 = 1048576
 export const MLG_VAL_CAP: i32 = 8388608
 # Locals one merge or loop may carry. A register-tiled GEMM kernel carries
@@ -96,6 +97,9 @@ export struct Mlg {
     s_off: ptr<i32>,
     s_len: ptr<i32>,
     nstr: i32,
+    # Static copies of const arrays a callee keeps: the array type of each.
+    kept_la: ptr<i32>,
+    nkept: i32,
     needs_printf: i32,
     # structs: AST_STRUCT node per index
     st_node: ptr<i32>,
@@ -136,6 +140,10 @@ export struct Mlg {
     nloc: i32,
     ret_mt: i32,
     ret_ft: i32,
+    # The function being emitted, and what it does with a pointer the current
+    # statement takes from a const array (bits of mlg_ptr_use).
+    cur_fn: i32,
+    hold: i32,
     inside_scf_for: i32,
     # loop stack
     lp_region: ptr<i32>,
@@ -307,6 +315,8 @@ export struct Mlg {
     fk_mod: i32,
     # 1 while emitting `__flowc_na_<name>` (#731 mixed-site clone).
     na_clone: i32,
+    # The tree the noalias analysis reads: frozen and indexed before emission.
+    na_arena: AstArena,
     # C types from the program's headers (mlg_ctype_mt): name span and
     # MLIR type, MT_NONE for a name the headers do not define
     ct_ns: ptr<i32>,

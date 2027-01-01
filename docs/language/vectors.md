@@ -1,9 +1,7 @@
 # Vector types
 
 > **Status:** `vecN<T>` is checked in strict mode and compiled by the C
-> backend. The MLIR backend compiles vector literals and arithmetic. It
-> refuses lane access, comparisons and the builtins on this page until they
-> are lowered there.
+> backend and the MLIR backend.
 
 `vecN<T>` is N lanes of one scalar type, held in one value. `vec32<u8>` is
 32 bytes and `vec4<f32>` is four floats. The C backend writes it as a
@@ -14,16 +12,16 @@ The lane type is an integer or a float of 8, 16, 32 or 64 bits. The lane
 count is 2, 4, 8, 16, 32 or 64.
 
 ```flow
-function has_byte(data: ptr<u8>, len: i32, b: u8) -> bool {
-    let needle: vec32<u8> = b as vec32<u8>
-    let mut pos: i32 = 0
-    while pos + 32 <= len {
-        if vec_any(vec_load<vec32<u8>>(&data[pos]) == needle) { return true }
-        pos = pos + 32
+function has_byte(data: span<u8>, b: u8) -> bool {
+    let needle = b as vec32<u8>
+    let mut pos = 0
+    while pos + 32 <= data.len {
+        if vec_any(vec_load<vec32<u8>>(data, pos) == needle) { return true }
+        pos += 32
     }
-    while pos < len {
+    while pos < data.len {
         if data[pos] == b { return true }
-        pos = pos + 1
+        pos += 1
     }
     return false
 }
@@ -33,7 +31,7 @@ function main() -> i32 {
     for i in 0 to 40 {
         text[i] = (i + 1) as u8
     }
-    if has_byte(&text[0], 40, 37) { return 0 }
+    if has_byte(text[0..40], 37) { return 0 }
     return 1
 }
 ```
@@ -44,11 +42,15 @@ function main() -> i32 {
 |---|---|
 | `x as vec32<u8>` | 32 copies of the scalar `x` |
 | `<1.0, 2.0, 3.0, 4.0>` | a literal. It has `i32` or `f32` lanes, and takes the lane type of the `let` it initializes or the vector it is combined with |
-| `vec_load<vec32<u8>>(p)` | the 32 lanes at `p`, a `ptr<u8>`. The address needs no alignment |
+| `vec_load<vec32<u8>>(data, i)` | the 32 lanes from `data[i]`, a `span<u8>`. The program stops when one of them is outside the span |
+| `vec_load<vec32<u8>>(p)` | the 32 lanes at `p`, a `ptr<u8>`, with no check |
 | `v as vec4<u64>` | the bytes of `v` read as another vector type of the same size |
 
-`vec_store(p, v)` writes the lanes of `v` to `p`. It needs no alignment
-either.
+`vec_store(data, i, v)` writes the lanes of `v` into a span from `data[i]`,
+and is checked the same way. `vec_store(p, v)` writes them to a pointer. No
+load or store needs an aligned address.
+
+The check is two compares for the whole block, however many lanes it has.
 
 ## Lanes
 
@@ -136,8 +138,20 @@ type.
 
 `vec32<u8>` is `uint8_t __attribute__((vector_size(32)))`. A load and a
 store go through `memcpy`, which GCC and Clang compile to one unaligned
-move. `vec_any`, `vec_all` and `vec_mask` read the vector as 64-bit words.
-`vec_mask` gathers the top bits of each word with one multiply.
+move.
+
+On x86-64, `vec_any`, `vec_all` and `vec_mask` read 16 bytes at a time, or 32
+with AVX2, and test them with `ptest` or `pmovmskb`. On other processors they
+read the vector as 64-bit words, and `vec_mask` gathers the top bits of each
+word with one multiply.
+
+GCC compares a vector wider than the registers one lane at a time. The
+generated C splits such a comparison into pieces that fit.
+
+## In MLIR
+
+`vec32<u8>` is `vector<32xi8>`. Loads, stores, comparisons and casts are
+operations of the `llvm`, `arith` and `vector` dialects on that type.
 
 Related: [c-simd-loops.md](c-simd-loops.md) ·
 [types.md](types.md) ·

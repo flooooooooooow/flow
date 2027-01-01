@@ -24,18 +24,18 @@ define i32 @matmul_naive(ptr %0, ptr %1, ptr %2) {
   %4 = alloca float, i64 1, align 4
   br label %5
 
-5:                                                ; preds = %49, %3
-  %6 = phi i64 [ %50, %49 ], [ 0, %3 ]
+5:                                                ; preds = %52, %3
+  %6 = phi i64 [ %53, %52 ], [ 0, %3 ]
   %7 = icmp slt i64 %6, 2
-  br i1 %7, label %8, label %51
+  br i1 %7, label %8, label %54
 
 8:                                                ; preds = %5
   br label %9
 
-9:                                                ; preds = %40, %8
-  %10 = phi i64 [ %48, %40 ], [ 0, %8 ]
+9:                                                ; preds = %48, %8
+  %10 = phi i64 [ %51, %48 ], [ 0, %8 ]
   %11 = icmp slt i64 %10, 2
-  br i1 %11, label %12, label %49
+  br i1 %11, label %12, label %52
 
 12:                                               ; preds = %9
   store float 0.000000e+00, ptr %4, align 4
@@ -89,17 +89,25 @@ define i32 @matmul_naive(ptr %0, ptr %1, ptr %2) {
   %43 = mul i32 %42, 2
   %44 = trunc i64 %10 to i32
   %45 = add i32 %43, %44
-  %46 = sext i32 %45 to i64
-  %47 = getelementptr [4 x float], ptr %0, i32 0, i64 %46
-  store float %41, ptr %47, align 4
-  %48 = add i64 %10, 1
+  %46 = icmp uge i32 %45, 4
+  br i1 %46, label %47, label %48
+
+47:                                               ; preds = %40
+  call void @__flow_fault(ptr @str_2)
+  br label %48
+
+48:                                               ; preds = %47, %40
+  %49 = sext i32 %45 to i64
+  %50 = getelementptr [4 x float], ptr %0, i32 0, i64 %49
+  store float %41, ptr %50, align 4
+  %51 = add i64 %10, 1
   br label %9
 
-49:                                               ; preds = %9
-  %50 = add i64 %6, 1
+52:                                               ; preds = %9
+  %53 = add i64 %6, 1
   br label %5
 
-51:                                               ; preds = %5
+54:                                               ; preds = %5
   ret i32 0
 }
 

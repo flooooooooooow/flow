@@ -1,0 +1,12 @@
+# A fill shader with a helper, beside ordinary code.
+
+fn soft(d:f32)->f32 {
+  return exp(d* -4.0)
+}
+shader fill glow {
+      let p=uv-vec2(0.5,0.5)
+  color=vec4(soft(length( p )),0.0,0.0,1.0)
+}
+function main()->i32 {
+  return 0
+}

@@ -185,12 +185,13 @@ reason is a build failure, and the unverified count can only go down.
 A block does not need a `main`. The checker wraps a bare fragment in one and
 records which wrapping it needed, so a two-line snippet is fine.
 
-Four words go after `flow` on the opening fence:
+These words go after `flow` on the opening fence:
 
 | Word | Use it when |
 |---|---|
 | `expect-error` | The block is there to show a rejection. It must fail on meaning, so a syntax error the harness caused does not count. |
 | `ignore="reason"` | The block cannot be checked. The reason is required and is read by a human. |
+| `no-run="reason"` | The block compiles, and running it would not end or needs a network. A server is one. The reason is required. |
 | `preamble=path` | The block needs declarations from a file to make sense on its own. |
 | `no-harness` | The block must compile exactly as written, with no wrapping. |
 | `from=path` | The block is a copy of that `.flow` file. CI fails if the two drift apart. |

@@ -713,10 +713,10 @@ and native64/wasm32 layout certificates are in
 
 `embed_file` and `embed_size` put a file into the program when it is compiled:
 
-```flow ignore="reads files that are not there"
-const LOGO: string = embed_file("logo.svg")
-const FONT: string = embed_file("title.ttf")
-const FONT_SIZE: i32 = embed_size("title.ttf")
+```flow ignore="excerpt; the paths are relative to the test it comes from" from="tests/lang/test_embed_file.flow"
+const NOTE: string = embed_file("../fixtures/embed/note.txt")
+const NOTE_SIZE: i64 = embed_size("../fixtures/embed/note.txt")
+const BYTES: string = embed_file("../fixtures/embed/bytes.bin")
 ```
 
 The path is a string literal, relative to the source file it is written in. The

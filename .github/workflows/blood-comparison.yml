@@ -1,0 +1,132 @@
+# ACTIONS-INTENDED: a public repository, so the run is free and its log is
+# open. Started by hand. It never runs on a push or a pull request.
+#
+# Builds Blood's own programs with Blood's released compiler and Flow's
+# programs with this commit's compiler, on one x86-64 machine, then times
+# them in alternating pairs with tools/blood_compare/pair.flow. Each pair is
+# compared for equal output first. The raw pairs are kept as an artifact.
+#
+# Both sides target x86-64-v3, as Blood's benchmark repository does. A hosted
+# runner is a shared machine, so the interval says what a run can settle.
+name: Blood comparison
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: 0.0.28
+  BLOOD_SHA256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+  BLOOD_COMMIT: c3b7430d145ebedb7248e0b92a86780d14c8c211
+  BENCH_COMMIT: 063b003
+  BLOOD_CPU: x86-64-v3
+  CFLAGS: -O2 -march=x86-64-v3
+
+jobs:
+  pairs:
+    name: Paired runs on x86-64
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/install-toolchain
+        with:
+          mlir: "true"
+      - name: Record the machine
+        run: |
+          mkdir -p "$RUNNER_TEMP/b/out"
+          {
+            echo "flow $(git rev-parse HEAD)"
+            echo "blood $BLOOD_VERSION, source $BLOOD_COMMIT, benchmarks $BENCH_COMMIT"
+            date -u '+%Y-%m-%d %H:%M:%S UTC'
+            lscpu | grep -E 'Model name|^CPU\(s\)|L2|L3'
+            cc --version | head -1
+            mlir-opt --version | grep -i version
+          } | tee "$RUNNER_TEMP/b/out/machine.txt"
+      - name: Fetch Blood and check it
+        run: |
+          cd "$RUNNER_TEMP/b"
+          name=blood-$BLOOD_VERSION-linux-x86_64.tar.gz
+          curl -fsSL -o "$name" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$name"
+          echo "$BLOOD_SHA256  $name" | sha256sum -c
+          mkdir x && tar xzf "$name" -C x
+          find x -maxdepth 2 -name 'blood*' -type f
+          git clone -q --filter=blob:none https://github.com/anomalyco/blood.git src
+          git -C src checkout -q "$BLOOD_COMMIT"
+          git clone -q https://github.com/anomalyco/blood-benchmarks.git bench
+          git -C bench checkout -q "$BENCH_COMMIT"
+          dirname "$(find "$PWD/x" -maxdepth 2 -name blood -type f | head -1)" >> "$GITHUB_PATH"
+      - name: Build Blood's programs
+        run: |
+          cd "$RUNNER_TEMP/b"
+          (cd src && blood --db ../db load --stage-only . \
+            && blood --db ../db --frozen build --release bgrep.main -o ../bgrep \
+            && blood --db ../db --frozen build --release bjq.main -o ../bjq)
+          (cd bench/benches/float-url/float/blood && blood load . \
+            && blood build float_bench.main --release -o "$RUNNER_TEMP/b/float_bench")
+          mkdir -p ws/jsonbench ws/bench_json
+          cp -a src/std ws/std
+          cp src/bench/jsonbench/schema.blood src/bench/jsonbench/codecs.blood ws/jsonbench/
+          cp bench/benches/json/blood/package.blood bench/benches/json/blood/main.blood ws/bench_json/
+          printf 'Package {\n    name: "jsonbench"\n    src: "."\n}\n' > ws/jsonbench/package.blood
+          printf 'Workspace {\n    members: ["std", "jsonbench", "bench_json"]\n}\n' > ws/workspace.blood
+          (cd ws && blood --db ../db2 load . && blood --db ../db2 build bench_json.main --release -o ../blood_json)
+      - name: Make the inputs
+        run: |
+          cd "$RUNNER_TEMP/b"
+          mkdir -p data
+          (cd src && BENCH_CORPUS="$RUNNER_TEMP/b/data" timeout 600 blood-dev bench-cli-suite --tool bgrep --runs 6 --out - > /dev/null) || true
+          python3 bench/benches/float-url/data/gen.py data
+          curl -fsSL -o data/gsoc-2018.json https://raw.githubusercontent.com/simdjson/simdjson-data/4197c425e857f0ec38e89822fdd0bd9ea21f4daf/jsonexamples/gsoc-2018.json
+          (cd data && sha256sum -c <<'EOF'
+          5cd8bb327d8124c941add4ff761722957628528ea7ac02b142b62b2ff62663a4  log50m.txt
+          ca25d73500cfdbb3433aba9c949a497a42019a85e24788ba2d73484ad4b5a446  events.ndjson
+          5953804a64bacc258fb5e09f4c6d46663cb25acbdb90eca970b05aaf0f0a4edc  array15m.json
+          b5c7dcf6571ba47a91649d90f670a20d9b1465f9ef98c7b1f4e77acf17d54e6d  floats.txt
+          72f1ef4898d88049da856c2ab8f4ec3e2c968ce209b2bbfd16cef842eb2e185f  gsoc-2018.json
+          EOF
+          )
+      - name: Build Flow's programs with this commit's compiler
+        run: |
+          flowc=$(./flow tool compiler/scripts/flowc_host.flow | tail -1)
+          # Each program through both backends: the C with this machine's cc,
+          # and MLIR with LLVM 22.
+          mkdir -p build/by-c build/by-mlir
+          for p in grep_log_dfa jq_filter float_parse json_walk; do
+            FLOWC_BIN=$flowc ./flow compile benchmarks/blood/$p.flow
+            mv build/$p build/by-c/$p
+            FLOWC_BIN=$flowc ./flow compile benchmarks/blood/$p.flow --backend=mlir
+            mv build/$p build/by-mlir/$p
+          done
+          ./flow tool --path tools/blood_compare/pair.flow
+      - name: Time them in pairs
+        run: |
+          b="$RUNNER_TEMP/b"; d="$b/data"
+          pair() {
+            name=$1; shift
+            echo "== $name"
+            ./flow tool tools/blood_compare/pair.flow "$@" > "$b/out/$name.csv" || echo "FAILED: exit $?" | tee -a "$b/out/$name.csv"
+            tail -1 "$b/out/$name.csv" | tee -a "$b/out/summary.txt"
+          }
+          for by in c mlir; do
+            f=build/by-$by
+            pair regex-$by $f/grep_log_dfa "$b/bgrep" "$d/log50m.txt" 'svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}'
+            pair count-$by $f/grep_log_dfa "$b/bgrep" "$d/log50m.txt" -c ERROR
+            pair ndjson-$by $f/jq_filter "$b/bjq" "$d/events.ndjson" -c 'select(.status >= 400) | {id, level, ms}'
+            pair array-$by $f/jq_filter "$b/bjq" "$d/array15m.json" -r '.[] | select(.status >= 500) | .id'
+            pair floats-$by $f/float_parse "$b/float_bench" "$d/floats.txt"
+            # Twenty passes over the numbers in one process. Flow maps the
+            # file and Blood reads it into a buffer. Here that is a small part
+            # of the time, so this row compares the parsers.
+            pair floats-20-$by $f/float_parse "$b/float_bench" "$d/floats.txt" --iters 20
+            pair json-walk-$by $f/json_walk "$b/blood_json" "$d/gsoc-2018.json" --json-walk
+          done
+          { cat "$b/out/machine.txt"; for f in "$b"/out/*.csv; do echo "$(basename "$f" .csv) $(tail -1 "$f")"; done; } >> "$GITHUB_STEP_SUMMARY"
+          if grep -l FAILED "$b"/out/*.csv; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: blood-comparison
+          path: ${{ runner.temp }}/b/out

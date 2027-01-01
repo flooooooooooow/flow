@@ -130,27 +130,38 @@ llvm.store %v61, %v24 : i32, !llvm.ptr
 %v64 = llvm.load %v63 : !llvm.ptr -> i32
 %v65 = arith.index_cast %v62 : i32 to index
 %v66 = arith.index_cast %v64 : i32 to index
-%v67 = arith.constant 1 : index
-%v68 = arith.constant -1 : index
-%v69 = arith.cmpi sle, %v65, %v66 : index
-%v70 = arith.select %v69, %v67, %v68 : index
-cf.br ^b7(%v65 : index)
-^b7(%v71: index):
-%v72 = arith.cmpi slt, %v71, %v66 : index
-%v73 = arith.cmpi sgt, %v71, %v66 : index
-%v74 = arith.select %v69, %v72, %v73 : i1
-cf.cond_br %v74, ^b8(%v71 : index), ^b9(%v71 : index)
-^b8(%v75: index):
-%v76 = llvm.load %v24 : !llvm.ptr -> i32
-%v77 = arith.index_cast %v75 : index to i32
-%v78 = arith.addi %v76, %v77 : i32
-llvm.store %v78, %v24 : i32, !llvm.ptr
-%v79 = arith.addi %v75, %v70 : index
-cf.br ^b7(%v79 : index)
-^b9(%v80: index):
-%v81 = llvm.load %v24 : !llvm.ptr -> i32
-func.call @report(%v81) : (i32) -> ()
-%v82 = arith.constant 0 : i32
-func.return %v82 : i32
+%v67 = arith.cmpi sle, %v65, %v66 : index
+cf.cond_br %v67, ^b7, ^b8
+^b7:
+%v68 = arith.constant 1 : index
+cf.br ^b9(%v65 : index)
+^b9(%v69: index):
+%v70 = arith.cmpi slt, %v69, %v66 : index
+cf.cond_br %v70, ^b10(%v69 : index), ^b11(%v69 : index)
+^b10(%v71: index):
+%v72 = llvm.load %v24 : !llvm.ptr -> i32
+%v73 = arith.index_cast %v71 : index to i32
+%v74 = arith.addi %v72, %v73 : i32
+llvm.store %v74, %v24 : i32, !llvm.ptr
+%v75 = arith.addi %v71, %v68 : index
+cf.br ^b9(%v75 : index)
+^b8:
+%v76 = arith.constant -1 : index
+cf.br ^b12(%v65 : index)
+^b12(%v77: index):
+%v78 = arith.cmpi sgt, %v77, %v66 : index
+cf.cond_br %v78, ^b13(%v77 : index), ^b11(%v77 : index)
+^b13(%v79: index):
+%v80 = llvm.load %v24 : !llvm.ptr -> i32
+%v81 = arith.index_cast %v79 : index to i32
+%v82 = arith.addi %v80, %v81 : i32
+llvm.store %v82, %v24 : i32, !llvm.ptr
+%v83 = arith.addi %v79, %v76 : index
+cf.br ^b12(%v83 : index)
+^b11(%v84: index):
+%v85 = llvm.load %v24 : !llvm.ptr -> i32
+func.call @report(%v85) : (i32) -> ()
+%v86 = arith.constant 0 : i32
+func.return %v86 : i32
 }
 }

@@ -45,9 +45,12 @@ concurrency:
 jobs:
   build:
     name: Build wiki
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/flow-bin-cache
+        with:
+          build: 'false'
 
       - name: Build static wiki
         run: ./flow tool build_wiki
@@ -89,7 +92,7 @@ jobs:
       contents: read
       pages: write
       id-token: write
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     if: >
       github.ref == 'refs/heads/main' &&

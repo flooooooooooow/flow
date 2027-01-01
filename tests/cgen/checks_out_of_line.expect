@@ -1,0 +1,6 @@
++ static FLOW_COLD void flow_span_fault(long long i, long long n)
++ static FLOW_COLD void flow_array_fault(long long i, int n)
++ (flow_span_fault((long long)(i), (long long)(data).len), (data).data[0])
++ (flow_array_fault((long long)(i), 4), 
+- (fprintf(stderr
+exit 0

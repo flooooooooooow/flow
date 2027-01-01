@@ -49,3 +49,23 @@ function helper() -> i32 {
     return 0
 }
 ```
+
+A program tagged no-run is compiled and not run.
+
+```flow no-run="it never ends"
+function main() -> i32 {
+    let mut n: i32 = 0
+    while true {
+        n = n + 1
+    }
+    return n
+}
+```
+
+The tag hides no error in the program.
+
+```flow no-run="it never ends"
+function main() -> i32 {
+    return missing_name
+}
+```
