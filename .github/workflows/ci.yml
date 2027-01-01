@@ -336,11 +336,13 @@ jobs:
       # The launchers that stay shell (tools/shell_ratchet/allow.txt), and
       # any .sh left in scripts/; find keeps an empty set from failing
       # (#1153).
-      - name: Lint (shellcheck)
+      - name: Lint (workflow syntax, shellcheck)
         id: lint
         if: needs.changes.outputs.workflow == 'true'
         continue-on-error: true
         run: |
+          # GitHub reports a workflow it cannot parse only after the merge.
+          ruby -ryaml -e 'ARGV.each { |f| YAML.parse_file(f) }' .github/workflows/*.yml .github/actions/*/action.yml
           command -v shellcheck >/dev/null || sudo apt-get install -y --no-install-recommends shellcheck
           shellcheck flow flow-lsp $(find scripts -maxdepth 1 -type f -name '*.sh' -print)
 
