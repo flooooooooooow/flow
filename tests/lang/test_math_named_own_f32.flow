@@ -1,0 +1,14 @@
+# The program's own `exp(x: f32)` is the callee, also for an f32 argument.
+# Exit 0 on success.
+
+function exp(x: f32) -> f32 {
+    return 42.0
+}
+
+function main() -> i32 {
+    let zero: f32 = 0.0
+    if exp(zero) != 42.0 or exp(0.0) != 42.0 {
+        return 1
+    }
+    return 0
+}
