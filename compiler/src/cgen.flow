@@ -20253,6 +20253,26 @@ function flowc_cgen_put_array_dims(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     }
 }
 
+# The type of a struct field, written before its name. C puts the name of a
+# function pointer inside its type, so a `cfn` is wrapped to stand alone.
+function flowc_cgen_emit_field_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
+    let mut held: i32 = ty
+    if ty != AST_NONE and arena.nodes[ty].kind == AST_TYPE and arena.nodes[ty].a == AST_NONE and w[0].mono_ntp > 0 {
+        let idx: i32 = flowc_cgen_find_tp(src, arena.nodes[ty].name_start, arena.nodes[ty].name_end, w[0].mono_tp_starts, w[0].mono_tp_ends, w[0].mono_ntp)
+        if idx >= 0 {
+            held = w[0].mono_tp_concrete[idx]
+        }
+    }
+    let pointer: bool = held != AST_NONE and arena.nodes[held].kind == AST_TYPE and arena.nodes[held].ival == 0 - 2
+    if pointer {
+        flowc_cgen_puts(w, "__typeof__(")
+    }
+    flowc_cgen_emit_type(w, arena, src, ty)
+    if pointer {
+        flowc_cgen_putc(w, 41)
+    }
+}
+
 function flowc_cgen_emit_struct_mono(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, tp_starts: ptr<i32>, tp_ends: ptr<i32>, tp_concrete: ptr<i32>, ntp: i32) {
     # The fields are written with the type parameters bound.
     let save_ntp: i32 = w[0].mono_ntp
@@ -20324,9 +20344,9 @@ function flowc_cgen_emit_struct_mono(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
             }
         }
         if arr_n > 0 {
-            flowc_cgen_emit_type(w, arena, src, arr_inner)
+            flowc_cgen_emit_field_type(w, arena, src, arr_inner)
         } else {
-            flowc_cgen_emit_type(w, arena, src, fty)
+            flowc_cgen_emit_field_type(w, arena, src, fty)
         }
         flowc_cgen_putc(w, 32)
         flowc_cgen_put_field(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
@@ -20540,10 +20560,10 @@ function flowc_cgen_emit_struct(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
                     }
                 }
             }
-            flowc_cgen_emit_type(w, arena, src, arr_inner)
+            flowc_cgen_emit_field_type(w, arena, src, arr_inner)
         } else {
             if emitted_self == 0 {
-                flowc_cgen_emit_type(w, arena, src, fty)
+                flowc_cgen_emit_field_type(w, arena, src, fty)
             }
         }
         flowc_cgen_putc(w, 32)
