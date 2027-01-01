@@ -89,7 +89,7 @@ import .mlir_type {
     mlg_starts_i, mlg_is_int_mt, mlg_width, mlg_llarr_of, mlg_memref_of,
     mlg_vector_of, mlg_type_put
 }
-import .ast_index { AstIndex, flowc_ast_ix_shape }
+import .ast_index { AstIndex, flowc_ast_ix_shape, flowc_ast_index_build, flowc_ast_index_free }
 import .mlir_cast { mlg_cast_scalar }
 import .mlir_effects {
     mlg_find_effect, mlg_find_cap, mlg_has_fiber_cap, mlg_chain_named, mlg_add_effect,
@@ -1682,7 +1682,7 @@ function mlg_fn_needs_clone(m: ptr<Mlg>, fn: i32) -> i32 {
         m[0].clone_src = m[0].src
     }
     if m[0].clone_memo[fn] == 0 {
-        m[0].clone_memo[fn] = 1 + flowc_noalias_fn_needs_clone(m[0].arena, m[0].src, fn)
+        m[0].clone_memo[fn] = 1 + flowc_noalias_fn_needs_clone(m[0].na_arena, m[0].src, fn)
     }
     return m[0].clone_memo[fn] - 1
 }
@@ -6426,7 +6426,7 @@ function mlg_emit_call_in(m: ptr<Mlg>, e: i32, want_value: i32) -> i32 {
         } else {
             mlg_s(m, "func.call @")
         }
-        if mlg_fn_needs_clone(m, flowc_noalias_callee(m[0].arena, m[0].src, e)) == 1 and flowc_noalias_call_use_clone(m[0].arena, m[0].src, e) == 1 {
+        if mlg_fn_needs_clone(m, flowc_noalias_callee(m[0].na_arena, m[0].src, e)) == 1 and flowc_noalias_call_use_clone(m[0].na_arena, m[0].src, e) == 1 {
             mlg_s(m, "__flowc_na_")
         }
         mlg_put_fn_sym(m, k, mlg_libc_mode(m, k))
@@ -12583,7 +12583,7 @@ function mlg_emit_let(m: ptr<Mlg>, st: i32) {
     }
     if vt == MT_PTR {
         let fn: i32 = mlg_fn_of_node(m, st)
-        if fn != AST_NONE and flowc_noalias_local_restrict(m[0].arena, m[0].src, fn, st) == 1 {
+        if fn != AST_NONE and flowc_noalias_local_restrict(m[0].na_arena, m[0].src, fn, st) == 1 {
             mlg_line(m)
             mlg_s(m, "// flowc.noalias ")
             mlg_span(m, mlg_ns(m, st), mlg_ne(m, st))
@@ -17125,9 +17125,9 @@ function mlg_emit_function(m: ptr<Mlg>, f: i32) {
         if pt == MT_PTR {
             let mut na_r: i32 = 0
             if m[0].na_clone == 1 {
-                na_r = flowc_noalias_param_restrict_clone(m[0].arena, m[0].src, f, p)
+                na_r = flowc_noalias_param_restrict_clone(m[0].na_arena, m[0].src, f, p)
             } else {
-                na_r = flowc_noalias_param_restrict(m[0].arena, m[0].src, f, p)
+                na_r = flowc_noalias_param_restrict(m[0].na_arena, m[0].src, f, p)
             }
             if na_r == 1 {
                 mlg_s(m, " {llvm.noalias}")
@@ -17152,7 +17152,7 @@ function mlg_emit_function(m: ptr<Mlg>, f: i32) {
     m[0].ind = m[0].ind + 1
     p = params
     while p != AST_NONE {
-        if flowc_noalias_span_data_restrict(m[0].arena, m[0].src, f, p, m[0].na_clone) == 1 {
+        if flowc_noalias_span_data_restrict(m[0].na_arena, m[0].src, f, p, m[0].na_clone) == 1 {
             mlg_line(m)
             mlg_s(m, "// flowc.noalias ")
             mlg_span(m, mlg_ns(m, p), mlg_ne(m, p))
@@ -27362,7 +27362,7 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         vraw: mlg_alloc_i32(MLG_VAL_CAP), rawbuf: malloc(MLG_RAW_CAP as i64), rawlen: 0,
         vtx: mlg_alloc_i32(MLG_VAL_CAP), vtxi: mlg_alloc_i32(MLG_VAL_CAP),
         vc_elem: mlg_alloc_i32(MLG_MAX_ARRS), vc_n: mlg_alloc_i32(MLG_MAX_ARRS), nvc: 0,
-        fk_root: AST_NONE, fk_mod: 0, na_clone: 0,
+        fk_root: AST_NONE, fk_mod: 0, na_clone: 0, na_arena: arena,
         ct_ns: mlg_alloc_i32(MLG_MAX_CTYPES), ct_ne: mlg_alloc_i32(MLG_MAX_CTYPES), ct_mt: mlg_alloc_i32(MLG_MAX_CTYPES), nct: 0
     }
     let m: ptr<Mlg> = &mg
@@ -27374,9 +27374,15 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
     let _mono: i32 = mlg_mono(m, root)
     mlg_aosoa(m, root)
     mlg_collect(m, root)
+    # The noalias analysis looks names up across the whole program. It reads
+    # an indexed view of the tree as it stands here. Emission appends nodes,
+    # which an index of the live arena would not cover.
+    mg.na_arena = mg.arena
+    mg.na_arena.ix = flowc_ast_index_build(mg.arena, src)
     if mg.err == 0 {
         mlg_emit_decls(m, root)
     }
+    flowc_ast_index_free(mg.na_arena.ix)
     let mut n: i32 = 0 - 1
     if mg.err == 0 {
         let body_len: i32 = mg.len
