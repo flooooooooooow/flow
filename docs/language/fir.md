@@ -89,8 +89,9 @@ out.
 
 Two options describe the program's use, and change the choice:
 
-- `block=N`, the samples a call usually has. Below 4096 a long relaxed filter
-  stays on `block`. At 64 or less a step holds two vectors.
+- `block=N`, the samples a call usually has. From 4096 a relaxed filter of 256
+  taps or more takes `fft`. Below 4096 it stays on `block`. At 64 or less a
+  step holds two vectors.
 - `memory=B`, the most stack in bytes the filter may use. A form whose buffers
   do not fit is passed over, down to `plain`.
 

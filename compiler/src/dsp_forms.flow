@@ -331,16 +331,20 @@ function fixed_declaration(g: ptr<FirGen>, at: i32) -> i32 {
 # 3e-7 of it for f32 and 6e-8 for f64.
 function osc_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     dsp_reset(g)
-    let mut k: i32 = fir_skip(g, at + 12)
-    if k < g.n and fir_word_is(g, k, fir_word_end(g, k), "relaxed") == 1 {
-        g.relaxed = 1
-        k = fir_skip(g, fir_word_end(g, k))
+    # `@oscillator` alone, or with `(relaxed)`.
+    let mut head: i32 = fir_skip(g, at + 11)
+    if at + 11 < g.n and g.src[at + 11] == 40 {
+        let mut k: i32 = fir_skip(g, at + 12)
+        if k < g.n and fir_word_is(g, k, fir_word_end(g, k), "relaxed") == 1 {
+            g.relaxed = 1
+            k = fir_skip(g, fir_word_end(g, k))
+        }
+        if k >= g.n or g.src[k] != 41 {
+            fir_fail(g, at, "oscillator", "the only option is relaxed")
+            return 0 - 1
+        }
+        head = fir_skip(g, k + 1)
     }
-    if k >= g.n or g.src[k] != 41 {
-        fir_fail(g, at, "oscillator", "the only option is relaxed")
-        return 0 - 1
-    }
-    let head: i32 = fir_skip(g, k + 1)
     let body: i32 = fir_header(g, at, head, "oscillator")
     if body < 0 {
         return 0 - 1

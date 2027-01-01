@@ -57,6 +57,7 @@ extern {
     function sin(x: f64) -> f64
     function cos(x: f64) -> f64
     function atof(s: string) -> f64
+    function strcmp(a: string, b: string) -> i32
 }
 
 const FIR_MAX_TAPS: i32 = 4096
@@ -81,6 +82,8 @@ const FIR_MAX_RATE: i32 = 64
 # A stated call size below this keeps a long filter on the block form:
 # tools/fir_bench measured fft ahead at 8192 samples and behind at 1024.
 const FIR_FFT_CALL: i32 = 4096
+# The tap count from which fft wins on calls that long, on x86-64 and arm64.
+const FIR_FFT_LONG_TAPS: i32 = 256
 
 
 const FIR_AUTO: i32 = 0
@@ -1401,7 +1404,9 @@ function fir_choose(g: ptr<FirGen>) {
         # The transform needs long calls and four buffers of its length.
         let long_calls: i32 = if g.block == 0 or g.block >= FIR_FFT_CALL { 1 } else { 0 }
         let room: i32 = if g.memory == 0 or g.memory >= fir_stack_bytes(g, FIR_FFT) { 1 } else { 0 }
-        if g.rkind == 0 and g.relaxed == 1 and g.taps >= FIR_FFT_TAPS and g.taps <= FIR_FFT_MAX_TAPS and long_calls == 1 and room == 1 {
+        # With calls stated long, the transform is ahead from fewer taps.
+        let from_taps: i32 = if g.block >= FIR_FFT_CALL { FIR_FFT_LONG_TAPS } else { FIR_FFT_TAPS }
+        if g.rkind == 0 and g.relaxed == 1 and g.taps >= from_taps and g.taps <= FIR_FFT_MAX_TAPS and long_calls == 1 and room == 1 {
             g.form = FIR_FFT
         } elif g.memory > 0 and (g.taps - 1) * 2 * size > g.memory {
             g.form = FIR_PLAIN
@@ -1579,7 +1584,7 @@ export function fir_find(g: ptr<FirGen>, i: i32, name: string) -> i32 {
                 k = k + 1
             }
             k = k + 1
-        } elif c == 64 and k + nl + 1 < g.n and fir_word_is(g, k + 1, fir_word_end(g, k + 1), name) == 1 and g.src[k + nl + 1] == 40 {
+        } elif c == 64 and k + nl + 1 < g.n and fir_word_is(g, k + 1, fir_word_end(g, k + 1), name) == 1 and (g.src[k + nl + 1] == 40 or strcmp(name, "oscillator") == 0) {
             return k
         } else {
             k = k + 1
