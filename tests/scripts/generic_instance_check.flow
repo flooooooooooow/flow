@@ -1,0 +1,36 @@
+# A generic body is checked with the types a call gives it, so a wrong type
+# does not get through by being forwarded (#2766).
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd }
+
+const HEAD: string = "distinct type A = i32\ndistinct type B = i32\nfunction want(x: B) -> i32 { return 0 }\nfunction wanti(x: i32) -> i32 { return 0 }\n"
+
+# 1 when `flow run` of HEAD and `body` fails and says `wanted`.
+function refused(name: string, body: string, wanted: string) -> bool {
+    let src: string = t_tmp() + "/" + name + ".flow"
+    if not write_text(src, HEAD + body) { return false }
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "run", src))
+    if t_run(c) == 0 { return false }
+    return a_contains(read_text(t_out()) + read_text(t_err()), wanted)
+}
+
+function checks() -> i32 {
+    if not refused("distinct", "function pass<T>(x: T) -> i32 { return want(x) }\nfunction main() -> i32 { let a: A = 1 as A\n return pass(a) }\n", "(in 'pass' with T = A)") {
+        return T_FAIL
+    }
+    if not refused("nested", "function pass<T>(x: T) -> i32 { return wanti(x) }\nfunction outer<U>(y: U) -> i32 { return pass(y) }\nfunction main() -> i32 { return outer(\"s\") }\n", "(in 'pass' with T = string)") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("generic_instance_check")
+    t_start()
+    t_end("wrong_type_forwarded", checks())
+    t_done()
+    return 0
+}

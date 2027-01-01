@@ -1,0 +1,41 @@
+# A filter's signals can be a program's own distinct spans, one per sample
+# rate and channel count (#2766).
+
+distinct type Mono48 = span<f32>
+distinct type Mono24 = span<f32>
+
+@fir(0.25, 0.5, 0.25, hz=48000)
+function smooth(z: span<f32>, x: Mono48, y: Mono48, n: i32) {}
+
+@fir(0.5, 0.5, decimate=2)
+function halve(z: span<f32>, x: Mono48, y: Mono24, n: i32) {}
+
+@biquad(0.5, 0.0, 0.0, 0.0, 0.0)
+function gain(z: span<f32>, x: Mono48, y: Mono48, n: i32) {}
+
+function main() -> i32 {
+    let mut za: array<f32, 8> = [0.0; 8]
+    let mut zb: array<f32, 8> = [0.0; 8]
+    let mut zc: array<f32, 8> = [0.0; 8]
+    let mut a: array<f32, 8> = [4.0; 8]
+    let mut b: array<f32, 8> = [0.0; 8]
+    let mut c: array<f32, 4> = [0.0; 4]
+    let mut d: array<f32, 8> = [0.0; 8]
+    let sa: span<f32> = a[0..8]
+    let sb: span<f32> = b[0..8]
+    let sc: span<f32> = c[0..4]
+    let sd: span<f32> = d[0..8]
+    smooth(za[0..8], sa as Mono48, sb as Mono48, 8)
+    if b[7] != 4.0 or b[0] != 1.0 {
+        return 1
+    }
+    halve(zb[0..8], sa as Mono48, sc as Mono24, 4)
+    if c[3] != 4.0 {
+        return 2
+    }
+    gain(zc[0..8], sa as Mono48, sd as Mono48, 8)
+    if d[5] != 2.0 {
+        return 3
+    }
+    return 0
+}

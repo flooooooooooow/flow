@@ -77,6 +77,8 @@ import .region {
     flowc_region_fn_of_node, RI_WHY_SAME, RI_WHY_UNKNOWN
 }
 import .sem_model {
+    sem_bound_compound,
+    sem_bind_type_params,
     Sem, DK_FUNC, DK_STRUCT, DK_ENUM, DK_ALIAS, DK_DISTINCT, DK_UNIT, DK_EXTERN_TYPE,
     DK_EFFECT, DK_CAPABILITY, DK_TRAIT, DK_IMPL, DK_CONST, DK_STATIC,
     SE_STRUCT, SE_ALIAS, SE_DISTINCT, SK_FUNCTION, SK_VARIABLE, SK_CONST, SK_TYPE,
@@ -2684,6 +2686,12 @@ const SEM_OP_GEN_ARG: i32 = 9
 # True while a 64-bit `let` takes a value of plain numbers.
 let mut sem_wide_shift: bool = false
 let mut sem_gc_cmp_fn: ptr<SemStrVec> = null
+# The instances of generic functions the program calls: for each, the template
+# and then the type of each of its parameters.
+let mut sem_gc_inst: ptr<SemIntVec> = null
+let mut sem_gc_inst_seen: ptr<SemStrMap> = null
+# The type parameters of the instance being checked, and their types.
+let mut sem_gc_bound_names: ptr<SemStrVec> = null
 let mut sem_gc_cmp_op: ptr<SemStrVec> = null
 let mut sem_gc_cmp_param: ptr<SemIntVec> = null
 let mut sem_gc_cmp_mod: ptr<SemIntVec> = null
@@ -2697,6 +2705,8 @@ let mut sem_gc_arg_type: ptr<SemStrVec> = null
 
 function sem_gc_reset() {
     sem_gc_cmp_fn = sem_sv_new()
+    sem_gc_inst = sem_iv_new()
+    sem_gc_inst_seen = sem_sm_new()
     sem_gc_cmp_op = sem_sv_new()
     sem_gc_cmp_param = sem_iv_new()
     sem_gc_cmp_mod = sem_iv_new()
@@ -2781,6 +2791,58 @@ function sem_gc_note_type(c: ptr<Sem>, callee: string, param: i32, ty: i32) {
     sem_apply_gen_arg(c, callee, param, caller, arg)
 }
 
+# Queue the body of `fi` to be checked with `types` for its type parameters.
+# A call that leaves a parameter open, or passes one on, has nothing to check.
+function sem_gc_queue(c: ptr<Sem>, fi: i32, types: ptr<SemIntVec>) {
+    let mut key: string = sem_s_itoa(fi as i64)
+    for k in 0..types.len {
+        if types.data[k] < 0 or sem_is_type_param(c, types.data[k]) {
+            return
+        }
+        # A generic struct's name is spelled from plain type names. An instance
+        # at a type written with brackets is left to the template check.
+        let written: string = sem_tstr(c, types.data[k])
+        if sem_s_index_byte(written, 60) >= 0 or sem_s_index_byte(written, 40) >= 0 or sem_s_index_byte(written, 91) >= 0 {
+            return
+        }
+        key = key + "," + written
+    }
+    # A replayed check record would not queue it again.
+    sem_rg_spoil()
+    if sem_sm_has(sem_gc_inst_seen, key) {
+        return
+    }
+    sem_sm_put(sem_gc_inst_seen, key, 1)
+    sem_iv_push(sem_gc_inst, fi)
+    for k in 0..types.len {
+        sem_iv_push(sem_gc_inst, types.data[k])
+    }
+}
+
+# Inside an instance, a call written with its caller's parameter, as
+# `pass<U>(y)`, calls the instance for the type `U` stands for. Otherwise
+# `name`.
+function sem_gc_instance_name(c: ptr<Sem>, name: string, node: i32) -> string {
+    if sem_gc_bound_names == null or node < 0 or sem_nk(c, node) != AST_CALL or sem_nb(c, node) == AST_NONE {
+        return name
+    }
+    let mut out: string = sem_nname(c, node)
+    let mut changed: bool = false
+    let mut t: i32 = sem_nb(c, node)
+    while t != AST_NONE {
+        let pt: i32 = sem_pt_of_ast(c, t)
+        let written: string = sem_pt_name(c.t, pt)
+        for i in 0..sem_sv_len(sem_gc_bound_names) {
+            if sem_s_eq(sem_sv_get(sem_gc_bound_names, i), written) {
+                changed = true
+            }
+        }
+        out = out + "_" + sem_tstr(c, sem_parse_type(c, pt))
+        t = sem_nnext(c, t)
+    }
+    return if changed and sem_sm_has(c.generic_function_decls, sem_nname(c, node)) { out } else { name }
+}
+
 # The type arguments of a call of a generic function: the ones written on the
 # call, else the ones its bare `T` parameters take from the arguments.
 function sem_gc_note_call(c: ptr<Sem>, name: string, node: i32, arg_types: ptr<SemIntVec>) {
@@ -2793,6 +2855,10 @@ function sem_gc_note_call(c: ptr<Sem>, name: string, node: i32, arg_types: ptr<S
     if fi < 0 {
         return
     }
+    let bound: ptr<SemIntVec> = sem_iv_new()
+    for k0 in 0..sem_fi_ntparams(c, fi) {
+        sem_iv_push(bound, 0 - 1)
+    }
     if written {
         let mut t: i32 = sem_nb(c, node)
         let mut k: i32 = 0
@@ -2802,9 +2868,11 @@ function sem_gc_note_call(c: ptr<Sem>, name: string, node: i32, arg_types: ptr<S
                 sem_gc_given_add(callee, sem_s_itoa(k as i64), sem_tname(c, given))
             }
             sem_gc_note_type(c, callee, k, given)
+            bound.data[k] = given
             t = sem_nnext(c, t)
             k = k + 1
         }
+        sem_gc_queue(c, fi, bound)
         return
     }
     let mut i: i32 = 0
@@ -2814,10 +2882,73 @@ function sem_gc_note_call(c: ptr<Sem>, name: string, node: i32, arg_types: ptr<S
         while k2 < sem_fi_ntparams(c, fi) {
             if sem_s_eq(pt, sem_fi_tparam(c, fi, k2)) {
                 sem_gc_note_type(c, callee, k2, arg_types.data[i])
+                if bound.data[k2] < 0 {
+                    bound.data[k2] = arg_types.data[i]
+                }
             }
             k2 = k2 + 1
         }
         i = i + 1
+    }
+    sem_gc_queue(c, fi, bound)
+}
+
+# The template's body is checked once, where a `T` fits anything. Check each
+# instance again with the types the program gives it. Checking one may queue
+# more; a generic that calls itself at a larger type stops at the limit.
+function sem_check_generic_instances(c: ptr<Sem>) {
+    let mut at: i32 = 0
+    let mut done: i32 = 0
+    while at < sem_gc_inst.len and done < 512 and sem_sv_len(c.errors) == 0 {
+        let tpl: i32 = sem_gc_inst.data[at]
+        let names: ptr<SemStrVec> = sem_sv_new()
+        let types: ptr<SemIntVec> = sem_iv_new()
+        let mut shown: string = ""
+        for k in 0..sem_fi_ntparams(c, tpl) {
+            let ty: i32 = sem_gc_inst.data[at + 1 + k]
+            sem_sv_push(names, sem_fi_tparam(c, tpl, k))
+            sem_iv_push(types, ty)
+            shown = shown + (if k == 0 { "" } else { ", " }) + sem_fi_tparam(c, tpl, k) + " = " + sem_tstr(c, ty)
+        }
+        at = at + 1 + sem_fi_ntparams(c, tpl)
+        done = done + 1
+        let name: string = sem_sv_get(c.fi_name, tpl)
+        let fi: i32 = sem_fi_new(c, name, sem_iv_get(c.fi_mod, tpl), sem_iv_get(c.fi_node, tpl))
+        sem_iv_set(c.fi_pstart, fi, sem_sv_len(c.fp_names))
+        for i in 0..sem_fi_nparams(c, tpl) {
+            sem_fi_add_param(c, fi, sem_fi_param_name(c, tpl, i), sem_fi_param_type(c, tpl, i))
+        }
+        sem_iv_set(c.fi_ret, fi, sem_iv_get(c.fi_ret, tpl))
+        sem_iv_set(c.fi_astart, fi, sem_iv_get(c.fi_astart, tpl))
+        sem_iv_set(c.fi_alen, fi, sem_iv_get(c.fi_alen, tpl))
+        sem_iv_set(c.fi_extern, fi, sem_iv_get(c.fi_extern, tpl))
+        sem_iv_set(c.fi_estart, fi, sem_iv_get(c.fi_estart, tpl))
+        sem_iv_set(c.fi_elen, fi, sem_iv_get(c.fi_elen, tpl))
+        sem_iv_set(c.fi_body, fi, sem_iv_get(c.fi_body, tpl))
+        sem_sv_set(c.fi_mangled, fi, sem_sv_get(c.fi_mangled, tpl))
+        let before: i32 = sem_sv_len(c.errors)
+        sem_bind_type_params(names, types)
+        sem_gc_bound_names = names
+        sem_check_function(c, fi)
+        sem_gc_bound_names = null
+        sem_bind_type_params(null, null)
+        # A generic struct or enum over a parameter is a spelled-out name such
+        # as `Vec_T`, which binding the parameter does not fully resolve. An
+        # instance that met one keeps the template check's answer.
+        let mut compound: bool = sem_bound_compound() == 1
+        for e in before..sem_sv_len(c.errors) {
+            for i in 0..sem_sv_len(names) {
+                if sem_s_contains(sem_sv_get(c.errors, e), "_" + sem_sv_get(names, i)) {
+                    compound = true
+                }
+            }
+        }
+        if compound {
+            sem_sv_setlen(c.errors, before)
+        }
+        for e in 0..sem_sv_len(c.errors) {
+            sem_sv_set(c.errors, e, sem_sv_get(c.errors, e) + " (in '" + name + "' with " + shown + ")")
+        }
     }
 }
 
@@ -4039,7 +4170,8 @@ function sem_fits_generic_span(c: ptr<Sem>, name: string, actual: i32, want: i32
 
 # _check_function_call(FunctionCall(name, args)). `node` is the call node
 # (for location suffixes), `stmt` the statement it forms, or -1.
-function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>, node: i32, stmt: i32) -> i32 {
+function sem_check_function_call(c: ptr<Sem>, called: string, args: ptr<SemIntVec>, node: i32, stmt: i32) -> i32 {
+    let name: string = sem_gc_instance_name(c, called, node)
     let tys: ptr<SemTys> = c.t
 
     # Check if this is an indirect call via a variable with an `rt_safe` contract.
@@ -9590,6 +9722,7 @@ export function sem_check_program(c: ptr<Sem>) {
         sem_verify_flight_profile(c)
     }
     sem_lint_program(c)
+    sem_check_generic_instances(c)
 }
 
 function sem_verify_flight_profile(c: ptr<Sem>) {

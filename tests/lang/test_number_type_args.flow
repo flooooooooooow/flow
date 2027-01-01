@@ -1,0 +1,37 @@
+# A number in a program type's arguments is part of the type: the same number
+# is the same type, and the program builds and runs (#2766).
+
+struct Stream<T, R> { v: T }
+struct Grid<T, R, C> { v: T }
+
+function at48(x: Stream<f32, 48000>) -> f32 { return x.v }
+function at44(x: Stream<f32, 44100>) -> f32 { return x.v + 1.0 }
+function cell(g: Grid<i32, 2, 3>) -> i32 { return g.v }
+function first<T, R>(x: Stream<T, R>) -> T { return x.v }
+
+function main() -> i32 {
+    let a: Stream<f32, 48000> = Stream<f32, 48000> { v: 1.0 }
+    let b: Stream<f32, 44100> = Stream<f32, 44100> { v: 1.0 }
+    if at48(a) != 1.0 or at44(b) != 2.0 {
+        return 1
+    }
+    if first(a) != 1.0 or first(b) != 1.0 {
+        return 2
+    }
+    let g: Grid<i32, 2, 3> = Grid<i32, 2, 3> { v: 7 }
+    if two_blocks() != 64 {
+        return 4
+    }
+    if cell(g) != 7 {
+        return 3
+    }
+    return 0
+}
+
+struct Block<N> { v: i32 }
+
+function size64(b: Block<64>) -> i32 { return b.v }
+function two_blocks() -> i32 {
+    let b: Block<64> = Block<64> { v: 64 }
+    return size64(b)
+}

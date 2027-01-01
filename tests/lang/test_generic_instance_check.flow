@@ -1,0 +1,26 @@
+# A generic body is checked again with the types each call gives it, and still
+# builds when they fit (#2766).
+
+distinct type Rate48 = i32
+
+function want48(x: Rate48) -> i32 { return 48 }
+function pass<T>(x: T) -> i32 { return want48(x) }
+function id<T>(x: T) -> T {
+    let y: T = x
+    return y
+}
+function outer<U>(y: U) -> U {
+    let z: U = id(y)
+    return z
+}
+
+function main() -> i32 {
+    let a: Rate48 = 1 as Rate48
+    if pass(a) != 48 or pass(outer(a)) != 48 {
+        return 1
+    }
+    if outer(7) != 7 or outer(2.5) != 2.5 {
+        return 2
+    }
+    return 0
+}

@@ -171,6 +171,31 @@ The state, input and output of `@fir` and `@biquad` may be `span<f32>` or
 so a short span traps before any output. The loops then use pointers.
 Coefficients in a pointer are not checked.
 
+## Sample rates and channels
+
+A signal can have a type of its own for each rate and channel count:
+
+```flow
+distinct type Mono48 = span<f32>
+distinct type Mono24 = span<f32>
+
+@fir(0.5, 0.5, decimate=2)
+function halve(z: span<f32>, x: Mono48, y: Mono24, n: i32) {}
+```
+
+A `Mono24` buffer passed as `x` does not type check. A filter that keeps the
+rate takes one type for input and output. Cast a plain span at the place where
+its rate is known, with `s as Mono48`.
+
+The compiler does not know what the name means. `Mono48` holds 48 kHz mono
+because the program says so, and `hz=` is not checked against it. The
+`distinct type` has to be in the file that declares the filter. A distinct span
+has no `.len` of its own: cast it back with `x as span<f32>`.
+
+A generic struct of your own can carry the number itself. `Stream<f32, 48000>`
+and `Stream<f32, 44100>` are different types. Filters do not take such a struct
+as a signal yet.
+
 ## Banks
 
 `@fir_bank(channels=C, ...)` and `@biquad_bank(channels=C, ...)` run one

@@ -1475,6 +1475,47 @@ export function sem_ensure_generic_struct_instance(c: ptr<Sem>, name: string, ty
 }
 
 # _parse_type
+# While an instance of a generic function is checked, its type parameters read
+# as the types the call gave them. Null at every other time.
+let mut sem_bind_names: ptr<SemStrVec> = null
+let mut sem_bind_types: ptr<SemIntVec> = null
+# 1 once a compound name such as `Vec_T` was met under the binding.
+let mut sem_bind_compound: i32 = 0
+
+export function sem_bound_compound() -> i32 {
+    return sem_bind_compound
+}
+
+export function sem_bind_type_params(names: ptr<SemStrVec>, types: ptr<SemIntVec>) {
+    sem_bind_names = names
+    sem_bind_types = types
+    if names != null { sem_bind_compound = 0 }
+}
+
+# `Vec<T>` is written `Vec_T` by now. The name with each bound parameter in it
+# replaced by its type, or `name` when it has none.
+function sem_bound_generic_name(c: ptr<Sem>, name: string) -> string {
+    if sem_s_index_byte(name, 95) < 0 {
+        return name
+    }
+    let parts: ptr<SemStrVec> = sem_s_split(name, 95)
+    let mut out: string = sem_sv_get(parts, 0)
+    let mut changed: bool = false
+    for p in 1..parts.len {
+        let mut part: string = sem_sv_get(parts, p)
+        for i in 0..sem_sv_len(sem_bind_names) {
+            if sem_s_eq(sem_sv_get(sem_bind_names, i), part) {
+                part = sem_tstr(c, sem_bind_types.data[i])
+                changed = true
+                break
+            }
+        }
+        out = out + "_" + part
+    }
+    if changed { sem_bind_compound = 1 }
+    return if changed { out } else { name }
+}
+
 export function sem_parse_type(c: ptr<Sem>, pt: i32) -> i32 {
     let t: ptr<SemTys> = c.t
     if pt < 0 {
@@ -1482,6 +1523,17 @@ export function sem_parse_type(c: ptr<Sem>, pt: i32) -> i32 {
         return sem_ty_mk(t, TK_VOID)
     }
     let name: string = sem_pt_name(t, pt)
+    if sem_bind_names != null and sem_pt_nargs(t, pt) == 0 {
+        for i in 0..sem_sv_len(sem_bind_names) {
+            if sem_s_eq(sem_sv_get(sem_bind_names, i), name) {
+                return sem_bind_types.data[i]
+            }
+        }
+        let bound: string = sem_bound_generic_name(c, name)
+        if not sem_s_eq(bound, name) {
+            return sem_parse_type(c, sem_pt_mk(t, bound))
+        }
+    }
     if sem_s_eq(name, "auto") {
         return sem_ty_named(t, TK_UNKNOWN, "auto")
     }
