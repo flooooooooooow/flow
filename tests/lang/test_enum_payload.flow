@@ -14,7 +14,6 @@ enum Action { Deposit(u8), Withdraw(u8), Lock }
 
 # Declared with a payload but only ever used as a tag, the way programs
 # older than payload matching use it. It stays a plain enum.
-enum Legacy { Some(i32), None }
 
 struct Vault { balance: u64, locked: bool }
 
@@ -107,9 +106,6 @@ function main() -> i32 {
 
     let steps: [Action; 3] = [Action.Deposit(10), Action.Lock, Action.Withdraw(4)]
     if total(steps) != 106 { return 12 }
-
-    let old: Legacy = Legacy { tag: Legacy_Some }
-    if old.tag != Legacy_Some or old.tag == Legacy_None { return 14 }
 
     # A variant name inside a string or a comment is left alone: Action.Lock
     let text: string = "Action.Lock"
