@@ -71,6 +71,7 @@ import "tools/flow_cli/shape_specializer.flow"
 
 import "tools/flow_cli/sys.flow"
 import "tools/flow_cli/toolchain.flow"
+import "tools/flow_cli/flowc_build.flow"
 import "tools/flow_cli/tool.flow"
 import "tools/flow_cli/gpu_passes.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_arg }
@@ -905,6 +906,11 @@ export function mlir_spirv(args: ptr<ProcStrs>) -> i32 {
 # flow compile --backend=mlir
 # ---------------------------------------------------------------------------
 
+# flow_emit_mlir's flags for the mode `program` is built in.
+export function mlir_mode_flags(program: string) -> ptr<ProcStrs> {
+    return if s_eq(lenient_mode(program), "1") { sl_of1("--lenient") } else { sl_new() }
+}
+
 export function compile_program_mlir(program: string) -> i32 {
     require_flow_file(program)
     let _m: string = flow_host_mode()
@@ -913,9 +919,8 @@ export function compile_program_mlir(program: string) -> i32 {
     let build_dir: string = build_root()
     mkdir_p_or_exit(build_dir)
     info("Compiling " + program + " (CPU backend=mlir)...")
-    # `--strict` sets FLOWC_LENIENT=0 (cmd_compile): then a type error stops
-    # this build as it stops the C one.
-    let flags: ptr<ProcStrs> = if s_eq(env("FLOWC_LENIENT"), "0") { sl_new() } else { sl_of1("--lenient") }
+    # A type error stops this build as it stops the C one.
+    let flags: ptr<ProcStrs> = mlir_mode_flags(program)
     sl_push(flags, program)
     sl_push(flags, build_dir + "/" + basename + ".mlir")
     if flow_emit_mlir(flags) != 0 {

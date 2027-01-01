@@ -23,5 +23,12 @@ function main() -> i32 {
     let may: Month = 5
     let m: f64 = may as f64
     if m != 5.0 { return 4 }
+    # The `else` of an `if` value is not a checked conversion's.
+    let pick: Rate = if x > 50.0 { rate } else { h.rate }
+    if pick as i32 != 72 { return 5 }
+    let low: u8 = 7
+    let high: u8 = 90
+    let kept: Rate = if x > 50.0 { high } else { low } else { return 6 }
+    if kept as i32 != 90 { return 7 }
     return 0
 }

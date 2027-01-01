@@ -2229,7 +2229,6 @@ export function pm_build_native(pm: ptr<Pm>, entry_arg: string, release: bool) -
     let emit: i32 = args1(pm, path_join(pm[0].repo_root, "flow"))
     args_push(pm, emit, "tool")
     args_push(pm, emit, path_join(pm[0].repo_root, "compiler/scripts/flowc_emit.flow"))
-    args_push(pm, emit, "--lenient")
     args_push(pm, emit, path_resolve(src_file))
     args_push(pm, emit, path_resolve(c_file))
     if run_or_report(pm, emit, "Flow compilation failed:") == false {

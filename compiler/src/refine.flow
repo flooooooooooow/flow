@@ -927,23 +927,29 @@ function rf_put_literal(t: ptr<RfTable>, out: ptr<u8>, o0: i32, cap: i32, src: p
     return rf_puts(out, o, cap, ")")
 }
 
-# The index of ` else {` at bracket depth 0 on the line from i, or -1.
+# The index of ` else {` at bracket depth 0 on the line from i, or -1. The
+# `else` of an `if` used as the value belongs to that `if`.
 function rf_find_else(src: ptr<u8>, i: i32, n: i32) -> i32 {
     let mut k: i32 = i
     let mut d: i32 = 0
+    let mut ifs: i32 = 0
     while k < n and src[k] != 10 {
         let c: i32 = src[k] as i32
         if c == 34 {
             k = rf_string_end(src, k, n) - 1
         } elif c == 35 {
             return 0 - 1
+        } elif d == 0 and c == 105 and rf_at_kw(src, k, n, "if") == 1 and (k == i or rf_is_ident(src[k - 1] as i32) == 0) {
+            ifs = ifs + 1
         } elif c == 40 or c == 91 or c == 123 {
             d = d + 1
         } elif c == 41 or c == 93 or c == 125 {
             d = d - 1
         } elif d == 0 and c == 101 and rf_at_kw(src, k, n, "else") == 1 and rf_is_ident(src[k - 1] as i32) == 0 {
             let after: i32 = rf_skip_ws(src, k + 4, n)
-            if after < n and src[after] == 123 {
+            if ifs > 0 {
+                ifs = ifs - 1
+            } elif after < n and src[after] == 123 {
                 return k
             }
         }

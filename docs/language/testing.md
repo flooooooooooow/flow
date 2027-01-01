@@ -171,8 +171,9 @@ flow test --profile=safety
 
 ## Strict type checking
 
-By default a type error in a test is a warning and the test runs. With
-`--strict` the error fails the test, as it does for `flow compile --strict`.
+A type error fails the test, as it stops `flow run` and `flow compile`. With
+`FLOWC_LENIENT=1` it is a warning and the test runs. `--strict` wins over that
+variable.
 
 ```bash
 flow test --strict

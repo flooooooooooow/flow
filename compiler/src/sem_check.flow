@@ -4678,15 +4678,15 @@ function sem_check_struct_fields(c: ptr<Sem>, name: string, first: i32) -> i32 {
             }
             j = j + 1
         }
-        let mut first: bool = true
+        let mut earliest: bool = true
         j = 0
         while j < i {
             if sem_s_eq(sem_se_field_name(c, se, j), fname2) {
-                first = false
+                earliest = false
             }
             j = j + 1
         }
-        if first {
+        if earliest {
             let expected: i32 = sem_parse_type(c, sem_se_field_type(c, se, last))
             let mut pi: i32 = 0 - 1
             let mut k2: i32 = 0

@@ -1,6 +1,5 @@
-# `flow run --strict` and `flow compile --strict` stop at a type error
-# (#2276). Without the option the error is a warning and the build goes on,
-# which is the default this test pins as well.
+# `flow run` and `flow compile` stop at a type error (#2276), with --strict or
+# without it. --lenient and a `# flow:lenient` line make the error a warning.
 #
 # @shared-build
 
@@ -72,36 +71,48 @@ function check_strict_accepts_a_sound_program() -> i32 {
     return T_PASS
 }
 
-# The default: the same message as a warning, and the program is built.
-function check_default_warns() -> i32 {
+# The default stops too.
+function check_default_stops() -> i32 {
     let need: i32 = t_need_cc()
     if need != T_PASS { return need }
-    let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", program("wrong_default", WRONG))
-    let rc: i32 = t_run_argv(argv)
+    let rc: i32 = t_run_argv(sl_of3("./flow", "compile", program("wrong_default", WRONG)))
     rm_rf("build/run_strict_wrong_default")
     rm_rf("build/run_strict_wrong_default.c")
-    rm_rf("build/run_strict_wrong_default.link_trim.err")
+    if rc == 0 {
+        outln("flow compile built a program with a type error")
+        return T_FAIL
+    }
+    if not said("error: " + MESSAGE) { return T_FAIL }
+    return T_PASS
+}
+
+# What still builds it: --lenient, last on the line, or a pragma in the file.
+function builds(argv: ptr<ProcStrs>, name: string) -> i32 {
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/run_strict_" + name)
+    rm_rf("build/run_strict_" + name + ".c")
+    rm_rf("build/run_strict_" + name + ".link_trim.err")
     if not a_eq_int(rc, 0, "exit status") { return T_FAIL }
     if not said("warning: " + MESSAGE) {
-        outln("the default build did not warn")
+        outln("the lenient build did not warn")
         return T_FAIL
     }
     return T_PASS
 }
 
-# --lenient after --strict puts the default back.
 function check_lenient_wins_when_last() -> i32 {
     let need: i32 = t_need_cc()
     if need != T_PASS { return need }
     let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", "--strict")
-    sl_push(argv, "--lenient")
-    sl_push(argv, program("wrong_lenient", WRONG))
-    let rc: i32 = t_run_argv(argv)
-    rm_rf("build/run_strict_wrong_lenient")
-    rm_rf("build/run_strict_wrong_lenient.c")
-    rm_rf("build/run_strict_wrong_lenient.link_trim.err")
-    if not a_eq_int(rc, 0, "exit status") { return T_FAIL }
-    return T_PASS
+    sl_push2(argv, "--lenient", program("wrong_lenient", WRONG))
+    return builds(argv, "wrong_lenient")
+}
+
+function check_pragma_is_lenient() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS { return need }
+    let path: string = program("wrong_pragma", "# flow:lenient - this test needs one\n" + WRONG)
+    return builds(sl_of3("./flow", "compile", path), "wrong_pragma")
 }
 
 function main() -> i32 {
@@ -109,8 +120,9 @@ function main() -> i32 {
     t_end("strict_run_stops", check_strict_run_stops())
     t_end("strict_compile_stops", check_strict_compile_stops())
     t_end("strict_accepts_a_sound_program", check_strict_accepts_a_sound_program())
-    t_end("default_warns", check_default_warns())
+    t_end("default_stops", check_default_stops())
     t_end("lenient_wins_when_last", check_lenient_wins_when_last())
+    t_end("pragma_is_lenient", check_pragma_is_lenient())
     t_done()
     return 0
 }

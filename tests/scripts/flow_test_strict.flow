@@ -1,6 +1,6 @@
-# `flow test --strict` type checks each test in strict mode, through both
-# backends (#2660). Without the option a type error is a warning and the test
-# runs, which is the default this test pins as well.
+# `flow test` in a project type checks each test in strict mode, with --strict
+# or without it, through both backends (#2660, #2276). FLOWC_LENIENT=1 makes a
+# type error a warning, and `--strict` wins over it.
 #
 # @shared-build
 
@@ -38,14 +38,20 @@ function shown() {
     t_cat(t_err())
 }
 
-function check_default_passes() -> i32 {
+function check_default_fails() -> i32 {
     let need: i32 = t_need_cc()
     if need != T_PASS { return need }
     let dir: string = project("strict_default", "flow_test_strict_default.flow", WRONG)
-    if not a_eq_int(flow_test(dir, "", ""), 0, "exit status") {
+    if not a_eq_int(flow_test(dir, "", ""), 1, "exit status") {
         shown()
         return T_FAIL
     }
+    env_set("FLOWC_LENIENT", "1")
+    let lenient: i32 = flow_test(dir, "", "")
+    let strict: i32 = flow_test(dir, "--strict", "")
+    env_unset("FLOWC_LENIENT")
+    if not a_eq_int(lenient, 0, "exit status with FLOWC_LENIENT=1") { return T_FAIL }
+    if not a_eq_int(strict, 1, "exit status with FLOWC_LENIENT=1 and --strict") { return T_FAIL }
     return T_PASS
 }
 
@@ -86,7 +92,7 @@ function check_strict_passes_a_sound_block() -> i32 {
 
 function main() -> i32 {
     t_begin("flow_test_strict")
-    t_end("default_passes", check_default_passes())
+    t_end("default_fails", check_default_fails())
     t_end("strict_c", check_strict_c())
     t_end("strict_mlir", check_strict_mlir())
     t_end("strict_passes_a_sound_block", check_strict_passes_a_sound_block())

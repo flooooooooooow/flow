@@ -7,8 +7,8 @@ Options:
                     Compile and run program
   compile <program> [--backend=c|mlir] [--sanitize=...] [--profile=safety] [--strict] [--show-flags]
                     Compile program only; --show-flags prints clang flags
-                    --strict    A type error stops the build
-                    --lenient   Type errors are warnings (default)
+                    --strict    A type error stops the build (default)
+                    --lenient   Type errors are warnings
                     --tune -- ARGS  Time a few C builds with ARGS and keep the
                                 fastest for later compiles (FLOW_TUNE=0 ignores it)
   show-flags [--profile=safety] [--sanitize=...]  Print clang CFLAGS for current profile
