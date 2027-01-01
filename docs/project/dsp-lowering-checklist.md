@@ -29,7 +29,7 @@ Every line of the plan in issue #1993 and its state. `done`, `partial` or
 | Line | State | Evidence |
 | --- | --- | --- |
 | Typed streams, sample rates, channels, state, convolution, recurrence, resampling, blocks | not met | [fir.md](../language/fir.md) states them. `hz=` and `channels=` are integers on a declaration, and no type carries them |
-| State reset, continuity, coefficient updates, aliasing, alignment, ownership, latency, boundaries | partial | [fir.md](../language/fir.md), [fir_lower](../../compiler/src/fir_lower.flow), [test_fir_property](../../tests/lang/test_fir_property.flow). No alignment is assumed or stated |
+| State reset, continuity, coefficient updates, aliasing, alignment, ownership, latency, boundaries | done | [fir.md](../language/fir.md), [test_fir_property](../../tests/lang/test_fir_property.flow), [test_fir_unaligned](../../tests/lang/test_fir_unaligned.flow) |
 | Strict, relaxed and fixed point contracts | done | [fir.md](../language/fir.md), [test_fir_lower](../../tests/lang/test_fir_lower.flow), [test_dsp_forms](../../tests/lang/test_dsp_forms.flow). Error budgets are measured at 33 taps |
 | Preserve domain operations through production IR | not met | filters are expanded to source before parsing, in [fir_lower](../../compiler/src/fir_lower.flow) |
 | Recognise primitives and loop forms, keep a fallback | partial | `@fir(auto)` takes one loop shape, [test_fir_rates](../../tests/lang/test_fir_rates.flow) |
