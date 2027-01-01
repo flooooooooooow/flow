@@ -35,6 +35,7 @@ import .token {
     TOK_BAR, TOK_CARET, TOK_SHL, TOK_SHR, TOK_IN, KW_DBG, KW_EXPECT
 }
 import .parser { Parser, flowc_parser_new, flowc_parse_expr }
+import .fileio { flowc_read_file, flowc_source_file, flowc_src_cap }
 import .sem_lint { sem_lint_on, sem_lint_program }
 import .sem_cheader { sem_header_names }
 import .sem_util {
@@ -330,6 +331,56 @@ function sem_extern_is_variadic(c: ptr<Sem>, fnode: i32) -> bool {
 }
 
 # A FunctionDecl from an AST_FN of the current module.
+# The names `src` declares, put into `out`: the word after a declaring word,
+# the variants of an enum, and what an `export { a, b }` lists. One pass.
+# "@cimport" marks a module whose C header declares names flowc does not see.
+export function sem_source_names(src: ptr<u8>, n: i32, out: ptr<SemStrMap>) {
+    let mut lx: Lexer = flowc_lexer_new(src, n)
+    let mut tk: Token = flowc_lexer_next(&lx)
+    let mut prev: string = ""
+    # 1 after `enum` or `export {`, 2 inside its braces.
+    let mut listing: i32 = 0
+    let mut depth: i32 = 0
+    let mut parens: i32 = 0
+    while tk.kind != TOK_EOF {
+        let text: string = sem_s_span(src, tk.start, tk.end)
+        if sem_s_eq(prev, "function") or sem_s_eq(prev, "struct") or sem_s_eq(prev, "enum") or sem_s_eq(prev, "const") or sem_s_eq(prev, "let") or sem_s_eq(prev, "mut") or sem_s_eq(prev, "type") or sem_s_eq(prev, "effect") or sem_s_eq(prev, "trait") or sem_s_eq(prev, "capability") or sem_s_eq(prev, "unit") or sem_s_eq(prev, "theorem") or sem_s_eq(prev, "axiom") or sem_s_eq(prev, "lemma") or sem_s_eq(prev, "claim") {
+            sem_sm_put(out, text, 1)
+        }
+        if sem_s_eq(text, "cImport") and sem_s_eq(prev, "@") {
+            sem_sm_put(out, "@cimport", 1)
+        }
+        if sem_s_eq(text, "enum") or (sem_s_eq(text, "{") and sem_s_eq(prev, "export")) {
+            listing = 1
+        }
+        if listing > 0 {
+            if sem_s_eq(text, "{") {
+                listing = 2
+                depth = depth + 1
+            } elif sem_s_eq(text, "}") {
+                depth = depth - 1
+                if depth <= 0 {
+                    listing = 0
+                    depth = 0
+                }
+            } elif sem_s_eq(text, "(") {
+                parens = parens + 1
+            } elif sem_s_eq(text, ")") {
+                parens = parens - 1
+            } elif listing == 2 and parens == 0 {
+                sem_sm_put(out, text, 1)
+            }
+        }
+        prev = text
+        tk = flowc_lexer_next(&lx)
+    }
+}
+
+# A name the compiler provides, which a module may list without declaring.
+export function sem_is_builtin_name(name: string) -> bool {
+    return sem_builtin_kind(name) != 0
+}
+
 # `&T` parses as `T`: say so, and name what to write. `&[T]` is a span and
 # its type starts at the `&`.
 function sem_check_no_reference(c: ptr<Sem>, tnode: i32) {
@@ -2746,7 +2797,11 @@ function sem_gc_note_call(c: ptr<Sem>, name: string, node: i32, arg_types: ptr<S
         let mut t: i32 = sem_nb(c, node)
         let mut k: i32 = 0
         while t != AST_NONE and k < sem_fi_ntparams(c, fi) {
-            sem_gc_note_type(c, callee, k, sem_parse_type(c, sem_pt_of_ast(c, t)))
+            let given: i32 = sem_parse_type(c, sem_pt_of_ast(c, t))
+            if sem_tkind(c, given) == TK_STRUCT and sem_s_len(sem_fi_tbound(c, fi, k)) > 0 {
+                sem_gc_given_add(callee, sem_s_itoa(k as i64), sem_tname(c, given))
+            }
+            sem_gc_note_type(c, callee, k, given)
             t = sem_nnext(c, t)
             k = k + 1
         }
@@ -4345,6 +4400,48 @@ function sem_effect_name_for_receiver(c: ptr<Sem>, recv: i32) -> string {
     return null as string
 }
 
+function sem_module_has_line(src: ptr<u8>, head: string) -> bool {
+    let h: ptr<u8> = head as ptr<u8>
+    let mut i: i32 = 0
+    while src[i] != 0 {
+        let mut k: i32 = 0
+        while h[k] != 0 and src[i + k] == h[k] {
+            k = k + 1
+        }
+        if h[k] == 0 {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# `Type_method` when the receiver is a `Type` or points to one, a module has
+# `impl Type`, and that function is declared.
+function sem_own_method(c: ptr<Sem>, recv_type: i32, method: string) -> string {
+    let mut st: i32 = recv_type
+    if sem_tkind(c, st) == TK_POINTER and sem_telem(c, st) >= 0 {
+        st = sem_telem(c, st)
+    }
+    if sem_tkind(c, st) != TK_STRUCT {
+        return null as string
+    }
+    let sname: string = sem_tname(c, st)
+    let full: string = sname + "_" + method
+    if sem_lookup(c, full) < 0 {
+        return null as string
+    }
+    let head: string = "#mpl " + sname + " {"
+    let mut m: i32 = 0
+    while m < c.nm {
+        if sem_module_has_line(c.m_src[m], head) {
+            return full
+        }
+        m = m + 1
+    }
+    return null as string
+}
+
 # _impl_method_for_receiver
 function sem_impl_method_for_receiver(c: ptr<Sem>, recv_type: i32, method: string) -> string {
     let mut sname: string = null as string
@@ -4370,6 +4467,105 @@ function sem_impl_method_for_receiver(c: ptr<Sem>, recv_type: i32, method: strin
         sem_err(c, "Ambiguous method '" + method + "' for type '" + sname + "' (" + sem_sv_join(lst, ", ") + ")")
     }
     return null as string
+}
+
+# `x.m(a)` where x is a type parameter `T: B` of this generic function and
+# some `impl B for S` has `m` (#2517). The result has the type that impl
+# gives, with S read as T. -1 when this is no such call.
+function sem_bounded_method(c: ptr<Sem>, recv_type: i32, method: string, rest: ptr<SemIntVec>) -> i32 {
+    if sem_is_type_param(c, recv_type) == false {
+        return 0 - 1
+    }
+    let k: i32 = sem_gc_param_index(c, sem_tname(c, recv_type))
+    if k < 0 {
+        return 0 - 1
+    }
+    let gf: i32 = sem_sm_get(c.generic_function_decls, c.current_function_name)
+    let bound: string = sem_fi_tbound(c, gf, k)
+    if sem_s_len(bound) == 0 {
+        return 0 - 1
+    }
+    let tail: string = "_" + bound + "_" + method
+    let mut i: i32 = 0
+    while i < sem_sv_len(c.fi_name) {
+        # An impl method is recorded under its bare name; the mangled one
+        # is `Type_Trait_m`.
+        let name: string = sem_sv_get(c.fi_mangled, i)
+        let head: i32 = sem_s_len(name) - sem_s_len(tail)
+        if head > 0 and sem_s_eq(sem_s_from(name, head), tail) and sem_fi_nparams(c, i) > 0 {
+            let owner: string = sem_s_span(name as ptr<u8>, 0, head)
+            if sem_sm_has(c.struct_types, owner) {
+                let mut a: i32 = 0
+                while a < rest.len {
+                    let _at: i32 = sem_check_expression(c, rest.data[a])
+                    a = a + 1
+                }
+                if sem_fi_nparams(c, i) != rest.len + 1 {
+                    sem_err(c, "method '" + method + "' of trait '" + bound + "' takes " + sem_s_itoa((sem_fi_nparams(c, i) - 1) as i64) + " argument(s), got " + sem_s_itoa(rest.len as i64))
+                }
+                sem_gc_bounded_add(c.current_function_name, sem_s_itoa(k as i64), bound, method)
+                let ret: i32 = sem_parse_type(c, sem_iv_get(c.fi_ret, i))
+                if sem_tkind(c, ret) == TK_STRUCT and sem_s_eq(sem_tname(c, ret), owner) {
+                    return recv_type
+                }
+                return ret
+            }
+        }
+        i = i + 1
+    }
+    sem_err(c, "no 'impl " + bound + " for ...' has a method '" + method + "'")
+    return sem_parse_type(c, sem_pt_mk(c.t, "void"))
+}
+
+# The method calls generic functions make on their bounded parameters, and
+# the struct types their callers give them: four words and two.
+let mut sem_gc_bounded: ptr<SemStrVec> = null
+let mut sem_gc_given: ptr<SemStrVec> = null
+
+function sem_gc_bounded_add(callee: string, k: string, bound: string, method: string) {
+    if sem_gc_bounded == null {
+        sem_gc_bounded = sem_sv_new()
+    }
+    sem_sv_push(sem_gc_bounded, callee)
+    sem_sv_push(sem_gc_bounded, k)
+    sem_sv_push(sem_gc_bounded, bound)
+    sem_sv_push(sem_gc_bounded, method)
+}
+
+function sem_gc_given_add(callee: string, k: string, type_name: string) {
+    if sem_gc_given == null {
+        sem_gc_given = sem_sv_new()
+    }
+    sem_sv_push(sem_gc_given, callee)
+    sem_sv_push(sem_gc_given, k)
+    sem_sv_push(sem_gc_given, type_name)
+}
+
+# A struct given to `T: B` has the methods of B that are called on it.
+function sem_verify_bounded_methods(c: ptr<Sem>) {
+    if sem_gc_bounded == null or sem_gc_given == null {
+        return
+    }
+    let mut g: i32 = 0
+    while g < sem_sv_len(sem_gc_given) {
+        let callee: string = sem_sv_get(sem_gc_given, g)
+        let k: string = sem_sv_get(sem_gc_given, g + 1)
+        let tn: string = sem_sv_get(sem_gc_given, g + 2)
+        let mut b: i32 = 0
+        while b < sem_sv_len(sem_gc_bounded) {
+            if sem_s_eq(sem_sv_get(sem_gc_bounded, b), callee) and sem_s_eq(sem_sv_get(sem_gc_bounded, b + 1), k) {
+                let bound: string = sem_sv_get(sem_gc_bounded, b + 2)
+                let method: string = sem_sv_get(sem_gc_bounded, b + 3)
+                if sem_sm_has(c.struct_types, tn) and sem_sv_has(c.fi_mangled, tn + "_" + bound + "_" + method) == false {
+                    sem_err_once(c, "type '" + tn + "' has no method '" + method + "' from trait '" + bound + "', which '" + callee + "' calls")
+                }
+            }
+            b = b + 4
+        }
+        g = g + 3
+    }
+    sem_gc_bounded = null
+    sem_gc_given = null
 }
 
 function sem_call_args(c: ptr<Sem>, first: i32) -> ptr<SemIntVec> {
@@ -4448,10 +4644,23 @@ function sem_check_method_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     }
     let recv_type: i32 = sem_check_expression(c, recv)
     let all: ptr<SemIntVec> = sem_call_args(c, recv)
+    let bounded: i32 = sem_bounded_method(c, recv_type, method, rest)
+    if bounded >= 0 {
+        return bounded
+    }
     let im: string = sem_impl_method_for_receiver(c, recv_type, method)
     if im as ptr<u8> != null {
         sem_resolved_calls_add(c, im)
         return sem_check_function_call(c, im, all, e, stmt)
+    }
+    # A method of `impl Type` (#2517). A function of the method's name wins,
+    # as it did before.
+    if sem_lookup(c, method) < 0 {
+        let own: string = sem_own_method(c, recv_type, method)
+        if own as ptr<u8> != null {
+            sem_resolved_calls_add(c, own)
+            return sem_check_function_call(c, own, all, e, stmt)
+        }
     }
     let mut ok_dynamic: bool = false
     let method_ty: i32 = sem_lookup(c, method)
@@ -6027,6 +6236,15 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
         }
     }
     let ek: i32 = sem_tkind(c, expected2)
+    if ek == TK_STRUCT {
+        let held: string = sem_struct_borrow_origin(c, init)
+        if held as ptr<u8> != null {
+            sem_sm_put(c.span_origin, "\x02" + name, sem_sv_len(c.origin_pool))
+            sem_sv_push(c.origin_pool, held)
+        } elif sem_sm_has(c.span_origin, "\x02" + name) {
+            sem_sm_put(c.span_origin, "\x02" + name, 0 - 1)
+        }
+    }
     if ek == TK_SPAN or ek == TK_POINTER or ek == TK_STRING {
         let made: i32 = sem_strip_casts(c, init)
         if made >= 0 and sem_is_function_call(c, made) {
@@ -6095,6 +6313,39 @@ function sem_local_storage_discard(c: ptr<Sem>, name: string) {
 }
 
 # _check_return_stmt
+# The local that a span field of the struct value `e` points into: a literal
+# written in place, or a variable that was given one. Null when none.
+function sem_struct_borrow_origin(c: ptr<Sem>, e: i32) -> string {
+    if e < 0 {
+        return null as string
+    }
+    if sem_is_variable(c, e) {
+        return sem_span_origin_get(c, "\x02" + sem_nname(c, e))
+    }
+    if sem_nk(c, e) != AST_STRUCT_LIT {
+        return null as string
+    }
+    let se: i32 = sem_struct_entry(c, sem_struct_lit_name(c, e))
+    if se < 0 {
+        return null as string
+    }
+    let mut fv: i32 = sem_na(c, e)
+    while fv != AST_NONE {
+        let mut i: i32 = 0
+        while i < sem_se_nfields(c, se) {
+            if sem_s_eq(sem_se_field_name(c, se, i), sem_nname(c, fv)) and sem_is_span(c, sem_parse_type(c, sem_se_field_type(c, se, i))) {
+                let origin: string = sem_local_borrow_origin(c, sem_na(c, fv))
+                if origin as ptr<u8> != null {
+                    return origin
+                }
+            }
+            i = i + 1
+        }
+        fv = sem_nnext(c, fv)
+    }
+    return null as string
+}
+
 function sem_check_return_stmt(c: ptr<Sem>, s: i32) -> i32 {
     let mut v: i32 = sem_na(c, s)
     # `return void` is a bare return to the Python parser.
@@ -6133,6 +6384,12 @@ function sem_check_return_stmt(c: ptr<Sem>, s: i32) -> i32 {
                 if fv >= 0 and sem_nk(c, fv) == AST_FIELD_ACCESS and sem_is_variable(c, sem_na(c, fv)) {
                     sem_shold_report(c, sem_nname(c, sem_na(c, fv)), s)
                 }
+            }
+        }
+        if reported == false and rk == TK_STRUCT {
+            let held: string = sem_struct_borrow_origin(c, v)
+            if held as ptr<u8> != null {
+                sem_err(c, "span outlives borrowed storage `" + held + "`" + sem_location_suffix(c, s))
             }
         }
         if reported == false and c.current_function_name as ptr<u8> != null and rk == TK_STRUCT and sem_is_variable(c, sem_strip_casts(c, v)) {
@@ -6967,7 +7224,7 @@ function sem_warn_enum_exhaustiveness(c: ptr<Sem>, s: i32, enum_name: string) {
     }
     sem_sv_sort(missing)
     if missing.len > 0 {
-        sem_warn(c, "Non-exhaustive match: enum '" + enum_name + "' patterns do not cover variant(s) " + sem_sv_join(missing, ", ") + " (add the missing variant(s) or `_`/`default`)")
+        sem_match_gap(c, s, "Non-exhaustive match: enum '" + enum_name + "' patterns do not cover variant(s) " + sem_sv_join(missing, ", ") + " (add the missing variant(s) or `_`/`default`)")
     }
 }
 
@@ -7021,7 +7278,7 @@ function sem_warn_match_exhaustiveness(c: ptr<Sem>, s: i32, value_type: i32) {
     }
     if all_bool and saw_bool {
         if (sem_iv_has(cov_bools, 0) and sem_iv_has(cov_bools, 1)) == false {
-            sem_warn(c, "Non-exhaustive match: bool patterns do not cover both `true` and `false` (add the missing value or `_`/`default`)")
+            sem_match_gap(c, s, "Non-exhaustive match: bool patterns do not cover both `true` and `false` (add the missing value or `_`/`default`)")
         }
         return
     }
@@ -7035,7 +7292,7 @@ function sem_warn_match_exhaustiveness(c: ptr<Sem>, s: i32, value_type: i32) {
             i = i + 1
         }
         if uniq.len == 0 {
-            sem_warn(c, "Non-exhaustive match: integer patterns are all guarded or empty; add `_` or `default` for the remaining values")
+            sem_match_gap(c, s, "Non-exhaustive match: integer patterns are all guarded or empty; add `_` or `default` for the remaining values")
             return
         }
         let mut lo: i32 = uniq.data[0]
@@ -7057,11 +7314,21 @@ function sem_warn_match_exhaustiveness(c: ptr<Sem>, s: i32, value_type: i32) {
         } else {
             msg = msg + "; contiguous cover [" + sem_s_itoa(lo as i64) + ", " + sem_s_itoa(hi as i64) + "]"
         }
-        sem_warn(c, msg + "; values outside that span also uncovered (add `_` or `default`)")
+        sem_match_gap(c, s, msg + "; values outside that span also uncovered (add `_` or `default`)")
     }
 }
 
 # _check_match_stmt
+
+function sem_match_gap(c: ptr<Sem>, s: i32, msg: string) {
+    # A match that gives a value has to have an arm for every case (#2517).
+    if sem_nival(c, s) == 1 {
+        sem_err(c, msg)
+    } else {
+        sem_warn(c, msg)
+    }
+}
+
 function sem_check_match_stmt(c: ptr<Sem>, s: i32) -> i32 {
     let vt: i32 = sem_check_expression(c, sem_na(c, s))
     let mut result: i32 = sem_tmk(c, TK_VOID)
@@ -7274,7 +7541,7 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     i = 0
     while i < sem_fi_nparams(c, fi) {
         let pt: i32 = sem_parse_type(c, sem_fi_param_type(c, fi, i))
-        if c.has_cimport == false and tps.len == 0 {
+        if c.has_cimport == false {
             let und_p: string = sem_unknown_in(c, pt, tps, 0)
             if sem_s_len(und_p) > 0 {
                 sem_err(c, "Parameter '" + sem_fi_param_name(c, fi, i) + "' of function '" + fname + "' has unknown type '" + und_p + "', which is not declared in this scope" + sem_near_type(c, und_p))
@@ -8016,6 +8283,29 @@ function sem_is_c_type_name(n: string) -> bool {
     return len > 2 and sem_s_eq(sem_s_from(n, len - 2), "_t")
 }
 
+# The names the compiler makes out of other names: function types
+# (`fn_i32__i32`), vectors, and instances of a generic type (`Box_i32`).
+function sem_is_made_type_name(c: ptr<Sem>, n: string) -> bool {
+    if (sem_s_starts(n, "fn_") or sem_s_starts(n, "cfn_")) and sem_s_contains(n, "__") {
+        return true
+    }
+    if sem_s_starts(n, "memref_") or sem_s_starts(n, "array_") or sem_s_starts(n, "capability_") or sem_is_span_type_name(n) {
+        return true
+    }
+    if sem_s_starts(n, "vec") or sem_s_starts(n, "mat") or sem_s_starts(n, "tensor") or sem_s_starts(n, "dyn") {
+        return true
+    }
+    let len: i32 = sem_s_len(n)
+    let mut i: i32 = 1
+    while i < len {
+        if sem_s_byte(n, i) == 95 and sem_sm_has(c.generic_struct_types, sem_s_slice(n, 0, i)) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
 # The first name in the checked type `t` that nothing declares, or "".
 function sem_unknown_in(c: ptr<Sem>, t: i32, tparams: ptr<SemStrVec>, depth: i32) -> string {
     let tys: ptr<SemTys> = c.t
@@ -8033,8 +8323,7 @@ function sem_unknown_in(c: ptr<Sem>, t: i32, tparams: ptr<SemStrVec>, depth: i32
     if sem_s_len(n) == 0 or sem_s_eq(n, "auto") or sem_s_eq(n, "Self") or sem_is_c_type_name(n) {
         return ""
     }
-    # A name made of other names (a function, vector or generic type).
-    if sem_s_contains(n, "_") or sem_s_starts(n, "vec") or sem_s_starts(n, "mat") or sem_s_starts(n, "tensor") or sem_s_starts(n, "dyn") {
+    if sem_is_made_type_name(c, n) {
         return ""
     }
     if sem_sv_has(tparams, n) or sem_sm_has(c.opaque_c_types, n) or sem_cimport_knows(c, n) {
@@ -9266,6 +9555,7 @@ export function sem_check_program(c: ptr<Sem>) {
     sem_gc_reset()
     sem_check_declarations(c)
     sem_verify_generic_compares(c)
+    sem_verify_bounded_methods(c)
     sem_compute_parameter_escapes(c)
     sem_verify_parameter_escapes(c)
     sem_verify_returned_borrows(c)
@@ -9430,6 +9720,175 @@ function sem_print_diag(c: ptr<Sem>, i: i32, what: string) {
     sem_print_at(c, sem_iv_get(c.err_mod, i), sem_iv_get(c.err_pos, i), what, sem_sv_get(c.errors, i))
 }
 
+# The checker reads a module after its source rewrites (inferred type
+# arguments, payload match arms), which move text along a line. A column is
+# mapped back to the file the user wrote by matching the two lines token by
+# token (#2517).
+const SEM_COL_TOKS: i32 = 512
+
+# Token starts and ends of the line at src[0..], up to a newline or a
+# comment. Returns the count, at most SEM_COL_TOKS.
+function sem_line_tokens(src: ptr<u8>, starts: ptr<i32>, ends: ptr<i32>) -> i32 {
+    let mut n: i32 = 0
+    let mut i: i32 = 0
+    while src[i] != 0 and src[i] != 10 and src[i] != 35 and n < SEM_COL_TOKS {
+        let c: i32 = src[i]
+        if c == 32 or c == 9 or c == 13 {
+            i = i + 1
+            continue
+        }
+        starts[n] = i
+        if sem_col_word(c) {
+            while sem_col_word(src[i]) {
+                i = i + 1
+            }
+        } elif c == 34 {
+            i = i + 1
+            while src[i] != 0 and src[i] != 10 and src[i] != 34 {
+                if src[i] == 92 and src[i + 1] != 0 {
+                    i = i + 1
+                }
+                i = i + 1
+            }
+            if src[i] == 34 {
+                i = i + 1
+            }
+        } else {
+            i = i + 1
+        }
+        ends[n] = i
+        n = n + 1
+    }
+    return n
+}
+
+function sem_col_word(c: i32) -> bool {
+    return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95
+}
+
+function sem_col_same(a: ptr<u8>, a0: i32, end: i32, b: ptr<u8>, b0: i32, b1: i32) -> bool {
+    # A rewritten private name is the name written: `x__flowc_m1` is `x`.
+    let mut a1: i32 = end
+    if a1 - a0 > b1 - b0 and a1 - a0 > b1 - b0 + 9 and sem_s_span_is(a, a0 + b1 - b0, a0 + b1 - b0 + 9, "__flowc_m") {
+        a1 = a0 + b1 - b0
+    }
+    if a1 - a0 != b1 - b0 {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < a1 - a0 {
+        if a[a0 + i] != b[b0 + i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+# Column `col` of line `ln` of module m, as a column of the file on disk.
+function sem_user_col(c: ptr<Sem>, m: i32, pos: i32, ln: i32, col: i32) -> i32 {
+    let cap: i32 = flowc_src_cap(c.m_path[m], 4194304)
+    let file: ptr<u8> = malloc(cap as i64)
+    if file == null {
+        return col
+    }
+    let n: i32 = flowc_read_file(flowc_source_file(c.m_path[m]), file, cap - 1)
+    let mut out: i32 = col
+    if n > 0 {
+        file[n] = 0
+        let mut at: i32 = 0
+        let mut line: i32 = 1
+        while line < ln and at < n {
+            if file[at] == 10 {
+                line = line + 1
+            }
+            at = at + 1
+        }
+        let now: ptr<u8> = c.m_src[m] + (pos - (col - 1))
+        let was: ptr<u8> = file + at
+        let mut i: i32 = 0
+        while was[i] != 0 and was[i] != 10 and was[i] == now[i] {
+            i = i + 1
+        }
+        # The same text up to the column needs no mapping.
+        if line == ln and i < col - 1 {
+            out = sem_map_col(now, was, col)
+        }
+    }
+    free(file)
+    return out
+}
+
+# The column of `was` for column `col` of `now`, through the longest common
+# run of tokens. `col` itself when the two lines have too little in common.
+function sem_map_col(now: ptr<u8>, was: ptr<u8>, col: i32) -> i32 {
+    let bytes: i64 = (SEM_COL_TOKS as i64) * 4
+    let ns: ptr<i32> = malloc(bytes) as ptr<i32>
+    let ne: ptr<i32> = malloc(bytes) as ptr<i32>
+    let ws: ptr<i32> = malloc(bytes) as ptr<i32>
+    let we: ptr<i32> = malloc(bytes) as ptr<i32>
+    let a: i32 = sem_line_tokens(now, ns, ne)
+    let b: i32 = sem_line_tokens(was, ws, we)
+    let w: i32 = b + 1
+    # best[i * w + j]: the common tokens of now[i..] and was[j..].
+    let best: ptr<i32> = calloc(((a + 1) * w) as i64, 4) as ptr<i32>
+    let mut i: i32 = a - 1
+    while i >= 0 {
+        let mut j: i32 = b - 1
+        while j >= 0 {
+            if sem_col_same(now, ns[i], ne[i], was, ws[j], we[j]) {
+                best[i * w + j] = best[(i + 1) * w + j + 1] + 1
+            } elif best[(i + 1) * w + j] >= best[i * w + j + 1] {
+                best[i * w + j] = best[(i + 1) * w + j]
+            } else {
+                best[i * w + j] = best[i * w + j + 1]
+            }
+            j = j - 1
+        }
+        i = i - 1
+    }
+    let mut out: i32 = col
+    let mut j: i32 = 0
+    i = 0
+    while i < a and j < b and ns[i] <= col - 1 and best[0] * 2 >= b {
+        if sem_col_same(now, ns[i], ne[i], was, ws[j], we[j]) {
+            # The last matched token at or before the column.
+            out = ws[j] + (col - 1 - ns[i]) + 1
+            i = i + 1
+            j = j + 1
+        } elif best[(i + 1) * w + j] >= best[i * w + j + 1] {
+            i = i + 1
+        } else {
+            j = j + 1
+        }
+    }
+    free(ns as ptr<u8>)
+    free(ne as ptr<u8>)
+    free(ws as ptr<u8>)
+    free(we as ptr<u8>)
+    free(best as ptr<u8>)
+    return out
+}
+
+# `msg` with the names as written: a private name that two modules share is
+# rewritten to `name__flowc_m<i>` before it is read (resolve.flow).
+function sem_as_written(msg: string) -> string {
+    let mut out: string = msg
+    let mut at: i32 = sem_s_find(out, "__flowc_m", 0)
+    while at >= 0 {
+        let mut end: i32 = at + 9
+        while end < sem_s_len(out) and sem_s_is_digit(sem_s_byte(out, end)) {
+            end = end + 1
+        }
+        if end == at + 9 {
+            return out
+        }
+        out = sem_s_slice(out, 0, at) + sem_s_from(out, end)
+        at = sem_s_find(out, "__flowc_m", at)
+    }
+    return out
+}
+
 function sem_print_at(c: ptr<Sem>, m: i32, pos: i32, what: string, msg: string) {
     let mut path: string = "<input>"
     let mut ln: i32 = 1
@@ -9438,8 +9897,9 @@ function sem_print_at(c: ptr<Sem>, m: i32, pos: i32, what: string, msg: string) 
         path = c.m_path[m]
         ln = sem_line_of(c, m, pos)
         col = sem_col_of(c, m, pos)
+        col = sem_user_col(c, m, pos, ln, col)
     }
-    printf("%s:%d:%d: %s: %s\n", path, ln, col, what, msg)
+    printf("%s:%d:%d: %s: %s\n", path, ln, col, what, sem_as_written(msg))
 }
 
 export function sem_error_count(c: ptr<Sem>) -> i32 {

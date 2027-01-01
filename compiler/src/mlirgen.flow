@@ -21,7 +21,7 @@
 
 import .fileio { flowc_write_file }
 import .deploy { flowc_deploy_member_where }
-import .cgen { flowc_cgen_is_libc_clash, flowc_cgen_impl_markers, flowc_cgen_changes, flowc_cgen_is_wide_literal, flowc_cgen_lit_value }
+import .cgen { flowc_cgen_is_libc_clash, flowc_cgen_owns_c_name, flowc_cgen_impl_markers, flowc_cgen_changes, flowc_cgen_is_wide_literal, flowc_cgen_lit_value }
 import .proof_lower { flowc_proof_erase }
 import .type_id {
     flowc_type_id_builtin_kind, flowc_type_family_id, flowc_type_schema_id,
@@ -104,6 +104,7 @@ import .mlir_pointer {
 import .mlir_vector {
     mlg_vector_from_values, mlg_vector_cast, mlg_vector_bytes, mlg_vector_mask_elem, mlg_vector_splat,
     mlg_vector_bitcast, mlg_vector_lane, mlg_vector_compare, mlg_vector_any, mlg_vector_all, mlg_vector_mask,
+    mlg_vector_shuffle, mlg_vector_flag,
     mlg_vector_load, mlg_vector_store
 }
 import .mlir_complex {
@@ -167,6 +168,16 @@ function mlg_st32(m: ptr<Mlg>) -> i32 {
         return 1
     }
     return 0
+}
+
+# 1 when vec_shuffle has an instruction: wasm32 under FLOWC_MLIR_SIMD128=1
+# (`--simd128`). A native target has no name here, so it counts as without.
+function mlg_swizzle(m: ptr<Mlg>) -> i32 {
+    let p: ptr<u8> = getenv("FLOWC_MLIR_SIMD128")
+    if p == null or mlg_st32(m) == 0 {
+        return 0
+    }
+    return if p[0] == 49 and p[1] == 0 { 1 } else { 0 }
 }
 
 # Python _pointer_bytes: 4 under --wasm32, else 8.
@@ -2509,6 +2520,7 @@ function mlg_expr_ft(m: ptr<Mlg>, e: i32) -> i32 {
     if kind == AST_CALL and mlg_is_vector_builtin(m, e) == 1 {
         if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_load") == 1 { return m[0].arena.nodes[e].b }
         if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_mask") == 1 { return mlg_named_ft(m, 8, "u64") }
+        if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_shuffle") == 1 { return mlg_expr_ft(m, m[0].arena.nodes[e].a) }
         return mlg_named_ft(m, 4, "bool")
     }
     # Literals and operators, so `let x = e` takes the type of e.
@@ -2947,6 +2959,7 @@ function mlg_expr_mt(m: ptr<Mlg>, e: i32) -> i32 {
         if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_load") == 1 { return mlg_ft_to_mt(m, m[0].arena.nodes[e].b, e) }
         if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_store") == 1 { return MT_VOID }
         if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_mask") == 1 { return MT_I64 }
+        if mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "vec_shuffle") == 1 { return mlg_expr_mt(m, m[0].arena.nodes[e].a) }
         return MT_I1
     }
     if kind == AST_CALL {
@@ -4412,7 +4425,8 @@ function mlg_libc_sig(m: ptr<Mlg>, ns: i32, ne: i32, pts: ptr<i32>, np: ptr<i32>
 # name; 1 the libc function (a Flow definition or extern of it is dropped,
 # as C's header wins, and calls use the C signature); 2 the program's own
 # function that happens to share the name (its first parameter is a struct,
-# or it takes a different number of parameters), emitted as
+# it takes a different number of parameters, or flowc_cgen_owns_c_name says so),
+# emitted as
 # __flowc_libc_<name>.
 function mlg_libc_mode(m: ptr<Mlg>, k: i32) -> i32 {
     if k < 0 {
@@ -4447,8 +4461,9 @@ function mlg_libc_mode(m: ptr<Mlg>, k: i32) -> i32 {
         if r != AST_NONE and mlg_kind(m, r) == AST_TYPE and m[0].arena.nodes[r].a == AST_NONE and mlg_span_is(m, mlg_ns(m, r), mlg_ne(m, r), "void") == 0 {
             return 2
         }
+        return 1
     }
-    return 1
+    return 1 + flowc_cgen_owns_c_name(m[0].arena, m[0].src, f)
 }
 
 # 1 when call e to function k reaches libc: k is the libc function, or k
@@ -5231,6 +5246,7 @@ function mlg_effect_receiver(m: ptr<Mlg>, r: i32, ok: ptr<i32>) -> i32 {
 # `handle`, else the dispatch function), or `op(recv, args)`. AST_NONE when
 # e is not a method call.
 function mlg_method_call_node0(m: ptr<Mlg>, e: i32) -> i32
+function mlg_rebind_impl_method(m: ptr<Mlg>, t: i32, e: i32)
 
 # 1 when call e is the plain call a method call was rewritten to.
 function mlg_is_method_rewrite(m: ptr<Mlg>, e: i32) -> i32 {
@@ -5248,7 +5264,13 @@ function mlg_method_call_node(m: ptr<Mlg>, e: i32) -> i32 {
     let mut i: i32 = 0
     while i < m[0].nmc {
         if m[0].mc_e[i] == e {
-            return m[0].mc_t[i]
+            let found: i32 = m[0].mc_t[i]
+            # Specializations of one generic share its body, and `x.m()`
+            # names the method of this one's type (#2517).
+            if found != AST_NONE and found != e {
+                mlg_rebind_impl_method(m, found, e)
+            }
+            return found
         }
         i = i + 1
     }
@@ -5316,14 +5338,25 @@ function mlg_bind_impl_method(m: ptr<Mlg>, t: i32, recv: i32) {
             let tl: i32 = span[1] - span[0]
             let yl: i32 = span[3] - span[2]
             let ml: i32 = mlg_ne(m, t) - mlg_ns(m, t)
+            # `impl Type` has no trait, and its method gives way to a function
+            # of its name.
+            let own: bool = tl == 0
+            let mut shadowed: bool = false
             let mut i: i32 = 0
+            while own and i < m[0].nfn {
+                let g: i32 = m[0].fn_node[i]
+                shadowed = shadowed or mlg_span_eq(m, mlg_ns(m, g), mlg_ne(m, g), mlg_ns(m, t), mlg_ne(m, t)) == 1
+                i = i + 1
+            }
+            let mid: i32 = if own { 1 } else { tl + 2 }
+            i = if shadowed { m[0].nfn } else { 0 }
             while i < m[0].nfn {
                 let f: i32 = m[0].fn_node[i]
                 let fs: i32 = mlg_ns(m, f)
-                if mlg_ne(m, f) - fs == yl + tl + ml + 2 and m[0].src[fs + yl] == 95 and m[0].src[fs + yl + tl + 1] == 95 and
+                if mlg_ne(m, f) - fs == yl + ml + mid and m[0].src[fs + yl] == 95 and m[0].src[fs + yl + mid - 1] == 95 and
                    mlg_span_eq(m, fs, fs + yl, span[2], span[3]) == 1 and
-                   mlg_span_eq(m, fs + yl + 1, fs + yl + tl + 1, span[0], span[1]) == 1 and
-                   mlg_span_eq(m, fs + yl + tl + 2, mlg_ne(m, f), mlg_ns(m, t), mlg_ne(m, t)) == 1 {
+                   (own or mlg_span_eq(m, fs + yl + 1, fs + yl + tl + 1, span[0], span[1]) == 1) and
+                   mlg_span_eq(m, fs + yl + mid, mlg_ne(m, f), mlg_ns(m, t), mlg_ne(m, t)) == 1 {
                     # Two traits with this method leave the call ambiguous.
                     if found != AST_NONE and mlg_span_eq(m, mlg_ns(m, found), mlg_ne(m, found), fs, mlg_ne(m, f)) == 0 {
                         return
@@ -5340,6 +5373,17 @@ function mlg_bind_impl_method(m: ptr<Mlg>, t: i32, recv: i32) {
         m[0].arena.nodes[t].name_start = mlg_ns(m, found)
         m[0].arena.nodes[t].name_end = mlg_ne(m, found)
     }
+}
+
+function mlg_rebind_impl_method(m: ptr<Mlg>, t: i32, e: i32) {
+    let recv: i32 = m[0].arena.nodes[t].a
+    if recv == AST_NONE or mlg_ft_struct(m, mlg_ft_pointee(m, mlg_expr_ft(m, recv))) < 0 {
+        return
+    }
+    m[0].arena.nodes[t].start = mlg_ns(m, e)
+    m[0].arena.nodes[t].name_start = mlg_ns(m, e)
+    m[0].arena.nodes[t].name_end = mlg_ne(m, e)
+    mlg_bind_impl_method(m, t, recv)
 }
 
 function mlg_method_call_node0(m: ptr<Mlg>, e: i32) -> i32 {
@@ -5658,7 +5702,7 @@ function mlg_emit_abi_call(m: ptr<Mlg>, k: i32, vals: ptr<i32>, exp: ptr<i32>, n
 function mlg_is_vector_builtin(m: ptr<Mlg>, e: i32) -> i32 {
     let ns: i32 = mlg_ns(m, e)
     let ne: i32 = mlg_ne(m, e)
-    if mlg_span_is(m, ns, ne, "vec_load") == 0 and mlg_span_is(m, ns, ne, "vec_store") == 0 and mlg_span_is(m, ns, ne, "vec_any") == 0 and mlg_span_is(m, ns, ne, "vec_all") == 0 and mlg_span_is(m, ns, ne, "vec_mask") == 0 {
+    if mlg_span_is(m, ns, ne, "vec_load") == 0 and mlg_span_is(m, ns, ne, "vec_store") == 0 and mlg_span_is(m, ns, ne, "vec_any") == 0 and mlg_span_is(m, ns, ne, "vec_all") == 0 and mlg_span_is(m, ns, ne, "vec_mask") == 0 and mlg_span_is(m, ns, ne, "vec_shuffle") == 0 and mlg_span_is(m, ns, ne, "vec_shuffle_fast") == 0 {
         return 0
     }
     if mlg_find_fn(m, ns, ne) >= 0 {
@@ -6090,6 +6134,25 @@ function mlg_emit_vector_builtin(m: ptr<Mlg>, e: i32) -> i32 {
         }
         let p: i32 = mlg_emit_vector_address(m, e, args - 1, vt)
         return if m[0].err != 0 { V_NONE } else { mlg_vector_load(m, p, vt) }
+    }
+    if mlg_span_is(m, ns, ne, "vec_shuffle_fast") == 1 {
+        if args != 0 {
+            mlg_refuse(m, e, "vec_shuffle_fast with arguments")
+            return V_NONE
+        }
+        return mlg_vector_flag(m, mlg_swizzle(m))
+    }
+    if mlg_span_is(m, ns, ne, "vec_shuffle") == 1 {
+        let tt: i32 = mlg_expr_mt(m, first)
+        if args != 2 or mlg_is_vector_mt(tt) == 0 {
+            mlg_refuse(m, e, "vec_shuffle of this type")
+            return V_NONE
+        }
+        let table: i32 = mlg_emit_expr(m, first)
+        if m[0].err != 0 { return V_NONE }
+        let index: i32 = mlg_emit_expr(m, m[0].arena.nodes[first].next)
+        if m[0].err != 0 { return V_NONE }
+        return mlg_vector_shuffle(m, table, index, tt, mlg_swizzle(m))
     }
     let mut value: i32 = first
     while m[0].arena.nodes[value].next != AST_NONE { value = m[0].arena.nodes[value].next }
@@ -23270,6 +23333,156 @@ function mfk_lower_choose(m: ptr<Mlg>, fk: ptr<Fork>, id: i32, can_hoist: i32) -
 
 # `r?`: `let __try_N = r` and `if !__try_N.is_ok { return __try_N }` ahead of
 # the statement, and `__try_N.value` in its place.
+# The return type of the plain function the call `v` names, in any module,
+# when one function has that name. A generic is left alone.
+function mfk_try_callee(m: ptr<Mlg>, v: i32) -> i32 {
+    if m[0].arena.nodes[v].b != AST_NONE {
+        return AST_NONE
+    }
+    let own: i32 = mfk_call_ret(m, v)
+    if own != AST_NONE {
+        return own
+    }
+    let mut found: i32 = AST_NONE
+    let mut count: i32 = 0
+    let mut i: i32 = 0
+    while i < m[0].arena.len {
+        if m[0].arena.nodes[i].kind == AST_FN and mlg_span_eq(m, mlg_ns(m, i), mlg_ne(m, i), mlg_ns(m, v), mlg_ne(m, v)) == 1 {
+            found = i
+            count = count + 1
+        }
+        i = i + 1
+    }
+    if count != 1 or m[0].arena.nodes[found].ival != 0 {
+        return AST_NONE
+    }
+    return m[0].arena.nodes[found].b
+}
+
+# The written type of the operand of a `?`: a call of a plain function, or a
+# name declared above with a type or with such a call.
+function mfk_try_type(m: ptr<Mlg>, v: i32) -> i32 {
+    if mlg_kind(m, v) == AST_CALL {
+        return mfk_try_callee(m, v)
+    }
+    if mlg_kind(m, v) != AST_IDENT {
+        return AST_NONE
+    }
+    let at: i32 = m[0].arena.nodes[v].start
+    let mut best: i32 = AST_NONE
+    let mut i: i32 = 0
+    while i < m[0].arena.len {
+        let k: i32 = m[0].arena.nodes[i].kind
+        if (k == AST_LET or k == AST_PARAM) and m[0].arena.nodes[i].start < at and mlg_span_eq(m, mlg_ns(m, i), mlg_ne(m, i), mlg_ns(m, v), mlg_ne(m, v)) == 1 {
+            if best == AST_NONE or m[0].arena.nodes[i].start > m[0].arena.nodes[best].start {
+                best = i
+            }
+        }
+        i = i + 1
+    }
+    if best == AST_NONE {
+        return AST_NONE
+    }
+    if m[0].arena.nodes[best].a != AST_NONE {
+        return m[0].arena.nodes[best].a
+    }
+    if m[0].arena.nodes[best].kind == AST_PARAM {
+        return m[0].arena.nodes[best].b
+    }
+    let init: i32 = m[0].arena.nodes[best].b
+    if init != AST_NONE and mlg_kind(m, init) == AST_CALL {
+        return mfk_try_callee(m, init)
+    }
+    return AST_NONE
+}
+
+function mfk_type_same(m: ptr<Mlg>, a: i32, b: i32) -> i32 {
+    if m[0].arena.nodes[a].ival != m[0].arena.nodes[b].ival or mlg_span_eq(m, mlg_ns(m, a), mlg_ne(m, a), mlg_ns(m, b), mlg_ne(m, b)) == 0 {
+        return 0
+    }
+    let mut i: i32 = m[0].arena.nodes[a].a
+    let mut j: i32 = m[0].arena.nodes[b].a
+    while i != AST_NONE and j != AST_NONE {
+        if mfk_type_same(m, i, j) == 0 {
+            return 0
+        }
+        i = m[0].arena.nodes[i].next
+        j = m[0].arena.nodes[j].next
+    }
+    return if i == j { 1 } else { 0 }
+}
+
+# The struct to rebuild the error in, when `from` and `to` are one
+# `Option` or `Result` with another success type and the same error type.
+function mfk_try_rewraps(m: ptr<Mlg>, from: i32, to: i32) -> i32 {
+    if from == AST_NONE or to == AST_NONE or m[0].arena.nodes[from].a == AST_NONE or m[0].arena.nodes[to].a == AST_NONE {
+        return AST_NONE
+    }
+    if mlg_span_eq(m, mlg_ns(m, from), mlg_ne(m, from), mlg_ns(m, to), mlg_ne(m, to)) == 0 {
+        return AST_NONE
+    }
+    let mut i: i32 = m[0].arena.nodes[from].a
+    let mut j: i32 = m[0].arena.nodes[to].a
+    if mfk_type_same(m, i, j) == 1 {
+        return AST_NONE
+    }
+    i = m[0].arena.nodes[i].next
+    j = m[0].arena.nodes[j].next
+    while i != AST_NONE and j != AST_NONE {
+        if mfk_type_same(m, i, j) == 0 {
+            return AST_NONE
+        }
+        i = m[0].arena.nodes[i].next
+        j = m[0].arena.nodes[j].next
+    }
+    let mut s: i32 = 0
+    while s < m[0].arena.len {
+        if m[0].arena.nodes[s].kind == AST_STRUCT and mlg_span_eq(m, mlg_ns(m, s), mlg_ne(m, s), mlg_ns(m, to), mlg_ne(m, to)) == 1 {
+            return s
+        }
+        s = s + 1
+    }
+    return AST_NONE
+}
+
+# `T { tag: __try.tag, is_ok: false, <error fields> }` in the function's type.
+function mfk_try_error(m: ptr<Mlg>, ts: i32, te: i32, st: i32, to: i32, at: i32) -> i32 {
+    let lit: i32 = mlg_new_node(m, AST_STRUCT_LIT, at)
+    m[0].arena.nodes[lit].name_start = m[0].arena.nodes[to].name_start
+    m[0].arena.nodes[lit].name_end = m[0].arena.nodes[to].name_end
+    m[0].arena.nodes[lit].b = m[0].arena.nodes[to].a
+    let mut tail: i32 = AST_NONE
+    let mut f: i32 = m[0].arena.nodes[st].a
+    while f != AST_NONE {
+        let fs: i32 = mlg_ns(m, f)
+        let fe: i32 = mlg_ne(m, f)
+        if m[0].arena.nodes[f].kind == AST_FIELD and mlg_span_is(m, fs, fe, "value") == 0 {
+            let nf: i32 = mlg_new_node(m, AST_FIELD, at)
+            m[0].arena.nodes[nf].name_start = fs
+            m[0].arena.nodes[nf].name_end = fe
+            if mlg_span_is(m, fs, fe, "is_ok") == 1 {
+                let no: i32 = mlg_new_node(m, AST_BOOL, at)
+                m[0].arena.nodes[no].ival = 0
+                m[0].arena.nodes[nf].a = no
+            } else {
+                let read: i32 = mlg_new_node(m, AST_FIELD_ACCESS, ts)
+                m[0].arena.nodes[read].a = mfk_ident(m, ts, te)
+                m[0].arena.nodes[read].name_start = fs
+                m[0].arena.nodes[read].name_end = fe
+                m[0].arena.nodes[nf].a = read
+            }
+            if tail == AST_NONE {
+                m[0].arena.nodes[lit].a = nf
+            } else {
+                m[0].arena.nodes[tail].next = nf
+            }
+            tail = nf
+        }
+        f = m[0].arena.nodes[f].next
+    }
+    return lit
+}
+
 function mfk_lower_try(m: ptr<Mlg>, fk: ptr<Fork>, e: i32) -> i32 {
     let operand: i32 = mfk_resolve(m, fk, m[0].arena.nodes[e].a, 1)
     if fk[0].maybe > 0 {
@@ -23284,10 +23497,12 @@ function mfk_lower_try(m: ptr<Mlg>, fk: ptr<Fork>, e: i32) -> i32 {
     let mut te: i32 = 0
     let ts: i32 = mfk_xname(m, "__try_", fk[0].ntry, &te)
     fk[0].ntry = fk[0].ntry + 1
+    let from: i32 = mfk_try_type(m, operand)
+    let rewrap: i32 = mfk_try_rewraps(m, from, fk[0].ret)
     let lt: i32 = mlg_new_node(m, AST_LET, at)
     m[0].arena.nodes[lt].name_start = ts
     m[0].arena.nodes[lt].name_end = te
-    m[0].arena.nodes[lt].a = fk[0].ret
+    m[0].arena.nodes[lt].a = if rewrap == AST_NONE { fk[0].ret } else { from }
     m[0].arena.nodes[lt].b = operand
     mfk_push_hoist(m, fk, lt)
 
@@ -23295,7 +23510,7 @@ function mfk_lower_try(m: ptr<Mlg>, fk: ptr<Fork>, e: i32) -> i32 {
     m[0].arena.nodes[failed].ival = TOK_BANG
     m[0].arena.nodes[failed].a = mfk_member(m, ts, te, "is_ok")
     let back: i32 = mlg_new_node(m, AST_RETURN, at)
-    m[0].arena.nodes[back].a = mfk_ident(m, ts, te)
+    m[0].arena.nodes[back].a = if rewrap == AST_NONE { mfk_ident(m, ts, te) } else { mfk_try_error(m, ts, te, rewrap, fk[0].ret, at) }
     let blk: i32 = mlg_new_node(m, AST_BLOCK, at)
     m[0].arena.nodes[blk].a = back
     let guard: i32 = mlg_new_node(m, AST_IF, at)

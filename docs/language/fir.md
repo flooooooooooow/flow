@@ -56,6 +56,7 @@ sums `h[p+k*L]*x[j-k]` over `k`. No gain is applied. The state has
 | `split` | Circular state read as two contiguous spans. |
 | `mirror` | Doubled circular state read as one contiguous span. |
 | `block` | Taps read `x` directly. No delay line. |
+| `mask` | Circular state of a power of two length, the index masked. Never chosen. |
 | `fft` | Overlap-save on real input, two blocks to a transform. `relaxed` only, up to 1024 taps. |
 | `ola` | Overlap-add. `relaxed` only, up to 1024 taps. Never chosen. |
 | `transposed` | The state of the loop is the partial sums. `relaxed` only. Never chosen. |
@@ -86,6 +87,16 @@ are in `docs/project/dsp-lowering-benchmarks.md`.
 The choice depends only on the tap count and the options. The compiler reads
 no information about the target. `form=` forces a form and `form=plain` opts
 out.
+
+From 16 taps a step holds four vectors. Below 128 taps the kernel also has a
+two vector copy, taken when a call has fewer than 64 samples. The bits are
+the same.
+
+The constants of the choice have a column for x86-64 and one for AArch64,
+equal today. `target=x86_64` or `target=aarch64`, or `FLOW_FIR_TARGET`, picks
+the column. `FLOW_FIR_COSTS=name=value,...` replaces a constant while
+calibrating: `wide_taps`, `narrow_max_taps`, `narrow_call`, `fft_taps`,
+`fft_long_taps`, `fft_call`.
 
 Two options describe the program's use, and change the choice:
 
@@ -145,6 +156,13 @@ each section over the block, and falls back to `sample` when `x` and `y`
 partly overlap. The results are equal. The default is `sample` up to 4
 sections.
 
+## Spans
+
+The state, input and output of `@fir` and `@biquad` may be `span<f32>` or
+`span<f64>`. A call with `n > 0` reads the last element it needs of each, once,
+so a short span traps before any output. The loops then use pointers.
+Coefficients in a pointer are not checked.
+
 ## Banks
 
 `@fir_bank(channels=C, ...)` and `@biquad_bank(channels=C, ...)` run one
@@ -178,7 +196,8 @@ function tone(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 `x[i]` is the frequency in cycles a sample, below 2^62 in size. `z[0]` is the
 phase in cycles. `y[i] = sin(2*pi*phase)`, then the phase advances and wraps.
 `@oscillator(relaxed)` uses a polynomial of degree 11 in place of `sin`,
-within `3e-7` of it for `f32` and `6e-8` for `f64`.
+within `3e-7` of it for `f32` and `6e-8` for `f64`. `@oscillator(table)`
+interpolates in 1024 points of a cycle, within `4.8e-6`.
 
 ## Chains
 
@@ -190,7 +209,11 @@ function both(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 The result is `second(first(x))`, computed 256 samples at a time through a
 stack buffer, so no buffer of the block's length lies between them. Both are
 filters of the shape `(z, x, y, n)`. With strict filters the bits are those of
-the two calls.
+the two calls. The filters are still two loops.
+
+`@fir` and `@biquad` take `hz=`, the sample rate of the input. A chain of two
+different declared rates is refused, and so is a chain with a bank or a
+decimating or interpolating filter, whose buffers have other lengths.
 
 ## Rounding
 
@@ -198,9 +221,12 @@ The default is strict. Every product and every sum is rounded on its own, no
 sum is reordered and no term is removed. The compiler names each product so
 that no C compiler and no backend fuses it with a sum. The forms then give the
 same bits, and so do x86-64 and AArch64, C and MLIR. Building the C with
-`-ffp-contract=fast` or `-ffast-math` gives this up. A recognised loop is
-lowered the same way, so on a target that fused the loop as written the two
-differ by that rounding.
+`-ffp-contract=fast` or `-ffast-math` gives this up.
+
+A recognised loop keeps the bits of the loop as written. The generated code
+tests at run time whether the build fuses a product with a sum. Where it does,
+the loop runs as written and nothing is rewritten. An infinite or NaN first
+sample also takes the loop.
 
 A relaxed filter may be fused and reordered. For inputs in `[-1, 1]` the
 tests hold the `transposed` form within `T * 1.2e-7 * sum|h|` of `plain`, and

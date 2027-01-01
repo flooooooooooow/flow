@@ -1,0 +1,19 @@
+# Two modules may each declare a private const or struct of one name, and one
+# may reuse a name another exports (#2517).
+import "tests/lang/private_names_red.flow"
+import "tests/lang/private_names_blue.flow"
+
+const LIMIT: i32 = 500
+struct Node { value: i32 }
+
+function main() -> i32 {
+    let n: Node = Node { value: LIMIT }
+    if red() != 9 { return 1 }
+    if blue() != 540 { return 2 }
+    if n.value != 500 { return 3 }
+    let p: Public = Public { value: SHARED }
+    if p.value != 11 { return 4 }
+    if blue_text() != "LIMIT Node\nLIMIT" { return 5 }
+    if blue_names() != 57 { return 6 }
+    return 0
+}

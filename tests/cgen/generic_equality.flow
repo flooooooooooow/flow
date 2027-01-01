@@ -1,0 +1,9 @@
+# `==` inside a generic is checked at each instance, through another generic too.
+struct P { x: i32 }
+function same<T>(a: T, b: T) -> bool { return a == b }
+function through<T>(a: T, b: T) -> bool { return same(a, b) }
+function main() -> i32 {
+    let a = P { x: 1 }
+    if through(a, a) { return 2 }
+    return 0
+}

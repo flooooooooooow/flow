@@ -21,10 +21,18 @@ function at(needle: span<u8>, text: span<u8>, i: i32) -> bool {
     return true
 }
 
-function main() -> i32 {
+# Every string of at least `shortest` bytes, so that the search tests one,
+# two and three bytes of a string.
+function check(shortest: i32) -> i32 {
     let mut set: ByteLits = bd_lits_new()
+    let mut used: [i32; 8]
+    let mut count: i32 = 0
     for p in 0 to 8 {
-        if bd_lits_add(&set, bytes(NEEDLES[p])) != p { return 1 }
+        let w: span<u8> = bytes(NEEDLES[p])
+        if w.len < shortest { continue }
+        if bd_lits_add(&set, w) != count { return 1 }
+        used[count] = p
+        count = count + 1
     }
     if bd_lits_add(&set, bytes("")) != 0 - 1 { return 2 }
     let alphabet: span<u8> = bytes("abcdxyz")
@@ -44,8 +52,8 @@ function main() -> i32 {
             # The longest string at i. The first of two equal ones wins.
             let mut len: i32 = 0
             let mut which: i32 = 0 - 1
-            for p in 0 to 8 {
-                let w: span<u8> = bytes(NEEDLES[p])
+            for p in 0 to count {
+                let w: span<u8> = bytes(NEEDLES[used[p]])
                 if w.len > len and at(w, text, i) {
                     len = w.len
                     which = p
@@ -57,10 +65,23 @@ function main() -> i32 {
             }
             let m: ByteMatch = bd_lits_find(&set, text, from)
             if m.at != i or m.len != len or m.pattern != which { return 3 }
+            # Both searches, whichever this target picks.
+            let a: ByteMatch = bd_lits_find_shuffle(&set, text, from)
+            let b: ByteMatch = bd_lits_find_pairs(&set, text, from)
+            if a.at != i or a.len != len or a.pattern != which { return 5 }
+            if b.at != i or b.len != len or b.pattern != which { return 6 }
             i = i + len
             from = i
         }
         if bd_lits_find(&set, text, from).at != 0 - 1 { return 4 }
+    }
+    return 0
+}
+
+function main() -> i32 {
+    for shortest in 1 to 4 {
+        let bad: i32 = check(shortest)
+        if bad != 0 { return shortest * 10 + bad }
     }
     return 0
 }

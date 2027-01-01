@@ -1,0 +1,5 @@
+# Imported by private_name_twice: it declares its LIMIT twice.
+const LIMIT: i32 = 40
+const LIMIT: i32 = 41
+
+export function bump() -> i32 { return LIMIT }

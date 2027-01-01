@@ -1,0 +1,16 @@
+# Imported by test_private_names: private names that blue and the entry reuse.
+const LIMIT: i32 = 3
+const DOUBLE: i32 = LIMIT * 2
+struct Node { value: i32 }
+export const SHARED: i32 = 11
+export struct Public { value: i32 }
+
+export function red() -> i32 {
+    let n: Node = Node { value: LIMIT }
+    return n.value + DOUBLE
+}
+
+function main() -> i32 {
+    if red() != 9 { return 1 }
+    return 0
+}

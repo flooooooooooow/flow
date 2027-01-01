@@ -18,19 +18,21 @@ import "stdlib/ui_layout.flow"
 export const WIDGET_RECT: i32 = 1
 export const WIDGET_TEXT: i32 = 2
 
-# The key that removes the byte before the end of a text field.
+# The byte that removes the last character of a text field.
 export const WIDGET_BACKSPACE: i32 = 8
 
 const WIDGET_DRAWS: i32 = 256
 const WIDGET_TEXT_SIZE: i32 = 14
 
-# The pointer and the key typed in this frame: a printable ASCII byte,
-# WIDGET_BACKSPACE, or 0.
+# The pointer, how far the wheel turned in this frame (positive is up), and
+# the text typed or pasted in it: UTF-8, with WIDGET_BACKSPACE for each
+# backspace.
 export struct WidgetInput {
     x: i32,
     y: i32,
     down: bool,
-    key: i32
+    wheel: i32,
+    text: string
 }
 
 # One thing to paint. Colour is 0xRRGGBB. For text, x is its left edge and y
@@ -57,7 +59,7 @@ export struct Widgets {
 
 export function widgets_new() -> Widgets {
     let mut ui: Widgets
-    ui.input = WidgetInput { x: 0, y: 0, down: false, key: 0 }
+    ui.input = WidgetInput { x: 0, y: 0, down: false, wheel: 0, text: "" }
     ui.was_down = false
     ui.active = 0
     ui.focus = 0
@@ -134,7 +136,7 @@ export function widgets_slider(ui: ptr<Widgets>, id: i32, r: UiRect, value: ptr<
     return changed
 }
 
-# A line of ASCII text in `buf`, which is kept ended by a zero byte. A press
+# A line of UTF-8 text in `buf`, which is kept ended by a zero byte. A press
 # in the rectangle gives it the keys. True when the text changed.
 export function widgets_field(ui: ptr<Widgets>, id: i32, r: UiRect, buf: span<mut u8>) -> bool {
     if widgets_grab(ui, id, r) and ui.input.down { ui.focus = id }
@@ -143,15 +145,37 @@ export function widgets_field(ui: ptr<Widgets>, id: i32, r: UiRect, buf: span<mu
         n = n + 1
     }
     let mut changed: bool = false
-    let key: i32 = ui.input.key
     if ui.focus == id {
-        if key == WIDGET_BACKSPACE and n > 0 {
-            n = n - 1
-            changed = true
-        } elif key >= 32 and key < 127 and n < buf.len - 1 {
-            buf[n] = key as u8
-            n = n + 1
-            changed = true
+        let typed: ptr<u8> = ui.input.text as ptr<u8>
+        let mut i: i32 = 0
+        while typed[i] != 0 {
+            let c: u8 = typed[i]
+            if c == 8 {
+                # Back over the continuation bytes to the first of the last
+                # character.
+                if n > 0 {
+                    n = n - 1
+                    while n > 0 and (buf[n] & 192) == 128 {
+                        n = n - 1
+                    }
+                    changed = true
+                }
+                i = i + 1
+                continue
+            }
+            let mut size: i32 = 1
+            while (typed[i + size] & 192) == 128 {
+                size = size + 1
+            }
+            # A character goes in whole or not at all.
+            if c >= 32 and c != 127 and n + size < buf.len {
+                for k in 0 to size {
+                    buf[n + k] = typed[i + k]
+                }
+                n = n + size
+                changed = true
+            }
+            i = i + size
         }
     }
     buf[n] = 0
@@ -160,21 +184,29 @@ export function widgets_field(ui: ptr<Widgets>, id: i32, r: UiRect, buf: span<mu
     return changed
 }
 
-# Rows of `row` pixels, one for each item that fits. A press on a row selects
-# it. True when the selection changed.
-export function widgets_list(ui: ptr<Widgets>, id: i32, r: UiRect, items: ptr<string>, count: i32, row: i32, selected: ptr<i32>) -> bool {
+# Rows of `row` pixels. `top` is the first item shown, which the wheel moves
+# while the pointer is over the list. Rows that do not fit whole are not
+# drawn. A press on a row selects it. True when the selection changed.
+export function widgets_list(ui: ptr<Widgets>, id: i32, r: UiRect, items: span<string>, row: i32, top: ptr<i32>, selected: ptr<i32>) -> bool {
     let mut changed: bool = false
-    if widgets_grab(ui, id, r) and ui.input.down and row > 0 {
-        let at: i32 = (ui.input.y - r.y) / row
-        if ui.input.y >= r.y and at < count and at != selected[0] {
+    if row <= 0 { return false }
+    let shown: i32 = r.h / row
+    if widgets_inside(r, ui.input.x, ui.input.y) { top[0] = top[0] - ui.input.wheel }
+    if top[0] > items.len - shown { top[0] = items.len - shown }
+    if top[0] < 0 { top[0] = 0 }
+    if widgets_grab(ui, id, r) and ui.input.down {
+        let line: i32 = (ui.input.y - r.y) / row
+        let at: i32 = top[0] + line
+        if ui.input.y >= r.y and line < shown and at < items.len and at != selected[0] {
             selected[0] = at
             changed = true
         }
     }
     widgets_put(ui, WIDGET_RECT, r, 0x202028, "")
-    for i in 0 to count {
-        if row <= 0 or (i + 1) * row > r.h { break }
-        let line: UiRect = UiRect { x: r.x, y: r.y + i * row, w: r.w, h: row }
+    for k in 0 to shown {
+        let i: i32 = top[0] + k
+        if i >= items.len { break }
+        let line: UiRect = UiRect { x: r.x, y: r.y + k * row, w: r.w, h: row }
         if i == selected[0] { widgets_put(ui, WIDGET_RECT, line, 0x2F5F9F, "") }
         widgets_text(ui, line, items[i])
     }

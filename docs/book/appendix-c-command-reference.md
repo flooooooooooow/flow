@@ -182,8 +182,8 @@ a single step.
 
 | Command | Purpose |
 |---|---|
-| `flow flow-to-mlir [--gpu] [--wasm32] [--affine] [--tile-size N] [--tile-l2-size N] [--jit] [--lenient] IN.flow OUT.mlir` | emit MLIR with flowc (`FLOWC_EMIT=mlir`); @cEmbed C goes to `OUT.mlir.c` |
-| `flow flow-to-llvm [--wasm32] [--optimize OLEVEL] IN.flow OUT.ll` | `flow-to-mlir`, then `mlir-lower` |
+| `flow flow-to-mlir [--gpu] [--wasm32 [--simd128]] [--affine] [--tile-size N] [--tile-l2-size N] [--jit] [--lenient] IN.flow OUT.mlir` | emit MLIR with flowc (`FLOWC_EMIT=mlir`); @cEmbed C goes to `OUT.mlir.c` |
+| `flow flow-to-llvm [--wasm32 [--simd128]] [--optimize OLEVEL] IN.flow OUT.ll` | `flow-to-mlir`, then `mlir-lower` |
 | `flow mlir-lower IN.mlir OUT.ll` | lower to LLVM IR with mlir-opt and mlir-translate; `--tools` prints their paths |
 | `flow mlir-optimize [FLAGS] [--opt-report] IN.mlir OUT.mlir` | run the `--optimize` pass pipeline; `--print-pass-pipeline` prints it |
 | `flow mlir-spirv spirv\|msl\|metallib\|mlir-msl\|mlir-metallib IN OUT` | lower a GPU module to SPIR-V, Metal Shading Language or a .metallib |
@@ -242,10 +242,10 @@ flow wasm FILE \
 | `FLOW_REGISTRY_PATH=FILE` | local registry index override |
 | `FLOW_REGISTRY_URL=URL` | remote JSON registry override |
 | `FLOW_HOME=DIR` | Flow package/cache home override |
-| `FLOW_SPLIT_BUILD=1` | development builds: compile the generated C in cached groups, and keep an executable whose inputs did not change; needs `clang`, `llvm-split` and `opt`, and calls between groups are not inlined |
+| `FLOW_SPLIT_BUILD=1` | development builds: compile the generated C in cached groups, and keep an executable whose inputs did not change; needs `clang`, `llvm-split` and `opt`, and calls between groups are not inlined, so the program can run slower |
 | `FLOW_SPLIT_GROUPS=N` | groups of a split build, 32 by default |
-| `FLOW_SPLIT_JOBS=N` | groups compiled at a time, 8 by default |
-| `FLOW_RUNTIME_JOBS=N` | jobs that build the runtime archive, 4 by default, at most 32 |
-| `FLOWC_EMIT_JOBS=N` | modules whose C is written at a time, 1 by default (Linux and macOS) |
+| `FLOW_SPLIT_JOBS=N` | groups compiled at a time, 8 by default, never more than the cores or one per 256 MB free |
+| `FLOW_RUNTIME_JOBS=N` | jobs that build the runtime archive, 4 by default, at most 32, with the same core and memory limit |
+| `FLOWC_EMIT_JOBS=N` | modules whose C is written at a time, up to 8 by default, never more than the cores or one per 256 MB free; 1 turns it off (Linux and macOS) |
 | `FLOWC_EMIT_REUSE=0` | write the C of every module again; `verify` compares the stored C with fresh C |
 | `FLOWC_CHECK_REUSE=0` | check every function again; `verify` runs both |

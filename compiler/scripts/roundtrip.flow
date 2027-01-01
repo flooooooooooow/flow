@@ -314,6 +314,8 @@ function main() -> i32 {
     # Shared byte buffer (#985), a leaf the DSL expanders import.
     compile_module(host, "bytebuf", "")
     hdrs(hdr, "bytebuf")
+    compile_module(host, "forms_lower", "bytebuf")
+    hdrs(hdr, "forms_lower")
     compile_module(host, "dynamics_dsl", "bytebuf")
     hdrs(hdr, "dynamics_dsl")
     compile_module(host, "flow_blocks", "bytebuf")
@@ -472,7 +474,7 @@ function main() -> i32 {
     # Opt-in phase timers (#735): resolve records import/parse/codegen spans.
     compile_module(host, "profile", "fileio")
     hdrs(hdr, "profile")
-    compile_module(host, "resolve", "token ast lexer parser fileio denotation version field_dsl enum_payload derive refine array_size embed finite old_paths cap_state task_blocks sugar fails bytebuf dynamics_dsl flow_blocks fir_lower biquad_lower dsp_forms shader_dsl effects proof_lower sort_plans cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile")
+    compile_module(host, "resolve", "token ast lexer parser fileio denotation version field_dsl enum_payload derive refine array_size embed finite old_paths cap_state task_blocks sugar fails bytebuf forms_lower dynamics_dsl flow_blocks fir_lower biquad_lower dsp_forms shader_dsl effects proof_lower sort_plans cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile")
     let rs: ptr<ProcStrs> = sl_of3("flowc_bundle_emit", "flowc_bundle_typecheck", "flowc_resolve_sibling_path")
     sl_push(rs, "flowc_resolve_dirname")
     module_needs("resolve", rs)

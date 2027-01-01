@@ -1,0 +1,34 @@
+# `dyn Trait`: one variable that holds any type of a trait (#2517).
+
+trait Shape {
+    function area(self) -> i32
+    function scaled(self, k: i32) -> i32
+}
+
+struct Sq { s: i32 }
+struct Rect { w: i32, h: i32 }
+
+impl Shape for Sq {
+    function area(self) -> i32 { return self.s * self.s }
+    function scaled(self, k: i32) -> i32 { return self.s * k }
+}
+
+impl Shape for Rect {
+    function area(self) -> i32 { return self.w * self.h }
+    function scaled(self, k: i32) -> i32 { return self.w * k }
+}
+
+function total(a: dyn Shape, b: dyn Shape) -> i32 {
+    return a.area() + b.area()
+}
+
+function main() -> i32 {
+    let s: Sq = Sq { s: 3 }
+    let r = Rect { w: 2, h: 5 }
+    let x: dyn Shape = &s as dyn Shape
+    let y: dyn Shape = &r as dyn Shape
+    if x.area() != 9 { return 1 }
+    if y.scaled(4) != 8 { return 2 }
+    if total(x, y) != 19 { return 3 }
+    return 0
+}

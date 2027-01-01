@@ -25,7 +25,7 @@ function main_text() -> string {
 
 # Compile the program in `dir` to `out`, with FLOWC_EMIT_REUSE set to `mode`,
 # or left unset when `mode` is "". A build id alone turns reuse on.
-function compile(host: string, dir: string, out: string, mode: string) -> i32 {
+function compile(host: string, dir: string, out: string, mode: string, setting: string) -> i32 {
     let c: ptr<ProcCmd> = t_cmd(sl_of1(host))
     proc_env(c, "FLOWC_IN", dir + "/main.flow")
     proc_env(c, "FLOWC_OUT", dir + "/" + out)
@@ -34,6 +34,10 @@ function compile(host: string, dir: string, out: string, mode: string) -> i32 {
     proc_env(c, "XDG_CACHE_HOME", dir + "/cache")
     proc_env(c, "FLOWC_BUILD_ID", "emit-reuse-test")
     proc_env(c, "FLOWC_EMIT_REUSE_STATS", "1")
+    if s_len(setting) > 0 {
+        let eq: i32 = s_find(setting, "=", 0)
+        proc_env(c, s_slice(setting, 0, eq), s_from(setting, eq + 1))
+    }
     if s_len(mode) > 0 {
         proc_env(c, "FLOWC_EMIT_REUSE", mode)
     }
@@ -43,7 +47,11 @@ function compile(host: string, dir: string, out: string, mode: string) -> i32 {
 # 1 when a compile with `mode` prints `counts` and writes the C that a
 # compile without reuse writes.
 function same_as_fresh(host: string, dir: string, mode: string, counts: string) -> bool {
-    if compile(host, dir, "out.c", mode) != 0 {
+    return same_under(host, dir, mode, counts, "")
+}
+
+function same_under(host: string, dir: string, mode: string, counts: string, setting: string) -> bool {
+    if compile(host, dir, "out.c", mode, setting) != 0 {
         outln(read_text(t_out()) + read_text(t_err()))
         return false
     }
@@ -52,7 +60,7 @@ function same_as_fresh(host: string, dir: string, mode: string, counts: string) 
         outln(said)
         return false
     }
-    if compile(host, dir, "fresh.c", "0") != 0 {
+    if compile(host, dir, "fresh.c", "0", setting) != 0 {
         return false
     }
     return s_eq(read_text(dir + "/out.c"), read_text(dir + "/fresh.c"))
@@ -83,6 +91,19 @@ function emit_reuse() -> i32 {
     # The text of a module is in its own key only.
     let _d: bool = write_text(dir + "/main.flow", main_text() + "\n# a comment\n")
     if not same_as_fresh(host, dir, "1", "emit reuse: reused=1 emitted=1 stale=0") { return T_FAIL }
+
+    # A setting that changes the C is another key.
+    if not same_under(host, dir, "1", "emit reuse: reused=0 emitted=2 stale=0", "FLOWC_CHECKS=1") { return T_FAIL }
+
+    # A stored module that was damaged is emitted again.
+    let records: ptr<ProcStrs> = glob_suffix(dir + "/cache/flow/ast", ".cunit")
+    if sl_len(records) == 0 { return T_FAIL }
+    let mut i: i32 = 0
+    while i < sl_len(records) {
+        let _g: bool = write_text(sl_get(records, i), "12345678 not the stored C")
+        i = i + 1
+    }
+    if not same_as_fresh(host, dir, "1", "emit reuse: reused=0 emitted=2 stale=0") { return T_FAIL }
     return T_PASS
 }
 

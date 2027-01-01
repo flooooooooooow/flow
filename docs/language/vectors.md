@@ -36,6 +36,35 @@ function main() -> i32 {
 }
 ```
 
+## Shuffling bytes
+
+`vec_shuffle(table, index)` takes two `vec16<u8>` and picks bytes of the
+table. Lane `k` of the result is `table[index[k]]` when `index[k]` is below
+16, and 0 when it is 16 or more, 128 and up included. Every target follows
+that rule. It is `i8x16.swizzle` on wasm32. With the C backend it is `tbl` on
+AArch64. On x86-64 with SSSE3
+it is `pshufb` with the large indexes set to 255 first, and without SSSE3 it
+is a loop. With the MLIR backend, wasm32 needs `--simd128` for `swizzle`, and other
+targets read the table one lane at a time.
+
+`vec_shuffle_fast()` is true where the shuffle is one instruction or two.
+`std.byte_dfa` uses it to keep its one byte search elsewhere.
+
+```flow
+function digits(low: vec16<u8>) -> vec16<u8> {
+    let mut hex: [u8; 16]
+    for i in 0 to 16 {
+        hex[i] = (if i < 10 { 48 + i } else { 87 + i }) as u8
+    }
+    return vec_shuffle(vec_load<vec16<u8>>(hex[0..16], 0), low)
+}
+
+function main() -> i32 {
+    let d = digits(11 as vec16<u8>)
+    return (d[0] as i32) - 98
+}
+```
+
 ## Making a vector
 
 | Form | Value |
@@ -125,7 +154,7 @@ function main() -> i32 {
 ```
 
 A program that declares a function named `vec_any`, `vec_all`, `vec_mask`,
-`vec_load` or `vec_store` keeps its own.
+`vec_shuffle`, `vec_shuffle_fast`, `vec_load` or `vec_store` keeps its own.
 
 ## What stays unchecked
 

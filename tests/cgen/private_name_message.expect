@@ -1,0 +1,1 @@
+reject private_const.flow:5:5: error: Cannot assign to immutable variable 'LIMIT' (use 'let mut')

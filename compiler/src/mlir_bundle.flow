@@ -28,6 +28,7 @@ import .derive { flowc_derive_set_quiet }
 import .resolve {
     flowc_expand_for_mlir_in_place, flowc_resolve_project_root, flowc_resolve_dirname,
     flowc_resolve_module_import, flowc_resolve_generic_decls, flowc_resolve_infer_below,
+    flowc_private_scan, flowc_private_apply,
     flowc_resolve_record_dep, flowc_resolve_add_decls, flowc_resolve_unlink_from,
     flowc_impl_patch_trait_paths,
     flowc_expand_for_mlir_at
@@ -432,6 +433,9 @@ function mb_visit(b: ptr<MlirBundle>, k: i32) {
         free(src)
         return
     }
+    if not retaining {
+        n = flowc_private_apply(path, src, n, cap)
+    }
     let mut p: Parser = flowc_parser_new(src, n, flowc_ast_cap(n, MB_AST_CAP))
     let root: i32 = flowc_parse_program(&p)
     if root < 0 or p.err != 0 {
@@ -741,6 +745,7 @@ export function flowc_mlir_emit_program(in_path: string, out: ptr<u8>, out_cap: 
         puts("flowc emit: read FLOWC_IN failed")
         return 0 - 1
     }
+    flowc_private_scan(rootp as string, mb.search_dir as string, mb.project_root as string)
     let rk: i32 = mb_module(b, rootp)
     free(rootp)
     mb_tpl_reset()

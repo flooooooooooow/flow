@@ -1,0 +1,5 @@
+struct My_Type { x: i32 }
+struct Box<T> { v: T }
+struct H { a: My_Typ, b: Box<i32>, c: My_Type }
+function f(x: My_Tpye, y: Box<My_Type>) -> i32 { return 0 }
+function main() -> i32 { return 0 }

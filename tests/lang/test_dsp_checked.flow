@@ -1,0 +1,107 @@
+# Span signatures (one length check a call), the table oscillator and chains
+# of declared sample rate (#1993).
+
+@fir(0.25, 0.5, 0.25, hz=48000)
+function checked(z: span<f32>, x: span<f32>, y: span<f32>, n: i32) {}
+
+@fir(0.25, 0.5, 0.25)
+function raw(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad(0.2, 0.4, 0.2, -0.5, 0.25)
+function checked_bq(z: span<f32>, x: span<f32>, y: span<f32>, n: i32) {}
+
+@biquad(0.2, 0.4, 0.2, -0.5, 0.25, hz=48000)
+function raw_bq(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@chain(raw_bq, raw_bq)
+function twice(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@oscillator(table)
+function tone(z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+# 1 + 2^-12 squared is 1 + 2^-11 when the product is rounded on its own and
+# 2^-24 more when it is fused with the sum. Strict gives 0 on every build.
+@fir(1.0, 1.000244140625, form=plain)
+function split_plain(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(1.0, 1.000244140625)
+function split_auto(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+function rounded() -> i32 {
+    let mut x: array<f32, 40> = [0.0; 40]
+    let mut y: array<f32, 40> = [0.0; 40]
+    let mut z: array<f32, 1> = [0.0]
+    for i in 0 to 40 {
+        x[i] = -1.00048828125
+    }
+    z[0] = 1.000244140625
+    split_plain(&z[0], &x[0], &y[0], 1)
+    if y[0] != 0.0 {
+        return 4
+    }
+    # x[i - 1] feeds the second tap: put it where the product cancels.
+    for i in 0 to 20 {
+        x[i * 2] = 1.000244140625
+    }
+    z[0] = 1.000244140625
+    split_auto(&z[0], &x[0], &y[0], 40)
+    let mut k: i32 = 1
+    while k < 40 {
+        if y[k] != 0.0 {
+            return 5
+        }
+        k = k + 2
+    }
+    return 0
+}
+
+function main() -> i32 {
+    if rounded() != 0 {
+        return rounded()
+    }
+    let mut x: array<f32, 100> = [0.0; 100]
+    let mut a: array<f32, 100> = [0.0; 100]
+    let mut b: array<f32, 100> = [0.0; 100]
+    let mut za: array<f32, 2> = [0.0; 2]
+    let mut zb: array<f32, 2> = [0.0; 2]
+    for i in 0 to 100 {
+        x[i] = ((i * 7 % 13) as f32) * 0.1 - 0.5
+    }
+    checked(za, x, a, 100)
+    raw(&zb[0], &x[0], &b[0], 100)
+    for i in 0 to 100 {
+        if a[i] != b[i] {
+            return 1
+        }
+    }
+    za[0] = 0.0
+    za[1] = 0.0
+    zb[0] = 0.0
+    zb[1] = 0.0
+    checked_bq(za, x, a, 100)
+    raw_bq(&zb[0], &x[0], &b[0], 100)
+    for i in 0 to 100 {
+        if a[i] != b[i] {
+            return 2
+        }
+    }
+    let mut step: array<f64, 200> = [0.0; 200]
+    let mut y: array<f64, 200> = [0.0; 200]
+    let mut phase: array<f64, 1> = [0.0]
+    for i in 0 to 200 {
+        step[i] = 0.01373
+    }
+    tone(&phase[0], &step[0], &y[0], 200)
+    let mut at: f64 = 0.0
+    for i in 0 to 200 {
+        let d: f64 = y[i] - sin(at * 6.283185307179586)
+        if d > 0.000005 or d < -0.000005 {
+            return 3
+        }
+        at = at + 0.01373
+        if at >= 1.0 {
+            at = at - 1.0
+        }
+    }
+    return 0
+}

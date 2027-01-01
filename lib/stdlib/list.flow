@@ -1,0 +1,100 @@
+# @module stdlib.list
+# @means  List<T>, a growable array of any type.
+#
+#   import std.list { List, list_new }
+#
+#   let mut xs: List<i32> = list_new<i32>()
+#   defer xs.release()
+#   xs.push(3)
+#   println(xs.get(0), xs.len)
+#
+# get and set stop the program when the index is outside the list, and pop
+# stops it when the list is empty. To walk a list, count to `len`, or name
+# its items:
+#
+#   let s: &[i32] = xs.items()
+#   for x in s { println(x) }
+#
+# The fixed-type containers of std.collections stay as they are.
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function memcpy(dst: ptr<u8>, src: ptr<u8>, n: i64) -> ptr<u8>
+    function puts(s: string) -> i32
+    function exit(code: i32) -> void
+}
+
+export struct List<T> {
+    data: ptr<T>,
+    len: i32,
+    cap: i32
+}
+
+# An empty list. It takes no memory until the first push.
+export function list_new<T>() -> List<T> {
+    return List<T> { data: null, len: 0, cap: 0 }
+}
+
+impl<T> List<T> {
+    function check(self, i: i32) {
+        if i < 0 or i >= self.len {
+            puts("list: index out of range")
+            exit(1)
+        }
+    }
+
+    # Room for n items in all.
+    function reserve(&self, n: i32) {
+        if n <= self.cap { return }
+        let mut cap: i32 = self.cap * 2
+        if cap < 8 { cap = 8 }
+        if cap < n { cap = n }
+        let data: ptr<T> = malloc((cap as i64) * sizeof<T>()) as ptr<T>
+        if data == null {
+            puts("list: out of memory")
+            exit(1)
+        }
+        if self.len > 0 {
+            memcpy(data as ptr<u8>, self.data as ptr<u8>, (self.len as i64) * sizeof<T>())
+        }
+        free(self.data as ptr<u8>)
+        self.data = data
+        self.cap = cap
+    }
+
+    function push(&self, x: T) {
+        if self.len == self.cap { self.reserve(self.len + 1) }
+        self.data[self.len] = x
+        self.len = self.len + 1
+    }
+
+    function get(self, i: i32) -> T {
+        self.check(i)
+        return self.data[i]
+    }
+
+    function set(&self, i: i32, x: T) {
+        self.check(i)
+        self.data[i] = x
+    }
+
+    # The last item, taken off the list.
+    function pop(&self) -> T {
+        self.check(self.len - 1)
+        self.len = self.len - 1
+        return self.data[self.len]
+    }
+
+    # The items as a slice. It is valid until the list grows.
+    function items(self) -> &[T] {
+        return self.data[0..self.len]
+    }
+
+    function release(&self) {
+        free(self.data as ptr<u8>)
+        self.data = null
+        self.len = 0
+        self.cap = 0
+    }
+}

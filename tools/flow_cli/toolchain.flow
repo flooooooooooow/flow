@@ -1126,11 +1126,7 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     # Separate emission from native compilation. Only the job order below
     # determines archive member order, independent of worker completion.
     let mut jobs: i32 = s_atoi(env("FLOW_RUNTIME_JOBS"), 4)
-    if jobs < 1 {
-        jobs = 1
-    } elif jobs > 32 {
-        jobs = 32
-    }
+    jobs = job_budget(if jobs > 32 { 32 } else { jobs })
     let count: i32 = sl_len(flow_srcs) + sl_len(c_srcs)
     let emit: ptr<ptr<ProcCmd>> = malloc(((count + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
     let native: ptr<ptr<ProcCmd>> = malloc(((count + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
@@ -1186,6 +1182,7 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     let dkey: ptr<Fnv> = fnv_start(14695981039346656037)
     fnv_file(dkey, driver)
     fnv_str(dkey, env("FLOW_PROFILE") + "\n" + env("FLOWC_SAFETY") + "\n" + env("FLOWC_CHECKS") + "\n" + env("FLOWC_DEBUG_INFO"))
+    fnv_str(dkey, "\n" + env("FLOWC_PERMISSIVE_EFFECTS") + "\n" + env("FLOWC_STRICT_EFFECTS") + "\n" + env("FLOWC_SYMBOL_KEY"))
     let unemitted: ptr<ptr<ProcCmd>> = malloc(((count + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
     let unemitted_logs: ptr<ProcStrs> = sl_new()
     let unemitted_keys: ptr<ProcStrs> = sl_new()

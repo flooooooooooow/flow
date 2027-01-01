@@ -1,0 +1,13 @@
+function id<T>(x: T) -> T { return x }
+enum Result<T, E> { Ok(T), Err(E) }
+function f() -> Result<i32, i32> { return Result.Ok(1) }
+function main() -> i32 {
+    let v = id(id(3))     println(zz)
+    match f() { Result.Ok(a) => { println(a) }, Result.Err(e) => { println(yy) } }
+    match f() {
+        Result.Ok(a) => { println(id(id(a)) + ww) },
+        Result.Err(e) => { let q: i32 = "s" println(vv) },
+    }
+    println(id(id(1)), "uu # ", uu)
+    return 0
+}

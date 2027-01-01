@@ -38,6 +38,24 @@ function members() -> string {
     return read_text(t_out())
 }
 
+# The symbol table of every member reads, so no member is garbage.
+function archive_links() -> bool {
+    let c: ptr<ProcCmd> = t_cmd(sl_of2("nm", rt_archive()))
+    let _r: i32 = t_run(c)
+    return t_rc() == 0 and s_contains(read_text(t_out()), "flow_")
+}
+
+# Never more jobs than cores, and fewer when memory is short.
+function budget() -> i32 {
+    if job_limit(8, 4, -1) != 4 { return T_FAIL }
+    if job_limit(8, 16, 1024) != 4 { return T_FAIL }
+    if job_limit(8, 16, 10) != 1 { return T_FAIL }
+    if job_limit(0, 4, 4096) != 1 { return T_FAIL }
+    if job_limit(2, 64, 65536) != 2 { return T_FAIL }
+    if cpu_count() < 1 { return T_FAIL }
+    return T_PASS
+}
+
 function runtime_objects() -> i32 {
     if t_need_cc() != T_PASS {
         return T_SKIP
@@ -89,6 +107,31 @@ function runtime_objects() -> i32 {
         outln("objects after a header edit: " + s_itoa(objects(root)) + " from " + s_itoa(count))
         return T_FAIL
     }
+
+    # A damaged object is compiled again, and the archive is whole.
+    let kept: ptr<ProcStrs> = glob_suffix(root + "/build/flowc_runtime/obj", ".o")
+    let mut k: i32 = 0
+    while k < sl_len(kept) {
+        let _g: bool = write_text(sl_get(kept, k), "not an object")
+        k = k + 1
+    }
+    rm_rf(path_dirname(rt_archive()))
+    if not build(root, host, "4") { return T_FAIL }
+    if not s_eq(members(), one) or not archive_links() { return T_FAIL }
+
+    # A new C flag compiles every object again.
+    let before: i32 = objects(root)
+    env_set("FLOW_CFLAGS", "-DFLOW_TEST_NEW_FLAG")
+    let flagged: bool = build(root, host, "4")
+    env_unset("FLOW_CFLAGS")
+    if not flagged or objects(root) != before + count {
+        outln("objects after a new flag: " + s_itoa(objects(root)) + " from " + s_itoa(before))
+        return T_FAIL
+    }
+
+    # A header that is gone fails the build; the old archive does not answer.
+    rm_f(header)
+    if build(root, host, "4") or is_file(rt_archive()) { return T_FAIL }
     return T_PASS
 }
 
@@ -218,6 +261,7 @@ function main() -> i32 {
     t_start()
     t_end("cached_by_source_and_header", runtime_objects())
     t_end("pruned_to_the_limit", pruned())
+    t_end("job_budget", budget())
     t_end("logs_environment_and_two_publishers", publishers())
     t_done()
     return 0

@@ -569,6 +569,10 @@
 9 item {"label": "str_utf8_at", "kind": 3, "detail": "(s: string, i: i32) -> i32", "documentation": "The code point of the UTF-8 sequence at `s[i]`, or -1 when the bytes\nthere are not valid UTF-8.\n\nstdlib: lib/stdlib/string.flow"}
 9 item {"label": "str_is_unicode_ws", "kind": 3, "detail": "(c: i32) -> bool", "documentation": "True for the 25 code points that Unicode gives the White_Space property.\n\nstdlib: lib/stdlib/string.flow"}
 9 item {"label": "str_next_word", "kind": 3, "detail": "(s: string, from: i32) -> Word", "documentation": "The first word at or after byte `from`. Words are separated by Unicode\nwhite space. Bytes that are not valid UTF-8 belong to a word.\n\n    let mut w: Word = str_next_word(line, 0)\n    while w.found {\n        use(line, w.start, w.end)\n        w = str_next_word(line, w.end)\n    }\n\nstdlib: lib/stdlib/string.flow"}
+9 item {"label": "slice", "kind": 3, "detail": "(s: string, start: i32, end: i32) -> string", "documentation": "The bytes from `start` up to `end`. Positions outside s mean its ends.\n\nstdlib: lib/stdlib/strings.flow"}
+9 item {"label": "starts_with", "kind": 3, "detail": "(s: string, part: string) -> bool", "documentation": "stdlib: lib/stdlib/strings.flow"}
+9 item {"label": "same_word", "kind": 3, "detail": "(a: string, b: string) -> bool", "documentation": "True when a and b differ at most in the case of ASCII letters.\n\nstdlib: lib/stdlib/strings.flow"}
+9 item {"label": "split", "kind": 3, "detail": "(s: string, by: string) -> List<string>", "documentation": "The parts of s between the separators, empty ones too. The list and its\nstrings are the caller's.\n\nstdlib: lib/stdlib/strings.flow"}
 9 item {"label": "stdio_captured", "kind": 3, "detail": "() -> string", "documentation": "Everything written through the CaptureStdio that is installed.\n\nstdlib: lib/stdlib/sys.flow"}
 9 end ]}
 {"jsonrpc": "2.0", "id": 10, "result": [
@@ -688,6 +692,8 @@
 11 item {"label": "fanout2_f32", "kind": 3, "detail": "(f: (f32) -> f32, g: (f32) -> f32, a: f32) -> Fanout2_f32", "documentation": "stdlib: lib/stdlib/orchestrate.flow"}
 11 item {"label": "fanout3_f32", "kind": 3, "detail": "(f: (f32) -> f32, g: (f32) -> f32, h: (f32) -> f32, a: f32) -> Fanout3_f32", "documentation": "stdlib: lib/stdlib/orchestrate.flow"}
 11 item {"label": "fanout2_result_i32", "kind": 3, "detail": "(f: (i32) -> Result_i32_string, g: (i32) -> Result_i32_string, a: i32) -> Fanout2_Result_i32", "documentation": "Runs both branches and keeps both results; the caller picks a join.\n\nstdlib: lib/stdlib/orchestrate.flow"}
+11 item {"label": "find_from", "kind": 3, "detail": "(s: string, part: string, start: i32) -> i32", "documentation": "Where `part` first starts at or after `start`, or -1.\n\nstdlib: lib/stdlib/strings.flow"}
+11 item {"label": "find", "kind": 3, "detail": "(s: string, part: string) -> i32", "documentation": "stdlib: lib/stdlib/strings.flow"}
 11 end ]}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///t/const_effect.flow", "diagnostics": []}}
 {"jsonrpc": "2.0", "id": 12, "result": [

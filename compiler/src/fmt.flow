@@ -20,6 +20,7 @@
 # tracked .flow file.
 
 import .token {
+    TOK_SHR,
     Token, Lexer,
     TOK_EOF, TOK_IDENT, TOK_KEYWORD, TOK_INT, TOK_FLOAT, TOK_STRING,
     TOK_LPAREN, TOK_RPAREN, TOK_LBRACE, TOK_RBRACE, TOK_LBRACK, TOK_RBRACK,
@@ -359,6 +360,10 @@ function flowc_fmt_space(els: ptr<i32>, a: i32, b: i32, had: i32, top: i32) -> i
     let bk: i32 = els[b * FMT_REC + FMT_KIND]
     if ak == TOK_ERROR or bk == TOK_ERROR or ak == TOK_CLAIM or bk == TOK_CLAIM {
         return had
+    }
+    # `&=`, `|=`, `^=`, `<<=` and `>>=` are two tokens that stay together.
+    if had == 0 and bk == TOK_EQ and (ak == TOK_AMP or ak == TOK_BAR or ak == TOK_CARET or ak == TOK_SHL or ak == TOK_SHR) {
+        return 0
     }
     if bk == TOK_COMMA or bk == TOK_SEMI {
         return 0
