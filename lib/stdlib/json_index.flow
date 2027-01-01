@@ -29,7 +29,6 @@ import std.bits { bits_ctz64, bits_popcount64 }
 extern {
     function malloc(size: i64) -> ptr<void>
     function free(p: ptr<void>) -> void
-    function memcpy(dst: ptr<void>, src: ptr<void>, n: i64) -> ptr<void>
 }
 
 # After ji_more or ji_need a reader may look this many places ahead.
@@ -37,10 +36,10 @@ export const JSON_INDEX_AHEAD: i32 = 8
 const JI_ROOM: i32 = 8192
 
 export struct JsonIndex {
-    src: ptr<u8>,
+    src: span<u8>,
     n: i32,
     # The places: `count` are known and the reader is at `head`.
-    at: ptr<i32>,
+    at: span<mut i32>,
     head: i32,
     count: i32,
     # The next 64 bytes to look at, and what the last ones left open.
@@ -63,10 +62,11 @@ function ji_escaped(ix: ptr<JsonIndex>, backslashes: u64) -> u64 {
     return (even ^ (sum << 1)) & follows
 }
 
-# Find the places in the 64 bytes at p, which are at offset `base`.
+# Find the places in the 64 bytes of `text` from `from`, which are at offset
+# `base` of the whole.
 @always_inline
-function ji_block(ix: ptr<JsonIndex>, p: ptr<u8>, base: i32) {
-    let v = vec_load<vec64<u8>>(p)
+function ji_block(ix: ptr<JsonIndex>, text: span<u8>, from: i32, base: i32) {
+    let v = vec_load<vec64<u8>>(text, from)
     let backslashes: u64 = vec_mask(v == (92 as vec64<u8>))
     let mut quotes: u64 = vec_mask(v == (34 as vec64<u8>))
     if (backslashes | ix.escaped) != 0 { quotes = quotes & (ji_escaped(ix, backslashes) ^ 0xFFFFFFFFFFFFFFFF) }
@@ -92,12 +92,13 @@ function ji_block(ix: ptr<JsonIndex>, p: ptr<u8>, base: i32) {
     let mut found: u64 = (marks & outside) | quotes | starts
 
     # Eight at a time. The ones too many are written over by the next block.
-    let at: ptr<i32> = ix.at + ix.count
+    let at: i32 = ix.count
     let total: i32 = bits_popcount64(found)
     let mut k: i32 = 0
     while k < total {
+        let eight: span<mut i32> = ix.at[at + k..at + k + 8]
         for j in 0 to 8 {
-            at[k + j] = base + bits_ctz64(found)
+            eight[j] = base + bits_ctz64(found)
             found = found & (found - 1)
         }
         k = k + 8
@@ -113,13 +114,13 @@ function ji_fill(ix: ptr<JsonIndex>) {
     ix.head = 0
     ix.count = left
     while ix.count < JI_ROOM and ix.block + 64 <= ix.n {
-        ji_block(ix, ix.src + ix.block, ix.block)
+        ji_block(ix, ix.src, ix.block, ix.block)
         ix.block = ix.block + 64
     }
     if ix.count < JI_ROOM and ix.block < ix.n {
         let mut last: [u8; 64] = [32; 64]
-        memcpy(&last[0], ix.src + ix.block, (ix.n - ix.block) as i64)
-        ji_block(ix, &last[0], ix.block)
+        for i in ix.block to ix.n { last[i - ix.block] = ix.src[i] }
+        ji_block(ix, last, 0, ix.block)
         ix.block = ix.n
     }
     # Past the end every place is n.
@@ -128,9 +129,10 @@ function ji_fill(ix: ptr<JsonIndex>) {
 
 # The index of the n bytes at src. The bytes have to stay until it is closed.
 export function json_index(src: ptr<u8>, n: i32) -> JsonIndex {
+    let room: ptr<i32> = malloc(((JI_ROOM + 128) as i64) * 4)
     let mut ix: JsonIndex = JsonIndex {
-        src: src, n: n,
-        at: malloc(((JI_ROOM + 128) as i64) * 4) as ptr<i32>,
+        src: src[0..n], n: n,
+        at: room[0..JI_ROOM + 128],
         head: 0, count: 0, block: 0, escaped: 0, inside: 0, in_run: 0
     }
     ji_fill(&ix)
@@ -164,4 +166,4 @@ export function ji_byte(ix: ptr<JsonIndex>, k: i32) -> u8 {
 @always_inline
 export function ji_skip(ix: ptr<JsonIndex>, k: i32) -> void { ix.head = ix.head + k }
 
-export function ji_close(ix: ptr<JsonIndex>) -> void { free(ix.at) }
+export function ji_close(ix: ptr<JsonIndex>) -> void { free(&ix.at[0]) }
