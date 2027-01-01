@@ -1,0 +1,89 @@
+# Read a file as blocks of whole lines.
+#
+#   let mut r: LineBlocks = line_blocks(fd, 262144)
+#   let mut block: span<u8> = next_block(&r)
+#   while block.len > 0 {
+#       ...
+#       block = next_block(&r)
+#   }
+#
+# Every block ends after a newline, except the last one of a file that has no
+# newline at its end. A block is valid until the next call. The buffer is a
+# span the program owns. It stays in the processor's cache, and the kernel
+# copies into it, so no page of the file is mapped. A line longer than the
+# buffer doubles it.
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function realloc(p: ptr<u8>, size: i64) -> ptr<u8>
+    function memmove(dst: ptr<u8>, src: ptr<u8>, n: i64) -> ptr<u8>
+    function read(fd: i32, buf: ptr<u8>, n: i64) -> i64
+}
+
+export struct LineBlocks {
+    fd: i32,
+    buf: span<mut u8>,
+    # The bytes after the last block: buf[start .. end].
+    start: i32,
+    end: i32,
+    done: bool,
+    # A read failed, or a line did not fit in memory.
+    failed: bool
+}
+
+export function line_blocks(fd: i32, size: i32) -> LineBlocks {
+    let p: ptr<u8> = malloc(size as i64)
+    let room: i32 = if p == null { 0 } else { size }
+    return LineBlocks { fd: fd, buf: p[0..room], start: 0, end: 0, done: false, failed: p == null }
+}
+
+# Twice the room. A span holds fewer than 2^31 bytes.
+function grow(r: ptr<LineBlocks>) -> bool {
+    if r.buf.len > 1073741823 { return false }
+    let size: i32 = r.buf.len * 2
+    let p: ptr<u8> = realloc(&r.buf[0], size as i64)
+    if p == null { return false }
+    r.buf = p[0..size]
+    return true
+}
+
+# The next whole lines, or an empty span at the end of the file.
+export function next_block(r: ptr<LineBlocks>) -> span<u8> {
+    let none: span<u8> = r.buf[0..0]
+    if r.failed { return none }
+    # The start of a line that the last block cut off moves to the front.
+    let mut have: i32 = r.end - r.start
+    if have > 0 and r.start > 0 {
+        let rest: span<u8> = r.buf[r.start..r.end]
+        memmove(&r.buf[0], &rest[0], have as i64)
+    }
+    r.start = 0
+    r.end = have
+    while not r.done {
+        if have == r.buf.len and not grow(r) {
+            r.failed = true
+            return none
+        }
+        let room: span<mut u8> = r.buf[have..r.buf.len]
+        let got: i64 = read(r.fd, &room[0], room.len as i64)
+        if got < 0 {
+            r.failed = true
+            return none
+        }
+        if got == 0 {
+            r.done = true
+        } else {
+            let fresh: i32 = have
+            have = have + (got as i32)
+            r.end = have
+            let mut cut: i32 = have
+            while cut > fresh and r.buf[cut - 1] != 10 { cut = cut - 1 }
+            if cut > fresh {
+                r.start = cut
+                return r.buf[0..cut]
+            }
+        }
+    }
+    r.start = have
+    return r.buf[0..have]
+}
