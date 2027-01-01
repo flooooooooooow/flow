@@ -22,6 +22,10 @@ Times include starting the program and loading the file. In the decimals row
 Flow maps the file and Blood reads it into a buffer. Over 20 passes the loading
 is a small part, so that row compares the parsers.
 
+The Flow JSON walk program has changed since these runs. It now hashes with the
+same byte loop as Blood and decodes escaped strings into a buffer first. The
+"Walk of the 3.3 MB document" row predates that change and needs a new run.
+
 The runner is a shared machine. Contention can correlate successive pairs, so
 the intervals are descriptive.
 

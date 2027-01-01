@@ -144,11 +144,11 @@
 </ul>
 <!-- next: bench -->
 <h3>Blood's own programs against Flow's, on a rented AMD EPYC</h3>
-<div class="claims claims-wide">{{x86}}<p>medians of 20 alternating pairs, both sides built for x86-64-v3. a second run named the same leader in every row. <a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-x86-a">every pair and version</a>.</p></div>
+<div class="claims claims-wide">{{x86}}<p>medians of 20 alternating pairs, both sides built for x86-64-v3. a second run named the same leader in every row. <a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-x86-a">every pair and version</a>. the document walk row predates a change to the Flow program and needs a new run.</p></div>
 <h3>Historical results on one Mac</h3>
 <div class="claims">{{claims}}</div>
 <ul class="vs-why">
-  <li><a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31">every pair, input and command</a> behind the ms rows. Blood is ahead on regex there. Flow is ahead on both queries and on <a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-decimals">decimals</a>. the Mac was busy.</li>
+  <li><a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31">every pair, input and command</a> behind the ms rows. Blood is ahead on regex there. Flow is ahead on both queries and on <a href="https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-decimals">decimals</a>. the Mac was busy. the document walk row predates a change to the Flow program and needs a new run.</li>
   <li>Flow maps the decimals file and Blood reads it into a buffer. over twenty passes that hardly counts. there the two parsers are level on the Mac, and blood's is 8% ahead of the MLIR build on the EPYC.</li>
   <li>two leads came out smaller here, simdjson and libjpeg-turbo. two came out larger, and ripgrep held.</li>
   <li>blood's benchmark repo names a cloud AMD EPYC and this is an M4 Max, which moves all five.</li>
