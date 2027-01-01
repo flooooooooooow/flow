@@ -1,0 +1,42 @@
+# `%` of integers stays an integer whatever a variable of the same name is
+# elsewhere in the file (#2808).
+const RAYS: i32 = 7
+
+function first(p: ptr<f64>) -> f64 {
+    let a: f64 = p[0]
+    let d: f64 = a + 0.5
+    return d
+}
+
+# A loop variable, as an index and as a value.
+function spin(xs: ptr<i32>) -> i32 {
+    let mut t = 0
+    for a in 0 to RAYS {
+        for d in -2 to 3 { t = t + xs[((a + d) + RAYS * 2) % RAYS] }
+    }
+    return t
+}
+
+# A loop that hides a float of its own function.
+function hidden() -> i32 {
+    let a: f64 = 9.5
+    let mut t = a as i32
+    for a in 0 to 5 { t = t + (a % 3) / 2 }
+    return t
+}
+
+# Floats are still floats.
+function wrap(x: f64) -> f64 {
+    let y = x + 1.0
+    return y % 2.0
+}
+
+function main() -> i32 {
+    let xs: array<i32, 7> = [1, 1, 1, 1, 1, 1, 1]
+    if spin(&xs[0]) != 35 { return 1 }
+    if hidden() != 10 { return 2 }
+    if wrap(6.5) != 1.5 { return 3 }
+    let f: array<f64, 1> = [1.0]
+    if first(&f[0]) != 1.5 { return 4 }
+    return 0
+}
