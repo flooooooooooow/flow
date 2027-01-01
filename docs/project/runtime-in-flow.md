@@ -82,7 +82,10 @@ kernels, the Win64 context switch, and the Flow
 modules that sit on them. It builds through the native MinGW toolchain with
 winpthreads and Winsock. Netpoll uses `WSAPoll` and watches sockets only. A
 fiber that waits on a socket polls and yields. TLS, GPU, audio and
-Python modules are excluded. Unresolved runtime calls fail at link time.
+Python modules are excluded. TLS is outside the acceptance list of
+[#2181](https://github.com/flooooooooooow/flow/issues/2181) and is not ported.
+Netpoll does not take pipes on Windows; `fiber_netpoll` uses a loopback
+socket pair there. Unresolved runtime calls fail at link time.
 
 The `Windows compiler qualification` workflow runs the thread, channel, fiber,
 netpoll, socket and archive link tests on a Windows runner, on C and MLIR.
