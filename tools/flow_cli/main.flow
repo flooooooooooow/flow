@@ -422,12 +422,15 @@ function dispatch(c: string, args: ptr<ProcStrs>) -> i32 {
         return gpu_report(args)
     } elif is(c, "gpu-tune") {
         return gpu_tune(args)
-    } elif is(c, "help") {
+    } elif is(c, "help") or is(c, "--help") or is(c, "-h") {
         show_help()
         return 0
     }
-    show_help()
-    return 0
+    error("There is no command '" + c + "'. `flow help` lists them.")
+    if s_ends(c, ".flow") {
+        errln("  To run a program: flow run " + c)
+    }
+    return 2
 }
 
 function main() -> i32 {

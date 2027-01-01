@@ -1,0 +1,1 @@
+- A command `flow` does not have exits 2.
