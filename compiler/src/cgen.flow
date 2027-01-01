@@ -10157,7 +10157,7 @@ function flowc_cgen_emit_fat_thunks(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         }
         if which == 1 and arena.nodes[i].kind == AST_IDENT {
             let cand: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[i].name_start, arena.nodes[i].name_end)
-            if cand != AST_NONE and arena.nodes[cand].name_start >= 0 and arena.nodes[cand].ival == 0 and arena.nodes[cand].c != AST_NONE and flowc_cgen_count_overloads(arena, src, arena.nodes[cand].name_start, arena.nodes[cand].name_end) == 1 and flowc_cgen_is_libc_fn(arena, src, cand) == 0 {
+            if cand != AST_NONE and arena.nodes[cand].name_start >= 0 and arena.nodes[cand].ival == 0 and arena.nodes[cand].c != AST_NONE and flowc_cgen_count_overloads(arena, src, arena.nodes[cand].name_start, arena.nodes[cand].name_end) == 1 and (flowc_cgen_is_libc_fn(arena, src, cand) == 0 or flowc_cgen_is_math_name(src, arena.nodes[cand].name_start, arena.nodes[cand].name_end) == 1) {
                 # The first identifier naming the function emits it.
                 let mut j: i32 = 0
                 let mut seen: i32 = 0

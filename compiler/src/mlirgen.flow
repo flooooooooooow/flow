@@ -12818,6 +12818,8 @@ function mlg_lambda_fn_ft(m: ptr<Mlg>, f: i32) -> i32 {
     return t
 }
 
+function mlg_expr_uses_name(m: ptr<Mlg>, id: i32, ns: i32, ne: i32) -> i32
+
 # Python generate_var_decl.
 function mlg_u8_integer_literal(m: ptr<Mlg>, e: i32) -> i32 {
     if mlg_kind(m, e) == AST_INT { return 1 }
@@ -12883,6 +12885,11 @@ function mlg_emit_let(m: ptr<Mlg>, st: i32) {
             ty = mlg_lambda_fn_ft(m, init)
         }
         mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), mlg_clo_mt(m, st), ty, lv)
+        return
+    }
+    if ty == FT_AUTO and mlg_kind(m, init) == AST_ARRAY_LIT and mlg_expr_uses_name(m, init, mlg_ns(m, st), mlg_ne(m, st)) == 1 {
+        # The literal's type would be read through the new name (#2517).
+        mlg_refuse(m, st, "an array literal that reads the name it declares; use another name")
         return
     }
     if ty == FT_AUTO {
