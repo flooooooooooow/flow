@@ -7,6 +7,8 @@ All notable changes to FLOW will be documented in this file.
 - MLIR backend: a pointer into a const array that comes back from a function value stays valid (#2722).
   The array was copied to the caller's frame. It is now copied to static storage when the result can
   carry a pointer.
+- MLIR backend: adding to an address expression such as `&a[0] + n` moves `n` elements (#2702). It moved
+  `n` bytes.
 - Compiler: in a program of several modules, a call is typed by the function it calls (#2636). `mk(7).v`
   had the type it has in the first overload declared, and a call of a function had the result type of a
   function of the same name in another file. A bundle build of one
@@ -15,8 +17,6 @@ All notable changes to FLOW will be documented in this file.
   `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
 - MLIR backend: a loop counter combined with a 64-bit or 128-bit value gives a result of that width.
   `big + i` and `(1 as u64) << i` were computed in 32 bits.
-- MLIR backend: adding to an address expression such as `&a[0] + n` moves `n` elements (#2702). It moved
-  `n` bytes.
 
 ## [2.1.0] - 2026-12-31
 
