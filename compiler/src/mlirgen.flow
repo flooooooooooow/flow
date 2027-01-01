@@ -11343,8 +11343,10 @@ function mlg_emit_record_update(m: ptr<Mlg>, e: i32) -> i32 {
             # The field takes the array itself.
             v = mlg_emit_llarr_value(m, val_e, mlg_field_member_mt(m, sf))
         } else {
-            v = mlg_emit_expr(m, val_e)
-            let vt: i32 = mlg_expr_mt(m, val_e)
+            # An array or null for a span field converts to it.
+            let to_span: bool = sf != AST_NONE and mlg_ft_is_span(m, m[0].arena.nodes[sf].a) == 1
+            v = if to_span { mlg_emit_as_span(m, val_e) } else { mlg_emit_expr(m, val_e) }
+            let vt: i32 = if to_span { mlg_val_mt(m, v, val_e) } else { mlg_expr_mt(m, val_e) }
             let mut ft: i32 = vt
             if sf != AST_NONE {
                 ft = mlg_ft_to_mt(m, m[0].arena.nodes[sf].a, f)
