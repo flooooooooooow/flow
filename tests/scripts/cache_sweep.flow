@@ -13,6 +13,8 @@ function check_sweep() -> i32 {
         return T_FAIL
     }
     let old: string = dir + "/aa.ast"
+    let checked: string = dir + "/bb.check"
+    let _k: bool = write_text(checked, "0123456789")
     let other: string = dir + "/notes.txt"
     if not write_text(old, "0123456789") or not write_text(other, "0123456789") {
         return T_FAIL
@@ -25,6 +27,7 @@ function check_sweep() -> i32 {
     ok = a_true("a new record is kept", is_file(old)) and ok
     cache_sweep_dir(dir, made + 5 * HOUR_NS, 5)
     ok = a_true("an old record goes", not is_file(old)) and ok
+    ok = a_true("an old check record goes", not is_file(checked)) and ok
     ok = a_true("another file stays", is_file(other)) and ok
     return if ok { T_PASS } else { T_FAIL }
 }

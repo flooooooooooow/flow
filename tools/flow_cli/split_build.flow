@@ -338,8 +338,10 @@ export function split_compile(lp: string, cache: string, cflags: ptr<ProcStrs>, 
         i = i + 1
     }
     if misses > 0 and not sb_all_ok(run_pool(builds, build_logs, jobs), build_logs) {
+        job_done()
         return null
     }
+    job_done()
     i = 0
     while i < misses {
         # A rename within the cache directory publishes the object whole.

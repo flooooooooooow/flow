@@ -1,0 +1,78 @@
+# Proof for #2593: the job count follows the cores, the free memory and make.
+# The make cases run a real `make`, whose jobserver the probe reads.
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function limits() -> i32 {
+    if flowc_jobs_limit(8, 4, -1 as i64) != 4 { return T_FAIL }
+    if flowc_jobs_limit(8, 16, 1024 as i64) != 4 { return T_FAIL }
+    if flowc_jobs_limit(8, 16, 10 as i64) != 1 { return T_FAIL }
+    if flowc_jobs_limit(0, 4, 4096 as i64) != 1 { return T_FAIL }
+    if flowc_jobs_limit(2, 64, 65536 as i64) != 2 { return T_FAIL }
+    if flowc_jobs_cores() < 1 { return T_FAIL }
+    return T_PASS
+}
+
+# What `make FLAGS` lets a probe run, asking for 8 jobs twice.
+function under_make(dir: string, probe: string, flags: string) -> string {
+    let rule: string = "all:\n\t+@" + probe + "\n"
+    if not write_text(dir + "/Makefile", rule) {
+        return ""
+    }
+    let argv: ptr<ProcStrs> = sl_of3("make", "-s", "-C")
+    sl_push(argv, dir)
+    if s_len(flags) > 0 {
+        sl_push(argv, flags)
+    }
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    let _r: i32 = t_run(c)
+    if t_rc() != 0 {
+        outln(read_text(t_out()) + read_text(t_err()))
+        return ""
+    }
+    return s_chomp_all(read_text(t_out()))
+}
+
+function follows_make() -> i32 {
+    if s_eq(uname_s(), "Windows") or not have("make") {
+        return T_SKIP
+    }
+    let mut text: string = "import \"tools/flow_cli/sys.flow\"\n\nfunction main() -> i32 {\n"
+    text = text + "    let first: i32 = job_budget(8)\n    job_done()\n    let again: i32 = job_budget(8)\n    job_done()\n"
+    text = text + "    outln(s_itoa(first) + \" \" + s_itoa(again))\n    return 0\n}\n"
+    let _m: bool = mkdir_p("build/job_probe")
+    if not write_text("build/job_probe/probe.flow", text) { return T_FAIL }
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(argv, "build/job_probe/probe.flow")
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    let _r: i32 = t_run(c)
+    if t_rc() != 0 {
+        outln(read_text(t_out()) + read_text(t_err()))
+        return T_FAIL
+    }
+    let probe: string = s_chomp_all(read_text(t_out()))
+    let dir: string = t_tmp() + "/jobs"
+    let _d: bool = mkdir_p(dir)
+    let cores: i32 = flowc_jobs_cores()
+    let two: i32 = if cores < 2 { 1 } else { 2 }
+    let both: string = s_itoa(two) + " " + s_itoa(two)
+    # The tokens are given back, so the second ask gets the same.
+    if not s_eq(under_make(dir, probe, "-j2"), both) { return T_FAIL }
+    env_set("MAKEFLAGS", "-j1")
+    let alone: ptr<ProcCmd> = t_cmd(sl_of1(probe))
+    let _a: i32 = t_run(alone)
+    env_unset("MAKEFLAGS")
+    if not s_eq(s_chomp_all(read_text(t_out())), "1 1") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("job_budget")
+    t_start()
+    t_end("cores_and_memory", limits())
+    t_end("make_jobserver_and_j", follows_make())
+    t_done()
+    return 0
+}

@@ -1051,6 +1051,10 @@
           "path": "project/compile-profile.md"
         },
         {
+          "label": "Build caches",
+          "path": "project/build-caches.md"
+        },
+        {
           "label": "Runtime primitive attribution",
           "path": "project/runtime-primitive-attribution.md"
         },

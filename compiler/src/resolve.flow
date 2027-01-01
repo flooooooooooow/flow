@@ -16,6 +16,7 @@ import .ast {
     AST_RETURN, AST_BINOP, AST_ENUM, AST_IF_EXPR, flowc_ast_enum_of_const, AST_DEPLOY
 }
 import .proof_lower { flowc_proof_erase }
+import .jobs { flowc_jobs_budget, flowc_jobs_done }
 import .lexer { flowc_lexer_new, flowc_lexer_next, Lexer }
 import .token { TOK_MINUS, TOK_EQEQ, TOK_NE, TOK_EOF, TOK_STRING, Token }
 import .parser {
@@ -5934,9 +5935,6 @@ function flowc_eru_close() -> i32 {
 extern int fork(void);
 extern int waitpid(int, int *, int);
 extern int dup2(int, int);
-#ifdef __APPLE__
-extern int sysctlbyname(const char *, void *, size_t *, void *, size_t);
-#endif
 #ifndef MAP_NORESERVE
 #define MAP_NORESERVE 0
 #endif
@@ -5980,63 +5978,12 @@ int32_t flowc_par_wait(int32_t pid, int32_t k, int32_t replay) {
   return code;
 }
 void flowc_par_exit(int32_t code) { fflush(0); _Exit(code); }
-/* The cores the process may use. A cgroup CPU quota is not read. */
-int32_t flowc_par_cores(void) {
-#ifdef __APPLE__
-  int n = 0;
-  size_t len = sizeof n;
-  return sysctlbyname(\"hw.ncpu\", &n, &len, 0, 0) == 0 ? n : 1;
-#else
-  char line[512];
-  int32_t n = 0;
-  FILE *f = fopen(\"/proc/self/status\", \"r\");
-  if (!f) { return 1; }
-  while (fgets(line, sizeof line, f)) {
-    if (strncmp(line, \"Cpus_allowed_list:\", 18) != 0) { continue; }
-    char *p = line + 18;
-    while (*p) {
-      char *q;
-      long a = strtol(p, &q, 10);
-      if (q == p) { break; }
-      long b = a;
-      if (*q == '-') { b = strtol(q + 1, &q, 10); }
-      n += (int32_t)(b - a + 1);
-      p = *q == ',' ? q + 1 : q;
-    }
-  }
-  fclose(f);
-  return n > 0 ? n : 1;
-#endif
-}
-/* Megabytes free for new processes, or -1 when unknown. */
-int64_t flowc_par_free_mb(void) {
-#ifdef __APPLE__
-  int64_t total = 0;
-  int level = 0;
-  size_t a = sizeof total, b = sizeof level;
-  if (sysctlbyname(\"hw.memsize\", &total, &a, 0, 0) != 0) { return -1; }
-  if (sysctlbyname(\"kern.memorystatus_level\", &level, &b, 0, 0) != 0) { return -1; }
-  return total / 1048576 / 100 * level;
-#else
-  char line[256];
-  long long kb = -1;
-  FILE *f = fopen(\"/proc/meminfo\", \"r\");
-  if (!f) { return -1; }
-  while (fgets(line, sizeof line, f)) {
-    if (sscanf(line, \"MemAvailable: %lld\", &kb) == 1) { break; }
-  }
-  fclose(f);
-  return kb < 0 ? -1 : kb / 1024;
-#endif
-}
 #else
 uint8_t *flowc_par_map(int64_t n) { (void)n; return 0; }
 void flowc_par_unmap(uint8_t *p, int64_t n) { (void)p; (void)n; }
 int32_t flowc_par_fork(int32_t k) { (void)k; return -1; }
 int32_t flowc_par_wait(int32_t pid, int32_t k, int32_t replay) { (void)pid; (void)k; (void)replay; return 1; }
 void flowc_par_exit(int32_t code) { (void)code; }
-int32_t flowc_par_cores(void) { return 1; }
-int64_t flowc_par_free_mb(void) { return -1; }
 #endif
 ")
 
@@ -6046,8 +5993,6 @@ extern {
     function flowc_par_fork(k: i32) -> i32
     function flowc_par_wait(pid: i32, k: i32, replay: i32) -> i32
     function flowc_par_exit(code: i32)
-    function flowc_par_cores() -> i32
-    function flowc_par_free_mb() -> i64
 }
 
 # The pieces of the running bundle: one for each module a child emits.
@@ -6101,14 +6046,7 @@ function flowc_par_open(out: ptr<u8>, nmods: i32) {
     if n > 32 {
         n = 32
     }
-    let cores: i32 = flowc_par_cores()
-    if n > cores {
-        n = cores
-    }
-    let free_mb: i64 = flowc_par_free_mb()
-    if free_mb >= 0 and (n as i64) > free_mb / 256 {
-        n = (free_mb / 256) as i32
-    }
+    n = flowc_jobs_budget(n)
     if n < 2 {
         return
     }
@@ -6240,6 +6178,7 @@ function flowc_par_close(written: i32, cap: i32) -> i32 {
         flowc_par_unmap(mem, flowc_par_pieces[i].size + 4)
         i = i - 1
     }
+    flowc_jobs_done()
     if getenv("FLOWC_EMIT_JOBS_STATS") as ptr<u8> != null and flowc_par_jobs_n > 1 {
         printf("emit jobs: children=%d\n", flowc_par_n)
     }

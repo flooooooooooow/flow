@@ -45,16 +45,6 @@ function archive_links() -> bool {
     return t_rc() == 0 and s_contains(read_text(t_out()), "flow_")
 }
 
-# Never more jobs than cores, and fewer when memory is short.
-function budget() -> i32 {
-    if job_limit(8, 4, -1) != 4 { return T_FAIL }
-    if job_limit(8, 16, 1024) != 4 { return T_FAIL }
-    if job_limit(8, 16, 10) != 1 { return T_FAIL }
-    if job_limit(0, 4, 4096) != 1 { return T_FAIL }
-    if job_limit(2, 64, 65536) != 2 { return T_FAIL }
-    if cpu_count() < 1 { return T_FAIL }
-    return T_PASS
-}
 
 function runtime_objects() -> i32 {
     if t_need_cc() != T_PASS {
@@ -240,6 +230,33 @@ function publishers() -> i32 {
         return T_FAIL
     }
 
+    # Both stages fail: emission is reported first, then the C compile, and
+    # neither leaves an archive. A clean retry builds it.
+    rm_rf(root + "/build")
+    let csrc: string = root + "/runtime/flow_concurrency.c"
+    let cwhole: string = read_text(csrc)
+    let _c1: bool = write_text(csrc, cwhole + "\nint flow_broken( {\n")
+    cmds[0] = publisher(bin, root, host)
+    let two_log: ptr<ProcStrs> = sl_of1(root + "/both.log")
+    let both: ptr<i32> = run_pool(cmds, two_log, 1)
+    let first: string = read_text(root + "/both.log")
+    if both[0] == 0 or not s_contains(first, "failed for rt_time") or s_contains(first, "failed for c_flow_concurrency") {
+        outln(first)
+        return T_FAIL
+    }
+    let _f1: bool = write_text(src, whole)
+    cmds[0] = publisher(bin, root, host)
+    let native_log: ptr<ProcStrs> = sl_of1(root + "/native.log")
+    let native: ptr<i32> = run_pool(cmds, native_log, 1)
+    let second: string = read_text(root + "/native.log")
+    if native[0] == 0 or not s_contains(second, "failed for c_flow_concurrency") {
+        outln(second)
+        return T_FAIL
+    }
+    let _c2: bool = write_text(csrc, cwhole)
+    if not build(root, host, "4") { return T_FAIL }
+    let _e2: bool = write_text(src, whole + "\nfunction broken( {\n")
+
     # The variables a library emit must not see are put back, also after a failure.
     env_set("FLOWC_BUNDLE", "1")
     env_set("FLOWC_EXPORT", "kept")
@@ -261,7 +278,6 @@ function main() -> i32 {
     t_start()
     t_end("cached_by_source_and_header", runtime_objects())
     t_end("pruned_to_the_limit", pruned())
-    t_end("job_budget", budget())
     t_end("logs_environment_and_two_publishers", publishers())
     t_done()
     return 0
