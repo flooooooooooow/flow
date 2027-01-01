@@ -3,13 +3,18 @@ import std.bytebuf { bb_len }
 import std.process { ProcCmd, ProcHandle, ProcResult, proc_arg, proc_cmd, proc_env_clear, proc_spawn,
     proc_stdin, proc_timeout_ms, proc_wait, PROC_INHERIT }
 
+# ssize_t and int64_t are different C types on macOS, so C makes this call.
+@cEmbed("#include <unistd.h>
+static int64_t cursor_read(int32_t fd, void *buf, uint64_t count) { return read(fd, buf, count); }
+")
+
 extern {
     function open(path: string, flags: i32, ...) -> i32
     function close(fd: i32) -> i32
     function dup2(old: i32, new: i32) -> i32
     function fcntl(fd: i32, command: i32, ...) -> i32
     function lseek(fd: i32, offset: i64, whence: i32) -> i64
-    function read(fd: i32, buf: ptr<void>, count: u64) -> i64
+    function cursor_read(fd: i32, buf: ptr<void>, count: u64) -> i64
 }
 
 const CURSOR_SET: i32 = 0
@@ -49,7 +54,7 @@ function cursor_observe(subject: string, input: string, p: string, s: string) ->
 
     let position: i64 = lseek(fd, 0, CURSOR_CURRENT)
     let mut next: u8 = 0
-    let count: i64 = read(fd, (&next) as ptr<void>, 1)
+    let count: i64 = cursor_read(fd, (&next) as ptr<void>, 1)
     let input_closed: i32 = close(fd)
     if restore != 0 or saved_closed != 0 or input_closed != 0 or status.pid <= 0 or
         status.timed_out or status.error != "" or status.exit_code != 0 or
@@ -60,7 +65,7 @@ function cursor_observe(subject: string, input: string, p: string, s: string) ->
     if fresh < 0 { return invalid }
     let fresh_offset: i64 = lseek(fresh, 0, CURSOR_CURRENT)
     let mut first: u8 = 0
-    let fresh_count: i64 = read(fresh, (&first) as ptr<void>, 1)
+    let fresh_count: i64 = cursor_read(fresh, (&first) as ptr<void>, 1)
     let fresh_closed: i32 = close(fresh)
     if fresh_closed != 0 or fresh_offset != 0 or fresh_count != 1 { return invalid }
     let continuation: string = if count == 0 { "EOF" } else { s_itoa(next as i32) }
