@@ -1987,27 +1987,33 @@ function fir_span_elem(g: ptr<FirGen>, p: i32) -> i32 {
     return 0
 }
 
-# `assert(NAME.len >= count)` for parameter p, then its raw pointer.
+# Reads element `count - 1` of span parameter p, which traps when the span is
+# shorter: `n * per` elements, or `cells`.
 function fir_span_check(g: ptr<FirGen>, p: i32, per: i32, cells: i32) {
-    fir_puts(g, " assert((")
+    fir_puts(g, " let __chk_")
     fir_span(g, g.pn_s[p], g.pn_e[p])
-    fir_puts(g, ".len as i64) >= ")
+    fir_puts(g, ": ")
+    fir_elem(g)
+    fir_puts(g, " = ")
+    fir_span(g, g.pn_s[p], g.pn_e[p])
     if per > 0 {
-        fir_puts(g, "(")
+        fir_puts(g, "[")
         fir_n(g)
-        fir_num(g, " as i64) * (", per, " as i64))")
+        fir_num(g, " * ", per, " - 1]")
     } else {
-        fir_num(g, "(", cells, " as i64))")
+        fir_num(g, "[", cells - 1, "]")
     }
 }
 
-# The one check of a call on span signals: the state holds `cells`, the input
-# `xr` and the output `yr` elements a sample. The loops then use pointers.
+# The check of a call on span signals, once: the state holds `cells`, the
+# input `xr` and the output `yr` elements a sample. The loops use pointers.
 export function fir_span_guard(g: ptr<FirGen>, cells: i32, xr: i32, yr: i32) {
     if g.spans == 0 {
         return
     }
-    fir_span_check(g, g.np - 4, 0, cells)
+    if cells > 0 {
+        fir_span_check(g, g.np - 4, 0, cells)
+    }
     fir_span_check(g, g.np - 3, xr, 0)
     fir_span_check(g, g.np - 2, yr, 0)
     let mut p: i32 = g.np - 4
@@ -2448,13 +2454,12 @@ function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
         # infinite or NaN sample also takes the loop.
         let one: string = if g.is_f64 == 1 { "1.000000007450580596923828125" } else { "1.000244140625" }
         let two: string = if g.is_f64 == 1 { "1.00000001490116119384765625" } else { "1.00048828125" }
+        # One expression: 2^-24 (2^-54) where it is fused and 0 where not.
         fir_tpl(g, " let __fpa: $e = ")
         fir_puts(g, one)
         fir_tpl(g, " + ($x[0] - $x[0]) let __fpf: $e = __fpa * __fpa - ")
         fir_puts(g, two)
-        fir_tpl(g, " let __fpm: $e = __fpa * __fpa let __fps: $e = __fpm - ")
-        fir_puts(g, two)
-        fir_puts(g, " if __fpf != __fps {")
+        fir_puts(g, " if __fpf != 0.0 {")
         fir_span(g, body + 1, brace)
         fir_puts(g, " } else {")
     }
