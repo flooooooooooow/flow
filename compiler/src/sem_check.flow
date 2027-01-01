@@ -728,7 +728,10 @@ function sem_collect_types(c: ptr<Sem>) {
             let mut v: i32 = sem_na(c, node)
             while v != AST_NONE {
                 let vname: string = name + "_" + sem_nname(c, v)
-                if sem_sm_has(c.enum_variant_owner, vname) {
+                if sem_sm_get(c.enum_variant_owner, vname) == i {
+                    sem_set_pos(c, v)
+                    sem_err(c, "Enum '" + name + "' has two variants '" + sem_nname(c, v) + "'")
+                } elif sem_sm_has(c.enum_variant_owner, vname) {
                     sem_err(c, "enum variant '" + vname + "' is defined by two enums; variant '" + sem_nname(c, v) + "' of '" + name + "' has the same name as a variant of another enum")
                 }
                 let s: i32 = sem_sym_new(c, vname, sem_tmk(c, TK_I32), SK_CONST)
@@ -7456,6 +7459,58 @@ function sem_check_function_reuse(c: ptr<Sem>, base: u64, fi: i32) {
     sem_ru_note(SEM_RU_MISS)
 }
 
+# Whether struct `name` holds a `want` by value, directly or in a fixed array.
+# `seen` has the structs already searched.
+function sem_holds_struct(c: ptr<Sem>, name: string, want: string, seen: ptr<SemStrVec>) -> bool {
+    let se: i32 = sem_struct_entry(c, name)
+    let mut i: i32 = 0
+    while se >= 0 and i < sem_se_nfields(c, se) {
+        let mut t: i32 = sem_parse_type(c, sem_se_field_type(c, se, i))
+        while t >= 0 and sem_tkind(c, t) == TK_ARRAY {
+            t = sem_telem(c, t)
+        }
+        if t >= 0 and sem_tkind(c, t) == TK_STRUCT {
+            let held: string = sem_tname(c, t)
+            if sem_s_eq(held, want) {
+                return true
+            }
+            if sem_sv_has(seen, held) == false {
+                sem_sv_push(seen, held)
+                if sem_holds_struct(c, held, want, seen) {
+                    return true
+                }
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# Two fields of one name, and a struct that holds itself. A generic struct's
+# instances name its field types, so only its names are checked.
+function sem_check_struct_layout(c: ptr<Sem>, name: string, node: i32) {
+    let se: i32 = sem_struct_entry(c, name)
+    if se < 0 {
+        return
+    }
+    if sem_nb(c, node) == AST_NONE and sem_holds_struct(c, name, name, sem_sv_new()) {
+        sem_set_pos(c, node)
+        sem_err(c, "Struct '" + name + "' holds itself, so it has no size: hold a `ptr<" + name + ">`")
+    }
+    let mut f: i32 = 1
+    while f < sem_se_nfields(c, se) {
+        let mut other: i32 = 0
+        while other < f {
+            if sem_s_eq(sem_se_field_name(c, se, other), sem_se_field_name(c, se, f)) {
+                sem_set_pos(c, node)
+                sem_err(c, "Struct '" + name + "' has two fields '" + sem_se_field_name(c, se, f) + "'")
+            }
+            other = other + 1
+        }
+        f = f + 1
+    }
+}
+
 function sem_check_declarations(c: ptr<Sem>) {
     # Check reuse is off for a program with an @cImport: a walk there also
     # depends on the header's text.
@@ -7477,6 +7532,8 @@ function sem_check_declarations(c: ptr<Sem>) {
                 sem_check_function_reuse(c, base, ml.data[j])
                 j = j + 1
             }
+        } elif k == DK_STRUCT {
+            sem_check_struct_layout(c, sem_decl_name(c, i), sem_decl_node(c, i))
         } elif k == DK_CONST {
             sem_check_const(c, i)
         } elif k == DK_STATIC {

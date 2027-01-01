@@ -11167,6 +11167,19 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             flowc_cgen_puts(w, " })[0])")
             return
         }
+        # C makes an i8 or an i16 an int first. `-x` has the type of x.
+        if arena.nodes[id].ival == TOK_MINUS {
+            let of: i32 = flowc_cgen_expr_type_node(w, arena, src, arena.nodes[id].a)
+            if of != AST_NONE and arena.nodes[of].kind == AST_TYPE and arena.nodes[of].a == AST_NONE {
+                let ns: i32 = arena.nodes[of].name_start
+                let ne: i32 = arena.nodes[of].name_end
+                if flowc_cgen_span_is(src, ns, ne, "i8") == 1 or flowc_cgen_span_is(src, ns, ne, "i16") == 1 {
+                    flowc_cgen_putc(w, 40)
+                    flowc_cgen_emit_type(w, arena, src, of)
+                    flowc_cgen_putc(w, 41)
+                }
+            }
+        }
         flowc_cgen_putc(w, 40)
         if arena.nodes[id].ival == TOK_MINUS {
             flowc_cgen_putc(w, 45)

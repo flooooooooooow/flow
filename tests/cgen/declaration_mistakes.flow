@@ -1,0 +1,10 @@
+struct Twice { x: i32, y: i32, x: i32 }
+struct Own { next: Own }
+struct A { b: B }
+struct B { rows: array<A, 2> }
+struct Fine { next: ptr<Fine>, rest: array<Fine> }
+enum E { One, Two, One }
+
+function main() -> i32 {
+    return 0
+}
