@@ -5622,12 +5622,16 @@ function flowc_cgen_sig_ctype_is(w: ptr<CgenBuf>, off: i32, lit: string) -> i32 
 }
 
 function flowc_cgen_expr_prim(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32
+function flowc_cgen_for_is_wide(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32
 
 # Kind of a variable: the declaration in scope (see flowc_cgen_scoped_decl),
 # then a module const; otherwise every PARAM/LET of that name must agree.
 function flowc_cgen_ident_prim(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
     if decl != AST_NONE {
+        if arena.nodes[decl].kind == AST_FOR {
+            return if flowc_cgen_for_is_wide(w, arena, src, decl) == 1 { FLOWC_PRIM_I64 } else { FLOWC_PRIM_I32 }
+        }
         if arena.nodes[decl].a != AST_NONE {
             return flowc_cgen_prim_of_type(arena, src, arena.nodes[decl].a)
         }
@@ -12770,7 +12774,7 @@ function flowc_cgen_emit_parallel_for(w: ptr<CgenBuf>, arena: AstArena, src: ptr
             flowc_cgen_put_i32(w, id)
             flowc_cgen_puts(w, " < 0) {\n")
         }
-        flowc_cgen_puts(w, "  for (int32_t ")
+        flowc_cgen_put_for_type(w, arena, src, id)
         flowc_cgen_put_ident(w, src, ns, ne)
         flowc_cgen_puts(w, " = ")
         flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
@@ -12798,19 +12802,42 @@ function flowc_cgen_emit_parallel_for(w: ptr<CgenBuf>, arena: AstArena, src: ptr
 # 1 when a for step is an integer literal, `N` or `-N`, so its sign is known
 # when the C is emitted (#1053).
 # Value of an integer literal or a negated one into out[0]; 1 if it is one.
+# The value of an integer literal. The node holds 32 bits, so a larger
+# decimal literal is read from its text (#2667).
+function flowc_cgen_int_value(arena: AstArena, src: ptr<u8>, e: i32) -> i64 {
+    let held: i64 = arena.nodes[e].ival as i64
+    let mut i: i32 = arena.nodes[e].start
+    let end: i32 = arena.nodes[e].end
+    let mut v: i64 = 0
+    let mut digits: i32 = 0
+    while i < end {
+        let c: i32 = src[i] as i32
+        if c >= 48 and c <= 57 {
+            if digits >= 18 { return held }
+            v = v * (10 as i64) + ((c - 48) as i64)
+            digits = digits + 1
+        } elif c != 95 {
+            return held
+        }
+        i = i + 1
+    }
+    if v > (2147483647 as i64) { return v }
+    return held
+}
+
 function flowc_cgen_int_literal(arena: AstArena, src: ptr<u8>, e: i32, out: ptr<i64>) -> i32 {
     if e == AST_NONE {
         return 0
     }
     let k: i32 = arena.nodes[e].kind
     if k == AST_INT {
-        out[0] = arena.nodes[e].ival as i64
+        out[0] = flowc_cgen_int_value(arena, src, e)
         return 1
     }
     if k == AST_UNARY and arena.nodes[e].ival == TOK_MINUS {
         let op: i32 = arena.nodes[e].a
         if op != AST_NONE and arena.nodes[op].kind == AST_INT {
-            out[0] = 0 - (arena.nodes[op].ival as i64)
+            out[0] = (0 as i64) - flowc_cgen_int_value(arena, src, op)
             return 1
         }
     }
@@ -12819,6 +12846,37 @@ function flowc_cgen_int_literal(arena: AstArena, src: ptr<u8>, e: i32, out: ptr<
 
 # Direction of a stepless `for i in lo to hi` when both bounds are integer
 # literals: 1 up, -1 down, 0 when only the run time can tell.
+# 1 when a range loop needs a 64-bit counter: a bound is a 64-bit value or a
+# literal outside 32 bits (#2667). The counter is signed either way.
+function flowc_cgen_for_is_wide(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
+    let lo: i32 = arena.nodes[id].a
+    let hi: i32 = arena.nodes[id].b
+    for side in 0..2 {
+        let e: i32 = if side == 0 { lo } else { hi }
+        if e == AST_NONE { continue }
+        let mut v: i64 = 0
+        if flowc_cgen_int_literal(arena, src, e, &v) == 1 {
+            if v > (2147483647 as i64) or v < (0 as i64) - (2147483647 as i64) - (1 as i64) {
+                return 1
+            }
+        } else {
+            let p: i32 = flowc_cgen_expr_prim(w, arena, src, e)
+            if p == FLOWC_PRIM_I64 or p == FLOWC_PRIM_U64 {
+                return 1
+            }
+        }
+    }
+    return 0
+}
+
+function flowc_cgen_put_for_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) {
+    if flowc_cgen_for_is_wide(w, arena, src, id) == 1 {
+        flowc_cgen_puts(w, "  for (int64_t ")
+    } else {
+        flowc_cgen_puts(w, "  for (int32_t ")
+    }
+}
+
 function flowc_cgen_for_literal_dir(arena: AstArena, src: ptr<u8>, lo: i32, hi: i32) -> i32 {
     let mut a: i64 = 0
     let mut b: i64 = 0
@@ -12862,7 +12920,7 @@ function flowc_cgen_emit_for_dir(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
     # the induction name alone: no assignment, shadowing or `&i` (#729).
     let saved_hi_body: i32 = w[0].bounds_hi_body
     let body: i32 = arena.nodes[id].c
-    if dir == 1 and lo_ok == 1 and hi != AST_NONE and arena.nodes[hi].kind == AST_INT and flowc_cgen_name_rebound_in_node(arena, src, body, arena.nodes[id].name_start, arena.nodes[id].name_end) == 0 {
+    if dir == 1 and lo_ok == 1 and flowc_cgen_for_is_wide(w, arena, src, id) == 0 and hi != AST_NONE and arena.nodes[hi].kind == AST_INT and flowc_cgen_name_rebound_in_node(arena, src, body, arena.nodes[id].name_start, arena.nodes[id].name_end) == 0 {
         w[0].bounds_hi_val = arena.nodes[hi].ival
         w[0].bounds_hi_body = body
         w[0].bounds_loop_start = arena.nodes[id].name_start
@@ -12912,7 +12970,7 @@ function flowc_cgen_emit_for_dir(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
             flowc_cgen_perf_remark(w, arena, src, id, "loop-not-vectorized", "loop stays scalar", 0)
         }
     }
-    flowc_cgen_puts(w, "  for (int32_t ")
+    flowc_cgen_put_for_type(w, arena, src, id)
     flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
     flowc_cgen_puts(w, " = ")
     flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
@@ -13499,6 +13557,8 @@ function flowc_cgen_step_is_unit(arena: AstArena, step: i32) -> i32 {
 # `.data`; with FLOWC_CHECKS one range check per span replaces the
 # per-index tests (#739). Checked sized arrays keep the loop.
 function flowc_cgen_try_emit_contiguous_copy(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
+    # The fast forms below count in 32 bits.
+    if flowc_cgen_for_is_wide(w, arena, src, id) == 1 { return 0 }
     if flowc_cgen_step_is_unit(arena, arena.nodes[id].ival) == 0 {
         return 0
     }
@@ -14249,7 +14309,7 @@ function flowc_cgen_emit_vector_loop(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
     if flowc_cgen_loop_body_is_simple(arena, src, arena.nodes[id].c) == 1 {
         flowc_cgen_emit_simd_pragmas(w, arena, src, arena.nodes[id].c, id)
     }
-    flowc_cgen_puts(w, "  for (int32_t ")
+    flowc_cgen_put_for_type(w, arena, src, id)
     flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
     flowc_cgen_puts(w, " = ")
     flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
@@ -14268,6 +14328,8 @@ function flowc_cgen_emit_vector_loop(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
 
 # Recognized f32/f64 kernels: fill, scale, axpy, add, sum, dot.
 function flowc_cgen_try_emit_vector_kernel(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
+    # The fast forms below count in 32 bits.
+    if flowc_cgen_for_is_wide(w, arena, src, id) == 1 { return 0 }
     if flowc_cgen_step_is_unit(arena, arena.nodes[id].ival) == 0 {
         return 0
     }
@@ -15387,7 +15449,8 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         # run time, as on the Python host (#1053). Literal steps keep the
         # plain `<` / `>` test so the loop stays vectorizable (#1004).
         if flowc_cgen_step_is_literal(arena, arena.nodes[id].ival) == 0 {
-            flowc_cgen_puts(w, "  for (int32_t __flowc_step_")
+            flowc_cgen_put_for_type(w, arena, src, id)
+            flowc_cgen_puts(w, "__flowc_step_")
             flowc_cgen_put_i32(w, id)
             flowc_cgen_puts(w, " = (")
             flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].ival)
@@ -15416,7 +15479,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
             w[0].loop_defer_base = saved_vbase
             return
         }
-        flowc_cgen_puts(w, "  for (int32_t ")
+        flowc_cgen_put_for_type(w, arena, src, id)
         flowc_cgen_put_ident(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
         flowc_cgen_puts(w, " = ")
         flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)

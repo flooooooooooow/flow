@@ -4,6 +4,9 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- C backend: a range loop over 64-bit bounds has a 64-bit counter (#2667). The counter was 32 bits, so
+  `for i in 5000000000 to n` ran over the wrong numbers. This covers bounds such as `xs.len` and `u64`
+  values. A literal bound above 32 bits is read whole.
 - `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in
   `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
 - MLIR backend: a loop counter combined with a 64-bit or 128-bit value gives a result of that width.
