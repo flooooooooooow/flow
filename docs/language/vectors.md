@@ -42,10 +42,10 @@ function main() -> i32 {
 table. Lane `k` of the result is `table[index[k]]` when `index[k]` is below
 16, and 0 when it is 16 or more, 128 and up included. Every target follows
 that rule. It is `i8x16.swizzle` on wasm32. With the C backend it is `tbl` on
-AArch64. On x86-64
-with SSSE3 it is `pshufb` with the large indexes set to 255 first, and
-without SSSE3 the C backend writes a loop. With the MLIR backend a native target
-reads the table one lane at a time.
+AArch64. On x86-64 with SSSE3
+it is `pshufb` with the large indexes set to 255 first, and without SSSE3 it
+is a loop. With the MLIR backend a native target reads the table one lane at
+a time.
 
 ```flow
 function digits(low: vec16<u8>) -> vec16<u8> {
