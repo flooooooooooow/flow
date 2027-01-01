@@ -31,7 +31,7 @@ import .sugar {
 import .token {
     TOK_IDENT, TOK_LPAREN, TOK_RPAREN, TOK_LBRACE, TOK_RBRACE, TOK_LBRACK, TOK_COLON, TOK_COMMA,
     TOK_DOT, TOK_ARROW, TOK_EQ, TOK_LT, TOK_QUESTION, TOK_BAR, TOK_BARBAR,
-    KW_LET, KW_MUT, KW_FUNCTION, KW_RETURN, KW_WITH, KW_EXPORT, KW_IMPORT
+    KW_LET, KW_MUT, KW_FUNCTION, KW_RETURN, KW_EXPORT, KW_IMPORT
 }
 
 extern {
@@ -187,7 +187,7 @@ function fl_headers(f: ptr<Fl>) {
                 tlo = i + 1
             } elif sg_word(s, i, "fails") and sg_is(s, i + 1, TOK_LBRACE) {
                 word = i
-            } elif sg_kw(s, i, KW_WITH) and tlo >= 0 and thi < 0 {
+            } elif sg_word(s, i, "with") and tlo >= 0 and thi < 0 {
                 thi = i
             }
             i = i + 1
@@ -718,9 +718,19 @@ function fl_function(f: ptr<Fl>, k: i32, g: i32) -> i32 {
     }
     sg_gap(s, close)
     sg_put(s, 125)
-    let count: i32 = f.fns[g * FL_W + 3]
-    if count > 1 {
-        sg_puts(s, " enum ")
+    return close + 1
+}
+
+# The enum of each function with several error types. `enum` starts a line,
+# and these lines follow the file's own, which keep their numbers.
+function fl_enums(f: ptr<Fl>) {
+    let s: ptr<Sg> = f.s
+    for g in 0 to f.nfn {
+        let count: i32 = f.fns[g * FL_W + 3]
+        if count < 2 {
+            continue
+        }
+        sg_puts(s, "\nenum ")
         fl_set_name(f, g)
         sg_puts(s, " { ")
         for n in 0 to count {
@@ -733,9 +743,8 @@ function fl_function(f: ptr<Fl>, k: i32, g: i32) -> i32 {
             fl_tok(f, t)
             sg_put(s, 41)
         }
-        sg_puts(s, " }")
+        sg_puts(s, " }\n")
     }
-    return close + 1
 }
 
 # Write tokens [lo, upto), each after its gap, as code of function cur, or of
@@ -857,6 +866,7 @@ export function flowc_fails_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i
     s.out = malloc(cap as i64)
     fl_emit(&f, 0, s.count, 0 - 1)
     sg_gap(&s, s.count)
+    fl_enums(&f)
     let len: i32 = sg_commit(&s, "flowc: `fails` expansion overflowed the source buffer")
     free(f.fns as ptr<u8>)
     free(f.stmt_q as ptr<u8>)
