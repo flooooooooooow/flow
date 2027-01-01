@@ -38,9 +38,12 @@ permissions:
 jobs:
   validate:
     name: Validate stability manifest
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/flow-bin-cache
+        with:
+          build: 'false'
       - name: Validate manifest schema and repository paths
         run: ./flow tool stability_manifest
       - name: Require complete classification for RC/final qualification

@@ -32,9 +32,12 @@ gh workflow run ci.yml --ref BRANCH -R flooooooooooow/flow
   `x64` and `flow-vps`. Merge queue batches, so a batch never waits for the
   hosted pool.
 
-The queue builds one batch at a time (`max_entries_to_build` in the ruleset
-`main merge queue`). One flowc self-compile takes about 2.5 GB, and the two
-runners share 4.5 GB. Two at once slowed each other until both timed out.
+The queue builds up to three batches at a time (`max_entries_to_build` in the
+ruleset `main merge queue`). Each batch is tested on top of the ones before
+it. This setting is for the hosted pool. One flowc self-compile takes about
+2.5 GB, and the two VPS runners share 4.5 GB. Two at once slowed each other
+until both timed out. Set `max_entries_to_build` back to 1 before turning
+`FLOW_VPS_RUNNERS` on.
 
 ## Which events use the VPS
 
@@ -103,6 +106,28 @@ VPS, as systemd services `flow-runner@flow-vps-1` and
   `ci.yml` names `ubuntu-24.04` for this reason. The key holds the image and
   the `cc` version, so a job on `ubuntu-latest` (Ubuntu 26 today)
   computes a second key and the binaries are built and stored twice.
+
+## The build cache
+
+`.github/actions/flow-bin-cache` keeps three entries, each keyed on the
+content of everything it is built from:
+
+| Entry | Holds | Built again when |
+|-------|-------|------------------|
+| `flow-seed` | the pinned seed, compiled | the seed rotates |
+| `flow-compiler` | flowc and the C it emits for itself | `compiler/src`, the seed, the bootstrap script or a standard module that `compiler/src` imports changes |
+| `flow-cli` | the `flow` command | the compiler, `tools/flow_cli` or `lib/` changes |
+
+A build of the compiler does two things beside each other. One regenerates
+the C from the seed to its fixed point and runs the self-test of the result.
+The other proves that the checked-in snapshot still compiles the sources.
+`./flow tool ci_gating` fails when `compiler/src` imports a standard module
+that the key does not name.
+
+A cache saved by a pull request can be read only by that pull request, and
+one saved by `main` can be read by every run. `.github/workflows/cache-prune.yml`
+deletes the entries of closed pull requests and finished queue branches every
+hour, which keeps the 10 GB for entries that can still be used.
 
 To add or replace a runner, take a registration token from
 `gh api -X POST repos/flooooooooooow/flow/actions/runners/registration-token`

@@ -52,10 +52,13 @@ concurrency:
 jobs:
   assets:
     name: Manifest, assets, routes and gallery
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/flow-bin-cache
+        with:
+          build: 'false'
       - name: Validate all published WASM examples and navigation
         run: node scripts/check_live_demos.mjs
       - name: Check headless demo gallery recordings

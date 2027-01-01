@@ -2,19 +2,7 @@
 name: Documentation examples (ratchet)
 
 on:
-  pull_request:
-    branches: [main, master]
-    paths:
-      - 'docs/**'
-      - '**.md'
-      - 'src/**'
-      - 'lib/**'
-      - 'tools/flow_cli/**'
-      - 'scripts/tools/lib/**'
-      - 'tools/doc_examples/**'
-      - 'tests/doc_examples/**'
-      - 'compiler/**'
-      - '.github/workflows/doc-examples-strict.yml'
+  # Pull requests run the same checks in the Doc examples job of ci.yml.
   push:
     branches: ['agent/compile-all-doc-examples']
     tags:
