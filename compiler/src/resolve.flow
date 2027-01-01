@@ -5387,7 +5387,8 @@ function flowc_par_emit(path: string, arena: AstArena, root: i32, src: ptr<u8>, 
     let pid: i32 = flowc_par_fork()
     if pid == 0 {
         let n: i32 = flowc_eru_emit(path, arena, root, src, nsrc, own, mem + 4, size as i32, flags, sigs, siglen)
-        (mem as ptr<i32>)[0] = n
+        let len_at: ptr<i32> = mem as ptr<i32>
+        len_at[0] = n
         let mut code: i32 = 0
         if n < 0 {
             code = 1
