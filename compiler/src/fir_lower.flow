@@ -2226,8 +2226,52 @@ export function fir_ptr_elem(g: ptr<FirGen>, p: i32) -> i32 {
     return 0
 }
 
-# The element type of a `span<f32>` or `span<f64>` parameter: 32, 64 or 0.
+# The element type of a parameter whose type is a `distinct type` of
+# `span<f32>` or `span<f64>` declared in this file (#2766): 32, 64 or 0.
+function fir_named_elem(g: ptr<FirGen>, p: i32) -> i32 {
+    let ns: i32 = g.pt_s[p]
+    let len: i32 = g.pt_e[p] - ns
+    if len <= 0 or fir_word_end(g, ns) != g.pt_e[p] {
+        return 0
+    }
+    let mut i: i32 = 0
+    while i < g.n {
+        let e: i32 = fir_word_end(g, i)
+        if e == i {
+            i = i + 1
+            continue
+        }
+        if fir_word_is(g, i, e, "distinct") == 1 {
+            let kw: i32 = fir_skip(g, e)
+            let name: i32 = fir_skip(g, fir_word_end(g, kw))
+            let name_end: i32 = fir_word_end(g, name)
+            let eq: i32 = fir_skip(g, name_end)
+            if name_end - name == len and eq < g.n and g.src[eq] == 61 and memcmp((g.src as i64 + name as i64) as ptr<u8>, (g.src as i64 + ns as i64) as ptr<u8>, len as i64) == 0 {
+                let ty: i32 = fir_skip(g, eq + 1)
+                let mut te: i32 = ty
+                while te < g.n and g.src[te] != 62 and g.src[te] != 10 {
+                    te = te + 1
+                }
+                if fir_word_is(g, ty, te + 1, "span<f32>") == 1 {
+                    return 32
+                }
+                if fir_word_is(g, ty, te + 1, "span<f64>") == 1 {
+                    return 64
+                }
+                return 0
+            }
+        }
+        i = e
+    }
+    return 0
+}
+
+# The element type of a `span<f32>` or `span<f64>` parameter, or of a distinct
+# type of one: 32, 64 or 0.
 function fir_span_elem(g: ptr<FirGen>, p: i32) -> i32 {
+    if fir_named_elem(g, p) != 0 {
+        return fir_named_elem(g, p)
+    }
     if fir_word_is(g, g.pt_s[p], g.pt_e[p], "span<f32>") == 1 {
         return 32
     }
@@ -2240,11 +2284,15 @@ function fir_span_elem(g: ptr<FirGen>, p: i32) -> i32 {
 # Reads element `count - 1` of span parameter p, which traps when the span is
 # shorter: `n * per` elements, or `cells`.
 function fir_span_check(g: ptr<FirGen>, p: i32, per: i32, cells: i32) {
+    let named: bool = fir_named_elem(g, p) != 0
     fir_puts(g, " let __chk_")
     fir_span(g, g.pn_s[p], g.pn_e[p])
     fir_puts(g, ": ")
     fir_elem(g)
     fir_puts(g, " = ")
+    if named {
+        fir_puts(g, "__u_")
+    }
     fir_span(g, g.pn_s[p], g.pn_e[p])
     if per > 0 {
         fir_puts(g, "[")
@@ -2261,6 +2309,22 @@ export function fir_span_guard(g: ptr<FirGen>, cells: i32, xr: i32, yr: i32) {
     if g.spans == 0 {
         return
     }
+    # A distinct signal is read through a view of its base type.
+    let mut u: i32 = g.np - 4
+    while u < g.np - 1 {
+        if fir_named_elem(g, u) != 0 {
+            fir_puts(g, " let __u_")
+            fir_span(g, g.pn_s[u], g.pn_e[u])
+            fir_puts(g, ": span<")
+            fir_elem(g)
+            fir_puts(g, "> = ")
+            fir_span(g, g.pn_s[u], g.pn_e[u])
+            fir_puts(g, " as span<")
+            fir_elem(g)
+            fir_puts(g, ">")
+        }
+        u = u + 1
+    }
     if cells > 0 {
         fir_span_check(g, g.np - 4, 0, cells)
     }
@@ -2275,6 +2339,9 @@ export function fir_span_guard(g: ptr<FirGen>, cells: i32, xr: i32, yr: i32) {
         fir_puts(g, ": ptr<")
         fir_elem(g)
         fir_puts(g, "> = &")
+        if fir_named_elem(g, from) != 0 {
+            fir_puts(g, "__u_")
+        }
         fir_span(g, g.pn_s[from], g.pn_e[from])
         fir_puts(g, "[0]")
         p = p + 1
@@ -2548,6 +2615,13 @@ export function fir_header(g: ptr<FirGen>, at: i32, head: i32, attr: string) -> 
         elem = fir_span_elem(g, g.np - 3)
         if fir_span_elem(g, g.np - 4) != elem or fir_span_elem(g, g.np - 2) != elem or fir_word_is(g, g.pt_s[g.np - 1], g.pt_e[g.np - 1], "i32") == 0 {
             fir_fail(g, at, attr, "the last four parameters are three spans of one element type and an i32")
+            return 0 - 1
+        }
+        # A filter keeps its signal type unless it changes the rate.
+        let x: i32 = g.np - 3
+        let y: i32 = g.np - 2
+        if g.rate == 1 and (fir_named_elem(g, x) != 0 or fir_named_elem(g, y) != 0) and not (g.pt_e[x] - g.pt_s[x] == g.pt_e[y] - g.pt_s[y] and memcmp((g.src as i64 + g.pt_s[x] as i64) as ptr<u8>, (g.src as i64 + g.pt_s[y] as i64) as ptr<u8>, (g.pt_e[x] - g.pt_s[x]) as i64) == 0) {
+            fir_fail(g, at, attr, "the input and output are one signal type, unless the filter decimates or interpolates")
             return 0 - 1
         }
     } elif elem == 0 or fir_ptr_elem(g, g.np - 3) != elem or fir_ptr_elem(g, g.np - 2) != elem or fir_word_is(g, g.pt_s[g.np - 1], g.pt_e[g.np - 1], "i32") == 0 {

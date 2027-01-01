@@ -1,0 +1,38 @@
+# A buffer of one rate does not pass into a filter of another, and a filter
+# that keeps the rate keeps the type (#2766).
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd }
+
+const HEAD: string = "distinct type Mono44 = span<f32>\ndistinct type Mono48 = span<f32>\n"
+const FILTER: string = "@fir(0.5, 0.5)\nfunction smooth(z: span<f32>, x: Mono48, y: Mono48, n: i32) {}\n"
+const BUFFERS: string = "function main() -> i32 {\n let mut z: array<f32, 4> = [0.0; 4]\n let mut a: array<f32, 4> = [0.0; 4]\n let sa: span<f32> = a[0..4]\n"
+
+# 1 when `flow run` of HEAD and `body` fails and says `wanted`.
+function refused(name: string, body: string, wanted: string) -> bool {
+    let src: string = t_tmp() + "/" + name + ".flow"
+    if not write_text(src, HEAD + body) { return false }
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "run", src))
+    if t_run(c) == 0 { return false }
+    return a_contains(read_text(t_out()) + read_text(t_err()), wanted)
+}
+
+function checks() -> i32 {
+    if not refused("wrong_rate", FILTER + BUFFERS + " smooth(z[0..4], sa as Mono44, sa as Mono48, 4)\n return 0\n}\n", "No matching overload for function 'smooth'") {
+        return T_FAIL
+    }
+    if not refused("changed_type", "@fir(0.5, 0.5)\nfunction bad(z: span<f32>, x: Mono48, y: Mono44, n: i32) {}\nfunction main() -> i32 { return 0 }\n", "the input and output are one signal type") {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("fir_rate_types")
+    t_start()
+    t_end("rates_do_not_mix", checks())
+    t_done()
+    return 0
+}
