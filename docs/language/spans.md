@@ -54,7 +54,7 @@ error: bare `span` with inferred element type is not yet implemented in this
 
 ## Reading and writing through a span
 
-A span exposes its length as `.len` (an `i64`) and its elements by index.
+A span exposes its length as `.len` (an `i32`) and its elements by index.
 `len(values)` is accepted and means the same thing; `.len` is the canonical
 spelling.
 
@@ -86,6 +86,26 @@ function clear(values: span<mut i32>) {
 error: cannot write through `values`: span<i32> is an immutable view
        (declare it span<mut i32>)
 ```
+
+## Bounds checks
+
+An element of a span or a fixed array is checked when it is read, written or
+addressed. The program stops when the index is outside. A negative index is
+outside.
+
+| Form | Allowed |
+|---|---|
+| `xs[i]`, `xs[i] = v`, `xs[i].field`, `&xs[i].field` | `0 <= i < len` |
+| `&xs[i]` | `0 <= i <= len`. The address after the last element is a place to stop, with nothing to read |
+| `xs[a..b]` | `0 <= a <= b <= len` |
+
+```text
+span index 4 out of bounds (len 4)
+flow: span index out of bounds
+```
+
+A `ptr<T>` has no length, so an index into one is not checked. `p[a..b]` makes
+a span from a pointer and takes your word for the bounds.
 
 ## Bounds checks in range loops
 

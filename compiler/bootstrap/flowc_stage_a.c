@@ -5163,6 +5163,9 @@ int32_t flowc_fmt_word_char(int32_t c);
 int32_t flowc_fmt_would_merge(uint8_t* src, int32_t a_end, int32_t b_start);
 int32_t flowc_fmt_on_import_line(int32_t* els, int32_t k);
 int32_t flowc_fmt_space(int32_t* els, int32_t a, int32_t b, int32_t had, int32_t top);
+int32_t flowc_fmt_in_number_list(uint8_t* src, int32_t* els, int32_t* stack, int32_t sp);
+bool flowc_fmt_word_is(uint8_t* src, int32_t s, int32_t n, const char* word);
+int32_t flowc_fmt_list_sign(int32_t* els, int32_t k);
 int32_t flowc_fmt_trailing_cont(int32_t* els, int32_t k);
 int32_t flowc_fmt_leading_cont(int32_t* els, int32_t k, int32_t code_tok);
 int32_t flowc_fmt_is_import_line(int32_t* els, int32_t count, int32_t k);
@@ -5514,6 +5517,33 @@ int32_t flowc_fmt_space(int32_t* els, int32_t a, int32_t b, int32_t had, int32_t
   return had;
 }
 
+int32_t flowc_fmt_in_number_list(uint8_t* src, int32_t* els, int32_t* stack, int32_t sp) {
+  if (sp <= 0 || stack[(((sp - 1) * FMT_SREC) + FMT_S_KIND)] != TOK_LBRACE) {
+  return 0;
+}
+  int32_t k = stack[(((sp - 1) * FMT_SREC) + FMT_S_FIRST)];
+  int32_t s = els[((k * FMT_REC) + FMT_START)];
+  int32_t n = (els[((k * FMT_REC) + FMT_END)] - s);
+  if (flowc_fmt_word_is(src, s, n, "dsys") || flowc_fmt_word_is(src, s, n, "represent") || flowc_fmt_word_is(src, s, n, "lqr")) {
+  return 1;
+}
+  return 0;
+}
+
+bool flowc_fmt_word_is(uint8_t* src, int32_t s, int32_t n, const char* word) {
+  return (int32_t)(strlen(word)) == n && strncmp((const char*)((src + s)), word, (int64_t)(n)) == 0;
+}
+
+int32_t flowc_fmt_list_sign(int32_t* els, int32_t k) {
+  if (k <= 0 || els[((k * FMT_REC) + FMT_KIND)] != TOK_MINUS || els[((k * FMT_REC) + FMT_NL)] != 0) {
+  return 0;
+}
+  if (els[((k * FMT_REC) + FMT_START)] == els[(((k - 1) * FMT_REC) + FMT_END)] || els[(((k + 1) * FMT_REC) + FMT_START)] != els[((k * FMT_REC) + FMT_END)]) {
+  return 0;
+}
+  return flowc_fmt_operand_end(els, (k - 1));
+}
+
 int32_t flowc_fmt_trailing_cont(int32_t* els, int32_t k) {
   if (k < 0) {
   return 0;
@@ -5648,6 +5678,15 @@ void flowc_fmt_layout(FmtBuf* w, uint8_t* src, int32_t* els, int32_t count, int3
   top = stack[(((sp - 1) * FMT_SREC) + FMT_S_KIND)];
 }
   int32_t sep = flowc_fmt_space(els, (k - 1), k, had, top);
+  if (flowc_fmt_in_number_list(src, els, stack, sp) == 1) {
+  if (flowc_fmt_list_sign(els, k) == 1) {
+  sep = 1;
+} else {
+  if (flowc_fmt_list_sign(els, (k - 1)) == 1) {
+  sep = 0;
+}
+}
+}
   if (sep == 0 && had == 1 && flowc_fmt_would_merge(src, pe, s) == 1) {
   sep = 1;
 }
@@ -18727,6 +18766,8 @@ typedef struct Mlg {
   int32_t nloc;
   int32_t ret_mt;
   int32_t ret_ft;
+  int32_t cur_fn;
+  int32_t hold;
   int32_t inside_scf_for;
   int32_t* lp_region;
   int32_t* lp_header;
@@ -44694,6 +44735,7 @@ static const int32_t TB_SCOPE = 3;
 static const int32_t TB_MAX_TASKS = 64;
 static int32_t tb_next = 0;
 static int32_t tb_seq = 0;
+void flowc_task_blocks_reset();
 int32_t tb_is_ident(int32_t c);
 int32_t tb_ident_end(uint8_t* src, int32_t i, int32_t n);
 int32_t tb_skip_blank(uint8_t* src, int32_t i, int32_t n);
@@ -44713,6 +44755,10 @@ int32_t tb_put_flat(uint8_t* out, int32_t o, int32_t cap, uint8_t* src, int32_t 
 int32_t tb_block(uint8_t* src, int32_t n, int32_t ws, int32_t we, int32_t kind, uint8_t* out, int32_t o, int32_t cap);
 int32_t tb_any(uint8_t* src, int32_t n);
 int32_t flowc_task_blocks_expand_in_place(uint8_t* src, int32_t n, int32_t cap);
+void flowc_task_blocks_reset() {
+  tb_seq = 0;
+}
+
 int32_t tb_is_ident(int32_t c) {
   if (c >= 97 && c <= 122) {
   return 1;
@@ -64942,6 +64988,10 @@ int32_t flowc_cgen_len_hoist_base(CgenBuf* w, AstArena arena, uint8_t* src, int3
 int32_t flowc_cgen_span_static_extent(CgenBuf* w, AstArena arena, uint8_t* src, int32_t base);
 int32_t flowc_cgen_is_proven_span_index(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id);
 void flowc_cgen_emit_checked_index(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, int32_t size);
+void flowc_cgen_emit_lval_index(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, int32_t size, int32_t lv);
+int32_t flowc_cgen_lval_index_size(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id);
+void flowc_cgen_emit_slice_once(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, int32_t elem, int32_t is_span);
+void flowc_cgen_emit_slice_start(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, int32_t is_span);
 const char* flowc_cgen_prim_ctype(int32_t p);
 int32_t flowc_cgen_array_lit_len(AstArena arena, int32_t id);
 int32_t flowc_cgen_array_lit_rows(AstArena arena, int32_t id);
@@ -74038,6 +74088,15 @@ void flowc_cgen_emit_checks_prelude(CgenBuf* w) {
   flowc_cgen_puts(w, "static FLOW_COLD void flow_span_fault(long long i, long long n) {\n");
   flowc_cgen_puts(w, "    fprintf(stderr, \"span index %lld out of bounds (len %lld)\\n\", i, n);\n");
   flowc_cgen_puts(w, "    flow_fault_handler(\"span index out of bounds\");\n}\n");
+  flowc_cgen_puts(w, "static FLOW_COLD void flow_slice_fault(long long a, long long b, long long n) {\n");
+  flowc_cgen_puts(w, "    fprintf(stderr, \"slice %lld..%lld out of bounds (len %lld)\\n\", a, b, n);\n");
+  flowc_cgen_puts(w, "    flow_fault_handler(\"slice out of bounds\");\n}\n");
+  flowc_cgen_puts(w, "__attribute__((unused)) static inline long long flow_array_ix(long long i, int n, int past) {\n");
+  flowc_cgen_puts(w, "    if ((uint64_t)i >= (uint64_t)n + (uint64_t)past) flow_array_fault(i, n);\n    return i;\n}\n");
+  flowc_cgen_puts(w, "__attribute__((unused)) static inline long long flow_span_ix(long long i, long long n, int past) {\n");
+  flowc_cgen_puts(w, "    if ((uint64_t)i >= (uint64_t)n + (uint64_t)past) flow_span_fault(i, n);\n    return i;\n}\n");
+  flowc_cgen_puts(w, "__attribute__((unused)) static inline long long flow_slice_lo(long long a, long long b, long long n) {\n");
+  flowc_cgen_puts(w, "    if (a < 0 || b < a || n < b) flow_slice_fault(a, b, n);\n    return a;\n}\n");
   flowc_cgen_puts(w, "#define flow_div_by_zero_handler() flow_fault_handler(\"division by zero\")\n");
   flowc_cgen_puts(w, "#define flow_shift_ub_handler() flow_fault_handler(\"invalid shift (amount out of range or left-shift of negative)\")\n");
   flowc_cgen_puts(w, "#ifndef FLOW_CHECKED_DIV\n#define FLOW_CHECKED_DIV(L, R) (((R) != 0) ? ((L) / (R)) : (flow_div_by_zero_handler(), (L) * 0))\n#endif\n");
@@ -74120,6 +74179,10 @@ int32_t flowc_cgen_div_is_checked(CgenBuf* w, AstArena arena, uint8_t* src, int3
 }
 
 int32_t flowc_cgen_checked_array_size(CgenBuf* w, AstArena arena, uint8_t* src, int32_t base) {
+  if (((arena).nodes[base]).kind == AST_FIELD_ACCESS || ((arena).nodes[base]).kind == AST_INDEX && ((arena).nodes[base]).ival == 0) {
+  int32_t field = flowc_cgen_expr_type_node(w, arena, src, base);
+  return ((flowc_cgen_is_sized_array(arena, src, field) == 1) ? (((arena).nodes[field]).ival) : (0));
+}
   if (((arena).nodes[base]).kind != AST_IDENT) {
   return 0;
 }
@@ -74406,6 +74469,135 @@ void flowc_cgen_emit_checked_index(CgenBuf* w, AstArena arena, uint8_t* src, int
   flowc_cgen_puts(w, ").len), (");
   flowc_cgen_emit_expr(w, arena, src, base);
   flowc_cgen_puts(w, ").data[0]))");
+}
+
+void flowc_cgen_emit_lval_index(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, int32_t size, int32_t lv) {
+  (w[0]).lval = 0;
+  if (size >= 0) {
+  flowc_cgen_puts(w, ((size > 0) ? ("flow_array_ix(") : ("flow_span_ix(")));
+  flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).b);
+  flowc_cgen_puts(w, ", ");
+  if (size > 0) {
+  flowc_cgen_put_i32(w, size);
+} else {
+  flowc_cgen_putc(w, 40);
+  flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).a);
+  flowc_cgen_puts(w, ").len");
+}
+  flowc_cgen_puts(w, ((lv == 2) ? (", 1)") : (", 0)")));
+} else {
+  flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).b);
+}
+  (w[0]).lval = lv;
+}
+
+int32_t flowc_cgen_lval_index_size(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id) {
+  if ((w[0]).checks == 0 || (w[0]).lval == 0 || flowc_cgen_is_proven_span_index(w, arena, src, id) == 1) {
+  return (-1);
+}
+  int32_t size = flowc_cgen_checked_array_size(w, arena, src, ((arena).nodes[id]).a);
+  if (size > 0) {
+  int32_t idx = ((arena).nodes[id]).b;
+  if (((arena).nodes[idx]).kind == AST_INT && ((arena).nodes[idx]).ival >= 0 && ((arena).nodes[idx]).ival < size) {
+  return (-1);
+}
+  return size;
+}
+  return ((flowc_cgen_checked_is_span(w, arena, src, ((arena).nodes[id]).a) == 1) ? (0) : ((-1)));
+}
+
+void flowc_cgen_emit_slice_once(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, int32_t elem, int32_t is_span) {
+  int32_t base = ((arena).nodes[id]).a;
+  int32_t lo = ((arena).nodes[id]).b;
+  int32_t hi = ((arena).nodes[id]).c;
+  int32_t size = ((is_span == 1) ? (0) : (flowc_cgen_checked_array_size(w, arena, src, base)));
+  flowc_cgen_puts(w, "(__extension__ ({ ");
+  if (is_span == 1) {
+  flowc_cgen_puts(w, "__typeof__(");
+  flowc_cgen_emit_expr(w, arena, src, base);
+  flowc_cgen_puts(w, ") __flowc_sb = (");
+  flowc_cgen_emit_expr(w, arena, src, base);
+  flowc_cgen_puts(w, "); ");
+} else {
+  flowc_cgen_emit_type(w, arena, src, elem);
+  flowc_cgen_puts(w, "* __flowc_sp = (");
+  flowc_cgen_emit_type(w, arena, src, elem);
+  flowc_cgen_puts(w, "*)(");
+  flowc_cgen_emit_expr(w, arena, src, base);
+  flowc_cgen_puts(w, "); ");
+}
+  flowc_cgen_puts(w, "long long __flowc_sl = ");
+  if (lo != AST_NONE) {
+  flowc_cgen_emit_expr(w, arena, src, lo);
+} else {
+  flowc_cgen_puts(w, "0");
+}
+  flowc_cgen_puts(w, "; long long __flowc_sh = ");
+  if (hi != AST_NONE) {
+  flowc_cgen_emit_expr(w, arena, src, hi);
+} else {
+  if (is_span == 1) {
+  flowc_cgen_puts(w, "__flowc_sb.len");
+} else {
+  flowc_cgen_put_i32(w, size);
+}
+}
+  flowc_cgen_puts(w, "; ");
+  if ((w[0]).checks == 1 && (is_span == 1 || size > 0)) {
+  flowc_cgen_puts(w, "(void)flow_slice_lo(__flowc_sl, __flowc_sh, ");
+  if (is_span == 1) {
+  flowc_cgen_puts(w, "__flowc_sb.len");
+} else {
+  flowc_cgen_put_i32(w, size);
+}
+  flowc_cgen_puts(w, "); ");
+}
+  flowc_cgen_puts(w, "(flowc_span_");
+  flowc_cgen_emit_type(w, arena, src, elem);
+  flowc_cgen_puts(w, "){ (");
+  flowc_cgen_emit_type(w, arena, src, elem);
+  flowc_cgen_puts(w, ((is_span == 1) ? ("*)__flowc_sb.data") : ("*)__flowc_sp")));
+  flowc_cgen_puts(w, " + __flowc_sl, (int32_t)(__flowc_sh - __flowc_sl)}; }))");
+}
+
+void flowc_cgen_emit_slice_start(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, int32_t is_span) {
+  int32_t lo = ((arena).nodes[id]).b;
+  int32_t hi = ((arena).nodes[id]).c;
+  int32_t size = ((is_span == 1) ? (0) : (flowc_cgen_checked_array_size(w, arena, src, ((arena).nodes[id]).a)));
+  bool check = (w[0]).checks == 1 && (is_span == 1 || size > 0);
+  if (size > 0 && (lo == AST_NONE || ((arena).nodes[lo]).kind == AST_INT) && (hi == AST_NONE || ((arena).nodes[hi]).kind == AST_INT)) {
+  int32_t a = ((lo == AST_NONE) ? (0) : (((arena).nodes[lo]).ival));
+  int32_t b = ((hi == AST_NONE) ? (size) : (((arena).nodes[hi]).ival));
+  if (a >= 0 && a <= b && b <= size) {
+  check = 0;
+}
+}
+  if (check) {
+  flowc_cgen_puts(w, "flow_slice_lo(");
+}
+  if (lo != AST_NONE) {
+  flowc_cgen_emit_expr(w, arena, src, lo);
+} else {
+  flowc_cgen_puts(w, "0");
+}
+  if ((!check)) {
+  return;
+}
+  for (int32_t part = 0; part < (2); part = part + 1) {
+  flowc_cgen_puts(w, ", ");
+  if (part == 0 && hi != AST_NONE) {
+  flowc_cgen_emit_expr(w, arena, src, hi);
+} else {
+  if (size > 0) {
+  flowc_cgen_put_i32(w, size);
+} else {
+  flowc_cgen_putc(w, 40);
+  flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).a);
+  flowc_cgen_puts(w, ").len");
+}
+}
+}
+  flowc_cgen_putc(w, 41);
 }
 
 const char* flowc_cgen_prim_ctype(int32_t p) {
@@ -75770,7 +75962,7 @@ void flowc_cgen_emit_expr_inner(CgenBuf* w, AstArena arena, uint8_t* src, int32_
   flowc_cgen_putc(w, 41);
 } else {
   if (((arena).nodes[id]).ival == TOK_AMP) {
-  (w[0]).lval = 1;
+  { __typeof__((w[0]).lval) __flowc_st51745 = ((uk == AST_INDEX) ? (2) : (1)); (w[0]).lval = __flowc_st51745; }
 }
   if (((arena).nodes[id]).ival == TOK_STAR && (w[0]).safety == 1) {
   flowc_cgen_puts(w, "FLOW_NONNULL(");
@@ -75829,6 +76021,12 @@ void flowc_cgen_emit_expr_inner(CgenBuf* w, AstArena arena, uint8_t* src, int32_
   base_span = 1;
 }
 }
+  bool calls = flowc_cgen_may_call(arena, slice_base) == 1 || ((arena).nodes[id]).b != AST_NONE && flowc_cgen_may_call(arena, ((arena).nodes[id]).b) == 1 || ((arena).nodes[id]).c != AST_NONE && flowc_cgen_may_call(arena, ((arena).nodes[id]).c) == 1;
+  bool ends = ((arena).nodes[id]).c != AST_NONE || base_span == 1 || flowc_cgen_checked_array_size(w, arena, src, slice_base) > 0;
+  if (calls && ends && elem != AST_NONE) {
+  flowc_cgen_emit_slice_once(w, arena, src, id, elem, base_span);
+  return;
+}
   flowc_cgen_puts(w, "((flowc_span_");
   if (elem != AST_NONE) {
   flowc_cgen_emit_type(w, arena, src, elem);
@@ -75850,11 +76048,7 @@ void flowc_cgen_emit_expr_inner(CgenBuf* w, AstArena arena, uint8_t* src, int32_
   flowc_cgen_emit_expr(w, arena, src, slice_base);
 }
   flowc_cgen_puts(w, " + ");
-  if (((arena).nodes[id]).b != AST_NONE) {
-  flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).b);
-} else {
-  flowc_cgen_puts(w, "0");
-}
+  flowc_cgen_emit_slice_start(w, arena, src, id, base_span);
   flowc_cgen_puts(w, ", ");
   if (((arena).nodes[id]).c != AST_NONE) {
   flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).c);
@@ -75898,6 +76092,22 @@ void flowc_cgen_emit_expr_inner(CgenBuf* w, AstArena arena, uint8_t* src, int32_
   return;
 }
 }
+  int32_t lv_size = flowc_cgen_lval_index_size(w, arena, src, id);
+  if (idx_lv == 2) {
+  (w[0]).lval = 1;
+}
+  if (lv_size == 0 && flowc_cgen_may_call(arena, ((arena).nodes[id]).a) == 1) {
+  flowc_cgen_puts(w, "(*(__extension__ ({ __typeof__(");
+  flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).a);
+  flowc_cgen_puts(w, ") __flowc_lb = (");
+  flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).a);
+  flowc_cgen_puts(w, "); &__flowc_lb.data[flow_span_ix(");
+  (w[0]).lval = 0;
+  flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).b);
+  flowc_cgen_puts(w, ((idx_lv == 2) ? (", __flowc_lb.len, 1)]; })))") : (", __flowc_lb.len, 0)]; })))")));
+  (w[0]).lval = idx_lv;
+  return;
+}
   if (((arena).nodes[((arena).nodes[id]).a]).kind == AST_IDENT) {
   if (flowc_cgen_is_span_var(w, arena, src, ((arena).nodes[id]).a) == 1) {
   if (flowc_noalias_ident_span_data_restrict(arena, src, (w[0]).cur_fn, ((arena).nodes[id]).a, (w[0]).na_clone) == 1) {
@@ -75908,9 +76118,7 @@ void flowc_cgen_emit_expr_inner(CgenBuf* w, AstArena arena, uint8_t* src, int32_
   flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).a);
   flowc_cgen_puts(w, ".data[");
 }
-  (w[0]).lval = 0;
-  flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).b);
-  (w[0]).lval = idx_lv;
+  flowc_cgen_emit_lval_index(w, arena, src, id, lv_size, idx_lv);
   flowc_cgen_putc(w, 93);
   return;
 }
@@ -75919,9 +76127,7 @@ void flowc_cgen_emit_expr_inner(CgenBuf* w, AstArena arena, uint8_t* src, int32_
   flowc_cgen_putc(w, 40);
   flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).a);
   flowc_cgen_puts(w, ").data[");
-  (w[0]).lval = 0;
-  flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).b);
-  (w[0]).lval = idx_lv;
+  flowc_cgen_emit_lval_index(w, arena, src, id, lv_size, idx_lv);
   flowc_cgen_putc(w, 93);
   return;
 }
@@ -75948,9 +76154,7 @@ void flowc_cgen_emit_expr_inner(CgenBuf* w, AstArena arena, uint8_t* src, int32_
 }
 }
   flowc_cgen_putc(w, 91);
-  (w[0]).lval = 0;
-  flowc_cgen_emit_expr(w, arena, src, ((arena).nodes[id]).b);
-  (w[0]).lval = idx_lv;
+  flowc_cgen_emit_lval_index(w, arena, src, id, lv_size, idx_lv);
   flowc_cgen_putc(w, 93);
   if (string_byte == 1) {
   flowc_cgen_putc(w, 41);
@@ -85311,15 +85515,20 @@ int32_t mlg_emit_const_array_copy(Mlg* m, int32_t c);
 int32_t mlg_names_param(Mlg* m, int32_t fnode, int32_t p, int32_t e);
 int32_t mlg_param_only_indexed(Mlg* m, int32_t fnode, int32_t p);
 int32_t mlg_place_in(Mlg* m, int32_t fnode, int32_t p, int32_t e);
+int32_t mlg_field_is_num(Mlg* m, int32_t e);
 int32_t mlg_holds_ptr(Mlg* m, int32_t fnode, int32_t p, int32_t e, int32_t depth);
 int32_t mlg_call_ptr_use(Mlg* m, int32_t fnode, int32_t p, int32_t e, int32_t depth);
 int32_t mlg_ptr_use(Mlg* m, int32_t fnode, int32_t p, int32_t id, int32_t depth);
 int32_t mlg_tree_names(Mlg* m, int32_t fnode, int32_t p, int32_t id);
+int32_t mlg_tree_names_const(Mlg* m, int32_t id);
+int32_t mlg_stmt_hold(Mlg* m, int32_t st);
+int32_t mlg_ft_copies(Mlg* m, int32_t ft);
 int32_t mlg_const_array_arg(Mlg* m, int32_t an, int32_t pn);
 int32_t mlg_emit_kept_copy(Mlg* m, int32_t c, int32_t use);
 int32_t mlg_emit_vector_address(Mlg* m, int32_t e, int32_t with_position, int32_t vt);
 int32_t mlg_emit_vector_builtin(Mlg* m, int32_t e);
 int32_t mlg_emit_call(Mlg* m, int32_t e, int32_t want_value);
+int32_t mlg_emit_call_in(Mlg* m, int32_t e, int32_t want_value);
 int32_t mlg_struct_addr(Mlg* m, int32_t e, int32_t* sk);
 int32_t mlg_struct_addr0(Mlg* m, int32_t e, int32_t* sk);
 int32_t mlg_struct_gep(Mlg* m, int32_t p, int32_t k, int32_t idx);
@@ -85356,7 +85565,11 @@ void mlg_emit_sort_unique(Mlg* m, int32_t e, int32_t base, int32_t n, int32_t et
 int32_t mlg_is_pipe_find(Mlg* m, int32_t e);
 int32_t mlg_emit_pipe_find(Mlg* m, int32_t e);
 int32_t mlg_emit_in(Mlg* m, int32_t e, int32_t l, int32_t r, int32_t lv, int32_t rv);
+int32_t mlg_span_len(Mlg* m, int32_t v, int32_t e);
+void mlg_check_index(Mlg* m, int32_t aft, int32_t av, int32_t ie, int32_t iv, int32_t it, int32_t past);
+void mlg_check_slice(Mlg* m, int32_t bft, int32_t bv, int32_t lo, int32_t hi, int32_t e);
 int32_t mlg_emit_index(Mlg* m, int32_t e);
+int32_t mlg_emit_index_in(Mlg* m, int32_t e);
 int32_t mlg_memref_of_array(Mlg* m, int32_t arr, int32_t av);
 const char* mlg_index_cast_op(Mlg* m, int32_t v);
 int32_t mlg_memref_index(Mlg* m, int32_t iv, int32_t it0);
@@ -85392,8 +85605,10 @@ const char* mlg_vector_compare_op(int32_t op, int32_t is_float, int32_t uns);
 int32_t mlg_emit_binop(Mlg* m, int32_t e);
 int32_t mlg_emit_unary(Mlg* m, int32_t e);
 int32_t mlg_addr_lvalue(Mlg* m, int32_t e);
+int32_t mlg_addr_place(Mlg* m, int32_t e, int32_t past);
 int32_t mlg_emit_addr(Mlg* m, int32_t a);
 int32_t mlg_emit_cast_expr(Mlg* m, int32_t e);
+int32_t mlg_keep_array(Mlg* m, int32_t v);
 int32_t mlg_load_const(Mlg* m, int32_t k);
 int32_t mlg_is_module_global(Mlg* m, int32_t ns, int32_t ne);
 int32_t mlg_accessor_target(Mlg* m, int32_t fnode);
@@ -85525,6 +85740,10 @@ void mlg_emit_affine_parallel(Mlg* m, int32_t st, int32_t step_val);
 int32_t mlg_for_is_parallel(Mlg* m, int32_t st);
 int32_t mlg_emit_idx_cast(Mlg* m, int32_t v);
 int32_t mlg_emit_idx_const(Mlg* m, int32_t n);
+void mlg_emit_cf_loop(Mlg* m, int32_t st, int32_t lb, int32_t ub, int32_t step, const char* pred, int32_t asc, int32_t e, int32_t* locs, int32_t nc);
+int32_t mlg_has_loop(Mlg* m, int32_t b);
+int32_t mlg_range_ascends(Mlg* m, int32_t st);
+int32_t mlg_emit_cf_arms(Mlg* m, int32_t st, int32_t lb, int32_t ub, int32_t asc, int32_t e, int32_t* locs, int32_t nc);
 void mlg_emit_cf_for(Mlg* m, int32_t st, int32_t has_step, int32_t step_val);
 void mlg_emit_scf_for(Mlg* m, int32_t st, int32_t step_val);
 int32_t mlg_is_iv_index(Mlg* m, int32_t e, int32_t st);
@@ -85540,6 +85759,7 @@ void mlg_emit_jump(Mlg* m, int32_t st, int32_t is_break);
 void mlg_emit_handle(Mlg* m, int32_t st);
 void mlg_emit_handle_restore(Mlg* m, int32_t lo, int32_t hi);
 void mlg_emit_stmt(Mlg* m, int32_t st);
+void mlg_emit_stmt_in(Mlg* m, int32_t st);
 void mlg_emit_block(Mlg* m, int32_t b);
 void mlg_emit_defers(Mlg* m, int32_t lo, int32_t hi);
 void mlg_capture_return_defers(Mlg* m);
@@ -91393,6 +91613,40 @@ int32_t mlg_place_in(Mlg* m, int32_t fnode, int32_t p, int32_t e) {
   return ((t != e) ? (mlg_names_param(m, fnode, p, t)) : (0));
 }
 
+int32_t mlg_field_is_num(Mlg* m, int32_t e) {
+  int32_t found = 0;
+  if ((0) <= ((m[0]).nst)) {
+  for (int32_t k = 0; k < ((m[0]).nst); k = k + 1) {
+  int32_t f = (((m[0]).arena).nodes[(m[0]).st_node[k]]).a;
+  while (f != AST_NONE) {
+  if (mlg_span_eq(m, mlg_ns(m, e), mlg_ne(m, e), mlg_ns(m, f), mlg_ne(m, f)) == 1) {
+  int32_t t = mlg_field_member_mt(m, f);
+  if (mlg_is_int_mt(t) == 0 && mlg_is_float_mt(t) == 0) {
+  return 0;
+}
+  found = 1;
+}
+  f = (((m[0]).arena).nodes[f]).next;
+}
+}
+  } else {
+  for (int32_t k = 0; k > ((m[0]).nst); k = k + (-1)) {
+  int32_t f = (((m[0]).arena).nodes[(m[0]).st_node[k]]).a;
+  while (f != AST_NONE) {
+  if (mlg_span_eq(m, mlg_ns(m, e), mlg_ne(m, e), mlg_ns(m, f), mlg_ne(m, f)) == 1) {
+  int32_t t = mlg_field_member_mt(m, f);
+  if (mlg_is_int_mt(t) == 0 && mlg_is_float_mt(t) == 0) {
+  return 0;
+}
+  found = 1;
+}
+  f = (((m[0]).arena).nodes[f]).next;
+}
+}
+  }
+  return found;
+}
+
 int32_t mlg_holds_ptr(Mlg* m, int32_t fnode, int32_t p, int32_t e, int32_t depth) {
   __flowc_tail: ;
   if (e == AST_NONE) {
@@ -91444,7 +91698,7 @@ int32_t mlg_holds_ptr(Mlg* m, int32_t fnode, int32_t p, int32_t e, int32_t depth
   return (((((m[0]).arena).nodes[e]).ival != 0) ? (mlg_holds_ptr(m, fnode, p, a, depth)) : (0));
 }
   if (k == AST_FIELD_ACCESS) {
-  if (mlg_place_in(m, fnode, p, a) == 1 || mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "len") == 1) {
+  if (mlg_place_in(m, fnode, p, a) == 1 || mlg_span_is(m, mlg_ns(m, e), mlg_ne(m, e), "len") == 1 || mlg_field_is_num(m, e) == 1) {
   return 0;
 }
   {
@@ -91555,6 +91809,67 @@ int32_t mlg_tree_names(Mlg* m, int32_t fnode, int32_t p, int32_t id) {
   x = (n).next;
 }
   return 0;
+}
+
+int32_t mlg_tree_names_const(Mlg* m, int32_t id) {
+  int32_t x = id;
+  while (x != AST_NONE && x >= 0) {
+  AstNode n = ((m[0]).arena).nodes[x];
+  if ((n).kind == AST_IDENT && mlg_find_local(m, (n).name_start, (n).name_end) < 0) {
+  int32_t k = mlg_find_const(m, (n).name_start, (n).name_end);
+  if (k >= 0 && mlg_ft_is_array(m, (((m[0]).arena).nodes[(m[0]).c_node[k]]).a) == 1) {
+  return 1;
+}
+}
+  if ((n).kind != AST_TYPE) {
+  if (mlg_tree_names_const(m, (n).a) == 1 || mlg_tree_names_const(m, (n).b) == 1 || mlg_tree_names_const(m, (n).c) == 1) {
+  return 1;
+}
+}
+  x = (n).next;
+}
+  return 0;
+}
+
+int32_t mlg_stmt_hold(Mlg* m, int32_t st) {
+  int32_t k = mlg_kind(m, st);
+  int32_t f = (m[0]).cur_fn;
+  int32_t a = (((m[0]).arena).nodes[st]).a;
+  int32_t b = (((m[0]).arena).nodes[st]).b;
+  if ((m[0]).nconst == 0 || f == AST_NONE) {
+  return 0;
+}
+  if (k == AST_RETURN) {
+  return ((a != AST_NONE && mlg_ft_copies(m, (m[0]).ret_ft) == 0) ? (mlg_tree_names_const(m, a)) : (0));
+}
+  if (k != AST_LET && k != AST_ASSIGN || b == AST_NONE || mlg_tree_names_const(m, b) == 0) {
+  return 0;
+}
+  if (k == AST_LET) {
+  return ((a != AST_NONE && mlg_ft_copies(m, a) == 1) ? (0) : (mlg_ptr_use(m, f, st, (((m[0]).arena).nodes[f]).c, 0)));
+}
+  if (mlg_ft_copies(m, mlg_expr_ft(m, a)) == 1) {
+  return 0;
+}
+  int32_t root = a;
+  int32_t out = 0;
+  while (mlg_kind(m, root) == AST_INDEX || mlg_kind(m, root) == AST_FIELD_ACCESS) {
+  if (mlg_kind(m, root) == AST_INDEX || mlg_ft_is_pointer(m, mlg_expr_ft(m, (((m[0]).arena).nodes[root]).a)) == 1) {
+  out = PTR_KEPT;
+}
+  root = (((m[0]).arena).nodes[root]).a;
+}
+  if (mlg_kind(m, root) != AST_IDENT) {
+  return PTR_KEPT;
+}
+  if (mlg_find_local(m, mlg_ns(m, root), mlg_ne(m, root)) < 0) {
+  out = PTR_KEPT;
+}
+  return (out | mlg_ptr_use(m, f, root, (((m[0]).arena).nodes[f]).c, 0));
+}
+
+int32_t mlg_ft_copies(Mlg* m, int32_t ft) {
+  return ((ft >= 0 && mlg_ft_is_array(m, ft) == 1 && mlg_ft_is_span(m, ft) == 0) ? (1) : (0));
 }
 
 int32_t mlg_const_array_arg(Mlg* m, int32_t an, int32_t pn) {
@@ -91700,7 +92015,14 @@ int32_t mlg_emit_vector_builtin(Mlg* m, int32_t e) {
 }
 
 int32_t mlg_emit_call(Mlg* m, int32_t e, int32_t want_value) {
-  __flowc_tail: ;
+  int32_t hold = (m[0]).hold;
+  (m[0]).hold = 0;
+  int32_t v = mlg_emit_call_in(m, e, want_value);
+  (m[0]).hold = hold;
+  return v;
+}
+
+int32_t mlg_emit_call_in(Mlg* m, int32_t e, int32_t want_value) {
   if (mlg_is_vector_builtin(m, e) == 1) {
   return mlg_emit_vector_builtin(m, e);
 }
@@ -91727,15 +92049,7 @@ int32_t mlg_emit_call(Mlg* m, int32_t e, int32_t want_value) {
   mlg_refuse(m, e, "postfix call");
   return V_NONE;
 }
-  {
-  __auto_type __flowc_targ0 = m;
-  __auto_type __flowc_targ1 = mc;
-  __auto_type __flowc_targ2 = want_value;
-  m = __flowc_targ0;
-  e = __flowc_targ1;
-  want_value = __flowc_targ2;
-  goto __flowc_tail;
-  }
+  return mlg_emit_call(m, mc, want_value);
 }
   int32_t ns = mlg_ns(m, e);
   int32_t ne = mlg_ne(m, e);
@@ -91757,7 +92071,7 @@ int32_t mlg_emit_call(Mlg* m, int32_t e, int32_t want_value) {
   int32_t ai = 0;
   int32_t ap = (((m[0]).arena).nodes[e]).a;
   while (ap != AST_NONE) {
-  { __typeof__(avs[ai]) __flowc_st29139 = mlg_emit_expr(m, ap); avs[ai] = __flowc_st29139; }
+  { __typeof__(avs[ai]) __flowc_st29642 = mlg_emit_expr(m, ap); avs[ai] = __flowc_st29642; }
   ai = (ai + 1);
   ap = (((m[0]).arena).nodes[ap]).next;
 }
@@ -92077,6 +92391,10 @@ int32_t mlg_emit_call(Mlg* m, int32_t e, int32_t want_value) {
   kept = AST_NONE;
 }
 }
+  (m[0]).hold = 0;
+  if (kept == AST_NONE && pn2 != AST_NONE && (((m[0]).arena).nodes[fnode]).c != AST_NONE && mlg_kind(m, an) != AST_IDENT && mlg_ft_copies(m, (((m[0]).arena).nodes[pn2]).a) == 0 && mlg_tree_names_const(m, an) == 1) {
+  { __typeof__((m[0]).hold) __flowc_st31276 = mlg_ptr_use(m, fnode, pn2, (((m[0]).arena).nodes[fnode]).c, 0); (m[0]).hold = __flowc_st31276; }
+}
   if (pn2 != AST_NONE && mlg_ft_is_span(m, (((m[0]).arena).nodes[pn2]).a) == 1) {
   if (kept != AST_NONE) {
   int32_t buf = mlg_emit_kept_copy(m, kept, use);
@@ -92336,7 +92654,7 @@ int32_t mlg_emit_call(Mlg* m, int32_t e, int32_t want_value) {
   if ((m[0]).l_alloca[l] != V_NONE) {
   mlg_store(m, fresh, (m[0]).l_alloca[l], lt);
 } else {
-  { __typeof__((m[0]).l_alloca[l]) __flowc_st32234 = mlg_alloca_store(m, fresh, lt); (m[0]).l_alloca[l] = __flowc_st32234; }
+  { __typeof__((m[0]).l_alloca[l]) __flowc_st32806 = mlg_alloca_store(m, fresh, lt); (m[0]).l_alloca[l] = __flowc_st32806; }
 }
 }
 }
@@ -92346,6 +92664,9 @@ int32_t mlg_emit_call(Mlg* m, int32_t e, int32_t want_value) {
 }
 
 int32_t mlg_struct_addr0(Mlg* m, int32_t e, int32_t* sk);
+void mlg_check_index(Mlg* m, int32_t aft, int32_t av, int32_t ie, int32_t iv, int32_t it, int32_t past);
+void mlg_check_slice(Mlg* m, int32_t bft, int32_t bv, int32_t lo, int32_t hi, int32_t e);
+int32_t mlg_span_len(Mlg* m, int32_t v, int32_t e);
 int32_t mlg_struct_addr(Mlg* m, int32_t e, int32_t* sk) {
   int32_t mark = (m[0]).len;
   int32_t mark_line = (m[0]).last_line;
@@ -92430,6 +92751,15 @@ int32_t mlg_struct_addr0(Mlg* m, int32_t e, int32_t* sk) {
   if (il >= 0) {
   it = (m[0]).l_mt[il];
 }
+}
+  mlg_check_index(m, arr_ft, av, ie, iv, it, 0);
+  if (mlg_ft_is_span(m, arr_ft) == 1) {
+  int32_t ks = mlg_ft_struct(m, (((m[0]).arena).nodes[arr_ft]).a);
+  if (ks < 0) {
+  return V_NONE;
+}
+  sk[0] = ks;
+  return mlg_ptr_gep(m, mlg_span_data(m, av, e), iv, it, (MT_STRUCT + ks));
 }
   int32_t la = mlg_arr_llarr(m, (((m[0]).arena).nodes[e]).a, av);
   if (la != MT_NONE) {
@@ -92671,11 +93001,12 @@ int32_t mlg_emit_slice(Mlg* m, int32_t e) {
   int32_t base = (((m[0]).arena).nodes[e]).a;
   int32_t se = (((m[0]).arena).nodes[e]).b;
   int32_t ee = (((m[0]).arena).nodes[e]).c;
-  if (se == AST_NONE || ee == AST_NONE) {
-  mlg_refuse(m, e, "slice without a start or an end");
+  int32_t bft = mlg_expr_ft(m, base);
+  int32_t sized = ((bft >= 0 && mlg_ft_is_span(m, bft) == 0 && mlg_ft_is_array(m, bft) == 1) ? ((((m[0]).arena).nodes[bft]).ival) : (0));
+  if (ee == AST_NONE && sized <= 0 && mlg_ft_is_span(m, bft) == 0) {
+  mlg_refuse(m, e, "slice without an end of a value that has no length");
   return V_NONE;
 }
-  int32_t bft = mlg_expr_ft(m, base);
   int32_t bv = mlg_emit_expr(m, base);
   if ((m[0]).err != 0) {
   return V_NONE;
@@ -92701,15 +93032,29 @@ int32_t mlg_emit_slice(Mlg* m, int32_t e) {
   eft = (((m[0]).arena).nodes[bft]).a;
 }
 }
-  int32_t sv = mlg_emit_expr(m, se);
-  int32_t ev = mlg_emit_expr(m, ee);
+  int32_t sv = ((se == AST_NONE) ? (V_NONE) : (mlg_emit_expr(m, se)));
+  int32_t ev = ((ee == AST_NONE) ? (V_NONE) : (mlg_emit_expr(m, ee)));
   if ((m[0]).err != 0) {
   return V_NONE;
 }
+  if (se != AST_NONE) {
   mlg_mark_index(m, se, sv);
+}
+  if (ee != AST_NONE) {
   mlg_mark_index(m, ee, ev);
-  int32_t s64 = mlg_index_i64(m, sv, mlg_val_mt(m, sv, se));
-  int32_t e64 = mlg_index_i64(m, ev, mlg_val_mt(m, ev, ee));
+}
+  int32_t s64 = ((se == AST_NONE) ? (mlg_const_int(m, 0, MT_I64)) : (mlg_index_i64(m, sv, mlg_val_mt(m, sv, se))));
+  int32_t e64 = V_NONE;
+  if (ee != AST_NONE) {
+  e64 = mlg_index_i64(m, ev, mlg_val_mt(m, ev, ee));
+} else {
+  if (sized > 0) {
+  e64 = mlg_const_int(m, sized, MT_I64);
+} else {
+  e64 = mlg_span_len(m, bv, e);
+}
+}
+  mlg_check_slice(m, bft, bv, s64, e64, e);
   int32_t et = MT_I8;
   if (eft != AST_NONE) {
   et = mlg_ft_to_mt(m, eft, e);
@@ -92952,7 +93297,7 @@ int32_t mlg_sort_cmp(Mlg* m, int32_t e, int32_t pa, int32_t pb, int32_t et, int3
   int32_t a = mlg_load(m, mlg_struct_gep(m, pa, sk, idx), fmt);
   int32_t b = mlg_load(m, mlg_struct_gep(m, pb, sk, idx), fmt);
   int32_t r = mlg_sort_ord(m, k, a, b, fmt, mlg_ft_unsigned(m, fty), mlg_ft_is_string(m, fty));
-  { __typeof__(vals[nk]) __flowc_st35089 = mlg_neg_if(m, r, desc); vals[nk] = __flowc_st35089; }
+  { __typeof__(vals[nk]) __flowc_st35848 = mlg_neg_if(m, r, desc); vals[nk] = __flowc_st35848; }
   nk = (nk + 1);
   k = (((m[0]).arena).nodes[k]).next;
 }
@@ -92977,7 +93322,7 @@ int32_t mlg_sort_site_n(Mlg* m, int32_t arr, int32_t* et, int32_t* eft) {
   return (0 - 1);
 }
   eft[0] = (((m[0]).arena).nodes[aft]).a;
-  { __typeof__(et[0]) __flowc_st35225 = mlg_ft_to_mt(m, eft[0], arr); et[0] = __flowc_st35225; }
+  { __typeof__(et[0]) __flowc_st35984 = mlg_ft_to_mt(m, eft[0], arr); et[0] = __flowc_st35984; }
   if (et[0] == MT_NONE) {
   return (0 - 1);
 }
@@ -93149,8 +93494,8 @@ void mlg_emit_msort(Mlg* m, int32_t e, int32_t base, int32_t n, int32_t et, int3
   t[2] = MT_PTR;
   int32_t q = 0;
   for (; q < (3); q = q + 1) {
-  { __typeof__(r[q]) __flowc_st36016 = mlg_new_val(m, t[q]); r[q] = __flowc_st36016; }
-  { __typeof__(a[q]) __flowc_st36025 = mlg_new_val(m, t[q]); a[q] = __flowc_st36025; }
+  { __typeof__(r[q]) __flowc_st36775 = mlg_new_val(m, t[q]); r[q] = __flowc_st36775; }
+  { __typeof__(a[q]) __flowc_st36784 = mlg_new_val(m, t[q]); a[q] = __flowc_st36784; }
 }
   init[0] = c1;
   init[1] = base;
@@ -93161,7 +93506,7 @@ void mlg_emit_msort(Mlg* m, int32_t e, int32_t base, int32_t n, int32_t et, int3
   int32_t more = mlg_emit_cmpi(m, "slt", a[0], cn, MT_I64);
   q = 0;
   for (; q < (3); q = q + 1) {
-  { __typeof__(b[q]) __flowc_st36093 = mlg_new_val(m, t[q]); b[q] = __flowc_st36093; }
+  { __typeof__(b[q]) __flowc_st36852 = mlg_new_val(m, t[q]); b[q] = __flowc_st36852; }
 }
   mlg_while3_mid(m, more, a, tys, b, t);
   int32_t w1 = b[0];
@@ -93180,8 +93525,8 @@ void mlg_emit_msort(Mlg* m, int32_t e, int32_t base, int32_t n, int32_t et, int3
   q = 0;
   for (; q < (3); q = q + 1) {
   t2[q] = MT_I64;
-  { __typeof__(r2[q]) __flowc_st36212 = mlg_new_val(m, MT_I64); r2[q] = __flowc_st36212; }
-  { __typeof__(a2[q]) __flowc_st36219 = mlg_new_val(m, MT_I64); a2[q] = __flowc_st36219; }
+  { __typeof__(r2[q]) __flowc_st36971 = mlg_new_val(m, MT_I64); r2[q] = __flowc_st36971; }
+  { __typeof__(a2[q]) __flowc_st36978 = mlg_new_val(m, MT_I64); a2[q] = __flowc_st36978; }
 }
   init2[0] = lo;
   init2[1] = mid;
@@ -93192,7 +93537,7 @@ void mlg_emit_msort(Mlg* m, int32_t e, int32_t base, int32_t n, int32_t et, int3
   int32_t km = mlg_emit_cmpi(m, "slt", a2[2], hi, MT_I64);
   q = 0;
   for (; q < (3); q = q + 1) {
-  { __typeof__(b2[q]) __flowc_st36285 = mlg_new_val(m, MT_I64); b2[q] = __flowc_st36285; }
+  { __typeof__(b2[q]) __flowc_st37044 = mlg_new_val(m, MT_I64); b2[q] = __flowc_st37044; }
 }
   mlg_while3_mid(m, km, a2, tys2, b2, t2);
   int32_t i1 = b2[0];
@@ -93491,7 +93836,70 @@ int32_t mlg_emit_in(Mlg* m, int32_t e, int32_t l, int32_t r, int32_t lv, int32_t
 
 int32_t mlg_const_array_global(Mlg* m, int32_t c);
 void mlg_const_array_mark_used(Mlg* m, int32_t c);
+int32_t mlg_span_len(Mlg* m, int32_t v, int32_t e) {
+  int32_t ln = mlg_new_val(m, MT_I64);
+  mlg_line(m);
+  mlg_v(m, ln);
+  mlg_s(m, " = llvm.extractvalue ");
+  mlg_v(m, v);
+  mlg_s(m, "[1] : ");
+  mlg_put_type(m, mlg_span_mt(m, e));
+  mlg_nl(m);
+  return ln;
+}
+
+void mlg_check_index(Mlg* m, int32_t aft, int32_t av, int32_t ie, int32_t iv, int32_t it, int32_t past) {
+  if (mlg_checks(m) == 0 || (m[0]).err != 0) {
+  return;
+}
+  const char* op = ((past == 1) ? ("ugt") : ("uge"));
+  if (mlg_ft_is_span(m, aft) == 1) {
+  int32_t ln = mlg_span_len(m, av, ie);
+  int32_t i64v = mlg_cast(m, iv, it, MT_I64);
+  mlg_emit_fault_if(m, mlg_emit_cmpi(m, op, i64v, ln, MT_I64), "\"span index out of bounds\"");
+  return;
+}
+  if (mlg_ft_is_array(m, aft) == 0 || (((m[0]).arena).nodes[aft]).ival <= 0) {
+  return;
+}
+  int32_t wide = MT_I32;
+  if (it == MT_I64 || it == MT_INDEX && mlg_expr_mt(m, ie) == MT_I64) {
+  wide = MT_I64;
+}
+  int32_t icmp = mlg_cast(m, iv, it, wide);
+  int32_t nv = mlg_const_int(m, (((m[0]).arena).nodes[aft]).ival, wide);
+  mlg_emit_fault_if(m, mlg_emit_cmpi(m, op, icmp, nv, wide), "\"array index out of bounds\"");
+}
+
+void mlg_check_slice(Mlg* m, int32_t bft, int32_t bv, int32_t lo, int32_t hi, int32_t e) {
+  if (mlg_checks(m) == 0 || (m[0]).err != 0) {
+  return;
+}
+  int32_t n = V_NONE;
+  if (mlg_ft_is_span(m, bft) == 1) {
+  n = mlg_span_len(m, bv, e);
+} else {
+  if (bft >= 0 && mlg_ft_is_array(m, bft) == 1 && (((m[0]).arena).nodes[bft]).ival > 0) {
+  n = mlg_const_int(m, (((m[0]).arena).nodes[bft]).ival, MT_I64);
+} else {
+  return;
+}
+}
+  mlg_emit_fault_if(m, mlg_emit_cmpi(m, "ugt", hi, n, MT_I64), "\"slice out of bounds\"");
+  mlg_emit_fault_if(m, mlg_emit_cmpi(m, "ugt", lo, hi, MT_I64), "\"slice out of bounds\"");
+}
+
 int32_t mlg_emit_index(Mlg* m, int32_t e) {
+  int32_t hold = (m[0]).hold;
+  if ((((m[0]).arena).nodes[e]).ival == 0) {
+  (m[0]).hold = 0;
+}
+  int32_t v = mlg_emit_index_in(m, e);
+  (m[0]).hold = hold;
+  return v;
+}
+
+int32_t mlg_emit_index_in(Mlg* m, int32_t e) {
   if ((((m[0]).arena).nodes[e]).ival != 0) {
   return mlg_emit_slice(m, e);
 }
@@ -93526,7 +93934,7 @@ int32_t mlg_emit_index(Mlg* m, int32_t e) {
   mlg_span(m, mlg_ns(m, c), mlg_ne(m, c));
   mlg_s(m, " : !llvm.ptr");
   mlg_nl(m);
-  { __typeof__((m[0]).v_llarr[av]) __flowc_st38011 = mlg_llarr_from_ft(m, (((m[0]).arena).nodes[c]).a, c); (m[0]).v_llarr[av] = __flowc_st38011; }
+  { __typeof__((m[0]).v_llarr[av]) __flowc_st39103 = mlg_llarr_from_ft(m, (((m[0]).arena).nodes[c]).a, c); (m[0]).v_llarr[av] = __flowc_st39103; }
 }
 }
 }
@@ -93538,32 +93946,7 @@ int32_t mlg_emit_index(Mlg* m, int32_t e) {
   mlg_mark_index(m, ie, iv);
   int32_t it = mlg_index_type(m, ie, iv);
   int32_t aft = mlg_expr_ft(m, arr);
-  if (mlg_checks(m) == 1 && mlg_kind(m, arr) == AST_IDENT) {
-  if (mlg_ft_is_span(m, aft) == 1) {
-  int32_t ln = mlg_new_val(m, MT_I64);
-  mlg_line(m);
-  mlg_v(m, ln);
-  mlg_s(m, " = llvm.extractvalue ");
-  mlg_v(m, av);
-  mlg_s(m, "[1] : ");
-  mlg_put_type(m, mlg_span_mt(m, e));
-  mlg_nl(m);
-  int32_t i64v = mlg_cast(m, iv, it, MT_I64);
-  int32_t sbad = mlg_emit_cmpi(m, "uge", i64v, ln, MT_I64);
-  mlg_emit_fault_if(m, sbad, "\"span index out of bounds\"");
-} else {
-  if (mlg_ft_is_array(m, aft) == 1 && (((m[0]).arena).nodes[aft]).ival > 0) {
-  int32_t wide = MT_I32;
-  if (it == MT_I64 || it == MT_INDEX && mlg_expr_mt(m, ie) == MT_I64) {
-  wide = MT_I64;
-}
-  int32_t icmp = mlg_cast(m, iv, it, wide);
-  int32_t nv = mlg_const_int(m, (((m[0]).arena).nodes[aft]).ival, wide);
-  int32_t abad = mlg_emit_cmpi(m, "uge", icmp, nv, wide);
-  mlg_emit_fault_if(m, abad, "\"array index out of bounds\"");
-}
-}
-}
+  mlg_check_index(m, aft, av, ie, iv, it, 0);
   if (mlg_ft_is_span(m, aft) == 1) {
   int32_t sp_et = mlg_ft_to_mt(m, (((m[0]).arena).nodes[aft]).a, e);
   int32_t dp = mlg_span_data(m, av, e);
@@ -95325,6 +95708,10 @@ int32_t mlg_emit_unary(Mlg* m, int32_t e) {
 }
 
 int32_t mlg_addr_lvalue(Mlg* m, int32_t e) {
+  return mlg_addr_place(m, e, 0);
+}
+
+int32_t mlg_addr_place(Mlg* m, int32_t e, int32_t past) {
   int32_t mark = (m[0]).len;
   int32_t mark_line = (m[0]).last_line;
   int32_t kind = mlg_kind(m, e);
@@ -95386,6 +95773,9 @@ int32_t mlg_addr_lvalue(Mlg* m, int32_t e) {
   mlg_mark_index(m, ie, siv);
   int32_t sit = mlg_index_type(m, ie, siv);
   int32_t set = mlg_ft_to_mt(m, (((m[0]).arena).nodes[span_ft]).a, e);
+  if (span_e == arr) {
+  mlg_check_index(m, span_ft, sv, ie, siv, sit, past);
+}
   int32_t sdp = mlg_span_data(m, sv, e);
   return mlg_ptr_gep(m, sdp, siv, sit, set);
 }
@@ -95410,6 +95800,7 @@ int32_t mlg_addr_lvalue(Mlg* m, int32_t e) {
   int32_t iv2 = mlg_emit_expr(m, ie);
   mlg_mark_index(m, ie, iv2);
   int32_t it2 = mlg_index_type(m, ie, iv2);
+  mlg_check_index(m, arr_ft, av2, ie, iv2, it2, past);
   int32_t la2 = mlg_arr_llarr(m, arr, av2);
   if (la2 != MT_NONE) {
   return mlg_llarr_gep(m, av2, iv2, it2, la2);
@@ -95524,7 +95915,7 @@ int32_t mlg_emit_addr(Mlg* m, int32_t a) {
   mlg_refuse(m, a, "address of a name that is not a local or const");
   return V_NONE;
 }
-  int32_t lv = mlg_addr_lvalue(m, a);
+  int32_t lv = mlg_addr_place(m, a, 1);
   if (lv != V_NONE || (m[0]).err != 0) {
   return lv;
 }
@@ -95628,6 +96019,48 @@ int32_t mlg_emit_cast_expr(Mlg* m, int32_t e) {
   return c;
 }
 
+int32_t mlg_keep_array(Mlg* m, int32_t v) {
+  int32_t la = mlg_vllarr(m, v);
+  int32_t mt = mlg_vty(m, v);
+  if (la == 0 && (mlg_is_memref_mt(mt) == 0 || (m[0]).mr_n[(mt - MT_MEMREF)] < 0)) {
+  return v;
+}
+  int32_t heap = (((m[0]).hold >= PTR_WRITTEN || (m[0]).nkept == MLG_MAX_KEPT) ? (1) : (0));
+  if (la != 0 && heap == 1) {
+  return mlg_heap_llarr(m, v, la);
+}
+  int32_t to = mlg_new_val(m, mt);
+  mlg_line(m);
+  mlg_v(m, to);
+  if (heap == 1) {
+  mlg_s(m, " = memref.alloc() : ");
+} else {
+  mlg_s(m, ((la != 0) ? (" = llvm.mlir.addressof @flow_kept_") : (" = memref.get_global @flow_kept_")));
+  mlg_i(m, (m[0]).nkept);
+  mlg_s(m, " : ");
+  { __typeof__((m[0]).kept_la[(m[0]).nkept]) __flowc_st48089 = ((la != 0) ? (la) : (mt)); (m[0]).kept_la[(m[0]).nkept] = __flowc_st48089; }
+  (m[0]).nkept = ((m[0]).nkept + 1);
+}
+  mlg_put_type(m, mt);
+  mlg_nl(m);
+  if (la != 0) {
+  (m[0]).v_llarr[to] = la;
+  mlg_emit_memcpy(m, to, v, ((m[0]).la_n[(la - MT_LLARR)] * mlg_elem_bytes(m, (m[0]).la_elem[(la - MT_LLARR)])));
+  return to;
+}
+  mlg_line(m);
+  mlg_s(m, "memref.copy ");
+  mlg_v(m, v);
+  mlg_s(m, ", ");
+  mlg_v(m, to);
+  mlg_s(m, " : ");
+  mlg_put_type(m, mt);
+  mlg_s(m, " to ");
+  mlg_put_type(m, mt);
+  mlg_nl(m);
+  return to;
+}
+
 int32_t mlg_const_inline(Mlg* m, int32_t c);
 int32_t mlg_load_const(Mlg* m, int32_t k) {
   int32_t c = (m[0]).c_node[k];
@@ -95653,7 +96086,7 @@ int32_t mlg_load_const(Mlg* m, int32_t k) {
   if (mlg_ft_unsigned(m, (((m[0]).arena).nodes[c]).a) == 1) {
   mlg_set_vuns(m, cv, 1);
 }
-  return cv;
+  return ((((m[0]).hold % 2) == PTR_KEPT) ? (mlg_keep_array(m, cv)) : (cv));
 }
   int32_t p = mlg_new_val(m, MT_PTR);
   mlg_line(m);
@@ -96026,19 +96459,19 @@ int32_t mlg_capture_info(Mlg* m, int32_t ns, int32_t ne, int32_t* mt, int32_t* f
   mt[0] = (m[0]).l_mt[l];
   ft[0] = (m[0]).l_ft[l];
   if (mlg_ft_is_fn(m, ft[0]) == 1) {
-  { __typeof__(mt[0]) __flowc_st49155 = mlg_clo_mt(m, AST_NONE); mt[0] = __flowc_st49155; }
+  { __typeof__(mt[0]) __flowc_st50390 = mlg_clo_mt(m, AST_NONE); mt[0] = __flowc_st50390; }
 }
   return 1;
 }
   int32_t ck = mlg_find_const(m, ns, ne);
   if (ck >= 0) {
-  { __typeof__(mt[0]) __flowc_st49177 = mlg_const_mt(m, ck); mt[0] = __flowc_st49177; }
+  { __typeof__(mt[0]) __flowc_st50412 = mlg_const_mt(m, ck); mt[0] = __flowc_st50412; }
   ft[0] = (((m[0]).arena).nodes[(m[0]).c_node[ck]]).a;
   return 1;
 }
   int32_t sk = mlg_find_static(m, ns, ne);
   if (sk >= 0) {
-  { __typeof__(mt[0]) __flowc_st49214 = mlg_static_mt(m, sk); mt[0] = __flowc_st49214; }
+  { __typeof__(mt[0]) __flowc_st50449 = mlg_static_mt(m, sk); mt[0] = __flowc_st50449; }
   if (mlg_static_llarr(m, sk) != MT_NONE) {
   mt[0] = MT_PTR;
 }
@@ -96668,7 +97101,7 @@ int32_t mlg_emit_lambda(Mlg* m, int32_t f) {
   int32_t p = params;
   i = 0;
   while (p != AST_NONE) {
-  { __typeof__(pts[i]) __flowc_st52202 = mlg_lam_param_mt(m, p); pts[i] = __flowc_st52202; }
+  { __typeof__(pts[i]) __flowc_st53437 = mlg_lam_param_mt(m, p); pts[i] = __flowc_st53437; }
   if (pts[i] == MT_NONE) {
   return V_NONE;
 }
@@ -96715,7 +97148,11 @@ int32_t mlg_emit_lambda(Mlg* m, int32_t f) {
   (m[0]).inside_scf_for = 0;
   (m[0]).ret_mt = rt;
   (m[0]).ret_ft = (((m[0]).arena).nodes[f]).b;
-  { __typeof__((m[0]).env_val) __flowc_st52461 = mlg_new_val(m, MT_PTR); (m[0]).env_val = __flowc_st52461; }
+  int32_t saved_fn = (m[0]).cur_fn;
+  int32_t saved_hold = (m[0]).hold;
+  (m[0]).cur_fn = f;
+  { __typeof__((m[0]).hold) __flowc_st53735 = ((mlg_kind(m, (((m[0]).arena).nodes[f]).c) != AST_BLOCK && mlg_ft_copies(m, (m[0]).ret_ft) == 0) ? (PTR_KEPT) : (0)); (m[0]).hold = __flowc_st53735; }
+  { __typeof__((m[0]).env_val) __flowc_st53743 = mlg_new_val(m, MT_PTR); (m[0]).env_val = __flowc_st53743; }
   mlg_line(m);
   mlg_s(m, "func.func private @lambda_");
   mlg_i(m, lam_id);
@@ -96763,7 +97200,7 @@ int32_t mlg_emit_lambda(Mlg* m, int32_t f) {
   i = 0;
   while (p != AST_NONE) {
   (m[0]).at[i] = pts[i];
-  { __typeof__((m[0]).au[i]) __flowc_st52733 = mlg_ft_unsigned(m, (((m[0]).arena).nodes[p]).b); (m[0]).au[i] = __flowc_st52733; }
+  { __typeof__((m[0]).au[i]) __flowc_st54015 = mlg_ft_unsigned(m, (((m[0]).arena).nodes[p]).b); (m[0]).au[i] = __flowc_st54015; }
   (m[0]).a_llarr[i] = 0;
   mlg_add_local(m, mlg_ns(m, p), mlg_ne(m, p), pts[i], (((m[0]).arena).nodes[p]).b, ((0 - 1) - i));
   i = (i + 1);
@@ -96811,6 +97248,8 @@ int32_t mlg_emit_lambda(Mlg* m, int32_t f) {
   (m[0]).inside_scf_for = saved_scf;
   (m[0]).ret_mt = saved_rt;
   (m[0]).ret_ft = saved_rft;
+  (m[0]).cur_fn = saved_fn;
+  (m[0]).hold = saved_hold;
   (m[0]).env_val = saved_env;
   i = 0;
 #if defined(__clang__)
@@ -97581,7 +98020,7 @@ int32_t mlg_emit_memref_lit(Mlg* m, int32_t e, int32_t hint) {
   int32_t n = 0;
   int32_t el = (((m[0]).arena).nodes[e]).a;
   while (n < total && (m[0]).err == 0) {
-  { __typeof__(vals[n]) __flowc_st56585 = mlg_array_item(m, el, hint); vals[n] = __flowc_st56585; }
+  { __typeof__(vals[n]) __flowc_st57879 = mlg_array_item(m, el, hint); vals[n] = __flowc_st57879; }
   n = (n + 1);
   if (rep < 0) {
   el = (((m[0]).arena).nodes[el]).next;
@@ -97601,7 +98040,7 @@ int32_t mlg_emit_memref_lit(Mlg* m, int32_t e, int32_t hint) {
   while (i < n) {
   int32_t st = mlg_val_mt(m, vals[i], el);
   if (st != hint && mlg_is_memref_mt(hint) == 0) {
-  { __typeof__(vals[i]) __flowc_st56681 = mlg_cast(m, vals[i], st, hint); vals[i] = __flowc_st56681; }
+  { __typeof__(vals[i]) __flowc_st57975 = mlg_cast(m, vals[i], st, hint); vals[i] = __flowc_st57975; }
 }
   i = (i + 1);
   if (rep < 0) {
@@ -97617,7 +98056,7 @@ int32_t mlg_emit_memref_lit(Mlg* m, int32_t e, int32_t hint) {
   int32_t ri = 0;
   el = first;
   for (; ri < (n); ri = ri + 1) {
-  { __typeof__(vals[ri]) __flowc_st56761 = mlg_copy_row(m, vals[ri], et, mlg_expr_ft(m, el)); vals[ri] = __flowc_st56761; }
+  { __typeof__(vals[ri]) __flowc_st58055 = mlg_copy_row(m, vals[ri], et, mlg_expr_ft(m, el)); vals[ri] = __flowc_st58055; }
   el = (((m[0]).arena).nodes[el]).next;
 }
 }
@@ -97724,7 +98163,7 @@ int32_t mlg_emit_array_lit(Mlg* m, int32_t e, int32_t la) {
   int32_t n = 0;
   int32_t el = (((m[0]).arena).nodes[e]).a;
   while (n < total && (m[0]).err == 0) {
-  { __typeof__(vals[n]) __flowc_st57247 = mlg_emit_expr(m, el); vals[n] = __flowc_st57247; }
+  { __typeof__(vals[n]) __flowc_st58541 = mlg_emit_expr(m, el); vals[n] = __flowc_st58541; }
   n = (n + 1);
   if (rep < 0) {
   el = (((m[0]).arena).nodes[el]).next;
@@ -97751,7 +98190,7 @@ int32_t mlg_emit_array_lit(Mlg* m, int32_t e, int32_t la) {
   st = mlg_expr_mt(m, el);
 }
   if (st != store_t) {
-  { __typeof__(vals[i]) __flowc_st57383 = mlg_cast(m, vals[i], st, store_t); vals[i] = __flowc_st57383; }
+  { __typeof__(vals[i]) __flowc_st58677 = mlg_cast(m, vals[i], st, store_t); vals[i] = __flowc_st58677; }
 }
   i = (i + 1);
   if (rep < 0) {
@@ -97951,7 +98390,7 @@ void mlg_emit_let_uninit(Mlg* m, int32_t st, int32_t ty) {
   mlg_nl(m);
   int32_t ul = mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), mt, ty, v);
   if (mlg_is_struct_mt(mt) == 1 && mlg_uses_alloca_storage(m, mt, 1) == 1) {
-  { __typeof__((m[0]).l_alloca[ul]) __flowc_st58382 = mlg_alloca_store(m, v, mt); (m[0]).l_alloca[ul] = __flowc_st58382; }
+  { __typeof__((m[0]).l_alloca[ul]) __flowc_st59676 = mlg_alloca_store(m, v, mt); (m[0]).l_alloca[ul] = __flowc_st59676; }
 }
 }
 
@@ -97992,7 +98431,7 @@ int32_t mlg_lambda_fn_ft(Mlg* m, int32_t f) {
   (((m[0]).arena).nodes[t]).a = head;
   int32_t rt = (((m[0]).arena).nodes[f]).b;
   if (rt == AST_NONE) {
-  { __typeof__((((m[0]).arena).nodes[t]).b) __flowc_st58686 = mlg_named_ft(m, 1, "i32"); (((m[0]).arena).nodes[t]).b = __flowc_st58686; }
+  { __typeof__((((m[0]).arena).nodes[t]).b) __flowc_st59980 = mlg_named_ft(m, 1, "i32"); (((m[0]).arena).nodes[t]).b = __flowc_st59980; }
 } else {
   (((m[0]).arena).nodes[t]).b = rt;
 }
@@ -98197,7 +98636,7 @@ void mlg_emit_let(Mlg* m, int32_t st) {
 }
   int32_t is_mut = (((m[0]).arena).nodes[st]).ival;
   if (mlg_uses_alloca_storage(m, mt, is_mut) == 1) {
-  { __typeof__((m[0]).l_alloca[l]) __flowc_st59554 = mlg_alloca_store(m, v, mt); (m[0]).l_alloca[l] = __flowc_st59554; }
+  { __typeof__((m[0]).l_alloca[l]) __flowc_st60848 = mlg_alloca_store(m, v, mt); (m[0]).l_alloca[l] = __flowc_st60848; }
 }
   int32_t tag = mlg_vllarr(m, v);
   if (tag != 0) {
@@ -98830,6 +99269,7 @@ void mlg_emit_assign(Mlg* m, int32_t st) {
   mlg_mark_index(m, ie, iv);
   int32_t it = mlg_index_type(m, ie, iv);
   int32_t aft = mlg_expr_ft(m, arr);
+  mlg_check_index(m, aft, av, ie, iv, it, 0);
   if (mlg_ft_is_span(m, aft) == 1) {
   int32_t dp = mlg_span_data(m, av, st);
   int32_t spt = mlg_ft_to_mt(m, (((m[0]).arena).nodes[aft]).a, st);
@@ -99645,7 +100085,7 @@ void mlg_emit_scf_if_yield(Mlg* m, int32_t st, int32_t cv, int32_t* locs, int32_
   mlg_line(m);
   int32_t i = 0;
   for (; i < (nm); i = i + 1) {
-  { __typeof__(res[i]) __flowc_st66351 = mlg_new_val(m, (m[0]).l_mt[locs[i]]); res[i] = __flowc_st66351; }
+  { __typeof__(res[i]) __flowc_st67654 = mlg_new_val(m, (m[0]).l_mt[locs[i]]); res[i] = __flowc_st67654; }
   if (i > 0) {
   mlg_s(m, ", ");
 }
@@ -99954,8 +100394,8 @@ int32_t mlg_pat_shape(Mlg* m, int32_t arm, int32_t p, int32_t* ns, int32_t* ne) 
   return MP_WILD;
 }
   if (pk == 2) {
-  { __typeof__(ns[0]) __flowc_st67824 = mlg_ns(m, arm); ns[0] = __flowc_st67824; }
-  { __typeof__(ne[0]) __flowc_st67831 = mlg_ne(m, arm); ne[0] = __flowc_st67831; }
+  { __typeof__(ns[0]) __flowc_st69127 = mlg_ns(m, arm); ns[0] = __flowc_st69127; }
+  { __typeof__(ne[0]) __flowc_st69134 = mlg_ne(m, arm); ne[0] = __flowc_st69134; }
   if (mlg_enum_tag(m, ns[0], ne[0], (&vi)) >= 0) {
   return MP_CMP;
 }
@@ -99964,14 +100404,14 @@ int32_t mlg_pat_shape(Mlg* m, int32_t arm, int32_t p, int32_t* ns, int32_t* ne) 
   if (pk == 0 || pk == 3 || pk == 4) {
   int32_t lit = (((m[0]).arena).nodes[arm]).a;
   if (mlg_kind(m, lit) == AST_IDENT) {
-  { __typeof__(ns[0]) __flowc_st67884 = mlg_ns(m, lit); ns[0] = __flowc_st67884; }
-  { __typeof__(ne[0]) __flowc_st67891 = mlg_ne(m, lit); ne[0] = __flowc_st67891; }
+  { __typeof__(ns[0]) __flowc_st69187 = mlg_ns(m, lit); ns[0] = __flowc_st69187; }
+  { __typeof__(ne[0]) __flowc_st69194 = mlg_ne(m, lit); ne[0] = __flowc_st69194; }
 }
   return MP_CMP;
 }
   if (pk == 5) {
-  { __typeof__(ns[0]) __flowc_st67907 = mlg_ns(m, arm); ns[0] = __flowc_st67907; }
-  { __typeof__(ne[0]) __flowc_st67914 = mlg_ne(m, arm); ne[0] = __flowc_st67914; }
+  { __typeof__(ns[0]) __flowc_st69210 = mlg_ns(m, arm); ns[0] = __flowc_st69210; }
+  { __typeof__(ne[0]) __flowc_st69217 = mlg_ne(m, arm); ne[0] = __flowc_st69217; }
   return MP_STRUCT;
 }
   if (pk == 6) {
@@ -99982,8 +100422,8 @@ int32_t mlg_pat_shape(Mlg* m, int32_t arm, int32_t p, int32_t* ns, int32_t* ne) 
 }
   int32_t k = mlg_kind(m, p);
   if (k == AST_IDENT) {
-  { __typeof__(ns[0]) __flowc_st67949 = mlg_ns(m, p); ns[0] = __flowc_st67949; }
-  { __typeof__(ne[0]) __flowc_st67956 = mlg_ne(m, p); ne[0] = __flowc_st67956; }
+  { __typeof__(ns[0]) __flowc_st69252 = mlg_ns(m, p); ns[0] = __flowc_st69252; }
+  { __typeof__(ne[0]) __flowc_st69259 = mlg_ne(m, p); ne[0] = __flowc_st69259; }
   if ((ne[0] - ns[0]) == 1 && (m[0]).src[ns[0]] == 95) {
   return MP_WILD;
 }
@@ -99996,8 +100436,8 @@ int32_t mlg_pat_shape(Mlg* m, int32_t arm, int32_t p, int32_t* ns, int32_t* ne) 
   return MP_CMP;
 }
   if (k == AST_CALL && mlg_struct_pat_ok(m, p) == 1) {
-  { __typeof__(ns[0]) __flowc_st68035 = mlg_ns(m, p); ns[0] = __flowc_st68035; }
-  { __typeof__(ne[0]) __flowc_st68042 = mlg_ne(m, p); ne[0] = __flowc_st68042; }
+  { __typeof__(ns[0]) __flowc_st69338 = mlg_ns(m, p); ns[0] = __flowc_st69338; }
+  { __typeof__(ne[0]) __flowc_st69345 = mlg_ne(m, p); ne[0] = __flowc_st69345; }
   return MP_STRUCT;
 }
   if (k == AST_UNARY && (((m[0]).arena).nodes[p]).ival == TOK_MINUS) {
@@ -100111,7 +100551,7 @@ int32_t mlg_emit_list_pattern(Mlg* m, int32_t arm, int32_t scrut, int32_t val, i
   return V_NONE;
 }
   int32_t l = mlg_add_local(m, mlg_ns(m, tmp), mlg_ne(m, tmp), val_t, mlg_expr_ft(m, scrut), val);
-  { __typeof__((m[0]).l_llarr[l]) __flowc_st68597 = mlg_vllarr(m, val); (m[0]).l_llarr[l] = __flowc_st68597; }
+  { __typeof__((m[0]).l_llarr[l]) __flowc_st69900 = mlg_vllarr(m, val); (m[0]).l_llarr[l] = __flowc_st69900; }
   uint8_t* digits = (uint8_t*)(flow_mem_malloc_at(16, "compiler/src/mlirgen.flow"));
   int32_t* conds = (int32_t*)(mlg_alloc_i32(64));
   int32_t nconds = 0;
@@ -100336,8 +100776,8 @@ void mlg_emit_match(Mlg* m, int32_t st) {
   int32_t* next_l = (int32_t*)(mlg_alloc_i32(nc));
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(case_l[i]) __flowc_st69641 = mlg_new_label(m); case_l[i] = __flowc_st69641; }
-  { __typeof__(next_l[i]) __flowc_st69647 = mlg_new_label(m); next_l[i] = __flowc_st69647; }
+  { __typeof__(case_l[i]) __flowc_st70944 = mlg_new_label(m); case_l[i] = __flowc_st70944; }
+  { __typeof__(next_l[i]) __flowc_st70950 = mlg_new_label(m); next_l[i] = __flowc_st70950; }
 }
   int32_t end_l = mlg_new_label(m);
   int32_t arms_term = 1;
@@ -100975,67 +101415,9 @@ int32_t mlg_emit_idx_const(Mlg* m, int32_t n) {
   return r;
 }
 
-void mlg_emit_cf_for(Mlg* m, int32_t st, int32_t has_step, int32_t step_val) {
-  int32_t* locs = (int32_t*)(mlg_alloc_i32(MLG_MAX_MERGE));
-  int32_t nc = mlg_loop_carried(m, (((m[0]).arena).nodes[st]).c, locs);
-  int32_t lo = mlg_emit_expr(m, (((m[0]).arena).nodes[st]).a);
-  int32_t hi = mlg_emit_expr(m, (((m[0]).arena).nodes[st]).b);
-  mlg_mark_index(m, (((m[0]).arena).nodes[st]).a, lo);
-  mlg_mark_index(m, (((m[0]).arena).nodes[st]).b, hi);
-  int32_t lb = mlg_emit_idx_cast(m, lo);
-  int32_t ub = mlg_emit_idx_cast(m, hi);
-  int32_t step_e = (((m[0]).arena).nodes[st]).ival;
-  int32_t asc = V_NONE;
-  int32_t step = V_NONE;
-  const char* pred = "slt";
-  if (has_step == 1) {
-  step = mlg_emit_idx_const(m, step_val);
-  if (step_val <= 0) {
-  pred = "sgt";
-}
-} else {
-  if (step_e != 0) {
-  int32_t sv = mlg_emit_expr(m, step_e);
-  mlg_mark_index(m, step_e, sv);
-  step = mlg_emit_idx_cast(m, sv);
-  int32_t z = mlg_emit_idx_const(m, 0);
-  asc = mlg_new_val(m, MT_I1);
-  mlg_line(m);
-  mlg_v(m, asc);
-  mlg_s(m, " = arith.cmpi sgt, ");
-  mlg_v(m, step);
-  mlg_s(m, ", ");
-  mlg_v(m, z);
-  mlg_s(m, " : index");
-  mlg_nl(m);
-} else {
-  int32_t one = mlg_emit_idx_const(m, 1);
-  int32_t neg = mlg_emit_idx_const(m, (0 - 1));
-  asc = mlg_new_val(m, MT_I1);
-  mlg_line(m);
-  mlg_v(m, asc);
-  mlg_s(m, " = arith.cmpi sle, ");
-  mlg_v(m, lb);
-  mlg_s(m, ", ");
-  mlg_v(m, ub);
-  mlg_s(m, " : index");
-  mlg_nl(m);
-  step = mlg_new_val(m, MT_INDEX);
-  mlg_line(m);
-  mlg_v(m, step);
-  mlg_s(m, " = arith.select ");
-  mlg_v(m, asc);
-  mlg_s(m, ", ");
-  mlg_v(m, one);
-  mlg_s(m, ", ");
-  mlg_v(m, neg);
-  mlg_s(m, " : index");
-  mlg_nl(m);
-}
-}
+void mlg_emit_cf_loop(Mlg* m, int32_t st, int32_t lb, int32_t ub, int32_t step, const char* pred, int32_t asc, int32_t e, int32_t* locs, int32_t nc) {
   int32_t h = mlg_new_label(m);
   int32_t b = mlg_new_label(m);
-  int32_t e = mlg_new_label(m);
   mlg_line(m);
   mlg_s(m, "cf.br ");
   mlg_label(m, h);
@@ -101110,6 +101492,169 @@ void mlg_emit_cf_for(Mlg* m, int32_t st, int32_t has_step, int32_t step_val) {
   mlg_nl(m);
 }
   (m[0]).ind = ((m[0]).ind - 1);
+}
+
+int32_t mlg_has_loop(Mlg* m, int32_t b) {
+  if (b == AST_NONE) {
+  return 0;
+}
+  int32_t st = (((m[0]).arena).nodes[b]).a;
+  while (st != AST_NONE) {
+  int32_t k = mlg_kind(m, st);
+  if (k == AST_FOR || k == AST_WHILE || k == AST_MATCH) {
+  return 1;
+}
+  if (k == AST_IF) {
+  if (mlg_elif_of(m, st) != AST_NONE) {
+  return 1;
+}
+  if (mlg_has_loop(m, (((m[0]).arena).nodes[st]).b) == 1) {
+  return 1;
+}
+  if (mlg_has_loop(m, (((m[0]).arena).nodes[st]).c) == 1) {
+  return 1;
+}
+}
+  st = (((m[0]).arena).nodes[st]).next;
+}
+  return 0;
+}
+
+int32_t mlg_range_ascends(Mlg* m, int32_t st) {
+  int32_t lo = (((m[0]).arena).nodes[st]).a;
+  int32_t hi = (((m[0]).arena).nodes[st]).b;
+  if (mlg_kind(m, lo) != AST_INT) {
+  return 0;
+}
+  if (mlg_kind(m, hi) == AST_INT && (((m[0]).arena).nodes[lo]).ival >= 0) {
+  return (((((m[0]).arena).nodes[lo]).ival <= (((m[0]).arena).nodes[hi]).ival) ? (1) : (0));
+}
+  if ((((m[0]).arena).nodes[lo]).ival != 0 || mlg_kind(m, hi) != AST_FIELD_ACCESS) {
+  return 0;
+}
+  if (mlg_span_is(m, mlg_ns(m, hi), mlg_ne(m, hi), "len") == 0) {
+  return 0;
+}
+  return mlg_ft_is_span(m, mlg_expr_ft(m, (((m[0]).arena).nodes[hi]).a));
+}
+
+int32_t mlg_emit_cf_arms(Mlg* m, int32_t st, int32_t lb, int32_t ub, int32_t asc, int32_t e, int32_t* locs, int32_t nc) {
+  int32_t mark = (m[0]).len;
+  int32_t mark_line = (m[0]).last_line;
+  int32_t n = (m[0]).nloc;
+  int32_t* ssa = (int32_t*)(mlg_alloc_i32((n + 1)));
+  int32_t* mem = (int32_t*)(mlg_alloc_i32((n + 1)));
+#if defined(__clang__)
+#pragma clang loop vectorize(enable) interleave(enable)
+#endif
+  for (int32_t i = 0; i < n; i = i + 1) {
+  ssa[i] = (m[0]).l_ssa[i];
+  mem[i] = (m[0]).l_alloca[i];
+}
+  int32_t up = mlg_new_label(m);
+  int32_t down = mlg_new_label(m);
+  mlg_line(m);
+  mlg_s(m, "cf.cond_br ");
+  mlg_v(m, asc);
+  mlg_s(m, ", ");
+  mlg_label(m, up);
+  mlg_s(m, ", ");
+  mlg_label(m, down);
+  mlg_nl(m);
+  mlg_label_args(m, up, 0, locs, 0);
+  mlg_emit_cf_loop(m, st, lb, ub, mlg_emit_idx_const(m, 1), "slt", V_NONE, e, locs, nc);
+  int32_t same = 1;
+  for (int32_t i = 0; i < n; i = i + 1) {
+  if ((m[0]).l_alloca[i] != mem[i]) {
+  same = 0;
+}
+  (m[0]).l_ssa[i] = ssa[i];
+  (m[0]).l_alloca[i] = mem[i];
+}
+  (m[0]).nloc = n;
+  if (same == 1 && (m[0]).err == 0) {
+  mlg_label_args(m, down, 0, locs, 0);
+  mlg_emit_cf_loop(m, st, lb, ub, mlg_emit_idx_const(m, (0 - 1)), "sgt", V_NONE, e, locs, nc);
+} else {
+  if ((m[0]).err == 0) {
+  (m[0]).len = mark;
+  (m[0]).last_line = mark_line;
+}
+}
+  mlg_free_i32(mem);
+  mlg_free_i32(ssa);
+  return same;
+}
+
+void mlg_emit_cf_for(Mlg* m, int32_t st, int32_t has_step, int32_t step_val) {
+  int32_t* locs = (int32_t*)(mlg_alloc_i32(MLG_MAX_MERGE));
+  int32_t nc = mlg_loop_carried(m, (((m[0]).arena).nodes[st]).c, locs);
+  int32_t lo = mlg_emit_expr(m, (((m[0]).arena).nodes[st]).a);
+  int32_t hi = mlg_emit_expr(m, (((m[0]).arena).nodes[st]).b);
+  mlg_mark_index(m, (((m[0]).arena).nodes[st]).a, lo);
+  mlg_mark_index(m, (((m[0]).arena).nodes[st]).b, hi);
+  int32_t lb = mlg_emit_idx_cast(m, lo);
+  int32_t ub = mlg_emit_idx_cast(m, hi);
+  int32_t step_e = (((m[0]).arena).nodes[st]).ival;
+  int32_t asc = V_NONE;
+  int32_t step = V_NONE;
+  const char* pred = "slt";
+  if (has_step == 1) {
+  step = mlg_emit_idx_const(m, step_val);
+  if (step_val <= 0) {
+  pred = "sgt";
+}
+} else {
+  if (step_e != 0) {
+  int32_t sv = mlg_emit_expr(m, step_e);
+  mlg_mark_index(m, step_e, sv);
+  step = mlg_emit_idx_cast(m, sv);
+  int32_t z = mlg_emit_idx_const(m, 0);
+  asc = mlg_new_val(m, MT_I1);
+  mlg_line(m);
+  mlg_v(m, asc);
+  mlg_s(m, " = arith.cmpi sgt, ");
+  mlg_v(m, step);
+  mlg_s(m, ", ");
+  mlg_v(m, z);
+  mlg_s(m, " : index");
+  mlg_nl(m);
+} else {
+  asc = mlg_new_val(m, MT_I1);
+  mlg_line(m);
+  mlg_v(m, asc);
+  mlg_s(m, " = arith.cmpi sle, ");
+  mlg_v(m, lb);
+  mlg_s(m, ", ");
+  mlg_v(m, ub);
+  mlg_s(m, " : index");
+  mlg_nl(m);
+}
+}
+  int32_t e = mlg_new_label(m);
+  if (asc != V_NONE && step_e == 0 && mlg_has_loop(m, (((m[0]).arena).nodes[st]).c) == 0) {
+  if (mlg_emit_cf_arms(m, st, lb, ub, asc, e, locs, nc) == 1) {
+  mlg_label_args(m, e, 1, locs, nc);
+  mlg_free_i32(locs);
+  return;
+}
+}
+  if (step == V_NONE) {
+  int32_t one = mlg_emit_idx_const(m, 1);
+  int32_t neg = mlg_emit_idx_const(m, (0 - 1));
+  step = mlg_new_val(m, MT_INDEX);
+  mlg_line(m);
+  mlg_v(m, step);
+  mlg_s(m, " = arith.select ");
+  mlg_v(m, asc);
+  mlg_s(m, ", ");
+  mlg_v(m, one);
+  mlg_s(m, ", ");
+  mlg_v(m, neg);
+  mlg_s(m, " : index");
+  mlg_nl(m);
+}
+  mlg_emit_cf_loop(m, st, lb, ub, step, pred, asc, e, locs, nc);
   mlg_label_args(m, e, 1, locs, nc);
   mlg_free_i32(locs);
 }
@@ -101131,11 +101676,11 @@ void mlg_emit_scf_for(Mlg* m, int32_t st, int32_t step_val) {
   mlg_line(m);
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(its[i]) __flowc_st73307 = mlg_new_val(m, (m[0]).l_mt[locs[i]]); its[i] = __flowc_st73307; }
+  { __typeof__(its[i]) __flowc_st75179 = mlg_new_val(m, (m[0]).l_mt[locs[i]]); its[i] = __flowc_st75179; }
 }
   i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(res[i]) __flowc_st73336 = mlg_new_val(m, (m[0]).l_mt[locs[i]]); res[i] = __flowc_st73336; }
+  { __typeof__(res[i]) __flowc_st75208 = mlg_new_val(m, (m[0]).l_mt[locs[i]]); res[i] = __flowc_st75208; }
   if (i > 0) {
   mlg_s(m, ", ");
 }
@@ -101705,6 +102250,10 @@ void mlg_emit_for_inner(Mlg* m, int32_t st) {
   mlg_refuse(m, st, "cf loop inside an scf.for region");
   return;
 }
+  if (has == 0 && (((m[0]).arena).nodes[st]).ival == 0 && mlg_range_ascends(m, st) == 1) {
+  mlg_emit_cf_for(m, st, 1, 1);
+  return;
+}
   mlg_emit_cf_for(m, st, has, sv);
   return;
 }
@@ -101831,6 +102380,13 @@ void mlg_emit_handle_restore(Mlg* m, int32_t lo, int32_t hi) {
 }
 
 void mlg_emit_stmt(Mlg* m, int32_t st) {
+  int32_t hold = (m[0]).hold;
+  { __typeof__((m[0]).hold) __flowc_st78497 = (((m[0]).err == 0) ? (mlg_stmt_hold(m, st)) : (0)); (m[0]).hold = __flowc_st78497; }
+  mlg_emit_stmt_in(m, st);
+  (m[0]).hold = hold;
+}
+
+void mlg_emit_stmt_in(Mlg* m, int32_t st) {
   if ((m[0]).err != 0) {
   return;
 }
@@ -102445,6 +103001,8 @@ void mlg_emit_function(Mlg* m, int32_t f) {
 }
   (m[0]).ret_mt = rt;
   (m[0]).ret_ft = rt_node;
+  (m[0]).cur_fn = f;
+  { __typeof__((m[0]).hold) __flowc_st81466 = ((mlg_kind(m, (((m[0]).arena).nodes[f]).c) != AST_BLOCK && mlg_ft_copies(m, rt_node) == 0) ? (PTR_KEPT) : (0)); (m[0]).hold = __flowc_st81466; }
   int32_t params = (((m[0]).arena).nodes[f]).a;
   int32_t np = mlg_chain_len(m, params);
   if (np > MLG_MAX_ARGS) {
@@ -102519,7 +103077,7 @@ void mlg_emit_function(Mlg* m, int32_t f) {
 }
 }
   (m[0]).at[i] = pt;
-  { __typeof__((m[0]).au[i]) __flowc_st79835 = mlg_ft_unsigned(m, (((m[0]).arena).nodes[p]).a); (m[0]).au[i] = __flowc_st79835; }
+  { __typeof__((m[0]).au[i]) __flowc_st81807 = mlg_ft_unsigned(m, (((m[0]).arena).nodes[p]).a); (m[0]).au[i] = __flowc_st81807; }
   (m[0]).a_llarr[i] = 0;
   int32_t la = mlg_llarr_from_ft(m, (((m[0]).arena).nodes[p]).a, p);
   if (la != MT_NONE) {
@@ -102555,7 +103113,7 @@ void mlg_emit_function(Mlg* m, int32_t f) {
   int32_t c = mlg_materialize(m, ((0 - 1) - i), pt2);
   (m[0]).l_ssa[l] = c;
   if (mlg_st32(m) == 0) {
-  { __typeof__((m[0]).l_alloca[l]) __flowc_st80057 = mlg_alloca_store(m, c, pt2); (m[0]).l_alloca[l] = __flowc_st80057; }
+  { __typeof__((m[0]).l_alloca[l]) __flowc_st82029 = mlg_alloca_store(m, c, pt2); (m[0]).l_alloca[l] = __flowc_st82029; }
 }
 }
   i = (i + 1);
@@ -104407,8 +104965,8 @@ void mlg_add_enum(Mlg* m, int32_t d) {
   if (s == AST_NONE) {
   return;
 }
-  { __typeof__((((m[0]).arena).nodes[s]).name_start) __flowc_st87788 = mlg_ns(m, d); (((m[0]).arena).nodes[s]).name_start = __flowc_st87788; }
-  { __typeof__((((m[0]).arena).nodes[s]).name_end) __flowc_st87800 = mlg_ne(m, d); (((m[0]).arena).nodes[s]).name_end = __flowc_st87800; }
+  { __typeof__((((m[0]).arena).nodes[s]).name_start) __flowc_st89760 = mlg_ns(m, d); (((m[0]).arena).nodes[s]).name_start = __flowc_st89760; }
+  { __typeof__((((m[0]).arena).nodes[s]).name_end) __flowc_st89772 = mlg_ne(m, d); (((m[0]).arena).nodes[s]).name_end = __flowc_st89772; }
   uint8_t* tag_s = (uint8_t*)("tag");
   uint8_t* i32_s = (uint8_t*)("i32");
   int32_t tagn = mlg_xput(m, tag_s, 3);
@@ -106234,8 +106792,8 @@ int32_t mn_name_from_chain(Mlg* m, Mono* mo, int32_t e, int32_t a) {
   if (r < 0) {
   return 0;
 }
-  { __typeof__((((m[0]).arena).nodes[e]).name_start) __flowc_st96152 = ((is_call == 1) ? ((mo[0]).fr_ns[r]) : ((mo[0]).sr_ns[r])); (((m[0]).arena).nodes[e]).name_start = __flowc_st96152; }
-  { __typeof__((((m[0]).arena).nodes[e]).name_end) __flowc_st96177 = ((is_call == 1) ? ((mo[0]).fr_ne[r]) : ((mo[0]).sr_ne[r])); (((m[0]).arena).nodes[e]).name_end = __flowc_st96177; }
+  { __typeof__((((m[0]).arena).nodes[e]).name_start) __flowc_st98124 = ((is_call == 1) ? ((mo[0]).fr_ns[r]) : ((mo[0]).sr_ns[r])); (((m[0]).arena).nodes[e]).name_start = __flowc_st98124; }
+  { __typeof__((((m[0]).arena).nodes[e]).name_end) __flowc_st98149 = ((is_call == 1) ? ((mo[0]).fr_ne[r]) : ((mo[0]).sr_ne[r])); (((m[0]).arena).nodes[e]).name_end = __flowc_st98149; }
   if (is_call == 1) {
   (((m[0]).arena).nodes[e]).start = (((m[0]).arena).nodes[e]).name_start;
 }
@@ -106246,7 +106804,7 @@ int32_t mn_name_from_chain(Mlg* m, Mono* mo, int32_t e, int32_t a) {
 int32_t mn_request(Mlg* m, Mono* mo, int32_t kind, int32_t g, int32_t* targs, int32_t n) {
   int32_t c = 0;
   for (; c < (n); c = c + 1) {
-  { __typeof__(targs[c]) __flowc_st96247 = mn_canon(m, mo, targs[c]); targs[c] = __flowc_st96247; }
+  { __typeof__(targs[c]) __flowc_st98219 = mn_canon(m, mo, targs[c]); targs[c] = __flowc_st98219; }
 }
   uint8_t* buf = (uint8_t*)(flow_mem_malloc_at((int64_t)(MN_NAME), "compiler/src/mlirgen.flow"));
   int32_t bl = 0;
@@ -106328,7 +106886,7 @@ int32_t mn_split_flat(Mlg* m, uint8_t* buf, int32_t n, int32_t* out, int32_t cap
   while (i <= n) {
   if (i == n || buf[i] == 95) {
   if (k < cap) {
-  { __typeof__(out[k]) __flowc_st96739 = mn_flat_buf(m, (buf + s), (i - s)); out[k] = __flowc_st96739; }
+  { __typeof__(out[k]) __flowc_st98711 = mn_flat_buf(m, (buf + s), (i - s)); out[k] = __flowc_st98711; }
 }
   k = (k + 1);
   s = (i + 1);
@@ -106479,7 +107037,7 @@ void mn_request_call(Mlg* m, Mono* mo, int32_t e) {
   int32_t np = (mo[0]).gf_ntp[i];
   int32_t sfx = ((s + gl) + 1);
   if (np == 1) {
-  { __typeof__(targs[0]) __flowc_st97513 = mn_flat(m, sfx, t); targs[0] = __flowc_st97513; }
+  { __typeof__(targs[0]) __flowc_st99485 = mn_flat(m, sfx, t); targs[0] = __flowc_st99485; }
   nt = 1;
   g = i;
   best_len = gl;
@@ -106589,7 +107147,7 @@ void mn_scan_expr(Mlg* m, Mono* mo, int32_t e) {
   if (parts >= np) {
   int32_t _r = mn_request(m, mo, 0, g, tmp, np);
 } else {
-  { __typeof__(tmp[0]) __flowc_st98098 = mn_flat(m, (us + 1), t); tmp[0] = __flowc_st98098; }
+  { __typeof__(tmp[0]) __flowc_st100070 = mn_flat(m, (us + 1), t); tmp[0] = __flowc_st100070; }
   int32_t _r2 = mn_request(m, mo, 0, g, tmp, 1);
 }
   mlg_free_i32(tmp);
@@ -107017,7 +107575,7 @@ void mn_subst_call_name_all(Mlg* m, Mono* mo, int32_t c, int32_t s, int32_t t, i
   int32_t np = (mo[0]).gf_ntp[g];
   int32_t* tmp = (int32_t*)(mlg_alloc_i32(16));
   if (np == 1) {
-  { __typeof__(tmp[0]) __flowc_st100240 = mn_flat_buf(m, rest, rl); tmp[0] = __flowc_st100240; }
+  { __typeof__(tmp[0]) __flowc_st102212 = mn_flat_buf(m, rest, rl); tmp[0] = __flowc_st102212; }
   int32_t _r = mn_request(m, mo, 1, g, tmp, 1);
 } else {
   int32_t parts = mn_split_flat(m, rest, rl, tmp, 16);
@@ -107042,9 +107600,9 @@ int32_t mn_subst_expr(Mlg* m, Mono* mo, int32_t e, int32_t* tps, int32_t ntp, in
   return e;
 }
   int32_t c = mn_copy(m, e);
-  { __typeof__((((m[0]).arena).nodes[c]).a) __flowc_st100374 = mn_subst_expr_chain(m, mo, (((m[0]).arena).nodes[e]).a, tps, ntp, targs); (((m[0]).arena).nodes[c]).a = __flowc_st100374; }
+  { __typeof__((((m[0]).arena).nodes[c]).a) __flowc_st102346 = mn_subst_expr_chain(m, mo, (((m[0]).arena).nodes[e]).a, tps, ntp, targs); (((m[0]).arena).nodes[c]).a = __flowc_st102346; }
   if ((((m[0]).arena).nodes[e]).b != AST_NONE && mlg_type_meta_kind(m, e) != FLOWC_TID_NONE) {
-  { __typeof__((((m[0]).arena).nodes[c]).b) __flowc_st100413 = mn_subst_type(m, mo, (((m[0]).arena).nodes[e]).b, tps, ntp, targs); (((m[0]).arena).nodes[c]).b = __flowc_st100413; }
+  { __typeof__((((m[0]).arena).nodes[c]).b) __flowc_st102385 = mn_subst_type(m, mo, (((m[0]).arena).nodes[e]).b, tps, ntp, targs); (((m[0]).arena).nodes[c]).b = __flowc_st102385; }
   return c;
 }
   int32_t targ_chain = (((m[0]).arena).nodes[e]).b;
@@ -107106,7 +107664,7 @@ int32_t mn_subst_expr(Mlg* m, Mono* mo, int32_t e, int32_t* tps, int32_t ntp, in
   int32_t f = (((m[0]).arena).nodes[e]).a;
   while (f != AST_NONE) {
   int32_t fc = mn_copy(m, f);
-  { __typeof__((((m[0]).arena).nodes[fc]).a) __flowc_st100796 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[f]).a, tps, ntp, targs); (((m[0]).arena).nodes[fc]).a = __flowc_st100796; }
+  { __typeof__((((m[0]).arena).nodes[fc]).a) __flowc_st102768 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[f]).a, tps, ntp, targs); (((m[0]).arena).nodes[fc]).a = __flowc_st102768; }
   if (head == AST_NONE) {
   head = fc;
 } else {
@@ -107117,7 +107675,7 @@ int32_t mn_subst_expr(Mlg* m, Mono* mo, int32_t e, int32_t* tps, int32_t ntp, in
 }
   (((m[0]).arena).nodes[c2]).a = head;
   if ((((m[0]).arena).nodes[e]).c != AST_NONE) {
-  { __typeof__((((m[0]).arena).nodes[c2]).c) __flowc_st100873 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[e]).c, tps, ntp, targs); (((m[0]).arena).nodes[c2]).c = __flowc_st100873; }
+  { __typeof__((((m[0]).arena).nodes[c2]).c) __flowc_st102845 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[e]).c, tps, ntp, targs); (((m[0]).arena).nodes[c2]).c = __flowc_st102845; }
 }
   int32_t lit_chain = (((m[0]).arena).nodes[e]).b;
   if (lit_chain != AST_NONE && mn_chain_has_app(m, lit_chain) == 1) {
@@ -107130,27 +107688,27 @@ int32_t mn_subst_expr(Mlg* m, Mono* mo, int32_t e, int32_t* tps, int32_t ntp, in
 }
   if (k == AST_BINOP || k == AST_INDEX) {
   int32_t c3 = mn_copy(m, e);
-  { __typeof__((((m[0]).arena).nodes[c3]).a) __flowc_st100960 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[e]).a, tps, ntp, targs); (((m[0]).arena).nodes[c3]).a = __flowc_st100960; }
-  { __typeof__((((m[0]).arena).nodes[c3]).b) __flowc_st100983 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[e]).b, tps, ntp, targs); (((m[0]).arena).nodes[c3]).b = __flowc_st100983; }
+  { __typeof__((((m[0]).arena).nodes[c3]).a) __flowc_st102932 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[e]).a, tps, ntp, targs); (((m[0]).arena).nodes[c3]).a = __flowc_st102932; }
+  { __typeof__((((m[0]).arena).nodes[c3]).b) __flowc_st102955 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[e]).b, tps, ntp, targs); (((m[0]).arena).nodes[c3]).b = __flowc_st102955; }
   if (k == AST_INDEX && (((m[0]).arena).nodes[e]).ival != 0) {
-  { __typeof__((((m[0]).arena).nodes[c3]).c) __flowc_st101020 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[e]).c, tps, ntp, targs); (((m[0]).arena).nodes[c3]).c = __flowc_st101020; }
+  { __typeof__((((m[0]).arena).nodes[c3]).c) __flowc_st102992 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[e]).c, tps, ntp, targs); (((m[0]).arena).nodes[c3]).c = __flowc_st102992; }
 }
   return c3;
 }
   if (k == AST_UNARY || k == AST_FIELD_ACCESS) {
   int32_t c4 = mn_copy(m, e);
-  { __typeof__((((m[0]).arena).nodes[c4]).a) __flowc_st101061 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[e]).a, tps, ntp, targs); (((m[0]).arena).nodes[c4]).a = __flowc_st101061; }
+  { __typeof__((((m[0]).arena).nodes[c4]).a) __flowc_st103033 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[e]).a, tps, ntp, targs); (((m[0]).arena).nodes[c4]).a = __flowc_st103033; }
   return c4;
 }
   if (k == AST_ARRAY_LIT) {
   int32_t c5 = mn_copy(m, e);
-  { __typeof__((((m[0]).arena).nodes[c5]).a) __flowc_st101096 = mn_subst_expr_chain(m, mo, (((m[0]).arena).nodes[e]).a, tps, ntp, targs); (((m[0]).arena).nodes[c5]).a = __flowc_st101096; }
+  { __typeof__((((m[0]).arena).nodes[c5]).a) __flowc_st103068 = mn_subst_expr_chain(m, mo, (((m[0]).arena).nodes[e]).a, tps, ntp, targs); (((m[0]).arena).nodes[c5]).a = __flowc_st103068; }
   return c5;
 }
   if (k == AST_CAST) {
   int32_t c6 = mn_copy(m, e);
-  { __typeof__((((m[0]).arena).nodes[c6]).a) __flowc_st101131 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[e]).a, tps, ntp, targs); (((m[0]).arena).nodes[c6]).a = __flowc_st101131; }
-  { __typeof__((((m[0]).arena).nodes[c6]).b) __flowc_st101154 = mn_subst_type(m, mo, (((m[0]).arena).nodes[e]).b, tps, ntp, targs); (((m[0]).arena).nodes[c6]).b = __flowc_st101154; }
+  { __typeof__((((m[0]).arena).nodes[c6]).a) __flowc_st103103 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[e]).a, tps, ntp, targs); (((m[0]).arena).nodes[c6]).a = __flowc_st103103; }
+  { __typeof__((((m[0]).arena).nodes[c6]).b) __flowc_st103126 = mn_subst_type(m, mo, (((m[0]).arena).nodes[e]).b, tps, ntp, targs); (((m[0]).arena).nodes[c6]).b = __flowc_st103126; }
   return c6;
 }
   return e;
@@ -107204,7 +107762,7 @@ void mn_resolve_lit_name(Mlg* m, Mono* mo, int32_t lit, int32_t* tps, int32_t nt
   int32_t n = np;
   int32_t parts = mn_split_flat(m, (((m[0]).src + us) + 1), ((t - us) - 1), tmp, 16);
   if (parts < np) {
-  { __typeof__(tmp[0]) __flowc_st101413 = mn_flat(m, (us + 1), t); tmp[0] = __flowc_st101413; }
+  { __typeof__(tmp[0]) __flowc_st103385 = mn_flat(m, (us + 1), t); tmp[0] = __flowc_st103385; }
   n = 1;
 }
   if (ntp > 0) {
@@ -107251,24 +107809,24 @@ int32_t mn_subst_block(Mlg* m, Mono* mo, int32_t blk, int32_t* tps, int32_t ntp,
 
 int32_t mn_subst_match(Mlg* m, Mono* mo, int32_t st, int32_t* tps, int32_t ntp, int32_t* targs) {
   int32_t nm = mn_copy(m, st);
-  { __typeof__((((m[0]).arena).nodes[nm]).a) __flowc_st101678 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[st]).a, tps, ntp, targs); (((m[0]).arena).nodes[nm]).a = __flowc_st101678; }
+  { __typeof__((((m[0]).arena).nodes[nm]).a) __flowc_st103650 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[st]).a, tps, ntp, targs); (((m[0]).arena).nodes[nm]).a = __flowc_st103650; }
   int32_t head = AST_NONE;
   int32_t tail = AST_NONE;
   int32_t arm = (((m[0]).arena).nodes[st]).b;
   while (arm != AST_NONE) {
   int32_t ac = mn_copy(m, arm);
   if (mlg_kind(m, arm) == AST_MATCH_ARM_EXT) {
-  { __typeof__((((m[0]).arena).nodes[ac]).c) __flowc_st101730 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[arm]).c, tps, ntp, targs); (((m[0]).arena).nodes[ac]).c = __flowc_st101730; }
+  { __typeof__((((m[0]).arena).nodes[ac]).c) __flowc_st103702 = mn_subst_expr(m, mo, (((m[0]).arena).nodes[arm]).c, tps, ntp, targs); (((m[0]).arena).nodes[ac]).c = __flowc_st103702; }
 }
   int32_t body = (((m[0]).arena).nodes[arm]).b;
   if (body != AST_NONE && body >= 0) {
   if (mlg_kind(m, body) == AST_BLOCK) {
-  { __typeof__((((m[0]).arena).nodes[ac]).b) __flowc_st101770 = mn_subst_block(m, mo, body, tps, ntp, targs); (((m[0]).arena).nodes[ac]).b = __flowc_st101770; }
+  { __typeof__((((m[0]).arena).nodes[ac]).b) __flowc_st103742 = mn_subst_block(m, mo, body, tps, ntp, targs); (((m[0]).arena).nodes[ac]).b = __flowc_st103742; }
 } else {
   if (mn_arm_is_stmt(m, body) == 1) {
-  { __typeof__((((m[0]).arena).nodes[ac]).b) __flowc_st101792 = mn_subst_stmt(m, mo, body, tps, ntp, targs); (((m[0]).arena).nodes[ac]).b = __flowc_st101792; }
+  { __typeof__((((m[0]).arena).nodes[ac]).b) __flowc_st103764 = mn_subst_stmt(m, mo, body, tps, ntp, targs); (((m[0]).arena).nodes[ac]).b = __flowc_st103764; }
 } else {
-  { __typeof__((((m[0]).arena).nodes[ac]).b) __flowc_st101809 = mn_subst_expr(m, mo, body, tps, ntp, targs); (((m[0]).arena).nodes[ac]).b = __flowc_st101809; }
+  { __typeof__((((m[0]).arena).nodes[ac]).b) __flowc_st103781 = mn_subst_expr(m, mo, body, tps, ntp, targs); (((m[0]).arena).nodes[ac]).b = __flowc_st103781; }
 }
 }
 }
@@ -107291,8 +107849,8 @@ int32_t mn_subst_stmt(Mlg* m, Mono* mo, int32_t st, int32_t* tps, int32_t ntp, i
   int32_t c = (((m[0]).arena).nodes[st]).c;
   if (k == AST_LET) {
   int32_t n = mn_copy(m, st);
-  { __typeof__((((m[0]).arena).nodes[n]).a) __flowc_st101939 = mn_subst_type(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n]).a = __flowc_st101939; }
-  { __typeof__((((m[0]).arena).nodes[n]).b) __flowc_st101955 = mn_subst_expr(m, mo, b, tps, ntp, targs); (((m[0]).arena).nodes[n]).b = __flowc_st101955; }
+  { __typeof__((((m[0]).arena).nodes[n]).a) __flowc_st103911 = mn_subst_type(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n]).a = __flowc_st103911; }
+  { __typeof__((((m[0]).arena).nodes[n]).b) __flowc_st103927 = mn_subst_expr(m, mo, b, tps, ntp, targs); (((m[0]).arena).nodes[n]).b = __flowc_st103927; }
   return n;
 }
   if (k == AST_MATCH) {
@@ -107303,7 +107861,7 @@ int32_t mn_subst_stmt(Mlg* m, Mono* mo, int32_t st, int32_t* tps, int32_t ntp, i
   int32_t ek = mlg_kind(m, a);
   if (ek == AST_MATCH) {
   int32_t nm = mn_copy(m, st);
-  { __typeof__((((m[0]).arena).nodes[nm]).a) __flowc_st102011 = mn_subst_match(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[nm]).a = __flowc_st102011; }
+  { __typeof__((((m[0]).arena).nodes[nm]).a) __flowc_st103983 = mn_subst_match(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[nm]).a = __flowc_st103983; }
   return nm;
 }
   if (ek != AST_CALL && ek != AST_BINOP && ek != AST_UNARY && ek != AST_FIELD_ACCESS && ek != AST_INDEX && ek != AST_STRUCT_LIT && ek != AST_CAST && ek != AST_IDENT && ek != AST_INT && ek != AST_FLOAT && ek != AST_BOOL && ek != AST_STRING) {
@@ -107311,40 +107869,40 @@ int32_t mn_subst_stmt(Mlg* m, Mono* mo, int32_t st, int32_t* tps, int32_t ntp, i
 }
 }
   int32_t n2 = mn_copy(m, st);
-  { __typeof__((((m[0]).arena).nodes[n2]).a) __flowc_st102089 = mn_subst_expr(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n2]).a = __flowc_st102089; }
+  { __typeof__((((m[0]).arena).nodes[n2]).a) __flowc_st104061 = mn_subst_expr(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n2]).a = __flowc_st104061; }
   return n2;
 }
   if (k == AST_ASSIGN) {
   int32_t n3 = mn_copy(m, st);
-  { __typeof__((((m[0]).arena).nodes[n3]).b) __flowc_st102117 = mn_subst_expr(m, mo, b, tps, ntp, targs); (((m[0]).arena).nodes[n3]).b = __flowc_st102117; }
+  { __typeof__((((m[0]).arena).nodes[n3]).b) __flowc_st104089 = mn_subst_expr(m, mo, b, tps, ntp, targs); (((m[0]).arena).nodes[n3]).b = __flowc_st104089; }
   if (mlg_kind(m, a) != AST_IDENT) {
-  { __typeof__((((m[0]).arena).nodes[n3]).a) __flowc_st102138 = mn_subst_expr(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n3]).a = __flowc_st102138; }
+  { __typeof__((((m[0]).arena).nodes[n3]).a) __flowc_st104110 = mn_subst_expr(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n3]).a = __flowc_st104110; }
 }
   return n3;
 }
   if (k == AST_IF) {
   int32_t n4 = mn_copy(m, st);
-  { __typeof__((((m[0]).arena).nodes[n4]).a) __flowc_st102168 = mn_subst_expr(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n4]).a = __flowc_st102168; }
-  { __typeof__((((m[0]).arena).nodes[n4]).b) __flowc_st102184 = mn_subst_block(m, mo, b, tps, ntp, targs); (((m[0]).arena).nodes[n4]).b = __flowc_st102184; }
-  { __typeof__((((m[0]).arena).nodes[n4]).c) __flowc_st102200 = mn_subst_block(m, mo, c, tps, ntp, targs); (((m[0]).arena).nodes[n4]).c = __flowc_st102200; }
+  { __typeof__((((m[0]).arena).nodes[n4]).a) __flowc_st104140 = mn_subst_expr(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n4]).a = __flowc_st104140; }
+  { __typeof__((((m[0]).arena).nodes[n4]).b) __flowc_st104156 = mn_subst_block(m, mo, b, tps, ntp, targs); (((m[0]).arena).nodes[n4]).b = __flowc_st104156; }
+  { __typeof__((((m[0]).arena).nodes[n4]).c) __flowc_st104172 = mn_subst_block(m, mo, c, tps, ntp, targs); (((m[0]).arena).nodes[n4]).c = __flowc_st104172; }
   return n4;
 }
   if (k == AST_WHILE) {
   int32_t n5 = mn_copy(m, st);
-  { __typeof__((((m[0]).arena).nodes[n5]).a) __flowc_st102228 = mn_subst_expr(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n5]).a = __flowc_st102228; }
-  { __typeof__((((m[0]).arena).nodes[n5]).b) __flowc_st102244 = mn_subst_block(m, mo, b, tps, ntp, targs); (((m[0]).arena).nodes[n5]).b = __flowc_st102244; }
+  { __typeof__((((m[0]).arena).nodes[n5]).a) __flowc_st104200 = mn_subst_expr(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n5]).a = __flowc_st104200; }
+  { __typeof__((((m[0]).arena).nodes[n5]).b) __flowc_st104216 = mn_subst_block(m, mo, b, tps, ntp, targs); (((m[0]).arena).nodes[n5]).b = __flowc_st104216; }
   return n5;
 }
   if (k == AST_FOR) {
   int32_t n6 = mn_copy(m, st);
-  { __typeof__((((m[0]).arena).nodes[n6]).a) __flowc_st102272 = mn_subst_expr(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n6]).a = __flowc_st102272; }
-  { __typeof__((((m[0]).arena).nodes[n6]).b) __flowc_st102288 = mn_subst_expr(m, mo, b, tps, ntp, targs); (((m[0]).arena).nodes[n6]).b = __flowc_st102288; }
-  { __typeof__((((m[0]).arena).nodes[n6]).c) __flowc_st102304 = mn_subst_block(m, mo, c, tps, ntp, targs); (((m[0]).arena).nodes[n6]).c = __flowc_st102304; }
+  { __typeof__((((m[0]).arena).nodes[n6]).a) __flowc_st104244 = mn_subst_expr(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n6]).a = __flowc_st104244; }
+  { __typeof__((((m[0]).arena).nodes[n6]).b) __flowc_st104260 = mn_subst_expr(m, mo, b, tps, ntp, targs); (((m[0]).arena).nodes[n6]).b = __flowc_st104260; }
+  { __typeof__((((m[0]).arena).nodes[n6]).c) __flowc_st104276 = mn_subst_block(m, mo, c, tps, ntp, targs); (((m[0]).arena).nodes[n6]).c = __flowc_st104276; }
   return n6;
 }
   if (k == AST_UNARY && (((m[0]).arena).nodes[st]).ival == KW_EXPECT) {
   int32_t n7 = mn_copy(m, st);
-  { __typeof__((((m[0]).arena).nodes[n7]).a) __flowc_st102343 = mn_subst_expr(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n7]).a = __flowc_st102343; }
+  { __typeof__((((m[0]).arena).nodes[n7]).a) __flowc_st104315 = mn_subst_expr(m, mo, a, tps, ntp, targs); (((m[0]).arena).nodes[n7]).a = __flowc_st104315; }
   return n7;
 }
   if (k == AST_BLOCK) {
@@ -107360,8 +107918,8 @@ void mn_gen_struct(Mlg* m, Mono* mo, int32_t r) {
   int32_t ntp = 0;
   int32_t x = (((m[0]).arena).nodes[d]).b;
   while (x != AST_NONE && ntp < 16) {
-  { __typeof__(tps[(2 * ntp)]) __flowc_st102422 = mlg_ns(m, x); tps[(2 * ntp)] = __flowc_st102422; }
-  { __typeof__(tps[((2 * ntp) + 1)]) __flowc_st102433 = mlg_ne(m, x); tps[((2 * ntp) + 1)] = __flowc_st102433; }
+  { __typeof__(tps[(2 * ntp)]) __flowc_st104394 = mlg_ns(m, x); tps[(2 * ntp)] = __flowc_st104394; }
+  { __typeof__(tps[((2 * ntp) + 1)]) __flowc_st104405 = mlg_ne(m, x); tps[((2 * ntp) + 1)] = __flowc_st104405; }
   ntp = (ntp + 1);
   x = (((m[0]).arena).nodes[x]).next;
 }
@@ -107375,7 +107933,7 @@ void mn_gen_struct(Mlg* m, Mono* mo, int32_t r) {
   int32_t f = (((m[0]).arena).nodes[d]).a;
   while (f != AST_NONE) {
   int32_t fc = mn_copy(m, f);
-  { __typeof__((((m[0]).arena).nodes[fc]).a) __flowc_st102556 = mn_subst_type(m, mo, (((m[0]).arena).nodes[f]).a, tps, ntp, targs); (((m[0]).arena).nodes[fc]).a = __flowc_st102556; }
+  { __typeof__((((m[0]).arena).nodes[fc]).a) __flowc_st104528 = mn_subst_type(m, mo, (((m[0]).arena).nodes[f]).a, tps, ntp, targs); (((m[0]).arena).nodes[fc]).a = __flowc_st104528; }
   if (head == AST_NONE) {
   head = fc;
 } else {
@@ -107425,7 +107983,7 @@ void mn_gen_fn(Mlg* m, Mono* mo, int32_t r) {
   int32_t p = (((m[0]).arena).nodes[d]).a;
   while (p != AST_NONE) {
   int32_t pc = mn_copy(m, p);
-  { __typeof__((((m[0]).arena).nodes[pc]).a) __flowc_st102891 = mn_subst_type(m, mo, (((m[0]).arena).nodes[p]).a, tps, ntp, targs); (((m[0]).arena).nodes[pc]).a = __flowc_st102891; }
+  { __typeof__((((m[0]).arena).nodes[pc]).a) __flowc_st104863 = mn_subst_type(m, mo, (((m[0]).arena).nodes[p]).a, tps, ntp, targs); (((m[0]).arena).nodes[pc]).a = __flowc_st104863; }
   if (head == AST_NONE) {
   head = pc;
 } else {
@@ -107435,8 +107993,8 @@ void mn_gen_fn(Mlg* m, Mono* mo, int32_t r) {
   p = (((m[0]).arena).nodes[p]).next;
 }
   (((m[0]).arena).nodes[nd]).a = head;
-  { __typeof__((((m[0]).arena).nodes[nd]).b) __flowc_st102958 = mn_subst_type(m, mo, (((m[0]).arena).nodes[d]).b, tps, ntp, targs); (((m[0]).arena).nodes[nd]).b = __flowc_st102958; }
-  { __typeof__((((m[0]).arena).nodes[nd]).c) __flowc_st102981 = mn_subst_block(m, mo, (((m[0]).arena).nodes[d]).c, tps, ntp, targs); (((m[0]).arena).nodes[nd]).c = __flowc_st102981; }
+  { __typeof__((((m[0]).arena).nodes[nd]).b) __flowc_st104930 = mn_subst_type(m, mo, (((m[0]).arena).nodes[d]).b, tps, ntp, targs); (((m[0]).arena).nodes[nd]).b = __flowc_st104930; }
+  { __typeof__((((m[0]).arena).nodes[nd]).c) __flowc_st104953 = mn_subst_block(m, mo, (((m[0]).arena).nodes[d]).c, tps, ntp, targs); (((m[0]).arena).nodes[nd]).c = __flowc_st104953; }
   if ((mo[0]).ngenf < MN_MAX) {
   (mo[0]).genf[(mo[0]).ngenf] = nd;
   (mo[0]).genf_req[(mo[0]).ngenf] = r;
@@ -107726,10 +108284,10 @@ void mn_rewrite_match(Mlg* m, Mono* mo, int32_t st) {
 void mn_rewrite_fn(Mlg* m, Mono* mo, int32_t d) {
   int32_t p = (((m[0]).arena).nodes[d]).a;
   while (p != AST_NONE) {
-  { __typeof__((((m[0]).arena).nodes[p]).a) __flowc_st104503 = mn_rewrite_type(m, mo, (((m[0]).arena).nodes[p]).a); (((m[0]).arena).nodes[p]).a = __flowc_st104503; }
+  { __typeof__((((m[0]).arena).nodes[p]).a) __flowc_st106475 = mn_rewrite_type(m, mo, (((m[0]).arena).nodes[p]).a); (((m[0]).arena).nodes[p]).a = __flowc_st106475; }
   p = (((m[0]).arena).nodes[p]).next;
 }
-  { __typeof__((((m[0]).arena).nodes[d]).b) __flowc_st104535 = mn_rewrite_type(m, mo, (((m[0]).arena).nodes[d]).b); (((m[0]).arena).nodes[d]).b = __flowc_st104535; }
+  { __typeof__((((m[0]).arena).nodes[d]).b) __flowc_st106507 = mn_rewrite_type(m, mo, (((m[0]).arena).nodes[d]).b); (((m[0]).arena).nodes[d]).b = __flowc_st106507; }
   mn_rewrite_block(m, mo, (((m[0]).arena).nodes[d]).c);
 }
 
@@ -107850,7 +108408,7 @@ int32_t mlg_mono(Mlg* m, int32_t root) {
 }
   if (k == AST_FN) {
   if ((((m[0]).arena).nodes[d]).ival > 0 && (mo).ngf < MN_MAX) {
-  { __typeof__((mo).gf_ntp[(mo).ngf]) __flowc_st105408 = mn_read_fn_tps(m, d, ((mo).gf_tp + ((mo).ngf * 16))); (mo).gf_ntp[(mo).ngf] = __flowc_st105408; }
+  { __typeof__((mo).gf_ntp[(mo).ngf]) __flowc_st107380 = mn_read_fn_tps(m, d, ((mo).gf_tp + ((mo).ngf * 16))); (mo).gf_ntp[(mo).ngf] = __flowc_st107380; }
   (mo).gf[(mo).ngf] = d;
   (mo).ngf = ((mo).ngf + 1);
 } else {
@@ -107945,7 +108503,7 @@ int32_t mlg_mono(Mlg* m, int32_t root) {
   if (k4 == AST_STRUCT) {
   int32_t f2 = (((m[0]).arena).nodes[d4]).a;
   while (f2 != AST_NONE) {
-  { __typeof__((((m[0]).arena).nodes[f2]).a) __flowc_st106038 = mn_rewrite_type(m, mo_p, (((m[0]).arena).nodes[f2]).a); (((m[0]).arena).nodes[f2]).a = __flowc_st106038; }
+  { __typeof__((((m[0]).arena).nodes[f2]).a) __flowc_st108010 = mn_rewrite_type(m, mo_p, (((m[0]).arena).nodes[f2]).a); (((m[0]).arena).nodes[f2]).a = __flowc_st108010; }
   f2 = (((m[0]).arena).nodes[f2]).next;
 }
 }
@@ -108024,12 +108582,12 @@ int32_t mfk_subst(Mlg* m, int32_t e, int32_t blk, int32_t repl) {
   if (k == AST_TYPE) {
   return e;
 }
-  { __typeof__((((m[0]).arena).nodes[e]).a) __flowc_st106427 = mfk_subst_chain(m, (((m[0]).arena).nodes[e]).a, blk, repl); (((m[0]).arena).nodes[e]).a = __flowc_st106427; }
+  { __typeof__((((m[0]).arena).nodes[e]).a) __flowc_st108399 = mfk_subst_chain(m, (((m[0]).arena).nodes[e]).a, blk, repl); (((m[0]).arena).nodes[e]).a = __flowc_st108399; }
   if (k != AST_CALL && k != AST_CAST && k != AST_LET) {
-  { __typeof__((((m[0]).arena).nodes[e]).b) __flowc_st106459 = mfk_subst_chain(m, (((m[0]).arena).nodes[e]).b, blk, repl); (((m[0]).arena).nodes[e]).b = __flowc_st106459; }
+  { __typeof__((((m[0]).arena).nodes[e]).b) __flowc_st108431 = mfk_subst_chain(m, (((m[0]).arena).nodes[e]).b, blk, repl); (((m[0]).arena).nodes[e]).b = __flowc_st108431; }
 }
   if (k == AST_INDEX || k == AST_IF_EXPR || k == AST_STRUCT_LIT) {
-  { __typeof__((((m[0]).arena).nodes[e]).c) __flowc_st106493 = mfk_subst(m, (((m[0]).arena).nodes[e]).c, blk, repl); (((m[0]).arena).nodes[e]).c = __flowc_st106493; }
+  { __typeof__((((m[0]).arena).nodes[e]).c) __flowc_st108465 = mfk_subst(m, (((m[0]).arena).nodes[e]).c, blk, repl); (((m[0]).arena).nodes[e]).c = __flowc_st108465; }
 }
   return e;
 }
@@ -108040,7 +108598,7 @@ int32_t mfk_subst_chain(Mlg* m, int32_t head, int32_t blk, int32_t repl) {
 }
   int32_t nx = (((m[0]).arena).nodes[head]).next;
   int32_t h2 = mfk_subst(m, head, blk, repl);
-  { __typeof__((((m[0]).arena).nodes[h2]).next) __flowc_st106551 = mfk_subst_chain(m, nx, blk, repl); (((m[0]).arena).nodes[h2]).next = __flowc_st106551; }
+  { __typeof__((((m[0]).arena).nodes[h2]).next) __flowc_st108523 = mfk_subst_chain(m, nx, blk, repl); (((m[0]).arena).nodes[h2]).next = __flowc_st108523; }
   return h2;
 }
 
@@ -108076,7 +108634,7 @@ int32_t mfk_resolve_chain(Mlg* m, Fork* fk, int32_t head, int32_t can_hoist) {
 }
   int32_t nx = (((m[0]).arena).nodes[head]).next;
   int32_t h2 = mfk_resolve(m, fk, head, can_hoist);
-  { __typeof__((((m[0]).arena).nodes[h2]).next) __flowc_st106802 = mfk_resolve_chain(m, fk, nx, can_hoist); (((m[0]).arena).nodes[h2]).next = __flowc_st106802; }
+  { __typeof__((((m[0]).arena).nodes[h2]).next) __flowc_st108774 = mfk_resolve_chain(m, fk, nx, can_hoist); (((m[0]).arena).nodes[h2]).next = __flowc_st108774; }
   return h2;
 }
 
@@ -108106,7 +108664,7 @@ int32_t mfk_lower_fork(Mlg* m, Fork* fk, int32_t id, int32_t source) {
   while (f != AST_NONE) {
   int32_t nf = mn_copy(m, f);
   (((m[0]).arena).nodes[nf]).kind = AST_FIELD;
-  { __typeof__((((m[0]).arena).nodes[nf]).a) __flowc_st107021 = mfk_subst(m, (((m[0]).arena).nodes[f]).a, id, source); (((m[0]).arena).nodes[nf]).a = __flowc_st107021; }
+  { __typeof__((((m[0]).arena).nodes[nf]).a) __flowc_st108993 = mfk_subst(m, (((m[0]).arena).nodes[f]).a, id, source); (((m[0]).arena).nodes[nf]).a = __flowc_st108993; }
   if (head == AST_NONE) {
   head = nf;
 } else {
@@ -108225,7 +108783,7 @@ int32_t mfk_lower_choose(Mlg* m, Fork* fk, int32_t id, int32_t can_hoist) {
   int32_t a2 = (((m[0]).arena).nodes[id]).b;
   while (a2 != AST_NONE) {
   int32_t asg = mlg_new_node(m, AST_ASSIGN, (((m[0]).arena).nodes[a2]).start);
-  { __typeof__((((m[0]).arena).nodes[asg]).a) __flowc_st107832 = mfk_ident(m, tns, tne); (((m[0]).arena).nodes[asg]).a = __flowc_st107832; }
+  { __typeof__((((m[0]).arena).nodes[asg]).a) __flowc_st109804 = mfk_ident(m, tns, tne); (((m[0]).arena).nodes[asg]).a = __flowc_st109804; }
   (((m[0]).arena).nodes[asg]).b = (((m[0]).arena).nodes[a2]).b;
   int32_t blk = mlg_new_node(m, AST_BLOCK, (((m[0]).arena).nodes[a2]).start);
   (((m[0]).arena).nodes[blk]).a = asg;
@@ -108267,9 +108825,9 @@ int32_t mfk_lower_try(Mlg* m, Fork* fk, int32_t e) {
   mfk_push_hoist(m, fk, lt);
   int32_t failed = mlg_new_node(m, AST_UNARY, at);
   (((m[0]).arena).nodes[failed]).ival = TOK_BANG;
-  { __typeof__((((m[0]).arena).nodes[failed]).a) __flowc_st108140 = mfk_member(m, ts, te, "is_ok"); (((m[0]).arena).nodes[failed]).a = __flowc_st108140; }
+  { __typeof__((((m[0]).arena).nodes[failed]).a) __flowc_st110112 = mfk_member(m, ts, te, "is_ok"); (((m[0]).arena).nodes[failed]).a = __flowc_st110112; }
   int32_t back = mlg_new_node(m, AST_RETURN, at);
-  { __typeof__((((m[0]).arena).nodes[back]).a) __flowc_st108159 = mfk_ident(m, ts, te); (((m[0]).arena).nodes[back]).a = __flowc_st108159; }
+  { __typeof__((((m[0]).arena).nodes[back]).a) __flowc_st110131 = mfk_ident(m, ts, te); (((m[0]).arena).nodes[back]).a = __flowc_st110131; }
   int32_t blk = mlg_new_node(m, AST_BLOCK, at);
   (((m[0]).arena).nodes[blk]).a = back;
   int32_t guard = mlg_new_node(m, AST_IF, at);
@@ -108283,7 +108841,7 @@ int32_t mfk_member(Mlg* m, int32_t s, int32_t e, const char* name) {
   int32_t n = (int32_t)(strlen(name));
   int32_t ns = mlg_xput(m, name, n);
   int32_t f = mlg_new_node(m, AST_FIELD_ACCESS, s);
-  { __typeof__((((m[0]).arena).nodes[f]).a) __flowc_st108255 = mfk_ident(m, s, e); (((m[0]).arena).nodes[f]).a = __flowc_st108255; }
+  { __typeof__((((m[0]).arena).nodes[f]).a) __flowc_st110227 = mfk_ident(m, s, e); (((m[0]).arena).nodes[f]).a = __flowc_st110227; }
   (((m[0]).arena).nodes[f]).name_start = ns;
   (((m[0]).arena).nodes[f]).name_end = (ns + n);
   return f;
@@ -108312,7 +108870,7 @@ int32_t mfk_resolve(Mlg* m, Fork* fk, int32_t e, int32_t can_hoist) {
   int32_t src0 = mfk_resolve(m, fk, (((m[0]).arena).nodes[e]).a, can_hoist);
   int32_t f = (((m[0]).arena).nodes[e]).b;
   while (f != AST_NONE) {
-  { __typeof__((((m[0]).arena).nodes[f]).a) __flowc_st108447 = mfk_resolve(m, fk, (((m[0]).arena).nodes[f]).a, can_hoist); (((m[0]).arena).nodes[f]).a = __flowc_st108447; }
+  { __typeof__((((m[0]).arena).nodes[f]).a) __flowc_st110419 = mfk_resolve(m, fk, (((m[0]).arena).nodes[f]).a, can_hoist); (((m[0]).arena).nodes[f]).a = __flowc_st110419; }
   f = (((m[0]).arena).nodes[f]).next;
 }
   int32_t src = mfk_source(m, fk, src0, can_hoist);
@@ -108334,20 +108892,20 @@ int32_t mfk_resolve(Mlg* m, Fork* fk, int32_t e, int32_t can_hoist) {
   return e;
 }
   if (k == AST_CALL || k == AST_BINOP || k == AST_UNARY || k == AST_FIELD_ACCESS || k == AST_INDEX || k == AST_CAST || k == AST_STRUCT_LIT || k == AST_ARRAY_LIT || k == AST_IF_EXPR || k == AST_FIELD) {
-  { __typeof__((((m[0]).arena).nodes[e]).a) __flowc_st108619 = mfk_resolve_chain(m, fk, (((m[0]).arena).nodes[e]).a, can_hoist); (((m[0]).arena).nodes[e]).a = __flowc_st108619; }
+  { __typeof__((((m[0]).arena).nodes[e]).a) __flowc_st110591 = mfk_resolve_chain(m, fk, (((m[0]).arena).nodes[e]).a, can_hoist); (((m[0]).arena).nodes[e]).a = __flowc_st110591; }
   int32_t op = (((m[0]).arena).nodes[e]).ival;
   if (k == AST_IF_EXPR || k == AST_BINOP && (op == TOK_AMPAMP || op == TOK_BARBAR)) {
-  { __typeof__((((m[0]).arena).nodes[e]).b) __flowc_st108665 = mfk_resolve_maybe(m, fk, (((m[0]).arena).nodes[e]).b, can_hoist); (((m[0]).arena).nodes[e]).b = __flowc_st108665; }
+  { __typeof__((((m[0]).arena).nodes[e]).b) __flowc_st110637 = mfk_resolve_maybe(m, fk, (((m[0]).arena).nodes[e]).b, can_hoist); (((m[0]).arena).nodes[e]).b = __flowc_st110637; }
 } else {
   if (k == AST_BINOP || k == AST_INDEX) {
-  { __typeof__((((m[0]).arena).nodes[e]).b) __flowc_st108694 = mfk_resolve(m, fk, (((m[0]).arena).nodes[e]).b, can_hoist); (((m[0]).arena).nodes[e]).b = __flowc_st108694; }
+  { __typeof__((((m[0]).arena).nodes[e]).b) __flowc_st110666 = mfk_resolve(m, fk, (((m[0]).arena).nodes[e]).b, can_hoist); (((m[0]).arena).nodes[e]).b = __flowc_st110666; }
 }
 }
   if (k == AST_IF_EXPR) {
-  { __typeof__((((m[0]).arena).nodes[e]).c) __flowc_st108722 = mfk_resolve_maybe(m, fk, (((m[0]).arena).nodes[e]).c, can_hoist); (((m[0]).arena).nodes[e]).c = __flowc_st108722; }
+  { __typeof__((((m[0]).arena).nodes[e]).c) __flowc_st110694 = mfk_resolve_maybe(m, fk, (((m[0]).arena).nodes[e]).c, can_hoist); (((m[0]).arena).nodes[e]).c = __flowc_st110694; }
 } else {
   if (k == AST_INDEX || k == AST_STRUCT_LIT) {
-  { __typeof__((((m[0]).arena).nodes[e]).c) __flowc_st108751 = mfk_resolve(m, fk, (((m[0]).arena).nodes[e]).c, can_hoist); (((m[0]).arena).nodes[e]).c = __flowc_st108751; }
+  { __typeof__((((m[0]).arena).nodes[e]).c) __flowc_st110723 = mfk_resolve(m, fk, (((m[0]).arena).nodes[e]).c, can_hoist); (((m[0]).arena).nodes[e]).c = __flowc_st110723; }
 }
 }
   return e;
@@ -108385,7 +108943,7 @@ void mfk_block(Mlg* m, Fork* fk, int32_t blk) {
 void mfk_stmt(Mlg* m, Fork* fk, int32_t st) {
   int32_t k = mlg_kind(m, st);
   if (k == AST_LET) {
-  { __typeof__((((m[0]).arena).nodes[st]).b) __flowc_st108949 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).b, 1); (((m[0]).arena).nodes[st]).b = __flowc_st108949; }
+  { __typeof__((((m[0]).arena).nodes[st]).b) __flowc_st110921 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).b, 1); (((m[0]).arena).nodes[st]).b = __flowc_st110921; }
   return;
 }
   if (k == AST_DEFER) {
@@ -108393,22 +108951,22 @@ void mfk_stmt(Mlg* m, Fork* fk, int32_t st) {
   mfk_block(m, fk, (((m[0]).arena).nodes[st]).a);
   return;
 }
-  { __typeof__((((m[0]).arena).nodes[st]).a) __flowc_st109003 = mfk_resolve_maybe(m, fk, (((m[0]).arena).nodes[st]).a, 1); (((m[0]).arena).nodes[st]).a = __flowc_st109003; }
+  { __typeof__((((m[0]).arena).nodes[st]).a) __flowc_st110975 = mfk_resolve_maybe(m, fk, (((m[0]).arena).nodes[st]).a, 1); (((m[0]).arena).nodes[st]).a = __flowc_st110975; }
   return;
 }
   if (k == AST_RETURN || k == AST_EXPR_STMT) {
-  { __typeof__((((m[0]).arena).nodes[st]).a) __flowc_st109034 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).a, 1); (((m[0]).arena).nodes[st]).a = __flowc_st109034; }
+  { __typeof__((((m[0]).arena).nodes[st]).a) __flowc_st111006 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).a, 1); (((m[0]).arena).nodes[st]).a = __flowc_st111006; }
   return;
 }
   if (k == AST_ASSIGN) {
-  { __typeof__((((m[0]).arena).nodes[st]).b) __flowc_st109061 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).b, 1); (((m[0]).arena).nodes[st]).b = __flowc_st109061; }
+  { __typeof__((((m[0]).arena).nodes[st]).b) __flowc_st111033 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).b, 1); (((m[0]).arena).nodes[st]).b = __flowc_st111033; }
   return;
 }
   if (k == AST_IF || k == AST_WHILE) {
   if (k == AST_WHILE) {
-  { __typeof__((((m[0]).arena).nodes[st]).a) __flowc_st109095 = mfk_resolve_maybe(m, fk, (((m[0]).arena).nodes[st]).a, 1); (((m[0]).arena).nodes[st]).a = __flowc_st109095; }
+  { __typeof__((((m[0]).arena).nodes[st]).a) __flowc_st111067 = mfk_resolve_maybe(m, fk, (((m[0]).arena).nodes[st]).a, 1); (((m[0]).arena).nodes[st]).a = __flowc_st111067; }
 } else {
-  { __typeof__((((m[0]).arena).nodes[st]).a) __flowc_st109117 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).a, 1); (((m[0]).arena).nodes[st]).a = __flowc_st109117; }
+  { __typeof__((((m[0]).arena).nodes[st]).a) __flowc_st111089 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).a, 1); (((m[0]).arena).nodes[st]).a = __flowc_st111089; }
 }
   mfk_block(m, fk, (((m[0]).arena).nodes[st]).b);
   if (k == AST_IF) {
@@ -108417,13 +108975,13 @@ void mfk_stmt(Mlg* m, Fork* fk, int32_t st) {
   return;
 }
   if (k == AST_FOR) {
-  { __typeof__((((m[0]).arena).nodes[st]).a) __flowc_st109175 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).a, 1); (((m[0]).arena).nodes[st]).a = __flowc_st109175; }
-  { __typeof__((((m[0]).arena).nodes[st]).b) __flowc_st109196 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).b, 1); (((m[0]).arena).nodes[st]).b = __flowc_st109196; }
+  { __typeof__((((m[0]).arena).nodes[st]).a) __flowc_st111147 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).a, 1); (((m[0]).arena).nodes[st]).a = __flowc_st111147; }
+  { __typeof__((((m[0]).arena).nodes[st]).b) __flowc_st111168 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).b, 1); (((m[0]).arena).nodes[st]).b = __flowc_st111168; }
   mfk_block(m, fk, (((m[0]).arena).nodes[st]).c);
   return;
 }
   if (k == AST_MATCH) {
-  { __typeof__((((m[0]).arena).nodes[st]).a) __flowc_st109235 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).a, 1); (((m[0]).arena).nodes[st]).a = __flowc_st109235; }
+  { __typeof__((((m[0]).arena).nodes[st]).a) __flowc_st111207 = mfk_resolve(m, fk, (((m[0]).arena).nodes[st]).a, 1); (((m[0]).arena).nodes[st]).a = __flowc_st111207; }
   int32_t arm = (((m[0]).arena).nodes[st]).b;
   while (arm != AST_NONE) {
   mfk_block(m, fk, (((m[0]).arena).nodes[arm]).b);
@@ -108624,7 +109182,7 @@ void mrs_intersect(int64_t* a, int64_t* b, int64_t* out) {
   return;
 }
   out[0] = value;
-  { __typeof__(out[1]) __flowc_st110277 = (mrs_floordiv((high - value), step) + 1); out[1] = __flowc_st110277; }
+  { __typeof__(out[1]) __flowc_st112249 = (mrs_floordiv((high - value), step) + 1); out[1] = __flowc_st112249; }
   out[2] = step;
 }
 
@@ -108642,7 +109200,7 @@ int64_t mrs_fold(Mlg* m, int32_t e, int32_t* ok) {
   int32_t n = 0;
   int32_t x = a;
   while (x != AST_NONE && n < 6) {
-  { __typeof__(vals[n]) __flowc_st110379 = mrs_lit(m, x, ok); vals[n] = __flowc_st110379; }
+  { __typeof__(vals[n]) __flowc_st112351 = mrs_lit(m, x, ok); vals[n] = __flowc_st112351; }
   n = (n + 1);
   x = (((m[0]).arena).nodes[x]).next;
 }
@@ -108841,17 +109399,17 @@ int32_t mao_expr(Mlg* m, int32_t e, int32_t st, int32_t swizzle, int32_t* vars, 
   (((m[0]).arena).nodes[ix]).a = fa;
   int32_t index = mao_expr(m, (((m[0]).arena).nodes[o]).b, st, swizzle, vars, extents, nv);
   int32_t extent = mao_var_extent(extents, vars, nv, m, (((m[0]).arena).nodes[o]).a);
-  { __typeof__((((m[0]).arena).nodes[ix]).b) __flowc_st111610 = mao_swizzle_index(m, index, swizzle, extent); (((m[0]).arena).nodes[ix]).b = __flowc_st111610; }
+  { __typeof__((((m[0]).arena).nodes[ix]).b) __flowc_st113582 = mao_swizzle_index(m, index, swizzle, extent); (((m[0]).arena).nodes[ix]).b = __flowc_st113582; }
   return ix;
 }
 }
 }
-  { __typeof__((((m[0]).arena).nodes[e]).a) __flowc_st111642 = mao_chain(m, (((m[0]).arena).nodes[e]).a, st, swizzle, vars, extents, nv); (((m[0]).arena).nodes[e]).a = __flowc_st111642; }
+  { __typeof__((((m[0]).arena).nodes[e]).a) __flowc_st113614 = mao_chain(m, (((m[0]).arena).nodes[e]).a, st, swizzle, vars, extents, nv); (((m[0]).arena).nodes[e]).a = __flowc_st113614; }
   if (k != AST_CALL && k != AST_CAST && k != AST_LET) {
-  { __typeof__((((m[0]).arena).nodes[e]).b) __flowc_st111677 = mao_chain(m, (((m[0]).arena).nodes[e]).b, st, swizzle, vars, extents, nv); (((m[0]).arena).nodes[e]).b = __flowc_st111677; }
+  { __typeof__((((m[0]).arena).nodes[e]).b) __flowc_st113649 = mao_chain(m, (((m[0]).arena).nodes[e]).b, st, swizzle, vars, extents, nv); (((m[0]).arena).nodes[e]).b = __flowc_st113649; }
 }
   if (k == AST_INDEX || k == AST_IF_EXPR) {
-  { __typeof__((((m[0]).arena).nodes[e]).c) __flowc_st111710 = mao_expr(m, (((m[0]).arena).nodes[e]).c, st, swizzle, vars, extents, nv); (((m[0]).arena).nodes[e]).c = __flowc_st111710; }
+  { __typeof__((((m[0]).arena).nodes[e]).c) __flowc_st113682 = mao_expr(m, (((m[0]).arena).nodes[e]).c, st, swizzle, vars, extents, nv); (((m[0]).arena).nodes[e]).c = __flowc_st113682; }
 }
   return e;
 }
@@ -108862,7 +109420,7 @@ int32_t mao_chain(Mlg* m, int32_t head, int32_t st, int32_t swizzle, int32_t* va
 }
   int32_t nx = (((m[0]).arena).nodes[head]).next;
   int32_t h2 = mao_expr(m, head, st, swizzle, vars, extents, nv);
-  { __typeof__((((m[0]).arena).nodes[h2]).next) __flowc_st111782 = mao_chain(m, nx, st, swizzle, vars, extents, nv); (((m[0]).arena).nodes[h2]).next = __flowc_st111782; }
+  { __typeof__((((m[0]).arena).nodes[h2]).next) __flowc_st113754 = mao_chain(m, nx, st, swizzle, vars, extents, nv); (((m[0]).arena).nodes[h2]).next = __flowc_st113754; }
   return h2;
 }
 
@@ -109029,15 +109587,15 @@ void mao_block(Mlg* m, int32_t blk, int32_t st, int32_t pad, int32_t auto_pad, i
 } else {
   if (k == AST_IF || k == AST_WHILE || k == AST_FOR || k == AST_BLOCK || k == AST_HANDLE || k == AST_MATCH) {
   if (k == AST_IF || k == AST_WHILE) {
-  { __typeof__((((m[0]).arena).nodes[s]).a) __flowc_st112685 = mao_expr(m, (((m[0]).arena).nodes[s]).a, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).a = __flowc_st112685; }
+  { __typeof__((((m[0]).arena).nodes[s]).a) __flowc_st114657 = mao_expr(m, (((m[0]).arena).nodes[s]).a, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).a = __flowc_st114657; }
   mao_block(m, (((m[0]).arena).nodes[s]).b, st, pad, auto_pad, banks, swizzle, vars, extents, nv, made, nmade);
   if (k == AST_IF) {
   mao_block(m, (((m[0]).arena).nodes[s]).c, st, pad, auto_pad, banks, swizzle, vars, extents, nv, made, nmade);
 }
 }
   if (k == AST_FOR) {
-  { __typeof__((((m[0]).arena).nodes[s]).a) __flowc_st112763 = mao_expr(m, (((m[0]).arena).nodes[s]).a, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).a = __flowc_st112763; }
-  { __typeof__((((m[0]).arena).nodes[s]).b) __flowc_st112789 = mao_expr(m, (((m[0]).arena).nodes[s]).b, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).b = __flowc_st112789; }
+  { __typeof__((((m[0]).arena).nodes[s]).a) __flowc_st114735 = mao_expr(m, (((m[0]).arena).nodes[s]).a, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).a = __flowc_st114735; }
+  { __typeof__((((m[0]).arena).nodes[s]).b) __flowc_st114761 = mao_expr(m, (((m[0]).arena).nodes[s]).b, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).b = __flowc_st114761; }
   mao_block(m, (((m[0]).arena).nodes[s]).c, st, pad, auto_pad, banks, swizzle, vars, extents, nv, made, nmade);
 }
   if (k == AST_BLOCK) {
@@ -109047,15 +109605,15 @@ void mao_block(Mlg* m, int32_t blk, int32_t st, int32_t pad, int32_t auto_pad, i
   mao_block(m, (((m[0]).arena).nodes[s]).a, st, pad, auto_pad, banks, swizzle, vars, extents, nv, made, nmade);
 }
   if (k == AST_MATCH) {
-  { __typeof__((((m[0]).arena).nodes[s]).a) __flowc_st112886 = mao_expr(m, (((m[0]).arena).nodes[s]).a, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).a = __flowc_st112886; }
+  { __typeof__((((m[0]).arena).nodes[s]).a) __flowc_st114858 = mao_expr(m, (((m[0]).arena).nodes[s]).a, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).a = __flowc_st114858; }
 }
 } else {
   if (k == AST_LET) {
-  { __typeof__((((m[0]).arena).nodes[s]).b) __flowc_st112918 = mao_expr(m, (((m[0]).arena).nodes[s]).b, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).b = __flowc_st112918; }
+  { __typeof__((((m[0]).arena).nodes[s]).b) __flowc_st114890 = mao_expr(m, (((m[0]).arena).nodes[s]).b, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).b = __flowc_st114890; }
 } else {
-  { __typeof__((((m[0]).arena).nodes[s]).a) __flowc_st112945 = mao_expr(m, (((m[0]).arena).nodes[s]).a, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).a = __flowc_st112945; }
+  { __typeof__((((m[0]).arena).nodes[s]).a) __flowc_st114917 = mao_expr(m, (((m[0]).arena).nodes[s]).a, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).a = __flowc_st114917; }
   if (k == AST_ASSIGN) {
-  { __typeof__((((m[0]).arena).nodes[s]).b) __flowc_st112974 = mao_expr(m, (((m[0]).arena).nodes[s]).b, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).b = __flowc_st112974; }
+  { __typeof__((((m[0]).arena).nodes[s]).b) __flowc_st114946 = mao_expr(m, (((m[0]).arena).nodes[s]).b, st, swizzle, vars, extents, nv[0]); (((m[0]).arena).nodes[s]).b = __flowc_st114946; }
 }
 }
 }
@@ -109160,7 +109718,7 @@ void mlg_collect(Mlg* m, int32_t root) {
   (m[0]).ndropf = ((m[0]).ndropf + 1);
 }
   if (off_cpu == 2 && (m[0]).ngpuf < MLG_MAX_FNS) {
-  { __typeof__((m[0]).gpuf[(m[0]).ngpuf]) __flowc_st113488 = mlg_unwrap(m, item); (m[0]).gpuf[(m[0]).ngpuf] = __flowc_st113488; }
+  { __typeof__((m[0]).gpuf[(m[0]).ngpuf]) __flowc_st115460 = mlg_unwrap(m, item); (m[0]).gpuf[(m[0]).ngpuf] = __flowc_st115460; }
   (m[0]).ngpuf = ((m[0]).ngpuf + 1);
 }
   item = (((m[0]).arena).nodes[item]).next;
@@ -110212,7 +110770,7 @@ int32_t mlg_gpu_expr(Mlg* m, int32_t e, int32_t* t) {
   mlg_s(m, "] : ");
   mlg_gpu_put_type(m, at);
   mlg_nl(m);
-  { __typeof__(t[0]) __flowc_st118061 = mlg_gpu_elem(m, at); t[0] = __flowc_st118061; }
+  { __typeof__(t[0]) __flowc_st120033 = mlg_gpu_elem(m, at); t[0] = __flowc_st120033; }
   return s3;
 }
   if (k == AST_BINOP) {
@@ -110481,10 +111039,10 @@ int32_t mlg_gpu_bind(Mlg* m, int32_t e, int32_t f) {
 }
 }
   int32_t at = 0;
-  { __typeof__(vals[na]) __flowc_st119193 = mlg_gpu_expr(m, a, (&at)); vals[na] = __flowc_st119193; }
+  { __typeof__(vals[na]) __flowc_st121165 = mlg_gpu_expr(m, a, (&at)); vals[na] = __flowc_st121165; }
   (m[0]).gpu_want = 0;
   tys[na] = at;
-  { __typeof__(unis[na]) __flowc_st119211 = mlg_gpu_uniform(m, a); unis[na] = __flowc_st119211; }
+  { __typeof__(unis[na]) __flowc_st121183 = mlg_gpu_uniform(m, a); unis[na] = __flowc_st121183; }
   na = (na + 1);
 }
   if (ap != AST_NONE) {
@@ -110617,7 +111175,7 @@ void mlg_gpu_inl_seq(Mlg* m, int32_t b, int32_t s, int32_t rt, int32_t* ret, int
   (m[0]).gpu_want = rt;
 }
   int32_t vt = 0;
-  { __typeof__(ret[0]) __flowc_st119846 = mlg_gpu_expr(m, (((m[0]).arena).nodes[cur]).a, (&vt)); ret[0] = __flowc_st119846; }
+  { __typeof__(ret[0]) __flowc_st121818 = mlg_gpu_expr(m, (((m[0]).arena).nodes[cur]).a, (&vt)); ret[0] = __flowc_st121818; }
   (m[0]).gpu_want = 0;
 }
   return;
@@ -110965,11 +111523,11 @@ void mlg_gpu_for(Mlg* m, int32_t st) {
   int32_t* res = (int32_t*)(mlg_alloc_i32((nc + 1)));
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(its[i]) __flowc_st121586 = mlg_gpu_new(m); its[i] = __flowc_st121586; }
+  { __typeof__(its[i]) __flowc_st123558 = mlg_gpu_new(m); its[i] = __flowc_st123558; }
 }
   i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(res[i]) __flowc_st121607 = mlg_gpu_new(m); res[i] = __flowc_st121607; }
+  { __typeof__(res[i]) __flowc_st123579 = mlg_gpu_new(m); res[i] = __flowc_st123579; }
 }
   mlg_line(m);
   if (nc > 0) {
@@ -111131,7 +111689,7 @@ void mlg_gpu_guard(Mlg* m, int32_t s0) {
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
   old[i] = (m[0]).l_ssa[locs[i]];
-  { __typeof__(res[i]) __flowc_st122400 = mlg_gpu_new(m); res[i] = __flowc_st122400; }
+  { __typeof__(res[i]) __flowc_st124372 = mlg_gpu_new(m); res[i] = __flowc_st124372; }
 }
   int32_t code = (m[0]).gpu_code;
   int32_t zero = mlg_gpu_new(m);
@@ -111316,7 +111874,7 @@ void mlg_gpu_stmt(Mlg* m, int32_t st) {
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
   old[i] = (m[0]).l_ssa[locs[i]];
-  { __typeof__(res[i]) __flowc_st123355 = mlg_gpu_new(m); res[i] = __flowc_st123355; }
+  { __typeof__(res[i]) __flowc_st125327 = mlg_gpu_new(m); res[i] = __flowc_st125327; }
 }
   int32_t ct = 0;
   int32_t cv = mlg_gpu_expr(m, (((m[0]).arena).nodes[st]).a, (&ct));
@@ -111489,12 +112047,12 @@ void mlg_gpu_while(Mlg* m, int32_t st) {
   int32_t* res = (int32_t*)(mlg_alloc_i32((nc + 1)));
   int32_t i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(its[i]) __flowc_st124161 = mlg_gpu_new(m); its[i] = __flowc_st124161; }
+  { __typeof__(its[i]) __flowc_st126133 = mlg_gpu_new(m); its[i] = __flowc_st126133; }
 }
   i = 0;
   for (; i < (nc); i = i + 1) {
-  { __typeof__(dts[i]) __flowc_st124182 = mlg_gpu_new(m); dts[i] = __flowc_st124182; }
-  { __typeof__(res[i]) __flowc_st124188 = mlg_gpu_new(m); res[i] = __flowc_st124188; }
+  { __typeof__(dts[i]) __flowc_st126154 = mlg_gpu_new(m); dts[i] = __flowc_st126154; }
+  { __typeof__(res[i]) __flowc_st126160 = mlg_gpu_new(m); res[i] = __flowc_st126160; }
 }
   if (flow == 1) {
   code = mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), GT_I32, FT_NONE, its[0]);
@@ -112578,6 +113136,15 @@ int32_t mlg_assemble(Mlg* m, uint8_t* body, int32_t body_len, uint8_t* dst, int3
 }
   if ((0) <= ((m[0]).nkept)) {
   for (int32_t q = 0; q < ((m[0]).nkept); q = q + 1) {
+  if (mlg_is_memref_mt((m[0]).kept_la[q]) == 1) {
+  mlg_s(m, "  memref.global \"private\" @flow_kept_");
+  mlg_i(m, q);
+  mlg_s(m, " : ");
+  mlg_put_type(m, (m[0]).kept_la[q]);
+  mlg_s(m, " = uninitialized");
+  mlg_nl(m);
+  continue;
+}
   mlg_s(m, "  llvm.mlir.global internal @flow_kept_");
   mlg_i(m, q);
   mlg_s(m, "() {addr_space = 0 : i32} : ");
@@ -112586,6 +113153,15 @@ int32_t mlg_assemble(Mlg* m, uint8_t* body, int32_t body_len, uint8_t* dst, int3
 }
   } else {
   for (int32_t q = 0; q > ((m[0]).nkept); q = q + (-1)) {
+  if (mlg_is_memref_mt((m[0]).kept_la[q]) == 1) {
+  mlg_s(m, "  memref.global \"private\" @flow_kept_");
+  mlg_i(m, q);
+  mlg_s(m, " : ");
+  mlg_put_type(m, (m[0]).kept_la[q]);
+  mlg_s(m, " = uninitialized");
+  mlg_nl(m);
+  continue;
+}
   mlg_s(m, "  llvm.mlir.global internal @flow_kept_");
   mlg_i(m, q);
   mlg_s(m, "() {addr_space = 0 : i32} : ");
@@ -112635,7 +113211,7 @@ int32_t flowc_mlirgen_emit_modules(AstArena arena, int32_t root, uint8_t* src, i
 }
 }
   uint8_t* body = (uint8_t*)(flow_mem_malloc_at((int64_t)(out_cap), "compiler/src/mlirgen.flow"));
-  Mlg mg = (Mlg){ .arena = arena, .src = src, .out = body, .cap = out_cap, .len = 0, .err = 0, .why = "", .why_node = AST_NONE, .last_line = 0, .ind = 1, .nval = 0, .vt = mlg_alloc_i32(MLG_VAL_CAP), .vu = mlg_alloc_i32(MLG_VAL_CAP), .at = mlg_alloc_i32(MLG_MAX_ARGS), .au = mlg_alloc_i32(MLG_MAX_ARGS), .nlabel = 0, .pool = flow_mem_malloc_at((int64_t)(MLG_POOL_CAP), "compiler/src/mlirgen.flow"), .pool_len = 0, .s_off = mlg_alloc_i32(MLG_MAX_STRS), .s_len = mlg_alloc_i32(MLG_MAX_STRS), .nstr = 0, .kept_la = mlg_alloc_i32(MLG_MAX_KEPT), .nkept = 0, .needs_printf = 0, .st_node = mlg_alloc_i32(MLG_MAX_STRUCTS), .nst = 0, .sugar = (0 - 1), .marks = NULL, .nmarks = (0 - 1), .la_elem = mlg_alloc_i32(MLG_MAX_ARRS), .la_n = mlg_alloc_i32(MLG_MAX_ARRS), .nla = 0, .mr_elem = mlg_alloc_i32(MLG_MAX_ARRS), .mr_n = mlg_alloc_i32(MLG_MAX_ARRS), .nmr = 0, .fn_node = mlg_alloc_i32(MLG_MAX_FNS), .fn_ext = mlg_alloc_i32(MLG_MAX_FNS), .fn_ovl = mlg_alloc_i32(MLG_MAX_FNS), .fn_exp = mlg_alloc_i32(MLG_MAX_FNS), .fn_mod = mlg_alloc_i32(MLG_MAX_FNS), .nfn = 0, .declared = mlg_alloc_i32(MLG_MAX_FNS), .l_ns = mlg_alloc_i32(MLG_MAX_LOCALS), .l_ne = mlg_alloc_i32(MLG_MAX_LOCALS), .l_mt = mlg_alloc_i32(MLG_MAX_LOCALS), .l_ft = mlg_alloc_i32(MLG_MAX_LOCALS), .l_source_ft = mlg_alloc_i32(MLG_MAX_LOCALS), .l_ssa = mlg_alloc_i32(MLG_MAX_LOCALS), .l_alloca = mlg_alloc_i32(MLG_MAX_LOCALS), .l_llarr = mlg_alloc_i32(MLG_MAX_LOCALS), .nloc = 0, .ret_mt = MT_VOID, .ret_ft = AST_NONE, .inside_scf_for = 0, .lp_region = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_header = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_end = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_iv = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_step = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_df = mlg_alloc_i32(MLG_MAX_LOOPS), .nlp = 0, .v_llarr = mlg_alloc_i32(MLG_VAL_CAP), .a_llarr = mlg_alloc_i32(MLG_MAX_ARGS), .c_node = mlg_alloc_i32(MLG_MAX_FNS), .c_glob = mlg_alloc_i32(MLG_MAX_FNS), .nconst = 0, .lp_carry = mlg_alloc_i32((MLG_MAX_LOOPS * MLG_MAX_MERGE)), .lp_ncarry = mlg_alloc_i32(MLG_MAX_LOOPS), .df = mlg_alloc_i32(MLG_MAX_DEFERS), .ndf = 0, .dscope = mlg_alloc_i32(MLG_MAX_DEFERS), .ndscope = 0, .rdf = NULL, .rdf_len = 0, .en_node = mlg_alloc_i32(MLG_MAX_ENUMS), .en_st = mlg_alloc_i32(MLG_MAX_ENUMS), .nen = 0, .st_enum = mlg_alloc_i32(MLG_MAX_STRUCTS), .st_sp_off = mlg_alloc_i32(MLG_MAX_STRUCTS), .st_sp_len = mlg_alloc_i32(MLG_MAX_STRUCTS), .sp_buf = flow_mem_malloc_at(65536, "compiler/src/mlirgen.flow"), .sp_len = 0, .sp_cap = 65536, .xsrc = (src_len + 1), .xsrc_end = src_cap, .mod_start = mod_start, .nmods = nmods, .mod_names = mod_names, .mod_stride = mod_stride, .sv_node = mlg_alloc_i32(MLG_MAX_FNS), .nsv = 0, .clone_memo = NULL, .clone_src = NULL, .clone_len = 0, .span_st = (0 - 1), .sp_elem = mlg_alloc_i32(MLG_MAX_FNS), .sp_node = mlg_alloc_i32(MLG_MAX_FNS), .nsp = 0, .i64_ft = AST_NONE, .sft = mlg_alloc_i32(9), .clo_st = (0 - 1), .lam_buf = flow_mem_malloc_at((int64_t)(MLG_SIDE_CAP), "compiler/src/mlirgen.flow"), .lam_len = 0, .cb_buf = flow_mem_malloc_at((int64_t)(MLG_SIDE_CAP), "compiler/src/mlirgen.flow"), .cb_len = 0, .cb_fn = mlg_alloc_i32(MLG_MAX_FNS), .ncb = 0, .nlambda = 0, .h_out = NULL, .h_at = 0, .h_buf = NULL, .h_len = 0, .h_cap = 0, .env_val = (0 - 1), .lc_need = 0, .hp_need = 0, .chk = (0 - 1), .lit_want = (0 - 1), .uk_ns = mlg_alloc_i32(MLG_MAX_UK), .uk_ne = mlg_alloc_i32(MLG_MAX_UK), .uk_np = mlg_alloc_i32(MLG_MAX_UK), .uk_rt = mlg_alloc_i32(MLG_MAX_UK), .uk_pt = mlg_alloc_i32((MLG_MAX_UK * 16)), .nuk = 0, .ef_node = mlg_alloc_i32(MLG_MAX_ENUMS), .nef = 0, .cap_node = mlg_alloc_i32(MLG_MAX_ENUMS), .ncap = 0, .hs_ef = mlg_alloc_i32(MLG_MAX_DEFERS), .hs_cap = mlg_alloc_i32(MLG_MAX_DEFERS), .nhs = 0, .hs_prev = mlg_alloc_i32(MLG_MAX_DEFERS), .hs_cur = mlg_alloc_i32(MLG_MAX_DEFERS), .mc_e = mlg_alloc_i32(MLG_MAX_LOCALS), .mc_t = mlg_alloc_i32(MLG_MAX_LOCALS), .nmc = 0, .dropf = mlg_alloc_i32(MLG_MAX_FNS), .ndropf = 0, .gpuf = mlg_alloc_i32(MLG_MAX_FNS), .ngpuf = 0, .gpu_ssa = 0, .gpu_idepth = 0, .gpu_want = 0, .gpu_wg_st = mlg_alloc_i32(MLG_MAX_LOCALS), .gpu_wg_ft = mlg_alloc_i32(MLG_MAX_LOCALS), .ngpu_wg = 0, .gpu_luni = mlg_alloc_i32(MLG_MAX_LOCALS), .gpu_diverge = 0, .gpu_code = (0 - 1), .al_node = mlg_alloc_i32(MLG_MAX_FNS), .nal = 0, .al_depth = 0, .vraw = mlg_alloc_i32(MLG_VAL_CAP), .rawbuf = flow_mem_malloc_at((int64_t)(MLG_RAW_CAP), "compiler/src/mlirgen.flow"), .rawlen = 0, .vtx = mlg_alloc_i32(MLG_VAL_CAP), .vtxi = mlg_alloc_i32(MLG_VAL_CAP), .vc_elem = mlg_alloc_i32(MLG_MAX_ARRS), .vc_n = mlg_alloc_i32(MLG_MAX_ARRS), .nvc = 0, .fk_root = AST_NONE, .fk_mod = 0, .na_clone = 0, .ct_ns = mlg_alloc_i32(MLG_MAX_CTYPES), .ct_ne = mlg_alloc_i32(MLG_MAX_CTYPES), .ct_mt = mlg_alloc_i32(MLG_MAX_CTYPES), .nct = 0 };
+  Mlg mg = (Mlg){ .arena = arena, .src = src, .out = body, .cap = out_cap, .len = 0, .err = 0, .why = "", .why_node = AST_NONE, .last_line = 0, .ind = 1, .nval = 0, .vt = mlg_alloc_i32(MLG_VAL_CAP), .vu = mlg_alloc_i32(MLG_VAL_CAP), .at = mlg_alloc_i32(MLG_MAX_ARGS), .au = mlg_alloc_i32(MLG_MAX_ARGS), .nlabel = 0, .pool = flow_mem_malloc_at((int64_t)(MLG_POOL_CAP), "compiler/src/mlirgen.flow"), .pool_len = 0, .s_off = mlg_alloc_i32(MLG_MAX_STRS), .s_len = mlg_alloc_i32(MLG_MAX_STRS), .nstr = 0, .kept_la = mlg_alloc_i32(MLG_MAX_KEPT), .nkept = 0, .needs_printf = 0, .st_node = mlg_alloc_i32(MLG_MAX_STRUCTS), .nst = 0, .sugar = (0 - 1), .marks = NULL, .nmarks = (0 - 1), .la_elem = mlg_alloc_i32(MLG_MAX_ARRS), .la_n = mlg_alloc_i32(MLG_MAX_ARRS), .nla = 0, .mr_elem = mlg_alloc_i32(MLG_MAX_ARRS), .mr_n = mlg_alloc_i32(MLG_MAX_ARRS), .nmr = 0, .fn_node = mlg_alloc_i32(MLG_MAX_FNS), .fn_ext = mlg_alloc_i32(MLG_MAX_FNS), .fn_ovl = mlg_alloc_i32(MLG_MAX_FNS), .fn_exp = mlg_alloc_i32(MLG_MAX_FNS), .fn_mod = mlg_alloc_i32(MLG_MAX_FNS), .nfn = 0, .declared = mlg_alloc_i32(MLG_MAX_FNS), .l_ns = mlg_alloc_i32(MLG_MAX_LOCALS), .l_ne = mlg_alloc_i32(MLG_MAX_LOCALS), .l_mt = mlg_alloc_i32(MLG_MAX_LOCALS), .l_ft = mlg_alloc_i32(MLG_MAX_LOCALS), .l_source_ft = mlg_alloc_i32(MLG_MAX_LOCALS), .l_ssa = mlg_alloc_i32(MLG_MAX_LOCALS), .l_alloca = mlg_alloc_i32(MLG_MAX_LOCALS), .l_llarr = mlg_alloc_i32(MLG_MAX_LOCALS), .nloc = 0, .ret_mt = MT_VOID, .ret_ft = AST_NONE, .cur_fn = AST_NONE, .hold = 0, .inside_scf_for = 0, .lp_region = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_header = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_end = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_iv = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_step = mlg_alloc_i32(MLG_MAX_LOOPS), .lp_df = mlg_alloc_i32(MLG_MAX_LOOPS), .nlp = 0, .v_llarr = mlg_alloc_i32(MLG_VAL_CAP), .a_llarr = mlg_alloc_i32(MLG_MAX_ARGS), .c_node = mlg_alloc_i32(MLG_MAX_FNS), .c_glob = mlg_alloc_i32(MLG_MAX_FNS), .nconst = 0, .lp_carry = mlg_alloc_i32((MLG_MAX_LOOPS * MLG_MAX_MERGE)), .lp_ncarry = mlg_alloc_i32(MLG_MAX_LOOPS), .df = mlg_alloc_i32(MLG_MAX_DEFERS), .ndf = 0, .dscope = mlg_alloc_i32(MLG_MAX_DEFERS), .ndscope = 0, .rdf = NULL, .rdf_len = 0, .en_node = mlg_alloc_i32(MLG_MAX_ENUMS), .en_st = mlg_alloc_i32(MLG_MAX_ENUMS), .nen = 0, .st_enum = mlg_alloc_i32(MLG_MAX_STRUCTS), .st_sp_off = mlg_alloc_i32(MLG_MAX_STRUCTS), .st_sp_len = mlg_alloc_i32(MLG_MAX_STRUCTS), .sp_buf = flow_mem_malloc_at(65536, "compiler/src/mlirgen.flow"), .sp_len = 0, .sp_cap = 65536, .xsrc = (src_len + 1), .xsrc_end = src_cap, .mod_start = mod_start, .nmods = nmods, .mod_names = mod_names, .mod_stride = mod_stride, .sv_node = mlg_alloc_i32(MLG_MAX_FNS), .nsv = 0, .clone_memo = NULL, .clone_src = NULL, .clone_len = 0, .span_st = (0 - 1), .sp_elem = mlg_alloc_i32(MLG_MAX_FNS), .sp_node = mlg_alloc_i32(MLG_MAX_FNS), .nsp = 0, .i64_ft = AST_NONE, .sft = mlg_alloc_i32(9), .clo_st = (0 - 1), .lam_buf = flow_mem_malloc_at((int64_t)(MLG_SIDE_CAP), "compiler/src/mlirgen.flow"), .lam_len = 0, .cb_buf = flow_mem_malloc_at((int64_t)(MLG_SIDE_CAP), "compiler/src/mlirgen.flow"), .cb_len = 0, .cb_fn = mlg_alloc_i32(MLG_MAX_FNS), .ncb = 0, .nlambda = 0, .h_out = NULL, .h_at = 0, .h_buf = NULL, .h_len = 0, .h_cap = 0, .env_val = (0 - 1), .lc_need = 0, .hp_need = 0, .chk = (0 - 1), .lit_want = (0 - 1), .uk_ns = mlg_alloc_i32(MLG_MAX_UK), .uk_ne = mlg_alloc_i32(MLG_MAX_UK), .uk_np = mlg_alloc_i32(MLG_MAX_UK), .uk_rt = mlg_alloc_i32(MLG_MAX_UK), .uk_pt = mlg_alloc_i32((MLG_MAX_UK * 16)), .nuk = 0, .ef_node = mlg_alloc_i32(MLG_MAX_ENUMS), .nef = 0, .cap_node = mlg_alloc_i32(MLG_MAX_ENUMS), .ncap = 0, .hs_ef = mlg_alloc_i32(MLG_MAX_DEFERS), .hs_cap = mlg_alloc_i32(MLG_MAX_DEFERS), .nhs = 0, .hs_prev = mlg_alloc_i32(MLG_MAX_DEFERS), .hs_cur = mlg_alloc_i32(MLG_MAX_DEFERS), .mc_e = mlg_alloc_i32(MLG_MAX_LOCALS), .mc_t = mlg_alloc_i32(MLG_MAX_LOCALS), .nmc = 0, .dropf = mlg_alloc_i32(MLG_MAX_FNS), .ndropf = 0, .gpuf = mlg_alloc_i32(MLG_MAX_FNS), .ngpuf = 0, .gpu_ssa = 0, .gpu_idepth = 0, .gpu_want = 0, .gpu_wg_st = mlg_alloc_i32(MLG_MAX_LOCALS), .gpu_wg_ft = mlg_alloc_i32(MLG_MAX_LOCALS), .ngpu_wg = 0, .gpu_luni = mlg_alloc_i32(MLG_MAX_LOCALS), .gpu_diverge = 0, .gpu_code = (0 - 1), .al_node = mlg_alloc_i32(MLG_MAX_FNS), .nal = 0, .al_depth = 0, .vraw = mlg_alloc_i32(MLG_VAL_CAP), .rawbuf = flow_mem_malloc_at((int64_t)(MLG_RAW_CAP), "compiler/src/mlirgen.flow"), .rawlen = 0, .vtx = mlg_alloc_i32(MLG_VAL_CAP), .vtxi = mlg_alloc_i32(MLG_VAL_CAP), .vc_elem = mlg_alloc_i32(MLG_MAX_ARRS), .vc_n = mlg_alloc_i32(MLG_MAX_ARRS), .nvc = 0, .fk_root = AST_NONE, .fk_mod = 0, .na_clone = 0, .ct_ns = mlg_alloc_i32(MLG_MAX_CTYPES), .ct_ne = mlg_alloc_i32(MLG_MAX_CTYPES), .ct_mt = mlg_alloc_i32(MLG_MAX_CTYPES), .nct = 0 };
   Mlg* m = (Mlg*)((&mg));
   mlg_mark_pipe_calls(m);
   mlg_desugar_forks(m, root);
@@ -128636,6 +129212,7 @@ int32_t flowc_expand_all_at(const char* path, uint8_t* src, int32_t n, int32_t c
 int32_t flowc_named_sizes_in_place(const char* path, uint8_t* src, int32_t n, int32_t cap);
 int32_t flowc_expand_for_mlir_in_place(uint8_t* src, int32_t n, int32_t cap);
 int32_t flowc_expand_for_mlir_at(const char* path, uint8_t* src, int32_t n, int32_t cap, const char* search_dir, const char* project_root);
+int32_t flowc_expand_for_parse(const char* path, uint8_t* src, int32_t n, int32_t cap);
 void flowc_xenum_set_dirs(const char* search_dir, const char* project_root);
 int32_t flowc_xenum_dep(uint8_t* path);
 void flowc_xenum_consts(int32_t row);
@@ -129140,6 +129717,25 @@ int32_t flowc_expand_for_mlir_at(const char* path, uint8_t* src, int32_t n, int3
   return m;
 }
   return flowc_append_range_helpers(src, m, cap);
+}
+
+int32_t flowc_expand_for_parse(const char* path, uint8_t* src, int32_t n, int32_t cap) {
+  uint8_t* proj = (uint8_t*)(flow_mem_malloc_at((int64_t)(FLOWC_RESOLVE_PATH_CAP), "compiler/src/resolve.flow"));
+  if (proj == NULL) {
+  puts("flowc: malloc failed");
+  return (0 - 1);
+}
+  const char* search = ".";
+  const char* fd = getenv("FLOWC_DIR");
+  if ((uint8_t*)(fd) != NULL && strlen(fd) > 0) {
+  search = fd;
+}
+  int32_t _found = flowc_resolve_project_root(path, proj, FLOWC_RESOLVE_PATH_CAP);
+  flowc_xenum_set_dirs(search, (const char*)(proj));
+  flowc_task_blocks_reset();
+  int32_t m = flowc_expand_all_at(path, src, n, cap);
+  flow_mem_free(proj);
+  return m;
 }
 
 void flowc_xenum_set_dirs(const char* search_dir, const char* project_root) {
@@ -133107,14 +133703,14 @@ int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, 
 }
   flowc_prof_note_source(src, nsrc, ((p).arena).len);
   if (tpl != NULL) {
-  { __typeof__(tpl_len[0]) __flowc_st22227 = flowc_resolve_add_templates((p).arena, root, src, own, tpl, tpl_cap, tpl_len[0]); tpl_len[0] = __flowc_st22227; }
+  { __typeof__(tpl_len[0]) __flowc_st22309 = flowc_resolve_add_templates((p).arena, root, src, own, tpl, tpl_cap, tpl_len[0]); tpl_len[0] = __flowc_st22309; }
 }
   if (nsrc > ext0) {
   flowc_resolve_unlink_from((p).arena, root, ext0);
 }
   if (decl != NULL) {
-  { __typeof__(decl_len[0]) __flowc_st22259 = flowc_resolve_add_decls((p).arena, root, src, own, decl, decl_cap, decl_len[0], 1); decl_len[0] = __flowc_st22259; }
-  { __typeof__(decl_len[0]) __flowc_st22274 = flowc_resolve_add_ret_stubs((p).arena, root, src, own, decl, decl_cap, decl_len[0]); decl_len[0] = __flowc_st22274; }
+  { __typeof__(decl_len[0]) __flowc_st22341 = flowc_resolve_add_decls((p).arena, root, src, own, decl, decl_cap, decl_len[0], 1); decl_len[0] = __flowc_st22341; }
+  { __typeof__(decl_len[0]) __flowc_st22356 = flowc_resolve_add_ret_stubs((p).arena, root, src, own, decl, decl_cap, decl_len[0]); decl_len[0] = __flowc_st22356; }
 }
   flowc_fuse_pipelines((&(p).arena), src);
   int32_t _setf = flowc_env_replace("FLOWC_CGEN_FILE", path);
@@ -133125,8 +133721,8 @@ int32_t flowc_resolve_emit_one(const char* path, uint8_t* out, int32_t out_cap, 
   flowc_prof_span_end(FLOWC_PROF_CODEGEN, t_gen);
   flowc_prof_carve(FLOWC_PROF_CODEGEN, FLOWC_PROF_MONO, m0, FLOWC_PROF_LOWERING, l0);
   if (sigs != NULL) {
-  { __typeof__(siglen[0]) __flowc_st22340 = flowc_cgen_collect_sigs((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st22340; }
-  { __typeof__(siglen[0]) __flowc_st22354 = flowc_eff_collect((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st22354; }
+  { __typeof__(siglen[0]) __flowc_st22422 = flowc_cgen_collect_sigs((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st22422; }
+  { __typeof__(siglen[0]) __flowc_st22436 = flowc_eff_collect((p).arena, root, src, sigs, sigcap, siglen[0]); siglen[0] = __flowc_st22436; }
 }
   flowc_parser_free(p);
   flow_mem_free(src);
@@ -133407,8 +134003,8 @@ int32_t flowc_bundle_semcheck(uint8_t* all_store, int32_t all_n, const char* sea
   int32_t stale = flowc_sem_reuse_close(reuse);
   sem_report(c);
   int32_t old_paths = flowc_old_paths_report();
-  { __typeof__(counts[0]) __flowc_st23838 = ((sem_error_count(c) + stale) + old_paths); counts[0] = __flowc_st23838; }
-  { __typeof__(counts[1]) __flowc_st23848 = ((sem_fatal_count(c) + stale) + old_paths); counts[1] = __flowc_st23848; }
+  { __typeof__(counts[0]) __flowc_st23920 = ((sem_error_count(c) + stale) + old_paths); counts[0] = __flowc_st23920; }
+  { __typeof__(counts[1]) __flowc_st23930 = ((sem_fatal_count(c) + stale) + old_paths); counts[1] = __flowc_st23930; }
   return 0;
 }
 
@@ -137134,6 +137730,12 @@ int32_t flowc_ffi_bundle_emit(const char* entry_path, const char* search_dir, ui
 #undef rf_span_eq
 #undef __flowc_fnadapt_rf_span_eq
 #undef __flowc_na_rf_span_eq
+typedef struct FmtExpanded FmtExpanded;
+typedef struct FmtExpanded {
+  uint8_t* text;
+  int32_t len;
+} FmtExpanded;
+
 static const int32_t FLOWC_C_OUT_CAP = 67108864;
 int32_t flowc_env_set(const char* name);
 int32_t flowc_env_eq(const char* name, const char* want);
@@ -137150,6 +137752,9 @@ void flowc_explain_end();
 int32_t flowc_emit_mode();
 void flowc_say_if_full(uint8_t* out, int32_t out_cap);
 int32_t flowc_emit_body();
+int32_t flowc_fmt_parses(uint8_t* plain, int32_t n, const char* in_path, int32_t say);
+uint8_t* flowc_fmt_expanded(const char* in_path, uint8_t* src, int32_t n, int32_t* len);
+int32_t flowc_fmt_accepts(const char* in_path, uint8_t* src, int32_t n, FmtExpanded* exp);
 int32_t flowc_fmt_mode(const char* in_path, int32_t dump);
 int32_t flowc_parse_only_mode();
 int32_t flowc_bytes_contains(uint8_t* hay, int32_t hay_len, const char* needle);
@@ -137723,6 +138328,86 @@ int32_t flowc_emit_body() {
   return rc;
 }
 
+int32_t flowc_fmt_parses(uint8_t* plain, int32_t n, const char* in_path, int32_t say) {
+  Parser p = flowc_parser_new(plain, n, (n + 4096));
+  (p).keep_source = 1;
+  int32_t root = flowc_parse_program((&p));
+  int32_t ok = 1;
+  if (root < 0 || (p).err != 0) {
+  ok = 0;
+  if (say == 1) {
+  flowc_parser_print_error(p, in_path);
+}
+}
+  flowc_parser_free(p);
+  return ok;
+}
+
+uint8_t* flowc_fmt_expanded(const char* in_path, uint8_t* src, int32_t n, int32_t* len) {
+  int32_t cap = 8388608;
+  len[0] = 0;
+  uint8_t* full = (uint8_t*)(flow_mem_malloc_at((int64_t)(cap), "compiler/src/main.flow"));
+  if (full == NULL) {
+  puts("flowc fmt: malloc src failed");
+  len[0] = (0 - 1);
+  return NULL;
+}
+  flow_mem_memcpy_at(full, src, (int64_t)((n + 1)), "compiler/src/main.flow");
+  int32_t m = flowc_expand_for_parse(in_path, full, n, (cap - 1));
+  if (m < 0) {
+  len[0] = (0 - 1);
+  flow_mem_free(full);
+  return NULL;
+}
+  full[m] = 0;
+  if (flowc_fmt_parses(full, m, in_path, 0) == 0) {
+  flow_mem_free(full);
+  return NULL;
+}
+  int32_t dump_cap = ((m * 4) + 65536);
+  uint8_t* dump = (uint8_t*)(flow_mem_malloc_at((int64_t)(dump_cap), "compiler/src/main.flow"));
+  if (dump == NULL) {
+  puts("flowc fmt: malloc out failed");
+  len[0] = (0 - 1);
+  flow_mem_free(full);
+  return NULL;
+}
+  { __typeof__(len[0]) __flowc_st2263 = flowc_fmt_token_dump(full, m, dump, dump_cap); len[0] = __flowc_st2263; }
+  flow_mem_free(full);
+  if (len[0] < 0) {
+  puts("flowc fmt: output overflow");
+  flow_mem_free(dump);
+  return NULL;
+}
+  return dump;
+}
+
+int32_t flowc_fmt_accepts(const char* in_path, uint8_t* src, int32_t n, FmtExpanded* exp) {
+  (exp[0]).text = NULL;
+  uint8_t* plain = (uint8_t*)(flow_mem_malloc_at((int64_t)((n + 1)), "compiler/src/main.flow"));
+  if (plain == NULL) {
+  puts("flowc fmt: malloc src failed");
+  return 0;
+}
+  flow_mem_memcpy_at(plain, src, (int64_t)((n + 1)), "compiler/src/main.flow");
+  flowc_refine_relax_in_place(plain, n);
+  int32_t ok = flowc_fmt_parses(plain, n, in_path, 0);
+  if (ok == 0) {
+  int32_t len = 0;
+  { __typeof__((exp[0]).text) __flowc_st2364 = flowc_fmt_expanded(in_path, src, n, (&len)); (exp[0]).text = __flowc_st2364; }
+  (exp[0]).len = len;
+  if ((exp[0]).text != NULL) {
+  ok = 1;
+} else {
+  if (len == 0) {
+  int32_t _said = flowc_fmt_parses(plain, n, in_path, 1);
+}
+}
+}
+  flow_mem_free(plain);
+  return ok;
+}
+
 int32_t flowc_fmt_mode(const char* in_path, int32_t dump) {
   int32_t src_cap = 8388608;
   uint8_t* src = (uint8_t*)(flow_mem_malloc_at((int64_t)(src_cap), "compiler/src/main.flow"));
@@ -137737,27 +138422,12 @@ int32_t flowc_fmt_mode(const char* in_path, int32_t dump) {
   return 1;
 }
   src[nsrc] = 0;
+  FmtExpanded exp = (FmtExpanded){ .text = NULL, .len = 0 };
   if (dump == 0) {
-  uint8_t* plain = (uint8_t*)(flow_mem_malloc_at((int64_t)((nsrc + 1)), "compiler/src/main.flow"));
-  if (plain == NULL) {
-  puts("flowc fmt: malloc src failed");
+  if (flowc_fmt_accepts(in_path, src, nsrc, (&exp)) == 0) {
   flow_mem_free(src);
   return 1;
 }
-  flow_mem_memcpy_at(plain, src, (int64_t)((nsrc + 1)), "compiler/src/main.flow");
-  flowc_refine_relax_in_place(plain, nsrc);
-  Parser p = flowc_parser_new(plain, nsrc, (nsrc + 4096));
-  (p).keep_source = 1;
-  int32_t root = flowc_parse_program((&p));
-  if (root < 0 || (p).err != 0) {
-  flowc_parser_print_error(p, in_path);
-  flowc_parser_free(p);
-  flow_mem_free(plain);
-  flow_mem_free(src);
-  return 1;
-}
-  flowc_parser_free(p);
-  flow_mem_free(plain);
 }
   int32_t out_cap = ((nsrc * 4) + 65536);
   uint8_t* out = (uint8_t*)(flow_mem_malloc_at((int64_t)(out_cap), "compiler/src/main.flow"));
@@ -137777,6 +138447,26 @@ int32_t flowc_fmt_mode(const char* in_path, int32_t dump) {
   puts("flowc fmt: output overflow");
   flow_mem_free(out);
   return 1;
+}
+  if ((exp).text != NULL) {
+  out[nout] = 0;
+  int32_t again_len = 0;
+  uint8_t* again = (uint8_t*)(flowc_fmt_expanded(in_path, out, nout, (&again_len)));
+  int32_t same = 0;
+  if (again != NULL && again_len == (exp).len) {
+  if (memcmp(again, (exp).text, (int64_t)((exp).len)) == 0) {
+  same = 1;
+}
+}
+  if (again != NULL) {
+  flow_mem_free(again);
+}
+  flow_mem_free((exp).text);
+  if (same == 0) {
+  puts("flowc fmt: the layout would change the expanded program; file left alone");
+  flow_mem_free(out);
+  return 1;
+}
 }
   int32_t rc = 0;
   const char* dest = "/dev/stdout";
@@ -137840,17 +138530,17 @@ int32_t flowc_bytes_contains(uint8_t* hay, int32_t hay_len, const char* needle) 
   return 0;
 }
   int32_t i = 0;
-  { int32_t __flowc_iter_2511 = 0;
+  { int32_t __flowc_iter_2877 = 0;
   while (i <= (hay_len - nlen)) {
-  if (__flowc_iter_2511 >= 1000000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000000)\n"); fflush(stdout); abort(); }
-  __flowc_iter_2511++;
+  if (__flowc_iter_2877 >= 1000000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000000)\n"); fflush(stdout); abort(); }
+  __flowc_iter_2877++;
 {
   int32_t j = 0;
   int32_t ok = 1;
-  { int32_t __flowc_iter_2497 = 0;
+  { int32_t __flowc_iter_2863 = 0;
   while (j < nlen) {
-  if (__flowc_iter_2497 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); fflush(stdout); abort(); }
-  __flowc_iter_2497++;
+  if (__flowc_iter_2863 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); fflush(stdout); abort(); }
+  __flowc_iter_2863++;
 {
   if (hay[(i + j)] != np[j]) {
   ok = 0;
@@ -139829,30 +140519,30 @@ int32_t test_type_id() {
 int32_t test_region_find(AstArena arena, uint8_t* src, int32_t kind, const char* lit) {
   uint8_t* p = (uint8_t*)(lit);
   int32_t n = 0;
-  { int32_t __flowc_iter_13367 = 0;
+  { int32_t __flowc_iter_13733 = 0;
   while (p[n] != 0) {
-  if (__flowc_iter_13367 >= 128) { fprintf(stderr, "flow: while exceeded @max_iterations(128)\n"); fflush(stdout); abort(); }
-  __flowc_iter_13367++;
+  if (__flowc_iter_13733 >= 128) { fprintf(stderr, "flow: while exceeded @max_iterations(128)\n"); fflush(stdout); abort(); }
+  __flowc_iter_13733++;
 {
   n = (n + 1);
 }
 }
   }
   int32_t i = 0;
-  { int32_t __flowc_iter_13447 = 0;
+  { int32_t __flowc_iter_13813 = 0;
   while (i < (arena).len) {
-  if (__flowc_iter_13447 >= 100000) { fprintf(stderr, "flow: while exceeded @max_iterations(100000)\n"); fflush(stdout); abort(); }
-  __flowc_iter_13447++;
+  if (__flowc_iter_13813 >= 100000) { fprintf(stderr, "flow: while exceeded @max_iterations(100000)\n"); fflush(stdout); abort(); }
+  __flowc_iter_13813++;
 {
   if (((arena).nodes[i]).kind == kind) {
   int32_t ns = ((arena).nodes[i]).name_start;
   int32_t ne = ((arena).nodes[i]).name_end;
   if ((ne - ns) == n) {
   int32_t k = 0;
-  { int32_t __flowc_iter_13429 = 0;
+  { int32_t __flowc_iter_13795 = 0;
   while (k < n && src[(ns + k)] == p[k]) {
-  if (__flowc_iter_13429 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); fflush(stdout); abort(); }
-  __flowc_iter_13429++;
+  if (__flowc_iter_13795 >= 1000) { fprintf(stderr, "flow: while exceeded @max_iterations(1000)\n"); fflush(stdout); abort(); }
+  __flowc_iter_13795++;
 {
   k = (k + 1);
 }

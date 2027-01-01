@@ -33,6 +33,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
+      # Keep this at read. With write access the built-in token can put a pull
+      # request in the merge queue, but GitHub starts no workflow for what that
+      # token does. #2714 then waited 38 minutes with no checks running and
+      # held every entry behind it. Enqueueing needs QUEUE_KEEPER_TOKEN below.
       contents: read
       pull-requests: write
       issues: write
@@ -45,7 +49,7 @@ jobs:
 
       - name: Decide and act
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.QUEUE_KEEPER_TOKEN || github.token }}
           KEEPER_MODE: ${{ vars.QUEUE_KEEPER }}
         run: |
           set -euo pipefail

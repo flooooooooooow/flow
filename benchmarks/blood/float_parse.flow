@@ -51,7 +51,11 @@ function main() -> i32 {
     if f.ok == false {
         return 2
     }
-    let buf: ptr<u8> = f.data
+    # A span holds up to 2^31 - 1 bytes, and Blood's corpus is 32 MB.
+    if f.len > 2147483647 {
+        return 2
+    }
+    let text: span<u8> = f.data[0..f.len]
     let n: i64 = f.len
     let mut count: u64 = 0
     let mut xsum: u64 = 0
@@ -62,13 +66,14 @@ function main() -> i32 {
     while it < iters {
         let mut at: i64 = 0
         while at < n {
-            if buf[at] == 10 {
+            if text[at] == 10 {
                 at = at + 1
                 continue
             }
             let mut v: f64 = 0.0
-            let len: i64 = float_line_end(&buf[at], n - at)
-            let ok: bool = len > 0 and float_parse(&buf[at], n - at, &v) == len
+            let rest: span<u8> = text[at..n]
+            let len: i64 = float_line_end(rest)
+            let ok: bool = len > 0 and float_parse(rest, &v) == len
             at = at + len + 1
             if not ok {
                 errs = errs + 1

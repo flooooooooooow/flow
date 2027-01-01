@@ -58,6 +58,10 @@ Flow 2.1.0, with compiler 0.12.0.
   enums. The C used its type before declaring it. A function named as the value of a field, in a
   struct literal or an assignment, is stored as a function value. It was stored as a bare pointer, and
   the call through the field crashed. Covered by `tests/lang/test_struct_function_field.flow`.
+- `flow fmt` formats files that use `dsys`, `dynamics`, `field` and `represent` blocks, `shader fill`
+  files with `fn` helpers, `derive Name { }` templates and `let Option.Some(x) = value else { ... }`
+  (#2588). It refused them. It parses what the compiler expands the file to, and checks that the new
+  layout expands to the same program. Covered by `compiler/fixtures/fmt/`.
 - `flow test --jobs N` tests N files at once, and `--shard K/N` runs one part of the tests on each of
   several machines.
 - C backend: a trap flushes stdout before it aborts, so lines printed before a failed bounds,
@@ -114,6 +118,10 @@ Flow 2.1.0, with compiler 0.12.0.
   to 32 bits. The MLIR backend did the same with the `i64` index. Covered by
   `tests/lang/test_index_out_of_range.flow`, `tests/cgen/negative_index_span.flow` and
   `tests/cgen/negative_index_array.flow`.
+- `stdlib/async`: the helpers declare their effects (#2479). `async_delay`, `async_spawn` and
+  `async_join` are `with Async`. `async_sleep_ms` and `async_poll_read` are `with AsyncIO`. A strict
+  program can now import the module. A call with no handler has to declare the effect. Covered by
+  `tests/scripts/async_effects_declared.flow`.
 - `flow fmt`, `flow python` and the language server read a file with a refinement type or a checked
   conversion (`let m: Month = n else { ... }`). They stopped at `where` and at `else` (#2576).
 - Standard library: HTTPS. `std.https` runs the HTTP client and server over TLS 1.2 and 1.3, and

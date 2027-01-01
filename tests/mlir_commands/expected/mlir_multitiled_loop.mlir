@@ -1,6 +1,25 @@
 module {
+func.func private @strlen(!llvm.ptr) -> i64
+func.func private @write(i32, !llvm.ptr, i64) -> i64
+func.func private @abort() -> ()
 llvm.func @printf(!llvm.ptr, ...) -> i32
 llvm.mlir.global internal constant @str_0("%lld\0A\00") {addr_space = 0 : i32} : !llvm.array<6 x i8>
+llvm.mlir.global internal constant @str_1("flow: \00") {addr_space = 0 : i32} : !llvm.array<7 x i8>
+llvm.mlir.global internal constant @str_2("\0A\00") {addr_space = 0 : i32} : !llvm.array<2 x i8>
+llvm.mlir.global internal constant @str_3("array index out of bounds\00") {addr_space = 0 : i32} : !llvm.array<26 x i8>
+func.func private @__flow_fault(%arg0: !llvm.ptr) {
+%fd = arith.constant 2 : i32
+%pre = llvm.mlir.addressof @str_1 : !llvm.ptr
+%n6 = arith.constant 6 : i64
+%w0 = func.call @write(%fd, %pre, %n6) : (i32, !llvm.ptr, i64) -> i64
+%n = func.call @strlen(%arg0) : (!llvm.ptr) -> i64
+%w1 = func.call @write(%fd, %arg0, %n) : (i32, !llvm.ptr, i64) -> i64
+%nl = llvm.mlir.addressof @str_2 : !llvm.ptr
+%n1 = arith.constant 1 : i64
+%w2 = func.call @write(%fd, %nl, %n1) : (i32, !llvm.ptr, i64) -> i64
+func.call @abort() : () -> ()
+func.return
+}
 func.func @fill(%arg0: memref<?xf32>, %arg1: i32) -> () {
 %v1 = arith.constant 0 : i32
 %v2 = arith.index_cast %v1 : i32 to index
@@ -97,60 +116,81 @@ affine.for %v67 = %v58 to %v66 step 1 {
 %v68 = arith.addi %v61, %v64 : index
 %v69 = arith.addi %v68, %v67 : index
 %v70 = arith.constant 4.0 : f64
-%v71 = arith.truncf %v70 : f64 to f32
-%v72 = arith.index_cast %v69 : index to i64
-%v73 = llvm.getelementptr %arg0[0, %v72] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<8 x f32>
-llvm.store %v71, %v73 : f32, !llvm.ptr
+%v71 = arith.index_cast %v69 : index to i32
+%v72 = arith.constant 8 : i32
+%v73 = arith.cmpi uge, %v71, %v72 : i32
+scf.if %v73 {
+%v74 = llvm.mlir.addressof @str_3 : !llvm.ptr
+func.call @__flow_fault(%v74) : (!llvm.ptr) -> ()
+}
+%v75 = arith.truncf %v70 : f64 to f32
+%v76 = arith.index_cast %v69 : index to i64
+%v77 = llvm.getelementptr %arg0[0, %v76] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<8 x f32>
+llvm.store %v75, %v77 : f32, !llvm.ptr
 }
 }
 }
 func.return
 }
 func.func @fill_tiled_offset(%arg0: !llvm.ptr) -> () {
-%v74 = arith.constant 2 : i32
-%v75 = arith.index_cast %v74 : i32 to index
-%v76 = arith.constant 0 : index
-%v77 = arith.constant 10 : i32
-%v78 = arith.index_cast %v77 : i32 to index
-affine.for %v79 = %v75 to %v78 step 8 {
-%v80 = arith.subi %v78, %v79 : index
-%v81 = affine.min affine_map<(d0) -> (d0, 8)> (%v80)
-affine.for %v82 = %v76 to %v81 step 4 {
-%v83 = arith.subi %v81, %v82 : index
-%v84 = affine.min affine_map<(d0) -> (d0, 4)> (%v83)
-affine.for %v85 = %v76 to %v84 step 1 {
-%v86 = arith.addi %v79, %v82 : index
-%v87 = arith.addi %v86, %v85 : index
-%v88 = arith.constant 5.0 : f64
-%v89 = arith.truncf %v88 : f64 to f32
-%v90 = arith.index_cast %v87 : index to i64
-%v91 = llvm.getelementptr %arg0[0, %v90] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<12 x f32>
-llvm.store %v89, %v91 : f32, !llvm.ptr
+%v78 = arith.constant 2 : i32
+%v79 = arith.index_cast %v78 : i32 to index
+%v80 = arith.constant 0 : index
+%v81 = arith.constant 10 : i32
+%v82 = arith.index_cast %v81 : i32 to index
+affine.for %v83 = %v79 to %v82 step 8 {
+%v84 = arith.subi %v82, %v83 : index
+%v85 = affine.min affine_map<(d0) -> (d0, 8)> (%v84)
+affine.for %v86 = %v80 to %v85 step 4 {
+%v87 = arith.subi %v85, %v86 : index
+%v88 = affine.min affine_map<(d0) -> (d0, 4)> (%v87)
+affine.for %v89 = %v80 to %v88 step 1 {
+%v90 = arith.addi %v83, %v86 : index
+%v91 = arith.addi %v90, %v89 : index
+%v92 = arith.constant 5.0 : f64
+%v93 = arith.index_cast %v91 : index to i32
+%v94 = arith.constant 12 : i32
+%v95 = arith.cmpi uge, %v93, %v94 : i32
+scf.if %v95 {
+%v96 = llvm.mlir.addressof @str_3 : !llvm.ptr
+func.call @__flow_fault(%v96) : (!llvm.ptr) -> ()
+}
+%v97 = arith.truncf %v92 : f64 to f32
+%v98 = arith.index_cast %v91 : index to i64
+%v99 = llvm.getelementptr %arg0[0, %v98] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<12 x f32>
+llvm.store %v97, %v99 : f32, !llvm.ptr
 }
 }
 }
 func.return
 }
 func.func @fill_multitiled(%arg0: !llvm.ptr) -> () {
-%v92 = arith.constant 0 : i32
-%v93 = arith.index_cast %v92 : i32 to index
-%v94 = arith.constant 0 : index
-%v95 = arith.constant 12 : i32
-%v96 = arith.index_cast %v95 : i32 to index
-affine.for %v97 = %v93 to %v96 step 8 {
-%v98 = arith.subi %v96, %v97 : index
-%v99 = affine.min affine_map<(d0) -> (d0, 8)> (%v98)
-affine.for %v100 = %v94 to %v99 step 4 {
-%v101 = arith.subi %v99, %v100 : index
-%v102 = affine.min affine_map<(d0) -> (d0, 4)> (%v101)
-affine.for %v103 = %v94 to %v102 step 1 {
-%v104 = arith.addi %v97, %v100 : index
-%v105 = arith.addi %v104, %v103 : index
-%v106 = arith.constant 6.0 : f64
-%v107 = arith.truncf %v106 : f64 to f32
-%v108 = arith.index_cast %v105 : index to i64
-%v109 = llvm.getelementptr %arg0[0, %v108] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<12 x f32>
-llvm.store %v107, %v109 : f32, !llvm.ptr
+%v100 = arith.constant 0 : i32
+%v101 = arith.index_cast %v100 : i32 to index
+%v102 = arith.constant 0 : index
+%v103 = arith.constant 12 : i32
+%v104 = arith.index_cast %v103 : i32 to index
+affine.for %v105 = %v101 to %v104 step 8 {
+%v106 = arith.subi %v104, %v105 : index
+%v107 = affine.min affine_map<(d0) -> (d0, 8)> (%v106)
+affine.for %v108 = %v102 to %v107 step 4 {
+%v109 = arith.subi %v107, %v108 : index
+%v110 = affine.min affine_map<(d0) -> (d0, 4)> (%v109)
+affine.for %v111 = %v102 to %v110 step 1 {
+%v112 = arith.addi %v105, %v108 : index
+%v113 = arith.addi %v112, %v111 : index
+%v114 = arith.constant 6.0 : f64
+%v115 = arith.index_cast %v113 : index to i32
+%v116 = arith.constant 12 : i32
+%v117 = arith.cmpi uge, %v115, %v116 : i32
+scf.if %v117 {
+%v118 = llvm.mlir.addressof @str_3 : !llvm.ptr
+func.call @__flow_fault(%v118) : (!llvm.ptr) -> ()
+}
+%v119 = arith.truncf %v114 : f64 to f32
+%v120 = arith.index_cast %v113 : index to i64
+%v121 = llvm.getelementptr %arg0[0, %v120] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<12 x f32>
+llvm.store %v119, %v121 : f32, !llvm.ptr
 }
 }
 }

@@ -236,6 +236,11 @@ function main() -> i32 {
         i = 0
         while i < sl_len(dsl) {
             let f: string = sl_get(dsl, i)
+            # A formatter fixture tests its layout. fmt_check reads it.
+            if s_starts(f, "compiler/fixtures/fmt/") {
+                i = i + 1
+                continue
+            }
             let mirror: string = FIX + "/ex_" + path_basename(f)
             if not is_file(mirror) or not same_bytes(f, mirror) {
                 fail = fail + 1
