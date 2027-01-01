@@ -41,11 +41,16 @@ const ARGS: string = "(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i3
 
 # Time `name` over the signal in blocks of `block`.
 function timed(b: ptr<Bench>, name: string, label: string, block: i32, work: i32) {
+    timed_into(b, name, label, block, work, "")
+}
+
+# `note` runs after the row, with its time in `ns`.
+function timed_into(b: ptr<Bench>, name: string, label: string, block: i32, work: i32, note: string) {
     let mut passes: i32 = 40000000 / (16384 * work)
     if passes < 1 {
         passes = 1
     }
-    b.calls = b.calls + "    if true {\n        let mut best: f64 = 1.0e30\n        for t in 0 to 5 {\n            for i in 0 to 2048 { z[i] = 0.0 }\n            let t0: f64 = bench_now()\n            for r in 0 to " + s_itoa(passes) + " {\n                let mut at: i32 = 0\n                while at < 16384 {\n                    " + name + "(h, z, x + at, y + at, " + s_itoa(block) + ")\n                    at = at + " + s_itoa(block) + "\n                }\n            }\n            let d: f64 = bench_now() - t0\n            if d < best { best = d }\n        }\n        let mut sum: f64 = 0.0\n        for i in 0 to 16384 { sum = sum + (y[i] as f64) }\n        printf(\"" + label + " block=" + s_itoa(block) + " ns=%.4f sum=%.6g\\n\", best * 1.0e9 / (" + s_itoa(passes) + " as f64) / 16384.0, sum)\n    }\n"
+    b.calls = b.calls + "    if true {\n        let mut best: f64 = 1.0e30\n        for t in 0 to 5 {\n            for i in 0 to 2048 { z[i] = 0.0 }\n            let t0: f64 = bench_now()\n            for r in 0 to " + s_itoa(passes) + " {\n                let mut at: i32 = 0\n                while at < 16384 {\n                    " + name + "(h, z, x + at, y + at, " + s_itoa(block) + ")\n                    at = at + " + s_itoa(block) + "\n                }\n            }\n            let d: f64 = bench_now() - t0\n            if d < best { best = d }\n        }\n        let mut sum: f64 = 0.0\n        for i in 0 to 16384 { sum = sum + (y[i] as f64) }\n        let ns: f64 = best * 1.0e9 / (" + s_itoa(passes) + " as f64) / 16384.0\n        printf(\"" + label + " block=" + s_itoa(block) + " ns=%.4f sum=%.6g\\n\", ns, sum)\n" + note + "    }\n"
 }
 
 function filter(b: ptr<Bench>, name: string, attr: string, label: string, work: i32) {
@@ -53,6 +58,29 @@ function filter(b: ptr<Bench>, name: string, attr: string, label: string, work: 
     timed(b, name, label, 64, work)
     timed(b, name, label, 1024, work)
     timed(b, name, label, 8192, work)
+}
+
+# A form that keeps strict results: it competes for the block size's lowest.
+function strict_form(b: ptr<Bench>, name: string, attr: string, label: string, work: i32, is_auto: bool) {
+    b.decls = b.decls + attr + "\nfunction " + name + ARGS + " {}\n\n"
+    let blocks: array<i32, 3> = [64, 1024, 8192]
+    for i in 0 to 3 {
+        let key: string = s_itoa(work) + "_" + s_itoa(blocks[i])
+        let mut note: string = "        if ns < low_" + key + " { low_" + key + " = ns }\n"
+        if is_auto {
+            note = note + "        auto_" + key + " = ns\n"
+        }
+        timed_into(b, name, label, blocks[i], work, note)
+    }
+}
+
+# Selection regret: how far the chosen form was above the lowest measured.
+function regret(b: ptr<Bench>, taps: i32) {
+    let blocks: array<i32, 3> = [64, 1024, 8192]
+    for i in 0 to 3 {
+        let key: string = s_itoa(taps) + "_" + s_itoa(blocks[i])
+        b.calls = b.calls + "    printf(\"regret taps=" + s_itoa(taps) + " block=" + s_itoa(blocks[i]) + " auto=%.4f best=%.4f over=%.1f%%\\n\", auto_" + key + ", low_" + key + ", (auto_" + key + " / low_" + key + " - 1.0) * 100.0)\n"
+    }
 }
 
 function fir_cases(b: ptr<Bench>, taps: i32) {
@@ -64,20 +92,29 @@ function fir_cases(b: ptr<Bench>, taps: i32) {
     timed(b, "c_fir_" + t, label + "c", 1024, taps)
     timed(b, "c_fir_" + t, label + "c", 8192, taps)
     let head: string = "@fir(taps=h, count=" + t
+    let blocks: array<i32, 3> = [64, 1024, 8192]
+    for i in 0 to 3 {
+        let key: string = t + "_" + s_itoa(blocks[i])
+        b.calls = b.calls + "    let mut low_" + key + ": f64 = 1.0e30\n    let mut auto_" + key + ": f64 = 0.0\n"
+    }
     let forms: ptr<ProcStrs> = s_words("plain ring split mirror")
     for i in 0 to sl_len(forms) {
         let form: string = sl_get(forms, i)
-        filter(b, "f" + t + "_" + form, head + ", form=" + form + ")", label + form, taps)
+        strict_form(b, "f" + t + "_" + form, head + ", form=" + form + ")", label + form, taps, false)
     }
     for sums in 1 to 5 {
         if sums != 3 {
             let s: string = s_itoa(sums)
-            filter(b, "f" + t + "_b" + s, head + ", form=block, sums=" + s + ")", label + "block" + s, taps)
+            strict_form(b, "f" + t + "_b" + s, head + ", form=block, sums=" + s + ")", label + "block" + s, taps, false)
         }
     }
-    filter(b, "f" + t + "_auto", head + ")", label + "auto", taps)
+    strict_form(b, "f" + t + "_auto", head + ")", label + "auto", taps, true)
+    regret(b, taps)
+    # Relaxed forms change rounding, so they are outside the regret.
+    filter(b, "f" + t + "_tr", head + ", relaxed, form=transposed)", label + "transposed", taps)
     if taps >= 64 {
         filter(b, "f" + t + "_fft", head + ", relaxed, form=fft)", label + "fft", taps)
+        filter(b, "f" + t + "_ola", head + ", relaxed, form=ola)", label + "ola", taps)
     }
 }
 

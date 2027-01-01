@@ -177,7 +177,8 @@ function decimate_ref(h: ptr<f32>, t: i32, m: i32, z: ptr<f32>, x: ptr<f32>, y: 
         if i % m == 0 {
             let mut acc: f32 = h[0] * s
             for k in 1 to t {
-                acc = acc + h[k] * z[k - 1]
+                let pm5 = h[k] * z[k - 1]
+                acc = acc + pm5
             }
             y[i / m] = acc
         }
@@ -201,7 +202,8 @@ function interpolate_ref(h: ptr<f32>, t: i32, l: i32, z: ptr<f32>, x: ptr<f32>, 
             let mut acc: f32 = h[p] * s
             let mut k: i32 = 1
             while p + k * l < t {
-                acc = acc + h[p + k * l] * z[k - 1]
+                let pm6 = h[p + k * l] * z[k - 1]
+                acc = acc + pm6
                 k = k + 1
             }
             y[i * l + p] = acc
@@ -322,7 +324,8 @@ function fft_trial(t: i32, inplace: bool) -> i32 {
         let s: f32 = x[i]
         let mut acc: f32 = h[0] * s
         for k in 1 to t {
-            acc = acc + h[k] * zr[k - 1]
+            let pm7 = h[k] * zr[k - 1]
+            acc = acc + pm7
         }
         let mut j: i32 = t - 2
         while j > 0 {
@@ -390,7 +393,8 @@ function fft_trial64(t: i32, inplace: bool) -> i32 {
         let s: f64 = x[i]
         let mut acc: f64 = h[0] * s
         for k in 1 to t {
-            acc = acc + h[k] * zr[k - 1]
+            let pm8 = h[k] * zr[k - 1]
+            acc = acc + pm8
         }
         let mut j: i32 = t - 2
         while j > 0 {
@@ -474,7 +478,8 @@ function ref12(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
         let s: f32 = x[i]   # newest sample
         let mut acc: f32 = h[0] * s
         for k in 1 to 12 {
-            acc = acc + h[k] * z[k - 1]
+            let pm9 = h[k] * z[k - 1]
+            acc = acc + pm9
         }
         let mut j: i32 = 10
         while j > 0 {
@@ -492,7 +497,8 @@ function ref2(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
         let s: f32 = x[i]   # newest sample
         let mut acc: f32 = h[0] * s
         for k in 1 to 2 {
-            acc = acc + h[k] * z[k - 1]
+            let pm10 = h[k] * z[k - 1]
+            acc = acc + pm10
         }
         let mut j: i32 = 0
         while j > 0 {

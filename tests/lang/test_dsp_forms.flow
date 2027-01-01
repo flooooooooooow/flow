@@ -1,0 +1,339 @@
+# The transposed and overlap-add forms, filter banks, fixed point, the
+# oscillator and chains (#1993), each against its definition, cut into
+# random blocks and in place.
+
+# A repeatable pseudo random stream.
+let mut seed: i64 = 7741
+
+function roll(limit: i32) -> i32 {
+    seed = (seed * 48271) % 2147483647
+    return (seed % (limit as i64)) as i32
+}
+
+function unit() -> f32 {
+    return ((roll(2001) - 1000) as f32) / 1000.0
+}
+
+function near(a: f32, b: f32, bound: f32) -> bool {
+    let d: f32 = a - b
+    return d <= bound and d >= 0.0 - bound
+}
+
+# ── Relaxed forms against the plain one ───────────────────────────
+
+@fir(taps=h, count=33, form=plain)
+function plain33(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=33, relaxed, form=transposed)
+function transposed33(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=33, relaxed, form=ola)
+function ola33(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=33, relaxed, form=fft)
+function fft33(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+function relaxed_forms() -> i32 {
+    let mut h: array<f32, 33> = [0.0; 33]
+    let mut sum: f32 = 0.0
+    for k in 0 to 33 {
+        h[k] = unit() * 0.1
+        sum = sum + (if h[k] < 0.0 { 0.0 - h[k] } else { h[k] })
+    }
+    # The error budget of docs/language/fir.md, for inputs in [-1, 1]: the
+    # direct forms within T rounding steps of the sum of the taps, the
+    # transform forms within 64.
+    let eps: f32 = 0.00000011920929
+    let direct: f32 = 33.0 * eps * sum
+    let spectral: f32 = 64.0 * eps * sum
+    let mut input: array<f32, 700> = [0.0; 700]
+    let mut want: array<f32, 700> = [0.0; 700]
+    let mut a: array<f32, 700> = [0.0; 700]
+    let mut b: array<f32, 700> = [0.0; 700]
+    let mut c: array<f32, 700> = [0.0; 700]
+    let mut z0: array<f32, 32> = [0.0; 32]
+    let mut za: array<f32, 32> = [0.0; 32]
+    let mut zb: array<f32, 32> = [0.0; 32]
+    let mut zc: array<f32, 32> = [0.0; 32]
+    for i in 0 to 700 {
+        input[i] = unit()
+        a[i] = input[i]
+        b[i] = input[i]
+        c[i] = input[i]
+    }
+    plain33(&h[0], &z0[0], &input[0], &want[0], 700)
+    let mut at: i32 = 0
+    while at < 700 {
+        let mut m: i32 = 1 + roll(300)
+        if m > 700 - at {
+            m = 700 - at
+        }
+        # In place.
+        transposed33(&h[0], &za[0], &a[at], &a[at], m)
+        ola33(&h[0], &zb[0], &b[at], &b[at], m)
+        fft33(&h[0], &zc[0], &c[at], &c[at], m)
+        at = at + m
+    }
+    for i in 0 to 700 {
+        if not near(a[i], want[i], direct) {
+            return 1
+        }
+        if not near(b[i], want[i], spectral) {
+            return 2
+        }
+        if not near(c[i], want[i], spectral) {
+            return 3
+        }
+    }
+    for k in 0 to 32 {
+        if za[k] != z0[k] or zb[k] != z0[k] or zc[k] != z0[k] {
+            return 4
+        }
+    }
+    return 0
+}
+
+# ── Banks against the mono filter, bit for bit ────────────────────
+
+@fir(0.11, -0.2, 0.37, 0.41, -0.13)
+function mono5(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir_bank(channels=6, 0.11, -0.2, 0.37, 0.41, -0.13)
+function bank5(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad(0.2, 0.4, 0.2, -0.5, 0.25, 0.9, -0.3, 0.1, 0.2, 0.1)
+function cascade(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad_bank(channels=6, 0.2, 0.4, 0.2, -0.5, 0.25, 0.9, -0.3, 0.1, 0.2, 0.1)
+function cascade_bank(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad(0.2, 0.4, 0.2, -0.5, 0.25, form=df1)
+function one_df1(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad_bank(channels=5, 0.2, 0.4, 0.2, -0.5, 0.25, form=df1)
+function bank_df1(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad(0.2, 0.4, 0.2, -0.5, 0.25, form=df2)
+function one_df2(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@biquad_bank(channels=4, 0.2, 0.4, 0.2, -0.5, 0.25, form=df2)
+function bank_df2(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+# Runs bank `which` on 200 frames and each channel through the mono filter.
+function bank_case(which: i32, channels: i32) -> i32 {
+    let mut input: array<f32, 1200> = [0.0; 1200]
+    let mut got: array<f32, 1200> = [0.0; 1200]
+    let mut zb: array<f32, 96> = [0.0; 96]
+    for i in 0 to 200 * channels {
+        input[i] = unit()
+        got[i] = input[i]
+    }
+    let mut at: i32 = 0
+    while at < 200 {
+        let mut m: i32 = 1 + roll(40)
+        if m > 200 - at {
+            m = 200 - at
+        }
+        let p: ptr<f32> = &got[at * channels]
+        if which == 0 {
+            bank5(&zb[0], p, p, m)
+        }
+        if which == 1 {
+            cascade_bank(&zb[0], p, p, m)
+        }
+        if which == 2 {
+            bank_df1(&zb[0], p, p, m)
+        }
+        if which == 3 {
+            bank_df2(&zb[0], p, p, m)
+        }
+        at = at + m
+    }
+    for c in 0 to channels {
+        let mut x: array<f32, 200> = [0.0; 200]
+        let mut y: array<f32, 200> = [0.0; 200]
+        let mut z: array<f32, 16> = [0.0; 16]
+        for i in 0 to 200 {
+            x[i] = input[i * channels + c]
+        }
+        if which == 0 {
+            mono5(&z[0], &x[0], &y[0], 200)
+        }
+        if which == 1 {
+            cascade(&z[0], &x[0], &y[0], 200)
+        }
+        if which == 2 {
+            one_df1(&z[0], &x[0], &y[0], 200)
+        }
+        if which == 3 {
+            one_df2(&z[0], &x[0], &y[0], 200)
+        }
+        for i in 0 to 200 {
+            if y[i] != got[i * channels + c] {
+                return 10 + which
+            }
+        }
+    }
+    return 0
+}
+
+# ── Fixed point ───────────────────────────────────────────────────
+
+@fir_fixed(q=15, 0.5, -0.3, 1.0, 0.9, -1.0)
+function fixed15(z: ptr<i16>, x: ptr<i16>, y: ptr<i16>, n: i32) {}
+
+@fir_fixed(q=31, 0.5, -0.3, 0.125, 0.25, -0.0625)
+function fixed31(z: ptr<i32>, x: ptr<i32>, y: ptr<i32>, n: i32) {}
+
+# Within half a step of rounding, plus the quantised taps, of the same
+# filter in f64. The largest sum saturates.
+function fixed_point() -> i32 {
+    let mut x: array<i16, 300> = [0 as i16; 300]
+    let mut y: array<i16, 300> = [0 as i16; 300]
+    let mut z: array<i16, 4> = [0 as i16; 4]
+    let h: array<f64, 5> = [0.5, -0.3, 1.0, 0.9, -1.0]
+    for i in 0 to 300 {
+        x[i] = (roll(65536) - 32768) as i16
+    }
+    fixed15(&z[0], &x[0], &y[0], 7)
+    fixed15(&z[0], &x[7], &y[7], 293)
+    for i in 0 to 300 {
+        let mut want: f64 = 0.0
+        for k in 0 to 5 {
+            if i >= k {
+                want = want + h[k] * (x[i - k] as f64)
+            }
+        }
+        if want > 32767.0 {
+            want = 32767.0
+        }
+        if want < -32768.0 {
+            want = -32768.0
+        }
+        let d: f64 = (y[i] as f64) - want
+        # 0.5 for the output and 5 taps within half of 2^-15 of full scale.
+        if d > 3.0 or d < -3.0 {
+            return 20
+        }
+    }
+    let mut xl: array<i32, 300> = [0; 300]
+    let mut yl: array<i32, 300> = [0; 300]
+    let mut zl: array<i32, 4> = [0; 4]
+    let hl: array<f64, 5> = [0.5, -0.3, 0.125, 0.25, -0.0625]
+    for i in 0 to 300 {
+        xl[i] = (roll(2000001) - 1000000) * 1000
+    }
+    fixed31(&zl[0], &xl[0], &yl[0], 300)
+    for i in 0 to 300 {
+        let mut want: f64 = 0.0
+        for k in 0 to 5 {
+            if i >= k {
+                want = want + hl[k] * (xl[i - k] as f64)
+            }
+        }
+        let d: f64 = (yl[i] as f64) - want
+        if d > 4.0 or d < -4.0 {
+            return 21
+        }
+    }
+    return 0
+}
+
+# ── Oscillator ────────────────────────────────────────────────────
+
+@oscillator
+function tone(z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+@oscillator(relaxed)
+function quick(z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
+
+function oscillators() -> i32 {
+    let mut step: array<f64, 400> = [0.0; 400]
+    let mut a: array<f64, 400> = [0.0; 400]
+    let mut b: array<f64, 400> = [0.0; 400]
+    let mut za: array<f64, 1> = [0.0]
+    let mut zb: array<f64, 1> = [0.0]
+    for i in 0 to 400 {
+        step[i] = ((roll(1001) - 500) as f64) / 1000.0
+    }
+    tone(&za[0], &step[0], &a[0], 123)
+    tone(&za[0], &step[123], &a[123], 277)
+    quick(&zb[0], &step[0], &b[0], 400)
+    let mut phase: f64 = 0.0
+    for i in 0 to 400 {
+        let want: f64 = sin(phase * 6.283185307179586)
+        if a[i] - want > 0.000000000001 or want - a[i] > 0.000000000001 {
+            return 30
+        }
+        if b[i] - want > 0.00000006 or want - b[i] > 0.00000006 {
+            return 31
+        }
+        phase = phase + step[i]
+        if phase >= 1.0 {
+            phase = phase - 1.0
+        }
+        if phase < 0.0 {
+            phase = phase + 1.0
+        }
+    }
+    return 0
+}
+
+# ── Chains ────────────────────────────────────────────────────────
+
+@chain(mono5, cascade)
+function both(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+function chains() -> i32 {
+    let mut input: array<f32, 900> = [0.0; 900]
+    let mut mid: array<f32, 900> = [0.0; 900]
+    let mut want: array<f32, 900> = [0.0; 900]
+    let mut z1: array<f32, 4> = [0.0; 4]
+    let mut z2: array<f32, 4> = [0.0; 4]
+    let mut z3: array<f32, 4> = [0.0; 4]
+    let mut z4: array<f32, 4> = [0.0; 4]
+    for i in 0 to 900 {
+        input[i] = unit()
+    }
+    mono5(&z1[0], &input[0], &mid[0], 900)
+    cascade(&z2[0], &mid[0], &want[0], 900)
+    both(&z3[0], &z4[0], &input[0], &input[0], 900)
+    for i in 0 to 900 {
+        if input[i] != want[i] {
+            return 40
+        }
+    }
+    return 0
+}
+
+function main() -> i32 {
+    let mut rc: i32 = relaxed_forms()
+    if rc != 0 {
+        return rc
+    }
+    rc = bank_case(0, 6)
+    if rc != 0 {
+        return rc
+    }
+    rc = bank_case(1, 6)
+    if rc != 0 {
+        return rc
+    }
+    rc = bank_case(2, 5)
+    if rc != 0 {
+        return rc
+    }
+    rc = bank_case(3, 4)
+    if rc != 0 {
+        return rc
+    }
+    rc = fixed_point()
+    if rc != 0 {
+        return rc
+    }
+    rc = oscillators()
+    if rc != 0 {
+        return rc
+    }
+    return chains()
+}
