@@ -205,8 +205,8 @@ function ne_value(e: ptr<Emit>, id: i32) {
             v = v * 10 + ((c - 48) as i64)
             i = i + 1
         }
-        # An empty span is the zero the parser puts before a unary minus.
-        if v > 2147483647 {
+
+        if v > 2147483647 or end <= s {
             ne_refuse(e, "a literal that is not a decimal i32")
             return
         }
@@ -235,6 +235,9 @@ function ne_value(e: ptr<Emit>, id: i32) {
         } else {
             ne_three(e, 15, 175, 193)
         }
+    } elif kind == AST_UNARY and e.arena.nodes[id].ival == TOK_MINUS {
+        ne_value(e, e.arena.nodes[id].a)
+        ne_two(e, 247, 216)
     } elif kind == AST_CALL {
         ne_call(e, id)
     } else {
