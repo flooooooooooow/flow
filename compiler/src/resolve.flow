@@ -36,7 +36,7 @@ import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place, flowc_task_blocks_reset }
 import .cap_state { flowc_cap_state_expand_in_place }
-import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct }
+import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
 import .sem_model { Sem, sem_new, sem_add_module }
@@ -2154,6 +2154,36 @@ function mli_find_generic_fn(arena: AstArena, src: ptr<u8>, ns: i32, ne: i32) ->
     return found
 }
 
+# The return type of the function value that the call `call` goes through: a
+# parameter or `let` with a function type, or a `let` bound to a lambda.
+# AST_NONE when the name is not one of those, or is the `f` of `recv.f(x)`.
+function mli_fn_value_result(arena: AstArena, src: ptr<u8>, fn: i32, call: i32) -> i32 {
+    let at: i32 = arena.nodes[call].name_start
+    if at > 0 and src[at - 1] == 46 {
+        return AST_NONE
+    }
+    let decl: i32 = mli_find_decl(arena, src, fn, at, arena.nodes[call].name_end, arena.nodes[call].start)
+    if decl == AST_NONE {
+        return AST_NONE
+    }
+    let mut ty: i32 = arena.nodes[decl].a
+    if arena.nodes[decl].kind == AST_PARAM and ty == AST_NONE {
+        ty = arena.nodes[decl].b
+    }
+    if ty != AST_NONE {
+        # A function type has a negative `ival` and its result in `b`.
+        if arena.nodes[ty].kind == AST_TYPE and arena.nodes[ty].ival < 0 {
+            return arena.nodes[ty].b
+        }
+        return AST_NONE
+    }
+    let value: i32 = arena.nodes[decl].b
+    if arena.nodes[decl].kind == AST_LET and value != AST_NONE and arena.nodes[value].kind == AST_FN {
+        return arena.nodes[value].b
+    }
+    return AST_NONE
+}
+
 # The declared type node of expression `e` inside function `fn`: the
 # annotation of the parameter or `let` a name refers to, the target of a
 # cast, or the return type of the one plain function a call names.
@@ -2183,6 +2213,10 @@ function mli_expr_type_node(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, dept
         return AST_NONE
     }
     if k == AST_CALL and arena.nodes[e].b == AST_NONE {
+        let held: i32 = mli_fn_value_result(arena, src, fn, e)
+        if held != AST_NONE {
+            return held
+        }
         let mut found: i32 = AST_NONE
         let mut count: i32 = 0
         let mut i: i32 = 0
@@ -4920,7 +4954,8 @@ export function flowc_resolve_add_decls(arena: AstArena, root: i32, src: ptr<u8>
 # A later module knows an imported function by its C return type, a text with
 # no fields (#2585). Each non-generic function that returns a struct, or a
 # pointer to one, leaves `struct __flowret_NAME { r: TYPE }` in `decl`, so
-# the emitter can type a field read from its result.
+# the emitter can type a field read from its result. An overload's
+# NAME is its mangled name, so each has its own (#2636).
 function flowc_resolve_add_ret_stubs(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32) -> i32 {
     let mut n: i32 = decl_len
     let mut item: i32 = arena.nodes[root].a
@@ -4941,7 +4976,7 @@ function flowc_resolve_add_ret_stubs(arena: AstArena, root: i32, src: ptr<u8>, o
         let ne: i32 = arena.nodes[d].name_end
         let s: i32 = arena.nodes[rt].start
         let e: i32 = arena.nodes[rt].end
-        if ns < 0 or ne <= ns or s < 0 or e <= s or e > own_len or n + (ne - ns) + (e - s) + 40 >= decl_cap {
+        if ns < 0 or ne <= ns or s < ne or e <= s or e > own_len or n + (e - ns) + 40 >= decl_cap {
             continue
         }
         n = flowc_resolve_put_text(decl, n, "\nstruct __flowret_")
@@ -4950,6 +4985,23 @@ function flowc_resolve_add_ret_stubs(arena: AstArena, root: i32, src: ptr<u8>, o
             decl[n] = src[i]
             n = n + 1
             i = i + 1
+        }
+        if flowc_cgen_count_overloads(arena, src, ns, ne) >= 2 {
+            let mut prm: i32 = arena.nodes[d].a
+            while prm != AST_NONE {
+                let ty: i32 = arena.nodes[prm].a
+                if ty != AST_NONE {
+                    decl[n] = 95
+                    n = n + 1
+                    i = arena.nodes[ty].name_start
+                    while i < arena.nodes[ty].name_end {
+                        decl[n] = src[i]
+                        n = n + 1
+                        i = i + 1
+                    }
+                }
+                prm = arena.nodes[prm].next
+            }
         }
         n = flowc_resolve_put_text(decl, n, " { r: ")
         i = s

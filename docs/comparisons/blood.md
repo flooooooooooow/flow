@@ -27,7 +27,7 @@ a control to see its WebAssembly call and read the Flow entry point.
 The browser adapter also handles DOM updates, audio and input. The graph
 illustrates compiler invalidation rules. Editing it does not invoke a compiler.
 
-Run `./flow tool blood_compare` from the repository root to list file lengths
+Run `flow tool blood_compare` from the repository root to list file lengths
 including tests and comments, check the generated page and run the Flow tests.
 Blood's combined examples file maps to three Flow files. The excerpts omit
 setup code. Matching the examples establishes behaviour on those inputs.

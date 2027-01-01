@@ -10,7 +10,8 @@
 import .text { ft_out, ft_outln, ft_errln, ft_read_file, ft_len, ft_eq, ft_at, ft_slice, ft_from, ft_itoa, ft_starts, ft_contains, ft_replace, ft_list_new, ft_list_push, ft_list_len, ft_list_get, StrList }
 import .unicode { uc_decode, uc_len, uc_is_space, uc_is_word, uc_strip }
 import .proc { pr_quote, pr_mkdir_p }
-import .wiki_util { wb_new, wb_add, wb_line, wb_str, wb_write, wu_read_text, wu_splitlines, wu_lstrip_set, wu_sort, wu_lines_of, wu_ellipsis, WBuf }
+import .wiki_util { wb_new, wb_add, wb_line, wb_str, wb_write, wu_read_text, wu_splitlines, wu_lstrip_set, wu_sort, wu_lines_of, WBuf }
+import .mdtext { md_collapse_ws }
 
 extern {
     function malloc(size: i64) -> ptr<void>
@@ -480,7 +481,7 @@ function sd_render(root: string) -> ptr<WBuf> {
             wb_line(b, "**Constants:**")
             wb_line(b, "")
             let mut c: i32 = 0
-            while c < nconst and c < 40 {
+            while c < nconst {
                 wb_line(b, "- `" + ft_list_get(info[0].const_names, c) + ": " + ft_list_get(info[0].const_types, c) + "`")
                 c = c + 1
             }
@@ -494,17 +495,15 @@ function sd_render(root: string) -> ptr<WBuf> {
             wb_line(b, "|------|-----------|------|")
             let fns: ptr<SdFn> = info[0].fns
             let mut k: i32 = 0
-            while k < nf and k < 80 {
-                let sig: string = ft_replace(fns[k].params + " -> " + fns[k].ret, "|", "\\|")
+            while k < nf {
+                # A newline splits a Markdown row and ends the whole table.
+                let sig: string = ft_replace(md_collapse_ws(fns[k].params + " -> " + fns[k].ret), "|", "\\|")
                 let mut cell: string = fns[k].doc
                 if ft_len(cell) == 0 {
                     cell = dash
                 }
                 wb_line(b, "| `" + fns[k].name + "` | `" + sig + "` | " + ft_replace(cell, "|", "\\|") + " |")
                 k = k + 1
-            }
-            if nf > 80 {
-                wb_line(b, "| " + wu_ellipsis() + " | " + ft_itoa(nf - 80) + " more | |")
             }
             wb_line(b, "")
         }

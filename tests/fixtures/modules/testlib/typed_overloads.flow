@@ -1,0 +1,41 @@
+# Overloads whose results differ in type, in both declaration orders, and a
+# private function a program may share a name with (#2636).
+
+export struct Wide { v: f64 }
+export struct Narrow { v: i32 }
+
+export function shaped(x: f64) -> Wide {
+    return Wide { v: x }
+}
+
+export function shaped(x: i32) -> Narrow {
+    return Narrow { v: x }
+}
+
+export function lifted(x: i32) -> Narrow {
+    return Narrow { v: x }
+}
+
+export function lifted(x: f64) -> Wide {
+    return Wide { v: x }
+}
+
+function measured() -> f64 {
+    return 1.5
+}
+
+export function measured_here() -> f64 {
+    return measured()
+}
+
+export function pointed(x: f64) -> ptr<Wide> {
+    let p: ptr<Wide> = malloc(8) as ptr<Wide>
+    p.v = x
+    return p
+}
+
+export function pointed(x: i32) -> ptr<Narrow> {
+    let p: ptr<Narrow> = malloc(4) as ptr<Narrow>
+    p.v = x
+    return p
+}

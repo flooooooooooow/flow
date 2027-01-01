@@ -154,10 +154,7 @@ function build(j: ptr<Json>, coll: i32) -> string {
         c = json_next(j, c)
     }
     let mut out: string = "# Demo Showcase\n\n"
-    out = out + "Flow's visual output is organised in three layers: a **demo** is one runnable thing; \n"
-    out = out + "a **gallery** collects related demos; this **showcase** is the curated cross-section. \n"
-    out = out + "That separation keeps the Wiki useful when the example corpus grows instead of turning \n"
-    out = out + "every page into one enormous list.\n\n"
+    out = out + "Each gallery links a recording to its source program and run instructions. Browse [external projects](#built-with-flow) or [explore the ecosystem](../ecosystem.md).\n\n"
     out = out + "<div class=\"demo-gallery-summary\">\n"
     out = out + "  <span><strong>" + ft_itoa(n) + "</strong> visual collections</span>\n"
     out = out + "  <span><strong>GPU + CPU</strong> rendering paths</span>\n"
@@ -165,8 +162,6 @@ function build(j: ptr<Json>, coll: i32) -> string {
     out = out + "  <span><strong>Source-linked</strong> demos</span>\n"
     out = out + "</div>\n\n"
     out = out + "## Start here\n\n"
-    out = out + "Six collections that show the range of the language without making you understand the \n"
-    out = out + "documentation hierarchy first.\n\n"
     out = out + "<div class=\"demo-showcase-grid\">\n"
     c = json_first(j, coll)
     while c >= 0 {
@@ -195,13 +190,29 @@ function build(j: ptr<Json>, coll: i32) -> string {
         let mut e: i32 = json_first(j, external)
         if e >= 0 {
             out = out + "## Built with Flow\n\n"
-            out = out + "Programs, libraries and tools written in Flow, outside this repository.\n\n"
-            out = out + "<div class=\"demo-collection-grid\">\n"
+            out = out + "These projects have their own repositories and release schedules. Open a project for its implementation and build requirements.\n\n"
+            let domains: ptr<StrList> = ft_list_new()
             while e >= 0 {
-                out = out + external_card(j, e) + "\n"
+                let domain: string = val(j, e, "section")
+                if ft_list_has(domains, domain) == false {
+                    ft_list_push(domains, domain)
+                }
                 e = json_next(j, e)
             }
-            out = out + "</div>\n\n"
+            let mut d: i32 = 0
+            while d < ft_list_len(domains) {
+                let name: string = ft_list_get(domains, d)
+                out = out + "### Projects: " + name + "\n\n<div class=\"project-directory\">\n"
+                e = json_first(j, external)
+                while e >= 0 {
+                    if ft_eq(val(j, e, "section"), name) {
+                        out = out + external_card(j, e) + "\n"
+                    }
+                    e = json_next(j, e)
+                }
+                out = out + "</div>\n\n"
+                d = d + 1
+            }
         }
     }
     out = out + "## Run and record\n\n"

@@ -1,0 +1,233 @@
+# A callee may return or store the pointer it was given. With no write it is
+# given the constant, and with a write a copy that outlives the call (#2642).
+import tests.fixtures.const_write.tables { FAR, far_at, far_bump_at }
+
+const TABLE: array<i32, 4> = [10, 20, 30, 40]
+# 20 KB, more than a stack slot takes.
+const WIDE: array<i32, 5000> = [7; 5000]
+
+struct View { p: ptr<i32>, n: i32 }
+struct Window { s: span<i32> }
+
+let mut SAVED: ptr<i32> = null
+
+function at(t: ptr<i32>, i: i32) -> ptr<i32> {
+    return &t[i]
+}
+
+function view(t: ptr<i32>, n: i32) -> View {
+    return View { p: t, n: n }
+}
+
+function same(s: span<i32>) -> span<i32> {
+    return s
+}
+
+function window(s: span<i32>) -> Window {
+    return Window { s: s }
+}
+
+function stash(t: ptr<i32>) {
+    SAVED = t
+}
+
+# Writes, and the pointer leaves: each call gets a copy that stays.
+function bump(t: ptr<i32>) -> ptr<i32> {
+    t[0] = t[0] + 10
+    return t
+}
+
+function bump_alias(t: array<i32, 4>) -> View {
+    let q: ptr<i32> = t
+    let v: View = View { p: q, n: 4 }
+    v.p[1] = v.p[1] + 1
+    return v
+}
+
+function bump_address(t: ptr<i32>) -> ptr<i32> {
+    let q: ptr<i32> = at(t, 2)
+    q[0] = q[0] + 5
+    return q
+}
+
+function bump_stash(t: ptr<i32>) {
+    t[0] = t[0] + 2
+    stash(t)
+}
+
+function third() -> ptr<i32> {
+    return at(TABLE, 2)
+}
+
+function whole() -> View {
+    return view(TABLE, 4)
+}
+
+function spanned() -> span<i32> {
+    return same(TABLE)
+}
+
+function windowed() -> Window {
+    return window(TABLE)
+}
+
+function far_third() -> ptr<i32> {
+    return far_at(FAR, 2)
+}
+
+function wide_end() -> ptr<i32> {
+    return at(WIDE, 4999)
+}
+
+function keep_global() {
+    stash(TABLE)
+}
+
+function through(f: (ptr<i32>, i32) -> ptr<i32>, i: i32) -> ptr<i32> {
+    return f(TABLE, i)
+}
+
+function bumped() -> ptr<i32> {
+    return bump(TABLE)
+}
+
+function bumped_wide() -> ptr<i32> {
+    return bump(WIDE)
+}
+
+function bumped_far() -> ptr<i32> {
+    return far_bump_at(FAR)
+}
+
+function bumped_alias() -> View {
+    return bump_alias(TABLE)
+}
+
+function bumped_address() -> ptr<i32> {
+    return bump_address(TABLE)
+}
+
+function bumped_global() {
+    bump_stash(TABLE)
+}
+
+# Read only, from a second site.
+function wide_again() -> ptr<i32> {
+    return at(WIDE, 4999)
+}
+
+# The same rule for a pointer bound or assigned to the constant.
+function bound() -> ptr<i32> {
+    let p: ptr<i32> = TABLE
+    return p
+}
+
+function assigned() -> ptr<i32> {
+    let mut p: ptr<i32> = null
+    p = TABLE
+    return p
+}
+
+function bound_write() -> ptr<i32> {
+    let p: ptr<i32> = TABLE
+    p[0] = p[0] + 3
+    return p
+}
+
+function churn(n: i32) -> i32 {
+    let mut a: array<i32, 8000> = []
+    for i in 0..8000 {
+        a[i] = n + i
+    }
+    let mut s: i32 = 0
+    for i in 0..8000 {
+        s = s + a[i]
+    }
+    return s
+}
+
+function main() -> i32 {
+    let p: ptr<i32> = third()
+    let v: View = whole()
+    let c1: i32 = churn(1000)
+    if p[0] != 30 or v.p[0] != 10 or v.p[3] != 40 or c1 == 0 {
+        return 1
+    }
+    let s: span<i32> = spanned()
+    let w: Window = windowed()
+    let c2: i32 = churn(2000)
+    if s[0] != 10 or s[3] != 40 or w.s[1] != 20 or c2 == 0 {
+        return 2
+    }
+    let f: ptr<i32> = far_third()
+    let e: ptr<i32> = wide_end()
+    let e2: ptr<i32> = wide_again()
+    let c3: i32 = churn(3000)
+    if f[0] != 23 or e[0] != 7 or e2[0] != 7 or c3 == 0 {
+        return 3
+    }
+    keep_global()
+    let c4: i32 = churn(4000)
+    if SAVED[0] != 10 or SAVED[3] != 40 or c4 == 0 {
+        return 4
+    }
+    # A function value that only reads, called many times.
+    let get: (ptr<i32>, i32) -> ptr<i32> = at
+    let first: ptr<i32> = through(get, 0)
+    let mut total: i32 = 0
+    for i in 0 to 200000 step 1 {
+        let q: ptr<i32> = through(get, i % 4)
+        total = total + q[0]
+    }
+    let c5: i32 = churn(5000)
+    if total != 5000000 or first[0] != 10 or first[1] != 20 or c5 == 0 {
+        return 5
+    }
+    let a: ptr<i32> = bumped()
+    let b: ptr<i32> = bumped()
+    a[1] = 99
+    let c6: i32 = churn(6000)
+    if a[0] != 20 or b[0] != 20 or b[1] != 20 or c6 == 0 {
+        return 6
+    }
+    let x: ptr<i32> = bumped_wide()
+    let y: ptr<i32> = bumped_wide()
+    x[1] = 99
+    # One call site run twice: the second copy is not the first one again.
+    let mut kept: ptr<i32> = x
+    for i in 0..2 {
+        let k: ptr<i32> = bump(WIDE)
+        if i == 0 {
+            k[2] = 55
+            kept = k
+        }
+    }
+    let z: ptr<i32> = bumped_far()
+    let c7: i32 = churn(7000)
+    if x[0] != 17 or y[0] != 17 or y[1] != 7 or kept[2] != 55 or z[0] != 121 or c7 == 0 {
+        return 7
+    }
+    let m: View = bumped_alias()
+    let n: ptr<i32> = bumped_address()
+    let c8: i32 = churn(8000)
+    if m.p[1] != 21 or n[0] != 35 or c8 == 0 {
+        return 8
+    }
+    bumped_global()
+    let c9: i32 = churn(9000)
+    if SAVED[0] != 12 or SAVED[3] != 40 or c9 == 0 {
+        return 9
+    }
+    let g: ptr<i32> = bound()
+    let h: ptr<i32> = assigned()
+    let i: ptr<i32> = bound_write()
+    let far_view: ptr<i32> = FAR
+    let c10: i32 = churn(10000)
+    if g[0] != 10 or h[3] != 40 or i[0] != 13 or far_view[0] != 21 or c10 == 0 {
+        return 11
+    }
+    if TABLE[0] != 10 or TABLE[1] != 20 or TABLE[2] != 30 or WIDE[0] != 7 or FAR[0] != 21 {
+        return 10
+    }
+    return 0
+}

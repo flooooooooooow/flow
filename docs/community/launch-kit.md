@@ -33,7 +33,8 @@ Or build from source:
 ```bash
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow install --path
+export PATH="$PWD:$PATH"
+flow install --path
 flow gfx examples/evolution/lorenz_gfx.flow
 ```
 

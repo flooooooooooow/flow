@@ -1,7 +1,7 @@
 # Build the WASM crossing demos and their pages under site/wasm-crossings.
 #
 # A "crossing" is one thing people assume cannot reach WebAssembly. Run
-# through `./flow tool wasm_crossings`:
+# through `flow tool wasm_crossings`:
 #
 #   flow tool wasm_crossings all                     every crossing, then the index
 #   flow tool wasm_crossings index [--out DIR]       index page only
@@ -515,7 +515,7 @@ function cmd_sockets(o: ptr<Opts>) -> i32 {
 
     write_out(out_dir + "/crossing.css", read_asset("crossing.css"))
     write_out(out_dir + "/index.html", sockets_page(stem, program, port))
-    ft_outln("\nStart the relay: ./flow tool ws_echo_relay --port " + ft_itoa(port))
+    ft_outln("\nStart the relay: flow tool ws_echo_relay --port " + ft_itoa(port))
     ft_outln("Serve it:        python3 -m http.server -d site 8000")
     ft_outln("Then open:       http://127.0.0.1:8000/wasm-crossings/sockets/")
     return 0

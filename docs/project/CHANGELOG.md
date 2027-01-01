@@ -4,10 +4,24 @@ All notable changes to FLOW will be documented in this file.
 
 ## Unreleased
 
+- MLIR backend: a pointer into a const array that comes back from a function value stays valid (#2722).
+  The array was copied to the caller's frame. It is now copied to static storage when the result can
+  carry a pointer.
+- MLIR backend: adding to an address expression such as `&a[0] + n` moves `n` elements (#2702). It moved
+  `n` bytes.
+- Compiler: in a program of several modules, a call is typed by the function it calls (#2636). `mk(7).v`
+  had the type it has in the first overload declared, and a call of a function had the result type of a
+  function of the same name in another file. A bundle build of one
+  file types a call of its own overloads the same way. A build without the bundle is unchanged. Covered by `tests/lang/test_overload_result_type_imported.flow`.
 - `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in
   `svc-[01].*ms=[89]`. `bd_part_len` gives its length.
+- C backend: a function may write a const array it was given (#2642). It gets its own copy and the
+  constant is unchanged. It crashed at `-O0`. A function that only reads is still given the constant.
 - MLIR backend: a loop counter combined with a 64-bit or 128-bit value gives a result of that width.
   `big + i` and `(1 as u64) << i` were computed in 32 bits.
+- C backend: a range loop over 64-bit bounds has a 64-bit counter (#2667). The counter was 32 bits, so
+  `for i in 5000000000 to n` ran over the wrong numbers. This covers bounds such as `xs.len` and `u64`
+  values. A literal bound above 32 bits is read whole.
 
 ## [2.1.0] - 2026-12-31
 
@@ -82,6 +96,9 @@ Flow 2.1.0, with compiler 0.12.0.
 - Standard library: `hkdf_sha256_extract` and `hkdf_sha256_expand` in `std.crypto` (RFC 5869).
 - `embed_file("logo.svg")` is the text of a file, read when the program is compiled, and
   `embed_size("logo.svg")` is its number of bytes. The path is relative to the source file.
+- Compiler: an enum returned by a function value can be compared with a variant before it has a name, as
+  in `f(1) == Verdict.Go` (#2607). Both backends refused it. Covered by
+  `tests/lang/test_enum_compare_function_value.flow`.
 - Standard library: `std.dotenv` reads `.env` text, with `$NAME` expansion when asked for.
 - Compiler (C backend): an overload picked by a struct literal argument is called by its mangled
   name. `area(Ci { r: 2 })` failed to link. Covered by `tests/lang/test_overload_struct_literal.flow`.
@@ -153,7 +170,7 @@ Flow 2.1.0, with compiler 0.12.0.
   links only when another call makes the same instance.
 - Compiler: flowc warns about each underscore path spelling, with its file, line and column:
   `Door_Open` where `Door.Open` is meant and `Latch_new(...)` where `Latch.new(...)` is meant
-  (#2184). `./flow tool path_migrate --write` and `--functions --write` make those edits. The old
+  (#2184). `flow tool path_migrate --write` and `--functions --write` make those edits. The old
   spellings still compile in this release and fail in the next one. `FLOWC_OLD_PATHS=off` turns the
   warning off. `FLOWC_WARNINGS=0` and `FLOWC_WERROR=1` apply.
 - Compiler (C backend): a local or parameter that holds a function wins over a builtin of the same
