@@ -60,7 +60,11 @@ function follows_make() -> i32 {
     let both: string = s_itoa(two) + " " + s_itoa(two)
     # The tokens are given back, so the second ask gets the same.
     if not s_eq(under_make(dir, probe, "-j2"), both) { return T_FAIL }
-    if not s_eq(under_make(dir, probe, "-j1"), "1 1") { return T_FAIL }
+    env_set("MAKEFLAGS", "-j1")
+    let alone: ptr<ProcCmd> = t_cmd(sl_of1(probe))
+    let _a: i32 = t_run(alone)
+    env_unset("MAKEFLAGS")
+    if not s_eq(s_chomp_all(read_text(t_out())), "1 1") { return T_FAIL }
     return T_PASS
 }
 
