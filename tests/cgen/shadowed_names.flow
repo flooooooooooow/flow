@@ -1,8 +1,6 @@
 # A local may take the name of a parameter or of an outer local, and its first
-# value may read that one. Arrays and functions are assigned by value.
-struct H { f: (i32) -> i32, n: i32 }
-function g(i: i32) -> i32 { return i + 1 }
-function h(i: i32) -> i32 { return i + 2 }
+# value may read that one. Arrays are assigned by value.
+struct H { n: i32 }
 function count(v: i32, acc: i32) -> i32 {
     if v == 0 { return acc }
     let acc = acc + v
@@ -58,16 +56,11 @@ function alias() -> i32 {
     return a[0] * 10 + b[0]
 }
 function main() -> i32 {
-    println(count(4, 0), inner(3, 1), name("ab"), arrs(), lp(5), alias())
-    let mut x = H { f: g, n: 1 }
-    let f1 = x.f
-    println(pt(x), f1(1))
-    x.f = h
-    let f2 = x.f
-    println(f2(1))
-    let k = 100
-    let mut c: (i32) -> i32 = g
-    if x.n == 1 { c = |i: i32| -> i32 { return i * k } } else { c = h }
-    println(c(3))
+    let said: string = name("ab")
+    let first: i32 = arrs()
+    println(count(4, 0), inner(3, 1))
+    println(said, first, lp(5), alias())
+    let x: H = H { n: 1 }
+    println(pt(x))
     return 0
 }

@@ -6602,6 +6602,10 @@ function flowc_cgen_user_libc_kind(arena: AstArena, src: ptr<u8>, fn: i32) -> i3
     }
     let ns: i32 = arena.nodes[fn].name_start
     let ne: i32 = arena.nodes[fn].name_end
+    # C math takes numbers, so `log(msg: string)` is a function of its own.
+    if p != AST_NONE and arena.nodes[p].a != AST_NONE and flowc_cgen_is_math_name(src, ns, ne) == 1 and flowc_cgen_prim_of_type(arena, src, arena.nodes[p].a) == FLOWC_PRIM_STRING {
+        return fn
+    }
     # A parameter count the C function does not take: a Flow function of
     # its own, such as a tutorial's 3-argument `bsearch` (#1045).
     let libc_arity: i32 = flowc_cgen_libc_arity(src, ns, ne)

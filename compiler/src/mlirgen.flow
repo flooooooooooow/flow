@@ -13571,6 +13571,10 @@ function mlg_emit_assign_inner(m: ptr<Mlg>, st: i32) {
         let row: i32 = mlg_ft_to_mt(m, mlg_expr_ft(m, target), st)
         m[0].lit_want = m[0].mr_n[row - MT_MEMREF]
         v = mlg_emit_memref_lit(m, rhs, m[0].mr_elem[row - MT_MEMREF])
+    } elif mlg_kind(m, rhs) == AST_ARRAY_LIT and tk == AST_IDENT and mlg_is_memref_mt(m[0].l_mt[mlg_find_local(m, mlg_ns(m, target), mlg_ne(m, target))]) == 1 {
+        let at: i32 = m[0].l_mt[mlg_find_local(m, mlg_ns(m, target), mlg_ne(m, target))]
+        m[0].lit_want = m[0].mr_n[at - MT_MEMREF]
+        v = mlg_emit_memref_lit(m, rhs, m[0].mr_elem[at - MT_MEMREF])
     } elif mlg_kind(m, rhs) == AST_ARRAY_LIT {
         v = mlg_emit_sized(m, rhs, mlg_expr_ft(m, target))
     } else {
@@ -13598,6 +13602,24 @@ function mlg_emit_assign_inner(m: ptr<Mlg>, st: i32) {
         }
         if vt != tt {
             v = mlg_cast(m, v, vt, tt)
+        }
+        # A whole array is assigned by copy, never by sharing storage. A
+        # parameter's storage is the caller's, so it takes a fresh copy.
+        if mlg_is_memref_mt(tt) == 1 and mlg_is_memref_mt(mlg_vty(m, v)) == 1 and m[0].mr_n[tt - MT_MEMREF] >= 0 and mlg_is_memref_mt(m[0].mr_elem[tt - MT_MEMREF]) == 0 {
+            if m[0].l_ssa[l] >= 0 and m[0].l_alloca[l] == V_NONE {
+                mlg_line(m)
+                mlg_s(m, "memref.copy ")
+                mlg_v(m, v)
+                mlg_s(m, ", ")
+                mlg_v(m, m[0].l_ssa[l])
+                mlg_s(m, " : ")
+                mlg_put_type(m, tt)
+                mlg_s(m, " to ")
+                mlg_put_type(m, tt)
+                mlg_nl(m)
+                return
+            }
+            v = mlg_copy_array_init(m, rhs, m[0].l_ft[l], v)
         }
         let lla: i32 = m[0].l_llarr[l]
         if lla != 0 and tt == MT_PTR and m[0].l_alloca[l] == V_NONE {
