@@ -1,3 +1,4 @@
+flags --lenient
 + abs((0 - 5))
 - abs_i32
 + is_null(NULL)
