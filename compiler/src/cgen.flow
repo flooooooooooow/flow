@@ -3331,7 +3331,7 @@ function flowc_cgen_emit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty
             # Inner is itself a type node (e.g. i32). Check it has a name.
             if arena.nodes[inner].name_start > 0 {
                 flowc_cgen_puts(w, "flowc_span_")
-                flowc_cgen_emit_type(w, arena, src, inner)
+                flowc_cgen_put_span_suffix(w, arena, src, inner)
                 return
             }
         }
@@ -3364,7 +3364,7 @@ function flowc_cgen_emit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty
     # span<T> → flowc_span_T (a struct with data pointer + len).
     if inner != AST_NONE and flowc_cgen_span_is(src, ns, ne, "span") == 1 {
         flowc_cgen_puts(w, "flowc_span_")
-        flowc_cgen_emit_type(w, arena, src, inner)
+        flowc_cgen_put_span_suffix(w, arena, src, inner)
         return
     }
     if flowc_cgen_is_struct_type(arena, src, ty) == 1 {
@@ -10783,7 +10783,7 @@ function flowc_cgen_emit_slice_once(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
         flowc_cgen_puts(w, "); ")
     }
     flowc_cgen_puts(w, "(flowc_span_")
-    flowc_cgen_emit_type(w, arena, src, elem)
+    flowc_cgen_put_span_suffix(w, arena, src, elem)
     flowc_cgen_puts(w, "){ (")
     flowc_cgen_emit_type(w, arena, src, elem)
     flowc_cgen_puts(w, if is_span == 1 { "*)__flowc_sb.data" } else { "*)__flowc_sp" })
@@ -11688,6 +11688,10 @@ function flowc_cgen_vec_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, e: 
         }
         return AST_NONE
     }
+    # vec_shuffle(table, index) has the type of the table.
+    if kind == AST_CALL and arena.nodes[e].a != AST_NONE and flowc_cgen_span_is(src, arena.nodes[e].name_start, arena.nodes[e].name_end, "vec_shuffle") == 1 and flowc_cgen_find_fn(arena, src, arena.nodes[e].name_start, arena.nodes[e].name_end) == AST_NONE {
+        return flowc_cgen_vec_type(w, arena, src, arena.nodes[e].a, depth + 1)
+    }
     let t: i32 = flowc_cgen_expr_type_node(w, arena, src, e)
     if flowc_cgen_vec_lanes(arena, src, t) > 0 {
         return t
@@ -11894,6 +11898,14 @@ function flowc_cgen_vec_emit_builtin(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
         flowc_cgen_puts(w, "), &__flowc_vs, sizeof(__flowc_vs)); }))")
         return 1
     }
+    if flowc_cgen_span_is(src, ns, ne, "vec_shuffle") == 1 and arena.nodes[a0].next != AST_NONE {
+        flowc_cgen_puts(w, "__flowc_vec_shuffle(")
+        flowc_cgen_emit_expr(w, arena, src, a0)
+        flowc_cgen_puts(w, ", ")
+        flowc_cgen_emit_expr(w, arena, src, arena.nodes[a0].next)
+        flowc_cgen_putc(w, 41)
+        return 1
+    }
     let mut helper: string = ""
     if flowc_cgen_span_is(src, ns, ne, "vec_any") == 1 { helper = "__flowc_vec_any(" }
     if flowc_cgen_span_is(src, ns, ne, "vec_all") == 1 { helper = "__flowc_vec_all(" }
@@ -11921,6 +11933,18 @@ function flowc_cgen_uses_vec_mask(arena: AstArena, src: ptr<u8>) -> i32 {
             if flowc_cgen_span_is(src, ns, ne, "vec_any") == 1 or flowc_cgen_span_is(src, ns, ne, "vec_all") == 1 or flowc_cgen_span_is(src, ns, ne, "vec_mask") == 1 {
                 return 1
             }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+# 1 when the program calls vec_shuffle and declares no function of that name.
+function flowc_cgen_uses_vec_shuffle(arena: AstArena, src: ptr<u8>) -> i32 {
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_CALL and flowc_cgen_span_is(src, arena.nodes[i].name_start, arena.nodes[i].name_end, "vec_shuffle") == 1 {
+            return if flowc_cgen_find_fn(arena, src, arena.nodes[i].name_start, arena.nodes[i].name_end) == AST_NONE { 1 } else { 0 }
         }
         i = i + 1
     }
@@ -12556,7 +12580,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
             }
             flowc_cgen_puts(w, "((flowc_span_")
             if elem != AST_NONE {
-                flowc_cgen_emit_type(w, arena, src, elem)
+                flowc_cgen_put_span_suffix(w, arena, src, elem)
             } else {
                 flowc_cgen_puts(w, "int32_t")
             }
@@ -20167,17 +20191,35 @@ function flowc_cgen_span_elem_is_early(arena: AstArena, src: ptr<u8>, ty: i32) -
     return 0
 }
 
+# The end of the name flowc_span_T: the C type of T made into one word, so
+# that `const char*` gives const_charP and `uint8_t*` gives uint8_tP.
+function flowc_cgen_put_span_suffix(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, elem: i32) {
+    let from: i32 = w.len
+    flowc_cgen_emit_type(w, arena, src, elem)
+    let mut i: i32 = from
+    while i < w.len and i < w.cap {
+        let c: u8 = w.out[i]
+        let word: bool = (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+        if c == 42 {
+            w.out[i] = 80
+        } elif not word {
+            w.out[i] = 95
+        }
+        i = i + 1
+    }
+}
+
 # `typedef struct { T* data; int32_t len; } flowc_span_T;`, once.
 function flowc_cgen_put_span_typedef(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, inner: i32) {
     # Emit with guard macro: #ifndef FLOWC_SPAN_int32_t
     flowc_cgen_puts(w, "#ifndef FLOWC_SPAN_")
-    flowc_cgen_emit_type(w, arena, src, inner)
+    flowc_cgen_put_span_suffix(w, arena, src, inner)
     flowc_cgen_puts(w, "\n#define FLOWC_SPAN_")
-    flowc_cgen_emit_type(w, arena, src, inner)
+    flowc_cgen_put_span_suffix(w, arena, src, inner)
     flowc_cgen_puts(w, "\ntypedef struct { ")
     flowc_cgen_emit_type(w, arena, src, inner)
     flowc_cgen_puts(w, "* data; int32_t len; } flowc_span_")
-    flowc_cgen_emit_type(w, arena, src, inner)
+    flowc_cgen_put_span_suffix(w, arena, src, inner)
     flowc_cgen_puts(w, ";\n#endif\n")
 }
 
@@ -20727,6 +20769,29 @@ function flowc_cgen_emit_module(
         flowc_cgen_puts(&w, "#define __flowc_vec_any(m) (__extension__ ({ __typeof__(m) __flowc_va = (m); __flowc_vec_any_p((const unsigned char*)&__flowc_va, sizeof(__flowc_va)); }))\n")
         flowc_cgen_puts(&w, "#define __flowc_vec_all(m) (__extension__ ({ __typeof__(m) __flowc_vm = (m); __typeof__(__flowc_vm) __flowc_v0 = {0}; !__flowc_vec_any(__flowc_vec_cmp(__typeof__(__flowc_vm), __flowc_vm, ==, __flowc_v0)); }))\n")
         flowc_cgen_puts(&w, "#define __flowc_vec_mask(m) (__extension__ ({ __typeof__(m) __flowc_va = (m); __flowc_vec_mask_p((const unsigned char*)&__flowc_va, sizeof(__flowc_va), sizeof(__flowc_va[0])); }))\n")
+        flowc_cgen_puts(&w, "#endif\n")
+    }
+    # vec_shuffle: lane k is t[i[k]] when i[k] is below 16, else 0. tbl and
+    # swizzle do that. pshufb reads bit 7 and the low four bits, so an index
+    # above 15 is first made 255. Elsewhere it is a loop.
+    if flowc_cgen_uses_vec_shuffle(arena, src) == 1 {
+        flowc_cgen_puts(&w, "#ifndef FLOWC_VEC_SHUFFLE\n#define FLOWC_VEC_SHUFFLE\n")
+        flowc_cgen_puts(&w, "typedef unsigned char __flowc_u8x16 __attribute__((vector_size(16)));\n")
+        flowc_cgen_puts(&w, "static inline __attribute__((unused, always_inline)) __flowc_u8x16 __flowc_shuffle16(__flowc_u8x16 t, __flowc_u8x16 i) {\n")
+        flowc_cgen_puts(&w, "#if defined(__SSSE3__)\n")
+        flowc_cgen_puts(&w, "  typedef char __flowc_c16 __attribute__((vector_size(16)));\n")
+        flowc_cgen_puts(&w, "  i |= (__flowc_u8x16)(i > 15);\n")
+        flowc_cgen_puts(&w, "  return (__flowc_u8x16)__builtin_ia32_pshufb128((__flowc_c16)t, (__flowc_c16)i);\n")
+        flowc_cgen_puts(&w, "#elif defined(__aarch64__)\n")
+        flowc_cgen_puts(&w, "  __flowc_u8x16 r; __asm__(\"tbl %0.16b, {%1.16b}, %2.16b\" : \"=w\"(r) : \"w\"(t), \"w\"(i)); return r;\n")
+        flowc_cgen_puts(&w, "#elif defined(__wasm_simd128__)\n")
+        flowc_cgen_puts(&w, "  typedef signed char __flowc_s16 __attribute__((vector_size(16)));\n")
+        flowc_cgen_puts(&w, "  return (__flowc_u8x16)__builtin_wasm_swizzle_i8x16((__flowc_s16)t, (__flowc_s16)i);\n")
+        flowc_cgen_puts(&w, "#else\n")
+        flowc_cgen_puts(&w, "  __flowc_u8x16 r = {0}; for (int k = 0; k < 16; k++) { r[k] = i[k] < 16 ? t[i[k]] : 0; } return r;\n")
+        flowc_cgen_puts(&w, "#endif\n")
+        flowc_cgen_puts(&w, "}\n")
+        flowc_cgen_puts(&w, "#define __flowc_vec_shuffle(t, i) ((__typeof__(t))__flowc_shuffle16((__flowc_u8x16)(t), (__flowc_u8x16)(i)))\n")
         flowc_cgen_puts(&w, "#endif\n")
     }
     if flowc_cgen_uses_ui_state(arena, src) == 1 {

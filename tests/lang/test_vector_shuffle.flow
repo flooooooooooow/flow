@@ -1,0 +1,40 @@
+# vec_shuffle(table, index): lane k is table[index[k]] when index[k] is below
+# 16, and 0 otherwise. Every index value from 0 to 255 is tried in every lane.
+
+function low_nibbles(table: vec16<u8>, block: vec16<u8>) -> vec16<u8> {
+    return vec_shuffle(table, block & (15 as vec16<u8>))
+}
+
+function main() -> i32 {
+    let mut table_bytes: [u8; 16]
+    let mut index_bytes: [u8; 16]
+    for i in 0 to 16 {
+        table_bytes[i] = (200 + i * 3) as u8
+    }
+    let table: vec16<u8> = vec_load<vec16<u8>>(table_bytes[0..16], 0)
+    for start in 0 to 256 {
+        for lane in 0 to 16 {
+            index_bytes[lane] = ((start + lane * 17) % 256) as u8
+        }
+        let index: vec16<u8> = vec_load<vec16<u8>>(index_bytes[0..16], 0)
+        let got = vec_shuffle(table, index)
+        for lane in 0 to 16 {
+            let at: i32 = (start + lane * 17) % 256
+            let want: u8 = if at < 16 { table_bytes[at] } else { 0 }
+            if got[lane] != want { return 1 }
+        }
+        let low = low_nibbles(table, index)
+        for lane in 0 to 16 {
+            if low[lane] != table_bytes[(((start + lane * 17) % 256) & 15)] { return 2 }
+        }
+    }
+    # A constant index, as a byte rotate of four 32-bit lanes.
+    let words: [u8; 16] = [2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13]
+    let mut room: [u8; 16] = words
+    let swapped = vec_shuffle(table, vec_load<vec16<u8>>(room[0..16], 0)) as vec4<u32>
+    let plain = table as vec4<u32>
+    for i in 0 to 4 {
+        if swapped[i] != ((plain[i] >> 16) | (plain[i] << 16)) { return 3 }
+    }
+    return 0
+}
