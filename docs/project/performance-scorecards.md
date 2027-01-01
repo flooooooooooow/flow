@@ -186,3 +186,97 @@ A whole build of the compiler spent 86% of a leaf build in the C compiler.
 Native compilation does dominate, except for a tiny program on macOS.
 `tools/native_emit` stays a small opt-in slice. The split build removes most
 of that cost today without a second backend.
+
+## Build time trials, third round (#2593)
+
+Taken on 2027-01-01. Before is `4d497d0c5` with `e8ab211ac` applied. After is
+`a0df89e2b` unless a line names another commit. The harness is at the same
+commit as the after side. Milliseconds, median then p95. Raw rows are in
+`performance-data/2027-01-01-third-round-linux.csv`,
+`2027-01-01-third-round-mac.csv` and `2027-01-01-mac-switches.csv`.
+
+Linux is an x86_64 runner with 4 cpus and gcc 13.3.0. macOS is an Apple M1
+virtual machine with 3 cpus and Apple clang 17.
+
+| Build | Trials | Before | After |
+|---|---|---|---|
+| Linux hello, install | 3 | 90443 / 90704 | 92708 / 93546 |
+| Linux hello, cold | 10 | 3105 / 3250 | 1490 / 1513 |
+| Linux hello, warm | 60 | 402 / 408 | 418 / 425 |
+| Linux hello, leaf | 60 | 403 / 412 | 420 / 429 |
+| Linux hello, signature | 60 | 396 / 405 | 411 / 425 |
+| Linux compiler to C, cold | 5 | 20724 / 20840 | 21928 / 21945 |
+| Linux compiler to C, warm | 1 | 19825 | 13660 |
+| Linux flow command to C, cold | 10 | 1216 / 1221 | 1489 / 1505 |
+| Linux flow command to C, warm | 10 | 1158 / 1165 | 1292 / 1295 |
+| Linux flow command to C, leaf | 10 | 1160 / 1164 | 1305 / 1314 |
+| macOS hello, cold | 10 | 4448 / 4850 | 2241 / 2437 |
+| macOS hello, warm | 60 | 278 / 311 | 293 / 353 |
+| macOS hello, leaf | 60 | 322 / 409 | 335 / 461 |
+| macOS hello, signature | 60 | 301 / 368 | 318 / 378 |
+| macOS audio example, warm | 40 | 905 / 1183 | 916 / 1158 |
+| macOS audio example, leaf | 40 | 808 / 962 | 800 / 1013 |
+
+The compiler and the `flow` command rows build each side's own sources, which
+differ. `compiler/src` gained 8154 lines and `tools/flow_cli` 1098 between the
+two commits. The slower `flow` command and cold compiler rows are not split
+between the larger input and the compiler. The compiler state, which edits a
+compiler source, did not run: the install state used the time limit.
+
+Install removes everything built in the tree. Almost all of its 90 seconds is
+building the compiler and the command.
+
+### The macOS slowdown on small builds
+
+One warm hello build on `f79fc5d20`, with one part switched off at a time, 30
+trials each:
+
+| Switched off | Median with it | Median without |
+|---|---|---|
+| `cc --version` | 372 | 346 |
+| cache sweep | 379 | 378 |
+| hashing the runtime headers | 352 | 357 |
+| check reuse | 311 | 309 |
+| emitted C reuse | 335 | 344 |
+
+Apple's `/usr/bin/cc` is a stub, and `cc --version` through it takes 21 ms.
+The answer is now remembered with the size and time of the compiler behind the
+stub. The median gap to the before side on warm hello went from 27 ms
+(`f79fc5d20`) to 15 ms (`a0df89e2b`). These are two runs on different virtual
+machines. The remaining 13 to 17 ms has no known cause.
+
+### The 5% p95 gate
+
+Linux passes on hello warm, leaf and signature. macOS fails on hello warm
+(+13%) and leaf (+13%), and passes on signature (+3%). The audio example passes
+warm and is at +5.3% on leaf.
+
+### Peak memory
+
+Linux, each build in its own cgroup with no swap, `a0df89e2b`.
+
+| Build | Peak | Smallest limit that built |
+|---|---|---|
+| hello, cold | 113 MB | 128 MB. Killed at 96 MB |
+| compiler to C, 1 job | 1144 MB | 1280 MB. Killed at 1 GB |
+| compiler to C, 4 or 8 jobs | 1186 MB | 1536 MB |
+
+The budget is 128 MB for a small program and 1.5 GB for the compiler itself.
+At a 1280 MB limit the default run peaked at 1145 MB, the same as one job.
+
+A CPU quota on the same runner (`250eef66d`) gave these job counts of 8 asked:
+50% gave 1, 150% gave 2, 200% gave 2, 300% gave 3, no quota gave 4.
+
+### Lowering
+
+The before side emits in one process, so its profile counts all of it.
+Lowering took 2.9 ms of a 17.0 s cold compiler build, and 0.3 ms of a 1.2 s
+cold build of the `flow` command. That is under 0.1%, far below the 10% that
+would justify lowering by strongly connected component. It is not built. Here
+"lowering" is the profile's phase: proof erasure, refusal of unsupported nodes
+and plan selection.
+
+### Split build
+
+It stays opt-in (`FLOW_SPLIT_BUILD=1`). The program it builds ran 13% slower
+on the AoSoA benchmark (second round).
