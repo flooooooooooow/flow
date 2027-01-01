@@ -205,7 +205,7 @@ function main() -> i32 {
     t_end("mirror_buffer", emitted("mirror", "@fir(0.25, 0.5, 0.25, form=mirror)", "__fb["))
     t_end("body_not_empty", refused("body", program("@fir(0.5)", " return "), "the body is empty"))
     t_end("not_a_float", refused("literal", program("@fir(half)", ""), "a tap is a float literal"))
-    t_end("unknown_form", refused("form", program("@fir(0.5, form=warp)", ""), "form= is plain, ring, split, mirror, block, fft, transposed, ola or mask"))
+    t_end("unknown_form", refused("form", program("@fir(0.5, form=warp)", ""), "form= is plain, ring, split, mirror, block, reversed, fft, transposed, ola or mask"))
     t_end("count_missing", refused("count", program("@fir(taps=x)", ""), "taps= with count="))
     t_end("wrong_signature", refused("signature", "@fir(0.5)\nfunction f(x: ptr<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    return 0\n}\n", "the parameters end with the state, input, output and count"))
     t_end("fft_needs_relaxed", refused("fft", program("@fir(0.5, 0.5, form=fft)", ""), "it needs relaxed"))

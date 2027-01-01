@@ -1263,17 +1263,25 @@ function fir_emit_fallback(g: ptr<FirGen>) {
     }
 }
 
-function fir_emit_block(g: ptr<FirGen>) {
-    fir_emit_apart(g)
-    fir_puts(g, " if __fapart { ")
-    fir_helper_name(g)
-    fir_helper_list(g, 0)
-    fir_puts(g, " } else {")
-    fir_emit_fallback(g)
-    fir_puts(g, " }")
-    fir_swap(g)
+# The name of the helper for short calls. It keeps the prefix that says
+# its pointers were tested.
+function fir_short_name(g: ptr<FirGen>) {
+    if g.constant == 0 and fir_tap_param(g) == 0 {
+        fir_puts(g, "__fir_gbl_sht_")
+    } else {
+        fir_puts(g, "__fir_blk_sht_")
+    }
+    fir_span(g, g.nm_s, g.nm_e)
+}
+
+# One helper: the taps, then the short path or the long one.
+function fir_emit_helper(g: ptr<FirGen>, short: i32) {
     fir_puts(g, "\nfunction ")
-    fir_helper_name(g)
+    if short == 1 {
+        fir_short_name(g)
+    } else {
+        fir_helper_name(g)
+    }
     fir_helper_list(g, 1)
     fir_puts(g, " {")
     fir_emit_taps(g)
@@ -1282,14 +1290,8 @@ function fir_emit_block(g: ptr<FirGen>) {
         fir_scratch(g, "__frc", g.taps)
         fir_tpl(g, " for __fj in 0 to $T { __frc[__fj] = $h[$K - __fj] }")
     }
-    if g.narrow > 0 {
-        fir_puts(g, " if ")
-        fir_n(g)
-        fir_num(g, " < ", g.narrow, " {")
+    if short == 1 {
         fir_emit_short(g)
-        fir_puts(g, " } else {")
-        fir_emit_kernel_body(g)
-        fir_puts(g, " }")
     } else {
         fir_emit_kernel_body(g)
     }
@@ -1297,6 +1299,35 @@ function fir_emit_block(g: ptr<FirGen>) {
         g.reversed = 1
     }
     fir_puts(g, " }\n")
+}
+
+# Short and long calls have a helper each, so the code of one does not
+# change how the other is compiled.
+function fir_emit_block(g: ptr<FirGen>) {
+    fir_emit_apart(g)
+    fir_puts(g, " if __fapart { ")
+    if g.narrow > 0 {
+        fir_puts(g, "if ")
+        fir_n(g)
+        fir_num(g, " < ", g.narrow, " { ")
+        fir_short_name(g)
+        fir_helper_list(g, 0)
+        fir_puts(g, " } else { ")
+        fir_helper_name(g)
+        fir_helper_list(g, 0)
+        fir_puts(g, " }")
+    } else {
+        fir_helper_name(g)
+        fir_helper_list(g, 0)
+    }
+    fir_puts(g, " } else {")
+    fir_emit_fallback(g)
+    fir_puts(g, " }")
+    fir_swap(g)
+    if g.narrow > 0 {
+        fir_emit_helper(g, 1)
+    }
+    fir_emit_helper(g, 0)
     fir_swap(g)
 }
 

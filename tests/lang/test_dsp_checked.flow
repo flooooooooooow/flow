@@ -112,7 +112,7 @@ function relaxed_decimate(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 @biquad(0.2, 0.4, 0.2, -0.5, 0.25, form=df2t)
 function one_df2t(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 
-@biquad(0.3, -0.1, 0.05, 0.2, 0.1, 0.5, 0.25, -0.25, -0.3, 0.4, form=df2t)
+@biquad(0.3, -0.1, 0.05, 0.2, 0.1, form=df2t)
 function two_df2t(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 
 @chain(one_df2t, two_df2t)
@@ -121,7 +121,7 @@ function both_df2t(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32)
 @biquad(0.2, 0.4, 0.2, -0.5, 0.25, form=df1)
 function one_df1(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 
-@biquad(0.3, -0.1, 0.05, 0.2, 0.1, 0.5, 0.25, -0.25, -0.3, 0.4, form=df1)
+@biquad(0.3, -0.1, 0.05, 0.2, 0.1, form=df1)
 function two_df1(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 
 @chain(one_df1, two_df1)
@@ -130,7 +130,7 @@ function both_df1(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) 
 @biquad(0.2, 0.4, 0.2, -0.5, 0.25, form=df2)
 function one_df2(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 
-@biquad(0.3, -0.1, 0.05, 0.2, 0.1, 0.5, 0.25, -0.25, -0.3, 0.4, form=df2)
+@biquad(0.3, -0.1, 0.05, 0.2, 0.1, form=df2)
 function two_df2(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 
 @chain(one_df2, two_df2)

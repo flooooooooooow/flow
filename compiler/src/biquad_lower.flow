@@ -42,6 +42,9 @@ const BQ_MAX_SECTIONS: i32 = 64
 # 4, 8 and 16 sections tools/fir_bench measured the section order equal or
 # slower, so it is chosen only by order=section.
 const BQ_SAMPLE_SECTIONS: i32 = 64
+# A chain is written as one loop up to this many sections in all. At 2 it was
+# equal or ahead from 64 samples a call, and at 8 it was behind on x86-64.
+const BQ_FUSE_SECTIONS: i32 = 2
 
 const BQ_DF2T: i32 = 0
 const BQ_DF1: i32 = 1
@@ -781,7 +784,7 @@ function bq_fuse(g: ptr<FirGen>, at: i32, end: ptr<i32>) -> i32 {
     }
     let total: i32 = g.taps / 5
     let shape: i32 = form[0]
-    if ok == 1 and (form[0] != form[1] or total > BQ_MAX_SECTIONS or (hz[0] > 0 and hz[1] > 0 and hz[0] != hz[1])) {
+    if ok == 1 and (form[0] != form[1] or total > BQ_FUSE_SECTIONS or (hz[0] > 0 and hz[1] > 0 and hz[0] != hz[1])) {
         ok = 0
     }
     free(form as ptr<u8>)
