@@ -582,10 +582,9 @@ async function docsBrowserCheck(wikiRoot, opts) {
             });
             await page.locator('.comparison-menu').waitFor({ timeout: opts.timeout });
             for (const section of ['c', 'cpp', 'rust', 'zig', 'go', 'python', 'julia', 'mojo', 'blood', 'rattle']) {
-                await page.locator('.comparison-menu a').filter({
-                    hasText: new RegExp('^' + ({ cpp: 'C\\+\\+', c: 'C' }[section] ||
-                        section[0].toUpperCase() + section.slice(1)) + '$'),
-                }).click();
+                // By address, so that a new name for a link breaks nothing.
+                await page.locator('.comparison-menu a[href$="#' + section + '"], ' +
+                    '.comparison-menu a[href$="%23' + section + '"]').click({ timeout: opts.timeout });
                 await page.waitForFunction(id =>
                     decodeURIComponent(location.hash.slice(1)) === 'comparison.md#' + id &&
                     document.getElementById(id)?.closest('section:not([hidden])'), section, { timeout: opts.timeout });
