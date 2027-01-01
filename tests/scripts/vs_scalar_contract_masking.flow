@@ -1,6 +1,7 @@
 # An undefined operand, an ill-typed clause and an excluded output are each
 # reported by vs_scalar_contract, and a checker that loses one is caught. So is
 # one that rounds a quotient up or saturates a product in a composition.
+# So is a late second output.
 # Every group runs the tool and one mutant of it: a copy whose source has a
 # single edit. The mutant must change the target and no control.
 import "tools/flow_cli/sys.flow"
@@ -194,12 +195,26 @@ function composed_arithmetic() {
     caught("product_mutant_reversed", saturate, saturated, 0, ONE_PAIR, wrap_zero, 0, ONE_PAIR)
 }
 
+function late_nonunique() {
+    # A second output is reported even when it is the last one (#2652).
+    let two: string = "x1 0 == x1 255 == or"
+    let target: ptr<ProcStrs> = adequacy(two)
+    check("late_nonunique", target, 1, "refuted: nonunique output x0=255 x1=0 alternate=255")
+    check("output_zero_only", adequacy("x1 0 =="), 0, ONE_PAIR)
+    check("composed_two_outputs", clauses("compose", "x0 255 ==", two, "true", ""), 0,
+        "bounded: 1 admitted inputs, 2 permitted pairs")
+    caught("late_nonunique_mutant", mutant("last_unchecked", TOOL, "} elif first >= 0 {\n",
+        "} elif first >= 0 && output != 255 {\n"),
+        target, 0, "bounded: 1 admitted inputs, 2 permitted pairs", adequacy("x1 255 == 0 255 x1 - / 1 == or"), 1, LATE)
+}
+
 function main() -> i32 {
     t_begin("vs_scalar_contract_masking")
     masked_operands()
     excluded_outputs()
     clause_types()
     composed_arithmetic()
+    late_nonunique()
     t_done()
     return 0
 }
