@@ -1,0 +1,3 @@
+# Constant arrays that const_arrays_imported reads.
+export const PRIMES: array<i32, 4> = [2, 3, 5, 7]
+export const NAMES: array<string, 2> = ["ab", "cd"]

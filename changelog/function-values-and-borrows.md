@@ -1,0 +1,5 @@
+- An imported function can be passed, returned and stored as a value.
+- `let f = s.field` of a function field, and arrays of functions, work.
+- An imported const array keeps its element type.
+- A slice of a pointer plus an offset keeps the pointer's element type.
+- A generic `&[T]` or `&mut [T]` parameter takes a fixed-size array or a span.

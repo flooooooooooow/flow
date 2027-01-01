@@ -2685,6 +2685,21 @@ function mli_bind_generic_call(arena: AstArena, src: ptr<u8>, pt: i32, arg: i32,
     return o
 }
 
+# `&[T]` or `&mut [T]` given an array or span: T is its element (#2517).
+function mli_bind_borrow(arena: AstArena, src: ptr<u8>, pt: i32, at: i32, ts: i32, te: i32) -> i32 {
+    if pt == AST_NONE or at == AST_NONE or arena.nodes[pt].a == AST_NONE or arena.nodes[at].a == AST_NONE {
+        return AST_NONE
+    }
+    let spelled: bool = arena.nodes[pt].name_start == 0 and arena.nodes[pt].name_end == 0
+    if spelled == false and mli_span_is(src, arena.nodes[pt].name_start, arena.nodes[pt].name_end, "span") == 0 {
+        return AST_NONE
+    }
+    if mli_span_is(src, arena.nodes[at].name_start, arena.nodes[at].name_end, "ptr") == 1 {
+        return AST_NONE
+    }
+    return mli_bind(arena, src, arena.nodes[pt].a, arena.nodes[at].a, ts, te, 0)
+}
+
 # Append `<T0, T1>` for the call `call` of generic function `gf` to the
 # pool. Returns the new length, or -1 when some type argument is not known.
 function mli_infer_call_args(arena: AstArena, src: ptr<u8>, gf: i32, call: i32, pool: ptr<u8>, len: i32) -> i32 {
@@ -2723,7 +2738,10 @@ function mli_infer_call_args(arena: AstArena, src: ptr<u8>, gf: i32, call: i32, 
                     }
                 } else {
                     let at: i32 = mli_expr_type_node(arena, src, fn, arg, 0)
-                    let bound: i32 = mli_bind(arena, src, pty, at, starts[k], ends[k], 0)
+                    let mut bound: i32 = mli_bind(arena, src, pty, at, starts[k], ends[k], 0)
+                    if bound == AST_NONE {
+                        bound = mli_bind_borrow(arena, src, pty, at, starts[k], ends[k])
+                    }
                     if bound != AST_NONE and mli_plain_type(arena, bound) == 1 {
                         o3 = mli_pool_span(pool, o3, src, arena.nodes[bound].name_start, arena.nodes[bound].name_end)
                     } else {
@@ -5356,6 +5374,63 @@ function flowc_resolve_add_ret_stubs(arena: AstArena, root: i32, src: ptr<u8>, o
     return n
 }
 
+# An exported const array is declared to later modules, so that a `let` or an
+# index of it there has its element type (#2517). No code comes of it.
+function flowc_resolve_add_const_arrays(arena: AstArena, root: i32, src: ptr<u8>, own_len: i32, decl: ptr<u8>, decl_cap: i32, decl_len: i32) -> i32 {
+    let mut n: i32 = decl_len
+    let mut item: i32 = arena.nodes[root].a
+    while item != AST_NONE {
+        # `export const` is the constant itself, marked ival 1.
+        let d: i32 = item
+        item = arena.nodes[item].next
+        if arena.nodes[d].kind != AST_CONST or arena.nodes[d].ival != 1 {
+            continue
+        }
+        let ty: i32 = arena.nodes[d].a
+        if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE or arena.nodes[ty].a == AST_NONE or arena.nodes[ty].ival <= 0 {
+            continue
+        }
+        let ns: i32 = arena.nodes[d].name_start
+        let ne: i32 = arena.nodes[d].name_end
+        let s: i32 = arena.nodes[ty].start
+        # The type ends where its `>` does.
+        let mut e: i32 = s
+        let mut depth: i32 = 0
+        while e < own_len {
+            if src[e] == 60 {
+                depth = depth + 1
+            } elif src[e] == 62 {
+                depth = depth - 1
+                if depth == 0 {
+                    break
+                }
+            }
+            e = e + 1
+        }
+        if ns < 0 or ne <= ns or s < 0 or e >= own_len or n + (ne - ns) + (e - s) + 32 >= decl_cap {
+            continue
+        }
+        n = flowc_resolve_put_text(decl, n, "\nextern const ")
+        let mut i: i32 = ns
+        while i < ne {
+            decl[n] = src[i]
+            n = n + 1
+            i = i + 1
+        }
+        n = flowc_resolve_put_text(decl, n, ": ")
+        i = s
+        while i <= e {
+            decl[n] = src[i]
+            n = n + 1
+            i = i + 1
+        }
+        decl[n] = 10
+        n = n + 1
+        decl[n] = 0
+    }
+    return n
+}
+
 # Drop the program items that start at or after `from`: the declarations
 # flowc_resolve_add_decls appended. Their nodes stay in the arena.
 export function flowc_resolve_unlink_from(arena: AstArena, root: i32, from: i32) {
@@ -5872,6 +5947,7 @@ function flowc_resolve_emit_one(
     if decl != null {
         decl_len[0] = flowc_resolve_add_decls(p.arena, root, src, own, decl, decl_cap, decl_len[0], 1)
         decl_len[0] = flowc_resolve_add_ret_stubs(p.arena, root, src, own, decl, decl_cap, decl_len[0])
+        decl_len[0] = flowc_resolve_add_const_arrays(p.arena, root, src, own, decl, decl_cap, decl_len[0])
     }
     flowc_fuse_pipelines(&p.arena, src)
     # The file this module's #line directives name (FLOWC_DEBUG_INFO=1).
