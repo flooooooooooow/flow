@@ -1019,15 +1019,6 @@ function cc_identity(cc: string) -> string {
     return said + "\n" + bytes
 }
 
-# The C caches flowc itself fills, under the user cache.
-function prune_emitted_c() {
-    let mut dir: string = env("XDG_CACHE_HOME")
-    if s_len(dir) == 0 {
-        dir = env("HOME") + "/.cache"
-    }
-    let _n: i32 = prune_cache(dir + "/flow/ast", ".cunit", CACHE_LIMIT, "")
-}
-
 export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     concurrency_flags()
     gpu_link_flags()
@@ -1643,8 +1634,6 @@ export function flowc_link_c(c_file: string, exe_file: string, program: string) 
         sl_push(a, "-lm")
         return run_argv(a)
     }
-
-    prune_emitted_c()
 
     # FLOW_SPLIT_BUILD=1 compiles the C in cached groups (split_build.flow).
     # Any failure there leaves the ordinary whole-file link below.
