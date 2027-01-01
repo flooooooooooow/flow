@@ -424,9 +424,9 @@ export function flowc_forms_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i
                 continue
             }
         }
-        let parallel: i32 = fl_before(src, i)
+        let lead: i32 = fl_before(src, i)
         if fl_word_is(src, i, n, "for") == false or fl_for_head(src, i, n, &h) == false or
-           (h.place == false and parallel >= 0 and src[parallel] == 108) {
+           (h.place == false and lead >= 0 and src[lead] == 108) {
             i = fl_ident_end(src, i, n)
             continue
         }
