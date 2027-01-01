@@ -45,6 +45,7 @@ are tracked on GitHub with labels (`bug`, `enhancement`, `self-hosting`, …).
 ## Releases
 
 - Semantic versioning: `MAJOR.MINOR.PATCH` (`v0.8.0`, …)
+- When to release: [`docs/project/release-policy.md`](docs/project/release-policy.md)
 - Changelog: [`docs/project/CHANGELOG.md`](docs/project/CHANGELOG.md)
 - Artifacts: GitHub Releases (source tarball/zip + SHA256)
 - Docs: https://flooooooooooow.github.io/flow/ (published from `main`)
