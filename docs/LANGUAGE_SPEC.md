@@ -635,6 +635,19 @@ on any other. `value?` yields the value of an `Ok(x)` or `Some(x)` and returns
 any other variant from the function. The limits
 are listed in [chapter 8.7 of the book](book/08-types-and-declarations.md).
 
+`"${price(qty)} USD each"` is the value of `price(qty)` joined to the text. A
+string is read this way when every `${...}` in it is one complete expression,
+so shell text such as `${TMPDIR:-/tmp}` stays as written. `$${` writes a
+literal `${`.
+
+A file with `import std.tuple` can write tuples of 2 to 6 values. `(A, B)` is
+a type, `(a, b)` is a value, and `let (a, b) = value` binds each part to a
+name. `_` skips one. The fields are `_0`, `_1` and so on.
+
+A read through a pointer after `free(p)` is an error when straight line code
+in the same block makes it certain. So is a read through a copy or a slice of
+`p` taken before the `free`.
+
 ---
 
 ## 4. Expressions

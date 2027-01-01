@@ -5651,6 +5651,231 @@ function sem_record_rt_safe_binding(c: ptr<Sem>, expr: i32, actual: i32, expecte
 # Statements
 # ---------------------------------------------------------------------------
 
+# --- Use after free (#2660) ------------------------------------------------
+# `free(p)` and then `p[0]` or `p.field` further down the same block is an
+# error, and so is a read through a name that views p: `let s = p[0..n]` or
+# `let q = p`. Only straight line code is judged. The scan stops at the first
+# statement that branches or loops, and a name that is assigned, or whose
+# address is taken anywhere, is left alone. So a report is certain.
+
+const SEM_UAF_MAX_NAMES: i32 = 16
+
+# 1 when `&name` is written anywhere in the module.
+function sem_uaf_address_taken(c: ptr<Sem>, name: string) -> bool {
+    let mut i: i32 = 0
+    while i < c.ar.len {
+        if sem_is_unary_op(c, i, TOK_AMP) {
+            let a: i32 = sem_na(c, i)
+            if a >= 0 and sem_nk(c, a) == AST_IDENT and sem_nname_is(c, a, name) {
+                return true
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+function sem_uaf_is_name(c: ptr<Sem>, e0: i32, name: string) -> bool {
+    let e: i32 = sem_strip_casts(c, e0)
+    return e >= 0 and sem_is_variable(c, e) and sem_nname_is(c, e, name)
+}
+
+# 1 when evaluating e always reads or writes through `name`. A view has a
+# length of its own, so only indexing it reaches the freed memory. The parts
+# of e that may not run (the right side of `and`, an `if` value, a lambda)
+# are not looked at.
+function sem_uaf_reads(c: ptr<Sem>, e: i32, name: string, through: bool) -> bool {
+    if e < 0 {
+        return false
+    }
+    let k: i32 = sem_nk(c, e)
+    if k == AST_INDEX {
+        if sem_uaf_is_name(c, sem_na(c, e), name) {
+            return true
+        }
+        return sem_uaf_reads(c, sem_na(c, e), name, through) or sem_uaf_reads(c, sem_nb(c, e), name, through)
+    }
+    if k == AST_FIELD_ACCESS {
+        if not through and sem_uaf_is_name(c, sem_na(c, e), name) {
+            return true
+        }
+        return sem_uaf_reads(c, sem_na(c, e), name, through)
+    }
+    if k == AST_BINOP {
+        if sem_uaf_reads(c, sem_na(c, e), name, through) {
+            return true
+        }
+        let op: i32 = sem_nival(c, e)
+        if op == TOK_AMPAMP or op == TOK_BARBAR {
+            return false
+        }
+        return sem_uaf_reads(c, sem_nb(c, e), name, through)
+    }
+    if k == AST_UNARY {
+        let a: i32 = sem_na(c, e)
+        # `&p[0]` computes an address and reads nothing.
+        if sem_is_unary_op(c, e, TOK_AMP) {
+            return false
+        }
+        return sem_uaf_reads(c, a, name, through)
+    }
+    if k == AST_CAST {
+        return sem_uaf_reads(c, sem_na(c, e), name, through)
+    }
+    if k == AST_CALL {
+        let mut a: i32 = sem_na(c, e)
+        while a != AST_NONE {
+            if sem_uaf_reads(c, a, name, through) {
+                return true
+            }
+            a = sem_nnext(c, a)
+        }
+    }
+    return false
+}
+
+# The variable `free(name)` releases in statement s, else -1.
+function sem_uaf_freed(c: ptr<Sem>, s: i32) -> i32 {
+    if sem_nk(c, s) != AST_EXPR_STMT {
+        return 0 - 1
+    }
+    let call: i32 = sem_na(c, s)
+    if call < 0 or not sem_is_function_call(c, call) or not sem_nname_is(c, call, "free") {
+        return 0 - 1
+    }
+    # The C library's `free`, not a function of the program.
+    let fi: i32 = sem_sm_get(c.function_decls, "free")
+    if fi >= 0 and sem_iv_get(c.fi_extern, fi) != 1 {
+        return 0 - 1
+    }
+    if sem_calls_local_value(c, "free") {
+        return 0 - 1
+    }
+    let arg: i32 = sem_strip_casts(c, sem_na(c, call))
+    if arg < 0 or not sem_is_variable(c, arg) or sem_nnext(c, sem_na(c, call)) != AST_NONE {
+        return 0 - 1
+    }
+    return arg
+}
+
+function sem_uaf_simple(c: ptr<Sem>, s: i32) -> bool {
+    let k: i32 = sem_nk(c, s)
+    return k == AST_LET or k == AST_ASSIGN or k == AST_EXPR_STMT or k == AST_RETURN
+}
+
+# 1 when statement s gives `name` a new value.
+function sem_uaf_rebinds(c: ptr<Sem>, s: i32, name: string) -> bool {
+    let k: i32 = sem_nk(c, s)
+    if k == AST_LET {
+        return sem_nname_is(c, s, name)
+    }
+    let mut a: i32 = s
+    while a >= 0 and sem_nk(c, a) == AST_ASSIGN {
+        if sem_uaf_is_name(c, sem_na(c, a), name) {
+            return true
+        }
+        a = sem_nb(c, a)
+    }
+    return false
+}
+
+function sem_uaf_stmt_reads(c: ptr<Sem>, s: i32, name: string, through: bool) -> bool {
+    let k: i32 = sem_nk(c, s)
+    if k == AST_LET {
+        return sem_uaf_reads(c, sem_nb(c, s), name, through)
+    }
+    if k == AST_ASSIGN {
+        let lhs: i32 = sem_na(c, s)
+        let rhs: i32 = sem_nb(c, s)
+        if rhs >= 0 and sem_nk(c, rhs) == AST_ASSIGN {
+            if sem_uaf_stmt_reads(c, rhs, name, through) {
+                return true
+            }
+        } elif sem_uaf_reads(c, rhs, name, through) {
+            return true
+        }
+        return sem_uaf_reads(c, lhs, name, through)
+    }
+    return sem_uaf_reads(c, sem_na(c, s), name, through)
+}
+
+# Judge the block whose statements start at `first`.
+function sem_check_freed_use(c: ptr<Sem>, first: i32) {
+    let mut s: i32 = first
+    while s != AST_NONE {
+        let arg: i32 = sem_uaf_freed(c, s)
+        if arg >= 0 {
+            sem_uaf_after(c, first, s, sem_nname(c, arg))
+        }
+        s = sem_nnext(c, s)
+    }
+}
+
+function sem_uaf_after(c: ptr<Sem>, first: i32, freed: i32, name: string) {
+    if sem_arg_is_module_static(c, name) or sem_uaf_address_taken(c, name) {
+        return
+    }
+    let mut names: array<string, 16>
+    let mut live: array<bool, 16>
+    let mut is_view: array<bool, 16>
+    names[0] = name
+    live[0] = true
+    is_view[0] = false
+    let mut count: i32 = 1
+    # The names that view the memory when it is released.
+    let mut s: i32 = first
+    while s != freed and s != AST_NONE {
+        if not sem_uaf_simple(c, s) {
+            count = 1
+        } else {
+            for i in 1 to count {
+                if sem_uaf_rebinds(c, s, names[i]) { live[i] = false }
+            }
+            if sem_uaf_rebinds(c, s, name) {
+                count = 1
+            } elif sem_nk(c, s) == AST_LET and count < SEM_UAF_MAX_NAMES {
+                let init: i32 = sem_strip_casts(c, sem_nb(c, s))
+                let mut sliced: bool = false
+                if init >= 0 and sem_nk(c, init) == AST_INDEX and sem_nival(c, init) == 1 {
+                    sliced = sem_uaf_is_name(c, sem_na(c, init), name)
+                }
+                let copied: bool = init >= 0 and sem_uaf_is_name(c, init, name)
+                if (sliced or copied) and not sem_uaf_address_taken(c, sem_nname(c, s)) {
+                    names[count] = sem_nname(c, s)
+                    live[count] = true
+                    is_view[count] = sliced
+                    count = count + 1
+                }
+            }
+        }
+        s = sem_nnext(c, s)
+    }
+    s = sem_nnext(c, freed)
+    while s != AST_NONE {
+        if not sem_uaf_simple(c, s) {
+            return
+        }
+        for i in 0 to count {
+            if live[i] and sem_uaf_stmt_reads(c, s, names[i], is_view[i]) {
+                sem_set_pos(c, s)
+                if i == 0 {
+                    sem_err(c, "use after free: `" + name + "` is read after `free(" + name + ")`" + sem_location_suffix(c, s))
+                } else {
+                    sem_err(c, "use after free: `" + names[i] + "` views `" + name + "`, which was freed while the view is alive" + sem_location_suffix(c, s))
+                }
+                return
+            }
+        }
+        for i in 0 to count {
+            if sem_uaf_rebinds(c, s, names[i]) { live[i] = false }
+        }
+        if sem_nk(c, s) == AST_RETURN {
+            return
+        }
+        s = sem_nnext(c, s)
+    }
+}
+
 function sem_check_block(c: ptr<Sem>, b: i32) -> i32 {
     let mut result: i32 = sem_tmk(c, TK_VOID)
     if b < 0 {
@@ -5661,6 +5886,7 @@ function sem_check_block(c: ptr<Sem>, b: i32) -> i32 {
         result = sem_check_statement(c, s)
         s = sem_nnext(c, s)
     }
+    sem_check_freed_use(c, sem_na(c, b))
     return result
 }
 

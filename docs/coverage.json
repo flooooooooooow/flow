@@ -301,6 +301,7 @@
     "stdlib:text": "library/stdlib-api.md",
     "stdlib:time": "library/stdlib-api.md",
     "stdlib:tls": "library/http.md",
+    "stdlib:tuple": "LANGUAGE_SPEC.md",
     "stdlib:ui": "library/stdlib-api.md",
     "stdlib:ui_layout": "library/stdlib-api.md",
     "stdlib:ui2d": "library/stdlib-api.md",

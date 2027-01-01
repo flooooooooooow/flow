@@ -449,6 +449,8 @@ test "both doors must never be open together"
 
 Both declare `Door` and match on it, both return an `Option`, and both read it with a `let ... else`. Flow takes `Option<T>` from `std.sum`. Blood implements a `verify.Model` trait. Flow writes the model in the test: `reach` starts from `shut()`, applies `next` for every `Action`, and runs the body on every state it gets to. The compiler numbers the states. A second test removes the interlock and prints the four actions that open both doors.
 
+`reach` is one of four kinds of `test`. With no parameters a test runs once. `some m: Month` draws values at random and shrinks a failure. `every m: Month` runs each value of a finite type.
+
 ## native UI
 
 Blood shows a drum machine built on its UI library. Flow has no native UI
@@ -816,7 +818,7 @@ function longer_bytes(x: span<u8>, y: span<u8>) -> span<u8> {
 }
 ```
 
-Returning `longer_bytes(orbit[0..5], sun[0..3])` for two local arrays is refused with "span outlives borrowed storage `orbit`". The check follows calls inside one module. A string built in a local buffer is refused the same way, with "string outlives local `buf`". Flow copies where Blood moves, so a view stays good until its storage goes out of scope, and there is no move to reject.
+Returning `longer_bytes(orbit[0..5], sun[0..3])` for two local arrays is refused with "span outlives borrowed storage `orbit`". The check follows calls inside one module. A string built in a local buffer is refused the same way, with "string outlives local `buf`". Flow copies where Blood moves, so a view stays good until its storage goes out of scope, and there is no move to reject. Heap memory can be released early with `free`. A read through a copy or a slice of freed memory further down the same block is an error.
 
 ## concurrency
 
