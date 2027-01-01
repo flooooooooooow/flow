@@ -88,7 +88,7 @@ import .sem_model {
     sem_sym_type, sem_sym_kind, sem_decl_add, sem_fi_new, sem_fi_add_param, sem_fi_param_name, sem_fi_param_type,
     sem_fi_nparams, sem_fi_attr, sem_fi_nattrs, sem_fi_has_attr, sem_fi_effect, sem_fi_neffects, sem_fi_ntparams,
     sem_fi_tparam, sem_fi_tbound, sem_se_new, sem_se_add_field, sem_se_nfields, sem_se_field_name, sem_se_field_type,
-    sem_se_field_domain, sem_se_set_field_domain, sem_struct_entry, sem_pt_of_ast, sem_parse_named_scalar, sem_substitute_pt, sem_ensure_generic_struct_instance,
+    sem_se_field_domain, sem_se_set_field_domain, sem_struct_entry, sem_pt_of_ast, sem_parse_named_scalar, sem_substitute_pt, sem_ensure_generic_struct_instance, sem_type_arg_parts, sem_type_arg_named,
     sem_parse_type, sem_parse_type_name, sem_unit_dims_of_name, sem_set_unit_dims, sem_dims_of, sem_is_radian,
     sem_unit_result_type, sem_is_numeric, sem_is_integer, sem_is_float, sem_is_span, sem_tkind, sem_tstr, sem_is_dual,
     sem_is_tensor, sem_integer_bit_width, sem_numeric_common_type, sem_is_type_param, sem_borrow_compatible,
@@ -1091,16 +1091,16 @@ function sem_match_generic_function(c: ptr<Sem>, call_name: string, args: ptr<Se
                         best = i
                         best_len = sem_s_len(name)
                         best_args = sem_iv_new()
-                        sem_iv_push(best_args, sem_pt_mk(c.t, suffix))
+                        sem_iv_push(best_args, sem_type_arg_named(c, suffix))
                     } else {
-                        let parts: ptr<SemStrVec> = sem_s_split(suffix, 95)
+                        let parts: ptr<SemStrVec> = sem_type_arg_parts(c, suffix)
                         if parts.len == np {
                             best = i
                             best_len = sem_s_len(name)
                             best_args = sem_iv_new()
                             let mut j: i32 = 0
                             while j < parts.len {
-                                sem_iv_push(best_args, sem_pt_mk(c.t, sem_sv_get(parts, j)))
+                                sem_iv_push(best_args, sem_type_arg_named(c, sem_sv_get(parts, j)))
                                 j = j + 1
                             }
                         }

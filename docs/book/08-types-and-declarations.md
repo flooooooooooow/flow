@@ -771,6 +771,25 @@ function inferred_answer() -> i32 {
 
 This holds for a generic struct or function that another module declares, when the import takes the whole module or lists the name. Write the type arguments when no argument fixes a type parameter.
 
+A function type can be a type argument:
+
+```flow
+struct Held<T> {
+    value: T
+}
+
+function twice(x: i32) -> i32 { return x * 2 }
+
+function main() -> i32 {
+    let held: Held<(i32) -> i32> = Held<(i32) -> i32> { value: twice }
+    let f: (i32) -> i32 = held.value
+    println(f(21))
+    return 0
+}
+```
+
+This prints 42. Read the function out of the field before you call it. The MLIR backend refuses a function type as a type argument.
+
 An argument can be a generic call of its own. With a `pack<T>(x: T) -> Crate<T>`, the call `open_crate(pack(42))` reads the return type of `pack` and takes `T` from the inner call.
 
 ## 8.9 Function overloading
