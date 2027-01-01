@@ -5208,8 +5208,10 @@ function flowc_resolve_add_templates(arena: AstArena, root: i32, src: ptr<u8>, o
             is_tpl = 1
         }
         let s: i32 = arena.nodes[d].start
-        let e: i32 = arena.nodes[d].end
-        if is_tpl == 1 and s >= 0 and e > s and e <= own_len and n + (e - s) + 2 < tpl_cap {
+        # A module's last declaration ends at the token after it, which may
+        # be in the text appended below the module.
+        let e: i32 = if arena.nodes[d].end > own_len { own_len } else { arena.nodes[d].end }
+        if is_tpl == 1 and s >= 0 and e > s and n + (e - s) + 2 < tpl_cap {
             tpl[n] = 10
             n = n + 1
             n = flowc_resolve_mark_line(src, s, path, tpl, tpl_cap - (e - s) - 2, n)
@@ -5241,8 +5243,8 @@ function flowc_resolve_add_enums(arena: AstArena, root: i32, src: ptr<u8>, own_l
             d = arena.nodes[d].a
         }
         let s: i32 = arena.nodes[d].start
-        let e: i32 = arena.nodes[d].end
-        if arena.nodes[d].kind == AST_ENUM and s >= 0 and e > s and e <= own_len and n + (e - s) + 2 < tpl_cap {
+        let e: i32 = if arena.nodes[d].end > own_len { own_len } else { arena.nodes[d].end }
+        if arena.nodes[d].kind == AST_ENUM and s >= 0 and e > s and n + (e - s) + 2 < tpl_cap {
             tpl[n] = 10
             n = n + 1
             let mut i: i32 = s
