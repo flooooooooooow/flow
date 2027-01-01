@@ -1,0 +1,1 @@
+- Compiler: an import cycle is reported with the modules in it.
