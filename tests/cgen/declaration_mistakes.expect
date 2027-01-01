@@ -1,0 +1,6 @@
+flags --strict
+reject Struct 'Twice' has two fields 'x'
+reject Struct 'Own' holds itself, so it has no size: hold a `ptr<Own>`
+reject Struct 'A' holds itself, so it has no size: hold a `ptr<A>`
+reject Struct 'B' holds itself, so it has no size: hold a `ptr<B>`
+reject Enum 'E' has two variants 'One'
