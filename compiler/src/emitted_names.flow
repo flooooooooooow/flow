@@ -14,7 +14,7 @@
 # is generic, or when the same spelling also names something else (a local, a
 # field, a type). The map says which and why.
 
-import .ast { AstArena, AST_NONE, AST_FN, AST_CALL, AST_IDENT, AST_TYPE, AST_EXPORT }
+import .ast { AstArena, AST_NONE, AST_FN, AST_CALL, AST_IDENT, AST_EXPORT, AST_LET, AST_CONST, AST_ASSIGN, AST_ATTR }
 import .parser { flowc_parser_new, flowc_parser_free, flowc_parse_program, Parser }
 import .fileio { flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap }
 import .resolve { flowc_resolve_gather, flowc_resolve_project_root, flowc_resolve_dirname, flowc_expand_all_in_place }
@@ -46,6 +46,7 @@ const EN_LIBC: i32 = 5
 const EN_GENERIC: i32 = 6
 const EN_KEPT: i32 = 7
 const EN_SHARED: i32 = 8
+const EN_GPU: i32 = 9
 
 # A string set with one i32 value per key. Keys live in a shared pool.
 struct EnSet {
@@ -70,6 +71,8 @@ struct EnState {
     done: EnSet,
     # fz_ tokens of the input and names handed out
     taken: EnSet,
+    # module statics and constants
+    vars: EnSet,
     key: ptr<u8>,
     key_len: i32,
     map: ptr<u8>,
@@ -403,6 +406,16 @@ function en_module(st: ptr<EnState>, path: string) -> i32 {
         return 1
     }
     let arena: AstArena = p.arena
+    # The module's statics and constants: its top-level `let` and `const`.
+    let global: ptr<i32> = en_ints(arena.len, 0)
+    let mut item: i32 = arena.nodes[root].a
+    while item != AST_NONE {
+        let inner: i32 = if arena.nodes[item].kind == AST_EXPORT { arena.nodes[item].a } else { item }
+        if inner != AST_NONE and (arena.nodes[inner].kind == AST_LET or arena.nodes[inner].kind == AST_CONST) {
+            global[inner] = 1
+        }
+        item = arena.nodes[item].next
+    }
     let mut id: i32 = 0
     while id < arena.len {
         let kind: i32 = arena.nodes[id].kind
@@ -411,7 +424,26 @@ function en_module(st: ptr<EnState>, path: string) -> i32 {
         if ns >= 0 and ne > ns and ne <= n {
             let name: ptr<u8> = src + ns
             let len: i32 = ne - ns
-            if kind == AST_FN {
+            if kind == AST_ATTR and len == 3 and en_starts(name, len, "gpu") {
+                st[0].err = EN_GPU
+            }
+            if global[id] == 1 {
+                if en_starts(name, len, "flow_") or en_starts(name, len, "__") {
+                    en_mark(st, name, len, EN_RUNTIME)
+                } elif flowc_cgen_is_libc_symbol(src, ns, ne) == 1 {
+                    en_mark(st, name, len, EN_LIBC)
+                } elif st[0].ndef < EN_MAX {
+                    let e: i32 = en_find(st, &st[0].defs, name, len, 1)
+                    let v: i32 = en_find(st, &st[0].vars, name, len, 1)
+                    if e >= 0 and v >= 0 {
+                        let d: i32 = st[0].ndef
+                        st[0].dn[d] = st[0].defs.off[e]
+                        st[0].dc[d] = st[0].defs.off[e]
+                        st[0].dm[d] = st[0].defs.off[e]
+                        st[0].ndef = d + 1
+                    }
+                }
+            } elif kind == AST_FN {
                 let e: i32 = en_find(st, &st[0].defs, name, len, 1)
                 if arena.nodes[id].c == AST_NONE {
                     en_mark(st, name, len, EN_EXTERN)
@@ -433,12 +465,13 @@ function en_module(st: ptr<EnState>, path: string) -> i32 {
                     st[0].dm[d] = en_mangled(st, arena, src, id, true)
                     st[0].ndef = d + 1
                 }
-            } elif kind != AST_CALL and kind != AST_IDENT and kind != AST_EXPORT {
+            } elif kind != AST_CALL and kind != AST_IDENT and kind != AST_EXPORT and kind != AST_ASSIGN {
                 en_mark(st, name, len, EN_SHARED)
             }
         }
         id = id + 1
     }
+    free(global as ptr<void>)
     flowc_parser_free(p)
     free(src as ptr<void>)
     return 0
@@ -557,19 +590,39 @@ function en_put(st: ptr<EnState>, text: string) {
     st[0].map_len = st[0].map_len + n
 }
 
+# 1 for a lifted lambda's symbol: `lambda_N` or `__flowc_lambda_N...`.
+function en_lifted(s: ptr<u8>, n: i32) -> bool {
+    if en_starts(s, n, "__flowc_lambda_") {
+        return true
+    }
+    if n < 8 or not en_starts(s, n, "lambda_") {
+        return false
+    }
+    let mut i: i32 = 7
+    while i < n and s[i] >= 48 and s[i] <= 57 {
+        i = i + 1
+    }
+    return i == n
+}
+
 # The pool offset of the opaque name for the token s[0..n), or -1 to keep it.
 function en_rename(st: ptr<EnState>, s: ptr<u8>, n: i32) -> i32 {
     let seen: i32 = en_find(st, &st[0].done, s, n, 0)
     if seen >= 0 {
         return st[0].done.val[seen]
     }
-    let cut: i32 = en_prefix(s, n)
+    let mut cut: i32 = en_prefix(s, n)
     let core: ptr<u8> = s + cut
     let e: i32 = en_find(st, &st[0].syms, core, n - cut, 0)
-    if e < 0 {
+    let mut ident: i32 = 0
+    if e >= 0 {
+        ident = st[0].syms.val[e]
+    } elif en_lifted(s, n) {
+        cut = 0
+        ident = en_store(st, s, n)
+    } else {
         return -1
     }
-    let ident: i32 = st[0].syms.val[e]
     # The function name the identity starts with decides whether it is kept.
     let mut i: i32 = 0
     while i < st[0].ndef and st[0].dm[i] != ident and st[0].dn[i] != ident {
@@ -580,8 +633,9 @@ function en_rename(st: ptr<EnState>, s: ptr<u8>, n: i32) -> i32 {
     if k >= 0 {
         return -1
     }
+    let is_var: bool = en_find(st, &st[0].vars, st[0].pool + name, en_len(st, name), 0) >= 0
     let msg: ptr<u8> = malloc((EN_TEXT * 2) as i64)
-    let head: string = "flow-symbol-v1\nfn\n"
+    let head: string = if is_var { "flow-symbol-v1\nvar\n" } else { "flow-symbol-v1\nfn\n" }
     let mut len: i32 = strlen(head) as i32
     let _a: ptr<u8> = memcpy(msg, head as ptr<u8>, len as i64)
     let _b: ptr<u8> = memcpy(msg + len, s, cut as i64)
@@ -618,7 +672,7 @@ function en_rename(st: ptr<EnState>, s: ptr<u8>, n: i32) -> i32 {
         st[0].done.val[d] = at
         en_put(st, "renamed ")
         en_put(st, out as string)
-        en_put(st, " fn ")
+        en_put(st, if is_var { " var " } else { " fn " })
         en_put(st, (st[0].pool + st[0].done.off[d]) as string)
         en_put(st, " ")
         en_put(st, (st[0].pool + ident) as string)
@@ -678,6 +732,11 @@ function en_scan(st: ptr<EnState>, src: ptr<u8>, n: i32, dst: ptr<u8>, cap: i32,
         let mut put_len: i32 = len
         if token {
             if dst == null {
+                # A name used as a member (of a Flow struct, a C header's or
+                # the prelude's) is not renamed anywhere.
+                if not mlir and (prev == 46 or (prev == 62 and before == 45)) {
+                    en_mark(st, src + i, len, EN_SHARED)
+                }
                 if len == 35 and en_starts(src + i, len, "fz_") {
                     let _t: i32 = en_find(st, &st[0].taken, src + i, len, 1)
                     if _t >= 0 {
@@ -766,14 +825,19 @@ export function flowc_opaque_apply(in_path: string, out_path: string, text: ptr<
     }
     let mut st: EnState = EnState {
         pool: malloc(EN_POOL as i64), used: 0, err: 0,
-        keep: en_set(), defs: en_set(), syms: en_set(), done: en_set(), taken: en_set(),
+        keep: en_set(), defs: en_set(), syms: en_set(), done: en_set(), taken: en_set(), vars: en_set(),
         key: key, key_len: key_len, map: malloc(EN_MAP as i64), map_len: 0,
         dn: en_ints(EN_MAX, 0), dc: en_ints(EN_MAX, 0), dm: en_ints(EN_MAX, 0), ndef: 0
     }
     let s: ptr<EnState> = &st
     en_keep_list(s, getenv("FLOWC_SYMBOL_KEEP"))
     let mut i: i32 = 0
-    if en_collect(s, in_path) != 0 {
+    let collected: i32 = en_collect(s, in_path)
+    if collected == EN_GPU {
+        puts("flowc symbols: opaque names do not support @gpu kernels")
+        return null
+    }
+    if collected != 0 {
         puts("flowc symbols: cannot list the program's declarations")
         return null
     }

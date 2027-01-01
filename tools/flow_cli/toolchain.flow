@@ -256,6 +256,8 @@ export function flow_build_flow_tool(name: string, entry: string, deps: ptr<Proc
     cmd_env(fc, "FLOWC_BUNDLE", "1")
     cmd_env(fc, "FLOWC_DIR", TC_ROOT)
     cmd_env(fc, "FLOWC_TYPECHECK", "1")
+    # A cached tool is never built with a program's opaque-name key.
+    cmd_env(fc, "FLOWC_SYMBOL_KEY", "")
     cmd_env(fc, "FLOWC_IN", src)
     cmd_env(fc, "FLOWC_OUT", tmp + ".c")
     cmd_quiet(fc)

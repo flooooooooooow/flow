@@ -16,7 +16,7 @@ flow compile --symbol-key release.key --strip app.flow
 | Flag | Meaning |
 |---|---|
 | `--symbol-key FILE` | Key of at least 32 bytes. Missing or short keys are errors. |
-| `--symbol-map FILE` | Where the name map goes. Default: beside the emitted C or MLIR, as `*.symbols.map`. |
+| `--symbol-map FILE` | Where the name map goes. Default: `build/NAME.symbols.map`. |
 | `--keep-symbol NAME` | Keep this name. Repeatable. |
 | `--strip` | Strip the executable. The unstripped copy stays as `NAME.unstripped`. |
 
@@ -36,6 +36,28 @@ The renaming is the last step of the compiler. It works from the
 declarations in the parsed sources, and changes identifiers in C (not
 strings, comments, `#include` lines or member names) and `@symbol`
 references in MLIR.
+
+Module statics and constants are renamed the same way, and lifted lambdas
+too, though their names only ever carried a number.
+
+## Build ids and crash reports
+
+`flow compile --symbol-key` writes the map to `build/NAME.symbols.map` and
+records the checksum of the executable in it, stripped and unstripped.
+
+```bash
+./flow tool symbolicate build/app.symbols.map build/app crash.txt
+```
+
+A map from another build is refused. The build id is a checksum of the file,
+so signing the executable afterwards changes it.
+
+## Separate objects
+
+Objects built with one key give one declaration one name. Two `--library`
+units link next to each other when `--export` names their entry points. Two
+units that define the same private function give it the same symbol, and the
+link fails, as it does without a key.
 
 ## What keeps its name
 
@@ -58,12 +80,14 @@ must give the same names.
 
 ## Limits
 
-- Only function names are renamed. Types, fields, globals, locals and string
-  data keep their spelling, so emitted C or MLIR still shows them. Error and
-  trace messages can name functions.
-- Routes: C programs and CPU MLIR. Wasm, BPF, JavaScript, shader, Rust
-  binding, C header and `--library` builds refuse the key. Kernel names in
-  GPU source strings are unchanged.
-- Each compile renames one whole program. Objects built separately with
-  different settings are not checked against each other.
+- Types, fields and locals keep their spelling in emitted C or MLIR. Struct
+  and field names exist in source-level forms and debug data. A stripped
+  binary does not carry them unless the program stores them as strings, so
+  they are not renamed. Error and trace messages can name functions.
+- A function or static whose name is also a member name anywhere in the
+  emitted C keeps it.
+- Routes: native C and CPU MLIR. Wasm, GPU (`@gpu` kernels and
+  `--mlir-gpu`), BPF, JavaScript, shader, Rust binding and C header builds
+  refuse the key.
+- Objects built with different keys are not checked against each other.
 - `--strip` runs the platform `strip`. Check signing and packaging after it.
