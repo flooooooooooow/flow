@@ -993,36 +993,52 @@ Both are vector types in the language. In Flow a comparison of two vectors gives
 ## Paired runs on 31 December
 
 [Raw pairs, input hashes, revisions and commands](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31)
-cover search, queries, decimal parsing and a JSON walk. Blood had lower median times
+cover search, queries, decimal parsing and a JSON walk. They ran on an M4 Max from
+12:04 UTC, with Flow b5ba57b6d (Stage A bootstrap 1a3891718), pair harness 8bea5fc33,
+Blood's apps from c3b7430d1 and its float driver from `blood-benchmarks` 17d6787d6.
+The JSON walk followed with Flow 120d10b31 and harness 2fe4f94e7. The Flow
+programs read through raw pointers then. Blood had lower median times
 for regex and decimal parsing. Flow had lower medians for both queries.
 The count interval reached parity. The JSON follow-up used one traversal per process. The machine was busy, and the NDJSON
 file was smaller than in the earlier run. The results are exploratory.
 
 ## Paired runs on x86-64
 
-Blood 0.0.28 and Flow 7a71a0d15 on an AMD EPYC 9V74, 31 December 2026, both
-built for x86-64-v3. Each program ran in 20 alternating pairs. The cells say how
-Flow did against Blood.
+These runs are checked on both sides. The Flow programs read their input through
+`span<u8>`, so an access outside the input stops the program
+([#2709](https://github.com/flooooooooooow/flow/pull/2709), merged as c111d53ee).
 
-| Workload | Through C (GCC 15.2) | Through MLIR (LLVM 22) |
+Receipt
+[`2027-01-01-x86-checked`](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2027-01-01-x86-checked):
+compiler, programs and harness at Flow
+`5c018860099bd6feac6c40d8e5651593961acb10`, a commit of the #2709 branch. Blood
+0.0.28 from source c3b7430d1, benchmarks 063b003. 2027-01-01 00:07:07 UTC, AMD
+EPYC 9V74, GCC 15.2.0 and LLVM 22.1.8. Each program ran in 20 alternating pairs.
+Each cell is the median of Flow's time over Blood's, then the two medians in ms,
+Flow first. Under 1, Flow is ahead. Every 95% interval in the receipt leaves out 1.
+
+| Workload | Through C | Through MLIR |
 | --- | --- | --- |
-| Regex, 50 MB log | 9% faster | 77% faster |
-| `-c ERROR`, 50 MB log | 33% slower | 15% slower |
-| `select`, 14 MB of NDJSON | 10% slower | 11% faster |
-| `select`, 15 MB array | 12% slower | 6% faster |
-| Walk of the 3.3 MB document | 5% slower | 4% slower |
-| 2,000,000 decimals | 31% faster | 40% faster |
-| The decimals, 20 passes | 16% slower | 8% slower |
+| Regex, 50 MB log | 0.963 (12.442, 12.854) | 0.664 (8.476, 12.765) |
+| `-c ERROR`, 50 MB log | 1.550 (4.391, 2.833) | 1.184 (3.333, 2.816) |
+| `select`, 14 MB of NDJSON | 1.167 (27.514, 23.596) | 0.933 (22.398, 23.980) |
+| `select`, 15 MB array | 1.165 (23.946, 20.481) | 0.942 (19.776, 21.005) |
+| Walk of the 3.3 MB document | 1.073 (6.249, 5.813) | 1.052 (6.126, 5.810) |
+| 2,000,000 decimals | 0.813 (32.791, 40.328) | 0.772 (31.264, 40.529) |
+| The decimals, 20 passes | 1.254 (604.370, 482.038) | 1.185 (571.918, 482.871) |
 
-A second run named the same leader in every row. Blood is ahead on counting, on
-the document walk and on decimals over 20 passes. The single pass
-includes loading: Flow maps the file and Blood reads it into a buffer.
-Flow's programs read through pointers with no bounds check, and Blood's are
-checked.
+Blood is ahead on counting, on the document walk and on decimals over 20 passes,
+through both backends. Through C it is also ahead on both queries. The single
+pass includes loading: Flow maps the file and Blood reads it into a buffer. This
+is one run.
 
-[Every pair, version and input](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-x86-a).
-On the Mac the decimals are [7 to 8 percent ahead in one pass and level or
-half a percent behind over 20](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-decimals).
+Earlier runs of Flow 7a71a0d15 read through raw pointers, which nothing checks
+([run a](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-x86-a),
+[run b](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-x86-b)).
+On the Mac, [Flow 41243f883](https://github.com/flooooooooooow/flow/tree/main/benchmarks/blood/receipts/2026-12-31-decimals),
+also before the spans, parsed the decimals against Blood 0.0.28 at 20:05 UTC on
+31 December. One pass gave ratios of 0.936 through C and 0.928 through MLIR. Over
+20 passes C was level at 1.002 and Blood was ahead of MLIR at 1.005.
 
 ## Historical measurements
 
@@ -1086,11 +1102,14 @@ bytes smaller. Both JPEG drivers write four bytes a pixel.
 
 Two more things in this table are not equal yet:
 
-- **Checks.** Flow's programs and the library code under them read through
-  `ptr<T>`, which has no bounds check. Blood's drivers use no `std.Unsafe`,
-  and Blood's own [method](https://github.com/anomalyco/blood-benchmarks/blob/main/METHODOLOGY.md)
-  keeps checked and unchecked programs in separate tables. Flow's checked type
-  is `span<T>`.
+- **Checks.** When these runs were made, Flow's programs and the library code
+  under them read through `ptr<T>`, which has no bounds check. Blood's drivers
+  use no `std.Unsafe`, and Blood's own
+  [method](https://github.com/anomalyco/blood-benchmarks/blob/main/METHODOLOGY.md)
+  keeps checked and unchecked programs in separate tables. The search, query,
+  decimal and JSON walk programs now read through `span<T>`, and the x86-64 table
+  above times them that way. The deflate, inflate and JPEG rows have no checked
+  run.
 - **The JSON checksum.** Flow's driver hashes eight bytes a turn of the loop
   and Blood's hashes one.
 
@@ -1288,7 +1307,7 @@ tears the note.
 | `type Month = u8 where ...`, checked at compile time | The same declaration and the same checks. `Option<Month>` is one byte: the empty variant is a base value the predicate refuses |
 | `all`, `race`, `race_ok`, `scope` blocks with cancellation | The same four blocks, over fibers on a virtual or a real clock. A task is a call with any arguments, and `let (a: T, b: U) = all { f(), g() }` gives each task's value to a typed name |
 | `layer` handlers with fields and parameters | `capability Name(parameters) { state field: T = value }`, installed with `handle E with Name(arguments)`. A field is a number, a bool, a string or a pointer |
-| `std.simd` vector types in the language | `U8x32` in the library, compiled to vector instructions by clang |
+| `std.simd` vector types in the language | `vecN<T>` in the language, checked in strict mode, on the C backend ([#2537](https://github.com/flooooooooooow/flow/pull/2537)) and the MLIR backend ([#2687](https://github.com/flooooooooooow/flow/pull/2687)) |
 | A lifetime check on returned views | Strict mode refuses a span, a pointer or a string into a local that leaves its function, through calls in the same module. It refuses a local's address stored in what a parameter points to, in a global, or in a struct that is returned, whether the function stores it or a callee does, and it follows the address through a local array, through a local pointer to the heap, and through a pointer read out of memory. A callee that reads a pointer out of one argument and stores it in another is followed too. A call through a function value is assumed to keep, return or move any argument |
 | Incremental checking for each definition | A parse cache for each module, keyed on its bytes, and check reuse for each function. The `flow` command turns both on |
 
@@ -1314,9 +1333,10 @@ blocks and derive. The differences below matter when choosing a language.
 
 ## when blood is the better choice
 
-Choose Blood today for vector types in the language and for the size of
-its package set. Blood is in early pre-alpha, and its site says there is no
-backward compatibility before 1.0.
+Choose Blood today for the size of its package set. It is also faster in the
+checked x86-64 runs above at counting matches, walking the JSON document and
+parsing decimals over 20 passes. Blood is in early pre-alpha, and its site says
+there is no backward compatibility before 1.0.
 
 Choose Flow for systems that evolve in time (dynamics, control, DSP, fields),
 for effect handlers over a C-compatible core, and for the MLIR and GPU
