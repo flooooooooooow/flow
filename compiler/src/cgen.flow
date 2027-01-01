@@ -5696,7 +5696,7 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
                     cgen_field_base_depth = cgen_field_base_depth + 1
                     let from: i32 = flowc_cgen_expr_type_node(w, arena, src, init)
                     cgen_field_base_depth = cgen_field_base_depth - 1
-                    if flowc_cgen_is_sized_array(arena, src, from) == 1 {
+                    if flowc_cgen_is_sized_array(arena, src, from) == 1 or (from != AST_NONE and flowc_cgen_type_is_span(arena, src, from) == 1) {
                         return from
                     }
                 }
@@ -5726,6 +5726,17 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
             # `let` whose value reads the name it declares.
             cgen_field_base_depth = cgen_field_base_depth + 1
             bt = flowc_cgen_infer_value_type(w, arena, src, arena.nodes[id].a, 0)
+            # `let q = &s` then `q.v` reads a field of `s` (#2517).
+            let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, arena.nodes[id].a)
+            if bt == AST_NONE and decl != AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
+                let init: i32 = arena.nodes[decl].b
+                if init != AST_NONE and arena.nodes[init].kind == AST_UNARY and arena.nodes[init].ival == TOK_AMP {
+                    bt = flowc_cgen_expr_type_node(w, arena, src, arena.nodes[init].a)
+                    if bt == AST_NONE {
+                        bt = flowc_cgen_infer_value_type(w, arena, src, arena.nodes[init].a, 0)
+                    }
+                }
+            }
             cgen_field_base_depth = cgen_field_base_depth - 1
         }
         if bt == AST_NONE {
@@ -8999,8 +9010,12 @@ function flowc_cgen_is_span_var(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
             if ty == AST_NONE and init != AST_NONE and arena.nodes[init].kind == AST_INDEX and arena.nodes[init].ival == 1 {
                 return 1
             }
+            # `let s = ys` of a span.
+            if ty == AST_NONE {
+                ty = flowc_cgen_expr_type_node(w, arena, src, id)
+            }
         }
-        return flowc_cgen_type_is_span(arena, src, ty)
+        return if ty == AST_NONE { 0 } else { flowc_cgen_type_is_span(arena, src, ty) }
     }
     let ns: i32 = arena.nodes[id].name_start
     let ne: i32 = arena.nodes[id].name_end
@@ -9057,7 +9072,15 @@ function flowc_cgen_binding_elem_type(arena: AstArena, src: ptr<u8>, i: i32) -> 
 function flowc_cgen_var_elem_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
     if decl != AST_NONE {
-        return flowc_cgen_binding_elem_type(arena, src, decl)
+        let held: i32 = flowc_cgen_binding_elem_type(arena, src, decl)
+        if held == AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
+            # `let s = ys` of an array or a span.
+            let ty: i32 = flowc_cgen_expr_type_node(w, arena, src, id)
+            if ty != AST_NONE and (flowc_cgen_is_sized_array(arena, src, ty) == 1 or flowc_cgen_type_is_span(arena, src, ty) == 1) {
+                return arena.nodes[ty].a
+            }
+        }
+        return held
     }
     let ns: i32 = arena.nodes[id].name_start
     let ne: i32 = arena.nodes[id].name_end
@@ -11807,6 +11830,53 @@ function flowc_cgen_emit_array_lit_elem_ctype(w: ptr<CgenBuf>, arena: AstArena, 
     return 1
 }
 
+# `value in items`. An array parameter is a C pointer, so the length comes
+# from the type. Strings are compared by their text (#2517).
+function flowc_cgen_emit_in(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, value: i32, items: i32) {
+    let kind: i32 = arena.nodes[items].kind
+    let lit: i32 = flowc_cgen_array_lit_len(arena, items)
+    let mut is_span: bool = (kind == AST_INDEX and arena.nodes[items].ival == 1) or flowc_cgen_checked_is_span(w, arena, src, items) == 1
+    if kind == AST_IDENT and flowc_cgen_is_span_var(w, arena, src, items) == 1 {
+        is_span = true
+    }
+    let size: i32 = if lit > 0 { lit } else { flowc_cgen_span_source_len(w, arena, src, items) }
+    let is_const: bool = flowc_cgen_names_const_array(w, arena, src, items) == 1
+    if not is_span and size <= 0 and not is_const {
+        flowc_cgen_puts(w, "__flow_in_arr(")
+        flowc_cgen_emit_expr(w, arena, src, items)
+        flowc_cgen_puts(w, ", ")
+        flowc_cgen_emit_expr(w, arena, src, value)
+        flowc_cgen_putc(w, 41)
+        return
+    }
+    flowc_cgen_puts(w, "(__extension__ ({ __auto_type __flowc_iv = ")
+    flowc_cgen_emit_expr(w, arena, src, value)
+    flowc_cgen_puts(w, "; __auto_type __flowc_ia = ")
+    if lit > 0 {
+        flowc_cgen_emit_array_lit_ctype(w, arena, src, items)
+    }
+    flowc_cgen_emit_expr(w, arena, src, items)
+    flowc_cgen_puts(w, "; int __flowc_ih = 0; for (int32_t __flowc_ii = 0; __flowc_ii < ")
+    if is_span {
+        flowc_cgen_puts(w, "__flowc_ia.len")
+    } elif size > 0 {
+        flowc_cgen_put_i32(w, size)
+    } else {
+        flowc_cgen_put_const_array_len(w, arena, src, items)
+    }
+    let item: string = if is_span { "__flowc_ia.data[__flowc_ii]" } else { "__flowc_ia[__flowc_ii]" }
+    flowc_cgen_puts(w, "; __flowc_ii++) { if (")
+    if flowc_cgen_expr_is_string(w, arena, src, value) == 1 {
+        flowc_cgen_puts(w, "__flowc_str_eq(")
+        flowc_cgen_puts(w, item)
+        flowc_cgen_puts(w, ", __flowc_iv)")
+    } else {
+        flowc_cgen_puts(w, item)
+        flowc_cgen_puts(w, " == __flowc_iv")
+    }
+    flowc_cgen_puts(w, ") { __flowc_ih = 1; break; } } __flowc_ih; }))")
+}
+
 # Write the compound-literal type of an array literal: `(int32_t[])`, or
 # `(int32_t[][2])` for rows of two. 1 when written, else 0 and nothing
 # written, which leaves the bare list for a caller that can take it.
@@ -13875,11 +13945,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                 flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
                 flowc_cgen_puts(w, ")[0]) != NULL")
             } else {
-                flowc_cgen_puts(w, "__flow_in_arr(")
-                flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].b)
-                flowc_cgen_puts(w, ", ")
-                flowc_cgen_emit_expr(w, arena, src, arena.nodes[id].a)
-                flowc_cgen_putc(w, 41)
+                flowc_cgen_emit_in(w, arena, src, arena.nodes[id].a, arena.nodes[id].b)
             }
             return
         }
@@ -14274,7 +14340,7 @@ function flowc_cgen_emit_expr_inner(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
                     }
                 }
             } else {
-                let mut bt: i32 = flowc_cgen_expr_type_node(w, arena, src, slice_base)
+                let mut bt: i32 = flowc_cgen_place_ty(w, arena, src, slice_base)
                 if bt == AST_NONE {
                     bt = flowc_cgen_offset_base_type(w, arena, src, slice_base)
                 }
@@ -18238,10 +18304,11 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
             if ty == AST_NONE {
                 ty = flowc_cgen_infer_value_type(w, arena, src, init, 0)
             }
-            # `let b = a` of a sized array is a copy of it (#2517).
-            if ty == AST_NONE and init != AST_NONE and arena.nodes[init].kind == AST_IDENT and flowc_cgen_scoped_decl(w, arena, src, init) != AST_NONE {
+            # `let b = a` of a sized array is a copy of it, and so is
+            # `let b = s.a` (#2517).
+            if ty == AST_NONE and init != AST_NONE and (arena.nodes[init].kind == AST_FIELD_ACCESS or (arena.nodes[init].kind == AST_IDENT and flowc_cgen_scoped_decl(w, arena, src, init) != AST_NONE)) {
                 let from: i32 = flowc_cgen_expr_type_node(w, arena, src, init)
-                if flowc_cgen_is_sized_array(arena, src, from) == 1 {
+                if flowc_cgen_is_sized_array(arena, src, from) == 1 or (from != AST_NONE and flowc_cgen_type_is_span(arena, src, from) == 1) {
                     ty = from
                 }
             }

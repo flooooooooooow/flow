@@ -1,0 +1,38 @@
+# Arrays as plain values: looped over as written, copied out of a field and
+# lent through a pointer (#2517).
+struct S { v: array<i32, 2>, w: array<f64, 3> }
+
+function sum(xs: &[i32]) -> i32 {
+    let mut t = 0
+    for x in xs { t += x }
+    return t
+}
+
+function main() -> i32 {
+    let mut t = 0
+    for n in [3, 42, 77] { t += n }
+    if t != 122 { return 1 }
+
+    let mut f = 0.0
+    for x in [0.5, 1.5] { f += x }
+    if f != 2.0 { return 2 }
+
+    let mut r = 0
+    for p in [[1, 2], [3, 4]] { r += p[0] * p[1] }
+    if r != 14 { return 3 }
+
+    # The copy is its own array.
+    let s = S { v: [1, 2], w: [0.25, 0.5, 0.75] }
+    let mut c = s.v
+    c[1] = 5
+    if s.v[1] != 2 or c[1] != 5 or c[0] != 1 or len(c) != 2 { return 4 }
+    let w = s.w
+    if w[2] != 0.75 or len(w) != 3 { return 5 }
+
+    let q = &s
+    if sum(q.v) != 3 { return 6 }
+    let mut d = q.v
+    d[0] = 8
+    if s.v[0] != 1 or d[0] != 8 { return 7 }
+    return 0
+}
