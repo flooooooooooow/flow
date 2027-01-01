@@ -9,3 +9,7 @@ tests/scripts/fixtures/ecosystem/propagates/
 
 # The spellings flowc refuses.
 tests/scripts/fixtures/old_paths/
+
+# A name flowc refuses as a collision, and an enum under a variable name.
+compiler/fixtures/typecheck_rules/derived_name_enum_variant.flow
+tests/lang/test_enum_name_shadowed.flow
