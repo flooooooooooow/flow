@@ -73,6 +73,12 @@ Change the catalog and generator when changing those sections. Other sections
 are edited in place. The site shell lives in `site/`, and output goes to
 `build/wiki/`.
 
+## Release inventory
+
+The [changelog](project/CHANGELOG.md) records source changes. The release browser reads publication details from `docs/assets/published-releases.json` so an offline build can distinguish source notes from published artifacts.
+
+After a release, compare the inventory with [GitHub Releases](https://github.com/flooooooooooow/flow/releases). Include published Flow versions in descending order. Omit drafts, prereleases and compiler-only tags. Copy the publication timestamp and exact asset names. Resolve the tag to its commit with `git rev-parse 'v2.0.0^{commit}'`, replacing the example version. Update `asOf` and the [release outlook](project/release-outlook.md) together. Check the version selector, download links and the comparison with the preceding release.
+
 ## Checks
 
 From the repository root:

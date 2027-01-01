@@ -190,7 +190,7 @@ function renderVersionPicker() {
         li.dataset.version = v.id;
         // Only the latest version has full docs here. The others open their
         // release notes, and the row says so.
-        const note = v.latest ? 'latest' : 'release notes';
+        const note = v.latest ? 'current docs' : 'release notes';
         li.innerHTML = `<span class="version-row-label">${escapeHtml(v.label)}</span>`
             + `<span class="version-row-date">${escapeHtml(v.date || '')}</span>`
             + `<span class="version-row-note${v.latest ? ' is-latest' : ''}">${note}</span>`;
@@ -208,7 +208,7 @@ function syncVersionPicker() {
     document.getElementById('versionCurrent').textContent = current.label;
     const chip = document.getElementById('versionChip');
     chip.hidden = !current.latest;
-    chip.textContent = current.latest ? 'latest' : '';
+    chip.textContent = current.latest ? 'docs' : '';
     document.querySelectorAll('#versionList [role="option"]').forEach((li) => {
         li.setAttribute('aria-selected', li.dataset.version === current.id ? 'true' : 'false');
     });
@@ -1055,7 +1055,20 @@ async function loadDoc(path, fromRoute = false) {
             }
             assignHeadingIds(content);
             transformAdmonitions(content);
-            annotateChangelogHeadings(content);
+            if (path === 'project/CHANGELOG.md' || path === 'ecosystem.md') {
+                const draft = document.createElement('div');
+                draft.append(...content.childNodes);
+                if (path === 'project/CHANGELOG.md') {
+                    annotateChangelogHeadings(draft);
+                    const {showRelease} = await import('./assets/releases.js');
+                    await showRelease(draft, anchor);
+                } else {
+                    const {showMap} = await import('./assets/ecosystem.js');
+                    await showMap(draft, anchor);
+                }
+                if (request !== documentRequest) return;
+                content.replaceChildren(...draft.childNodes);
+            }
             rewriteMediaUrls(content, path);
             wireInternalLinks(content, path);
             if (path === 'comparison.md') {
@@ -1122,7 +1135,7 @@ async function loadDoc(path, fromRoute = false) {
         }
 
         document.body.classList.toggle('page-home', path === 'wiki-home.md');
-        document.body.classList.toggle('page-wide', path.endsWith('.ebnf'));
+        document.body.classList.toggle('page-wide', path.endsWith('.ebnf') || path === 'ecosystem.md');
         if (path === 'wiki-home.md') {
             // The home page's only H1 is the hero headline: keep it. Any
             // stray H1 outside the hero would duplicate .doc-title, so drop it.
@@ -1429,7 +1442,10 @@ function addStatusBadges(titleEl, path) {
 function annotateChangelogHeadings(container) {
     container.querySelectorAll('h2').forEach((h2) => {
         const m = h2.textContent.match(/\[([^\]]+)\]/);
-        if (m) h2.id = `v-${versionSlug(m[1])}`;
+        if (m) {
+            const id = `v-${versionSlug(m[1])}`;
+            if (!container.querySelector('#' + id)) h2.id = id;
+        }
     });
 }
 

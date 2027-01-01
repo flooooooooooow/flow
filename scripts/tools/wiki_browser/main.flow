@@ -495,6 +495,21 @@ function verify_reader_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme: st
     check(failures, theme, "no errors after reader navigation", ft_list_len(errors) == 0, py_list_repr(errors, 3))
 }
 
+function verify_project_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme: string, tag: string) {
+    let _hub: ptr<Json> = eval_ok(c, "loadDoc('project/README.md')", tag)
+    check(failures, theme, "contributor checks reachable", eval_bool(c,
+        "[...document.querySelectorAll('.reference-paths a')].some(a=>decodeURIComponent(a.hash)==='#project/checks.md')", tag) == 1, "")
+    let _map: ptr<Json> = eval_ok(c, "loadDoc('ecosystem.md')", tag)
+    check(failures, theme, "map resolves qualified functions", eval_bool(c,
+        "(()=>{const q=document.querySelector('#flow-map input');if(!q)return false;q.value='std.string.str_parse_f64';q.dispatchEvent(new Event('input'));return [...document.querySelectorAll('.eco-tree a')].some(a=>decodeURIComponent(a.hash)==='#library/stdlib-api.md#stringflow--str_parse_f64')})()", tag) == 1, "")
+    let _log: ptr<Json> = eval_ok(c, "loadDoc('project/CHANGELOG.md#v-2-0-0')", tag)
+    check(failures, theme, "published release points to checksums", eval_bool(c,
+        "document.querySelector('.release-bar select')?.value==='v-2-0-0' && [...document.querySelectorAll('.release-meta a')].some(a=>a.href.endsWith('/v2.0.0/SHA256SUMS.txt'))", tag) == 1, "")
+    let _notes: ptr<Json> = eval_ok(c, "loadDoc('project/CHANGELOG.md#v-2-1-0')", tag)
+    check(failures, theme, "filter the change list", eval_bool(c,
+        "(()=>{const q=document.querySelector('#markdownContent input[type=search]');if(!q)return false;q.value='json_path';q.dispatchEvent(new Event('input'));return !!document.querySelector('.change-log > li[hidden]') && !!document.querySelector('.change-log > li:not([hidden])')})()", tag) == 1, "")
+}
+
 function verify_reference_navigation(c: ptr<Cdp>, failures: ptr<StrList>, theme: string, tag: string) {
     let _index: ptr<Json> = eval_ok(c, "loadDoc('language/README.md')", tag)
     check(failures, theme, "reference finds a qualified export", eval_bool(c,
@@ -685,6 +700,7 @@ function run_verify() -> i32 {
         check(failures, theme, "read progress advances", progress as ptr<u8> != null and ft_eq(prog, "none") == false and ft_eq(prog, "matrix(0, 0, 0, 1, 0, 0)") == false, prog)
 
         verify_reader_navigation(c, failures, theme, tag)
+        verify_project_navigation(c, failures, theme, tag)
         verify_reference_navigation(c, failures, theme, tag)
         verify_comparison_navigation(c, failures, theme, tag)
         cdp_close_page(c)

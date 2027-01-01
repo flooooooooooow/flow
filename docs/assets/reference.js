@@ -335,3 +335,7 @@ export async function renderReference(root, path, anchor) {
         root.querySelector('h1').after(lookup(path));
     }
 }
+
+export function libraryModules() {
+    return catalog(apiPath);
+}
