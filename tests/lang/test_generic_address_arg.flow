@@ -1,0 +1,27 @@
+# A generic call takes its type from `&place`, on either side of an
+# assignment (#2517).
+struct P { a: i32, w: f64 }
+
+function at<T>(p: ptr<T>, i: i32) -> ptr<T> { return p + i }
+function put<T>(p: ptr<T>, v: T) { p[0] = v }
+
+function main() -> i32 {
+    let mut arr: array<i32, 2> = [1, 2]
+    let mut ps: array<P, 2> = [P { a: 1, w: 0.5 }, P { a: 2, w: 1.5 }]
+    let mut x: f64 = 0.25
+
+    at(&arr[0], 0)[0] = 5
+    if arr[0] != 5 { return 1 }
+    at(&arr[0], 1)[0] += 4
+    if arr[1] != 6 { return 2 }
+    let q = at(&arr[0], 1)
+    if q[0] != 6 { return 3 }
+    if at(&arr[0], 0)[0] + 1 != 6 { return 4 }
+    at(&ps[0], 1).a = 9
+    if ps[1].a != 9 { return 5 }
+    put(&x, 2.5)
+    if x != 2.5 { return 6 }
+    put(&ps[0].w, 3.5)
+    if ps[0].w != 3.5 or ps[0].a != 1 { return 7 }
+    return 0
+}
