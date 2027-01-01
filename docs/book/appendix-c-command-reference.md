@@ -1,7 +1,7 @@
 # Appendix C. Command reference
 
-Commands are shown from the repository root, with `flow` on your PATH. A
-source checkout puts it there with `./flow install --path`.
+Commands are shown from the repository root, with `flow` on your PATH. See
+[Install and run Flow](../getting-started.md#put-flow-on-your-path).
 
 ## Compile and run
 
@@ -95,9 +95,8 @@ test "answer" {
 |---|---|
 | `flow test` | discover, compile and run the current project's tests |
 | `flow test PATHS...` | test selected files/directories |
-| `flow test --list` | list discovered cases without compiling |
+| `flow test --list` | list discovered tests and their kinds without compiling |
 | `flow test --filter TEXT` | run matching file/test names |
-| `flow test --list` | list the tests and their kinds |
 | `flow test --kind example\|some\|every\|reach` | run the test blocks of one kind |
 | `flow test --backend=c` | qualify the portable C backend |
 | `flow test --backend=mlir` | qualify MLIR/LLVM |

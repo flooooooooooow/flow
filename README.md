@@ -9,11 +9,17 @@
 <p align="center">
   <a href="https://flooooooooooow.github.io/flow/">Docs</a>
   ·
-  <a href="docs/getting-started.md">Getting started</a>
+  <a href="https://flooooooooooow.github.io/flow/#getting-started.md">Install</a>
+  ·
+  <a href="https://flooooooooooow.github.io/flow/#language/README.md">Reference</a>
+  ·
+  <a href="https://flooooooooooow.github.io/flow/#ecosystem.md">Ecosystem</a>
   ·
   <a href="https://flooooooooooow.github.io/flow/#demos/overview.md">Galleries</a>
   ·
-  <a href="docs/faq.md">FAQ</a>
+  <a href="https://flooooooooooow.github.io/flow/#project/CHANGELOG.md">Changelog</a>
+  ·
+  <a href="https://flooooooooooow.github.io/flow/#project/release-outlook.md">Roadmap</a>
   ·
   <a href="https://discord.gg/YK7VaHy24T">Discord</a>
   ·
@@ -82,10 +88,11 @@ You need Git and a C11 compiler such as Clang or GCC.
 ```bash
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow install --path
+export PATH="$PWD:$PATH"
+flow install --path
 ```
 
-The first run of `./flow` builds the compiler from checked-in C, so it takes longer than later ones. `install --path` links `flow` and `flow-lsp` into `~/.local/bin`. The MLIR backend also needs `mlir-opt` and `mlir-translate` from LLVM.
+The first run of `flow` builds the compiler from checked-in C, so it takes longer than later ones. `install --path` links `flow` and `flow-lsp` into `~/.local/bin`. The MLIR backend also needs `mlir-opt` and `mlir-translate` from LLVM.
 
 ## Quickstart
 

@@ -121,7 +121,8 @@ and a regression introduced by your patch.
 
 `flow` builds the CLI from checked-in bootstrap C on first use.
 `flow` on your PATH runs the checkout it was linked from. In a second clone
-or a git worktree, run that tree's own launcher as `./flow`.
+or a git worktree, run `export PATH="$PWD:$PATH"` from its root to select it
+for this terminal. Check the launcher with `command -v flow`.
 The CLI implementation lives in [tools/flow_cli](../tools/flow_cli/main.flow).
 Run a repository tool with `flow tool NAME` or `flow tool PATH.flow`.
 Use `std.process` argument vectors when a Flow tool starts an external command.

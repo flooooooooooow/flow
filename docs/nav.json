@@ -41,6 +41,10 @@
           "path": "wiki-home.md"
         },
         {
+          "label": "Ecosystem map",
+          "path": "ecosystem.md"
+        },
+        {
           "label": "Install and run",
           "path": "getting-started.md"
         },
@@ -68,10 +72,6 @@
         {
           "label": "Compare languages",
           "path": "comparison.md"
-        },
-        {
-          "label": "Flow vs Blood",
-          "path": "comparisons/blood.md"
         }
       ]
     },
@@ -358,36 +358,32 @@
           "path": "language/README.md"
         },
         {
-          "label": "Language Spec",
+          "label": "Language specification",
           "path": "LANGUAGE_SPEC.md"
         },
         {
-          "label": "API Reference",
-          "path": "library/stdlib-reference.md"
+          "label": "Standard library API",
+          "path": "library/stdlib-api.md"
         },
         {
           "label": "Command reference",
           "path": "book/appendix-c-command-reference.md"
         },
         {
-          "label": "API (generated)",
-          "path": "library/stdlib-api.md"
+          "label": "Specification index",
+          "path": "language/spec-index.md"
+        },
+        {
+          "label": "Library guides",
+          "path": "library/stdlib-reference.md"
         }
       ]
     },
     {
       "id": "lang-ref",
       "tab": "reference",
-      "title": "Language fundamentals",
+      "title": "Syntax and declarations",
       "items": [
-        {
-          "label": "Grammar",
-          "path": "language/grammar.md"
-        },
-        {
-          "label": "Formal EBNF",
-          "path": "grammar.ebnf"
-        },
         {
           "label": "Overview",
           "path": "language/overview.md"
@@ -395,14 +391,6 @@
         {
           "label": "Syntax",
           "path": "language/syntax.md"
-        },
-        {
-          "label": "Types",
-          "path": "language/types.md"
-        },
-        {
-          "label": "Type identity",
-          "path": "language/type-identity.md"
         },
         {
           "label": "Variables",
@@ -413,40 +401,68 @@
           "path": "language/functions.md"
         },
         {
-          "label": "Modules",
+          "label": "Imports and exports",
           "path": "language/modules.md"
         },
         {
-          "label": "Modules & Namespacing",
+          "label": "Namespaces",
           "path": "language/modules-namespacing.md"
         },
         {
-          "label": "Testing",
-          "path": "language/testing.md"
+          "label": "Grammar",
+          "path": "language/grammar.md"
+        },
+        {
+          "label": "Formal EBNF",
+          "path": "grammar.ebnf"
         }
       ],
       "collapsed": true
     },
     {
-      "id": "lang-features",
+      "id": "types-values",
       "tab": "reference",
-      "title": "Language features",
+      "title": "Types and expressions",
+      "items": [
+        {
+          "label": "Types",
+          "path": "language/types.md"
+        },
+        {
+          "label": "Type identity",
+          "path": "language/type-identity.md"
+        },
+        {
+          "label": "Value Semantics",
+          "path": "language/value-semantics.md"
+        },
+        {
+          "label": "Ranges and Range Algebra",
+          "path": "language/ranges.md"
+        },
+        {
+          "label": "Declarative Ordering",
+          "path": "language/ordering.md"
+        },
+        {
+          "label": "Vector types",
+          "path": "language/vectors.md"
+        }
+      ],
+      "collapsed": true
+    },
+    {
+      "id": "memory-lifetimes",
+      "tab": "reference",
+      "title": "Memory and lifetimes",
       "items": [
         {
           "label": "Spans",
           "path": "language/spans.md"
         },
         {
-          "label": "Vector types",
-          "path": "language/vectors.md"
-        },
-        {
           "label": "Noalias and restrict",
           "path": "language/noalias.md"
-        },
-        {
-          "label": "Ranges and Range Algebra",
-          "path": "language/ranges.md"
         },
         {
           "label": "Lifetime Domains",
@@ -467,13 +483,17 @@
         {
           "label": "RT / lifetime summaries",
           "path": "language/rt-summaries.md"
-        },
+        }
+      ],
+      "collapsed": true
+    },
+    {
+      "id": "lang-features",
+      "tab": "reference",
+      "title": "Effects and safety",
+      "items": [
         {
-          "label": "Value Semantics",
-          "path": "language/value-semantics.md"
-        },
-        {
-          "label": "Effects Showcase",
+          "label": "Effects and capabilities",
           "path": "effects-showcase.md"
         },
         {
@@ -483,10 +503,6 @@
         {
           "label": "Async via Effects",
           "path": "language/async-effects.md"
-        },
-        {
-          "label": "Declarative Ordering",
-          "path": "language/ordering.md"
         },
         {
           "label": "Safety Profiles",
@@ -514,11 +530,15 @@
     {
       "id": "lang-dsl",
       "tab": "reference",
-      "title": "Domain surfaces",
+      "title": "Models and graphics",
       "items": [
         {
-          "label": "Dynamics DSL",
+          "label": "Dynamics",
           "path": "language/dynamics-dsl.md"
+        },
+        {
+          "label": "Physics DSL",
+          "path": "language/physics-dsl.md"
         },
         {
           "label": "Shaders",
@@ -531,74 +551,6 @@
         {
           "label": "Graphics 3D",
           "path": "language/graphics-3d.md"
-        },
-        {
-          "label": "Physics DSL",
-          "path": "language/physics-dsl.md"
-        }
-      ],
-      "collapsed": true
-    },
-    {
-      "id": "lang-targets",
-      "tab": "reference",
-      "title": "Targets & interop",
-      "items": [
-        {
-          "label": "WebAssembly",
-          "path": "language/wasm.md"
-        },
-        {
-          "label": "eBPF",
-          "path": "language/bpf.md"
-        },
-        {
-          "label": "WASM Crossings",
-          "path": "language/wasm-crossings.md"
-        },
-        {
-          "label": "MLIR Opt Flags",
-          "path": "language/mlir-opt-flags.md"
-        },
-        {
-          "label": "MLIR Autotuning",
-          "path": "language/mlir-autotuning.md"
-        },
-        {
-          "label": "C SIMD Loops",
-          "path": "language/c-simd-loops.md"
-        },
-        {
-          "label": "MLIR Value Semantics",
-          "path": "language/mlir-value-semantics.md"
-        },
-        {
-          "label": "Export ABI",
-          "path": "language/export-abi.md"
-        },
-        {
-          "label": "FFI Buffer ABI",
-          "path": "language/ffi-buffer.md"
-        },
-        {
-          "label": "FFI Boundary Audit",
-          "path": "language/ffi-boundary-audit.md"
-        },
-        {
-          "label": "Copy Elision",
-          "path": "language/copy-elision.md"
-        },
-        {
-          "label": "C Function Pointers",
-          "path": "language/c-fnptr-call.md"
-        },
-        {
-          "label": "GPU report",
-          "path": "gpu/gpu-report.md"
-        },
-        {
-          "label": "GPU tuner",
-          "path": "gpu/gpu-tune.md"
         }
       ],
       "collapsed": true
@@ -606,19 +558,11 @@
     {
       "id": "stdlib",
       "tab": "reference",
-      "title": "Standard library",
+      "title": "Text, data and OS",
       "items": [
         {
           "label": "Strings and text I/O",
           "path": "library/strings.md"
-        },
-        {
-          "label": "Processes",
-          "path": "library/process.md"
-        },
-        {
-          "label": "HTTP",
-          "path": "library/http.md"
         },
         {
           "label": "Regular Expressions",
@@ -629,13 +573,33 @@
           "path": "library/json-path.md"
         },
         {
+          "label": "Byte Buffer",
+          "path": "library/bytebuf.md"
+        },
+        {
+          "label": "Processes",
+          "path": "library/process.md"
+        },
+        {
+          "label": "HTTP",
+          "path": "library/http.md"
+        },
+        {
           "label": "errno and Signals",
           "path": "library/os.md"
         },
         {
-          "label": "Byte Buffer",
-          "path": "library/bytebuf.md"
-        },
+          "label": "Orchestrate",
+          "path": "library/orchestrate.md"
+        }
+      ],
+      "collapsed": true
+    },
+    {
+      "id": "library-storage",
+      "tab": "reference",
+      "title": "Storage and allocation",
+      "items": [
         {
           "label": "Memory",
           "path": "library/memory.md"
@@ -645,40 +609,12 @@
           "path": "library/memory-profile.md"
         },
         {
-          "label": "GPU Graph",
-          "path": "library/gpu-graph.md"
-        },
-        {
-          "label": "GPU Memory",
-          "path": "library/gpu-memory.md"
-        },
-        {
-          "label": "GPU Resource Types",
-          "path": "library/gpu-resource-types.md"
-        },
-        {
-          "label": "GPU Render Jobs",
-          "path": "library/gpu-render.md"
-        },
-        {
-          "label": "GPU Tensors",
-          "path": "library/gpu-tensor.md"
-        },
-        {
           "label": "Tiny Pointers",
           "path": "library/tiny-pointers.md"
         },
         {
           "label": "Tiny Pointers: Variable Values",
           "path": "library/tiny-pointers-variable-values.md"
-        },
-        {
-          "label": "Orchestrate",
-          "path": "library/orchestrate.md"
-        },
-        {
-          "label": "Flow Numerics",
-          "path": "packages/flow-numerics.md"
         }
       ],
       "collapsed": true
@@ -686,7 +622,7 @@
     {
       "id": "stdlib-domains",
       "tab": "reference",
-      "title": "Domain libraries",
+      "title": "Audio and numerics",
       "items": [
         {
           "label": "Audio DSP",
@@ -723,6 +659,38 @@
         {
           "label": "BLAS Bindings",
           "path": "blas-bindings.md"
+        },
+        {
+          "label": "Flow Numerics",
+          "path": "packages/flow-numerics.md"
+        }
+      ],
+      "collapsed": true
+    },
+    {
+      "id": "gpu-api",
+      "tab": "reference",
+      "title": "GPU library",
+      "items": [
+        {
+          "label": "GPU Graph",
+          "path": "library/gpu-graph.md"
+        },
+        {
+          "label": "GPU Memory",
+          "path": "library/gpu-memory.md"
+        },
+        {
+          "label": "GPU Resource Types",
+          "path": "library/gpu-resource-types.md"
+        },
+        {
+          "label": "GPU Render Jobs",
+          "path": "library/gpu-render.md"
+        },
+        {
+          "label": "GPU Tensors",
+          "path": "library/gpu-tensor.md"
         }
       ],
       "collapsed": true
@@ -730,11 +698,15 @@
     {
       "id": "tools-reference",
       "tab": "reference",
-      "title": "Commands and targets",
+      "title": "Build, test and debug",
       "items": [
         {
           "label": "Running Flow",
           "path": "language/flow-run.md"
+        },
+        {
+          "label": "Testing",
+          "path": "language/testing.md"
         },
         {
           "label": "Debugging",
@@ -747,10 +719,91 @@
         {
           "label": "Compiled-program cold start",
           "path": "language/cold-start.md"
+        }
+      ],
+      "collapsed": true,
+      "category": "tooling"
+    },
+    {
+      "id": "lang-targets",
+      "tab": "reference",
+      "title": "Targets and interop",
+      "items": [
+        {
+          "label": "Export ABI",
+          "path": "language/export-abi.md"
+        },
+        {
+          "label": "FFI Buffer ABI",
+          "path": "language/ffi-buffer.md"
+        },
+        {
+          "label": "C Function Pointers",
+          "path": "language/c-fnptr-call.md"
+        },
+        {
+          "label": "FFI Boundary Audit",
+          "path": "language/ffi-boundary-audit.md"
+        },
+        {
+          "label": "WebAssembly",
+          "path": "language/wasm.md"
+        },
+        {
+          "label": "WASM Crossings",
+          "path": "language/wasm-crossings.md"
         },
         {
           "label": "Python Target",
           "path": "python-target.md"
+        },
+        {
+          "label": "eBPF",
+          "path": "language/bpf.md"
+        }
+      ],
+      "collapsed": true
+    },
+    {
+      "id": "codegen",
+      "tab": "reference",
+      "title": "Compiler optimizations",
+      "items": [
+        {
+          "label": "MLIR Opt Flags",
+          "path": "language/mlir-opt-flags.md"
+        },
+        {
+          "label": "MLIR Autotuning",
+          "path": "language/mlir-autotuning.md"
+        },
+        {
+          "label": "MLIR Value Semantics",
+          "path": "language/mlir-value-semantics.md"
+        },
+        {
+          "label": "C SIMD Loops",
+          "path": "language/c-simd-loops.md"
+        },
+        {
+          "label": "Copy Elision",
+          "path": "language/copy-elision.md"
+        }
+      ],
+      "collapsed": true
+    },
+    {
+      "id": "gpu-tools",
+      "tab": "reference",
+      "title": "GPU tools",
+      "items": [
+        {
+          "label": "GPU report",
+          "path": "gpu/gpu-report.md"
+        },
+        {
+          "label": "GPU tuner",
+          "path": "gpu/gpu-tune.md"
         },
         {
           "label": "vgpu conformance",
@@ -811,71 +864,155 @@
     {
       "id": "contribute",
       "tab": "contribute",
-      "title": "Contribute",
+      "title": "Get involved",
       "items": [
         {
-          "label": "Contributor index",
+          "label": "Start here",
           "path": "project/README.md"
         },
         {
-          "label": "Contributing",
+          "label": "Your first pull request",
           "path": "project/CONTRIBUTING.md"
         },
         {
-          "label": "Compiler development",
-          "path": "DEVELOPMENT.md"
+          "label": "Checks by change",
+          "path": "project/checks.md"
         },
+        {
+          "label": "Repository structure",
+          "path": "project/repository-structure.md"
+        }
+      ],
+      "category": "tooling"
+    },
+    {
+      "id": "release-history",
+      "tab": "contribute",
+      "title": "Releases",
+      "items": [
         {
           "label": "Changelog",
           "path": "project/CHANGELOG.md"
         },
         {
-          "label": "Release History",
+          "label": "Roadmap and stability",
+          "path": "project/release-outlook.md"
+        },
+        {
+          "label": "Version index",
           "path": "releases.md"
         },
         {
-          "label": "Language Roadmap",
-          "path": "project/language-roadmap.md"
+          "label": "Maturity",
+          "path": "project/maturity.md"
         },
         {
-          "label": "Open Questions",
-          "path": "project/Questions.md"
+          "label": "Release qualification",
+          "path": "project/release-qualification.md"
         },
         {
-          "label": "Documentation maintenance",
-          "path": "wiki-strategy.md"
+          "label": "Release process",
+          "path": "project/RELEASING.md"
         },
         {
-          "label": "Flow 3.0 Roadmap",
-          "path": "project/roadmap-3.0.md"
+          "label": "Package registry",
+          "path": "project/package-registry.md"
+        }
+      ],
+      "category": "tooling"
+    },
+    {
+      "id": "development",
+      "tab": "contribute",
+      "title": "Compiler and runtime",
+      "items": [
+        {
+          "label": "Compiler development",
+          "path": "DEVELOPMENT.md"
         },
         {
-          "label": "Standing Decisions",
-          "path": "project/standing-decisions.md"
+          "label": "Compiler architecture",
+          "path": "project/architecture-writeup.md"
+        },
+        {
+          "label": "Self-hosting",
+          "path": "project/self-hosting.md"
         },
         {
           "label": "Bootstrap Regeneration",
           "path": "project/bootstrap-regeneration.md"
         },
         {
+          "label": "Tests in Flow",
+          "path": "project/tests-in-flow.md"
+        },
+        {
+          "label": "Runtime in Flow",
+          "path": "project/runtime-in-flow.md"
+        },
+        {
+          "label": "Python in Flow",
+          "path": "project/python-in-flow.md"
+        }
+      ],
+      "category": "tooling"
+    },
+    {
+      "id": "contributor-docs",
+      "tab": "contribute",
+      "title": "Documentation and examples",
+      "items": [
+        {
+          "label": "Documentation maintenance",
+          "path": "wiki-strategy.md"
+        },
+        {
+          "label": "Example status",
+          "path": "project/example-status.md"
+        },
+        {
+          "label": "Example atlas",
+          "path": "project/example-atlas.md"
+        },
+        {
+          "label": "Ecosystem recognition",
+          "path": "project/ecosystem-recognition.md"
+        },
+        {
+          "label": "Linguist",
+          "path": "project/linguist.md"
+        }
+      ],
+      "category": "tooling"
+    },
+    {
+      "id": "review",
+      "tab": "contribute",
+      "title": "Review and CI",
+      "items": [
+        {
+          "label": "Standing Decisions",
+          "path": "project/standing-decisions.md"
+        },
+        {
+          "label": "Agentic loop",
+          "path": "project/agentic-loop.md"
+        },
+        {
+          "label": "Agent trust boundaries",
+          "path": "project/agent-trust-boundaries.md"
+        },
+        {
           "label": "Queue Keeper",
           "path": "project/queue-keeper.md"
         },
         {
-          "label": "Research Backlog",
-          "path": "project/research-backlog.md"
+          "label": "CI runners",
+          "path": "project/ci-runners.md"
         },
         {
-          "label": "Biological Simulation Audit",
-          "path": "project/biological-simulation-audit.md"
-        },
-        {
-          "label": "Census Revision",
-          "path": "project/idiom-modernization/CENSUS-REVISION.md"
-        },
-        {
-          "label": "Range Sum Inventory",
-          "path": "project/idiom-modernization/FM-012-range-sum-inventory.md"
+          "label": "Issue checklist",
+          "path": "project/issues-checklist.md"
         }
       ],
       "category": "tooling"
@@ -883,24 +1020,52 @@
     {
       "id": "project-evidence",
       "tab": "contribute",
-      "title": "Measurements and examples",
-      "collapsed": true,
+      "title": "Performance",
       "items": [
         {
           "label": "Benchmarks",
           "path": "project/benchmark-results.md"
         },
         {
-          "label": "Example status",
-          "path": "project/example-status.md"
+          "label": "Performance scorecards",
+          "path": "project/performance-scorecards.md"
+        },
+        {
+          "label": "Compile profile",
+          "path": "project/compile-profile.md"
+        },
+        {
+          "label": "Runtime primitive attribution",
+          "path": "project/runtime-primitive-attribution.md"
+        },
+        {
+          "label": "GPU parity",
+          "path": "project/vgpu-parity.md"
         }
-      ]
+      ],
+      "category": "tooling"
     },
     {
       "id": "design",
       "tab": "contribute",
-      "title": "Design and research",
+      "title": "Language design",
       "items": [
+        {
+          "label": "Language Roadmap",
+          "path": "project/language-roadmap.md"
+        },
+        {
+          "label": "Flow 3.0 Roadmap",
+          "path": "project/roadmap-3.0.md"
+        },
+        {
+          "label": "3.0 feature requests",
+          "path": "project/flow-3-0-feature-request-tracker.md"
+        },
+        {
+          "label": "Open Questions",
+          "path": "project/Questions.md"
+        },
         {
           "label": "Vision",
           "path": "vision.md"
@@ -932,6 +1097,62 @@
         {
           "label": "Jester source protection",
           "path": "design/jester.md"
+        }
+      ],
+      "category": "tooling"
+    },
+    {
+      "id": "modernization",
+      "tab": "contribute",
+      "title": "Modernization",
+      "items": [
+        {
+          "label": "Idiom modernization program",
+          "path": "project/idiom-modernization-program.md"
+        },
+        {
+          "label": "Choosing a work package",
+          "path": "project/idiom-modernization/START-HERE.md"
+        },
+        {
+          "label": "Feature inventory",
+          "path": "project/idiom-modernization/FEATURE-SURFACES.md"
+        },
+        {
+          "label": "Verification",
+          "path": "project/idiom-modernization/VERIFICATION.md"
+        },
+        {
+          "label": "Agent evaluation",
+          "path": "project/idiom-modernization/AGENT-EVAL.md"
+        },
+        {
+          "label": "Census Revision",
+          "path": "project/idiom-modernization/CENSUS-REVISION.md"
+        },
+        {
+          "label": "Range Sum Inventory",
+          "path": "project/idiom-modernization/FM-012-range-sum-inventory.md"
+        },
+        {
+          "label": "Pattern adoption",
+          "path": "project/pattern-adoption.md"
+        }
+      ],
+      "category": "tooling"
+    },
+    {
+      "id": "contributor-research",
+      "tab": "contribute",
+      "title": "Research",
+      "items": [
+        {
+          "label": "Research Backlog",
+          "path": "project/research-backlog.md"
+        },
+        {
+          "label": "Biological Simulation Audit",
+          "path": "project/biological-simulation-audit.md"
         },
         {
           "label": "Interaction Nets Research",
@@ -957,8 +1178,7 @@
           "label": "Jester Recognition Dynamics",
           "path": "research/jester.md"
         }
-      ],
-      "collapsed": true
+      ]
     },
     {
       "id": "thirdparty",
@@ -1047,20 +1267,17 @@
   "unlisted": {
     "coverage_plan.md": "internal test-coverage plan, not reader documentation",
     "discord-webhooks.md": "operations runbook for the project's Discord integration",
-    "project/ci-runners.md": "operations runbook for the self-hosted CI runners",
     "project/ci-pipeline.md": "how CI splits, stores and shares checks, for maintainers",
     "project/direct-push.md": "how listed documentation files land on main without a pull request",
     "project/ISSUE_CLOSEOUT.md": "internal issue-closure process",
     "project/archive-tags.md": "maintainer index of archive/* git tags, not reader documentation",
     "project/SIZE_REPORT.md": "generated binary-size measurements, regenerated per run rather than written for a reader",
     "project/archive/AUDIT_2026-02-10.md": "archived; kept for history",
-    "project/flow-3-0-feature-request-tracker.md": "issue tracker for Flow 3.0 feature requests, not reader documentation",
     "project/archive/PROJECT_STRUCTURE.md": "archived; the sidebar entry pointing here was dead and has been removed",
     "project/archive/README.md": "archived; kept for history",
     "project/dangling-claude-agents.md": "internal note on agent housekeeping",
     "project/linguist/PR_TEMPLATE.md": "template body for the upstream github-linguist PR, not a wiki page",
     "project/linguist/UPSTREAM.md": "maintainer procedure for registering the language with GitHub Linguist",
-    "project/vgpu-parity.md": "internal tracking table for GPU backend parity work in progress",
     "project/MLIR_AUTOTUNING.md": "report on the MLIR transform-dialect auto-tuner and what remains (Issue #668)",
     "research/cutlass_evaluation.md": "internal evaluation of CUTLASS, kept for the record rather than as a guide",
     "project/roadmap-2.0.md": "design tracker for Epic #679, tracked internally in ROADMAP.md",
@@ -1099,41 +1316,16 @@
     "tutorials/domains.md": "Exercise linked from tutorials/README.md and its book chapter.",
     "AI_FLOW_HANDBOOK.md": "Maintainer material linked from project/README.md.",
     "NEXT.md": "Maintainer material linked from project/README.md.",
-    "project/performance-scorecards.md": "Maintainer material linked from project/README.md.",
-    "project/compile-profile.md": "Maintainer material linked from project/README.md.",
-    "project/runtime-primitive-attribution.md": "Maintainer material linked from project/README.md.",
-    "project/RELEASING.md": "Maintainer material linked from project/README.md.",
-    "project/release-qualification.md": "Maintainer material linked from project/README.md.",
-    "project/package-registry.md": "Maintainer material linked from project/README.md.",
-    "project/self-hosting.md": "Maintainer material linked from project/README.md.",
-    "project/architecture-writeup.md": "Maintainer material linked from project/README.md.",
-    "project/agentic-loop.md": "Maintainer material linked from project/README.md.",
-    "project/agent-trust-boundaries.md": "Maintainer material linked from project/README.md.",
     "security/ai-safety-architecture.md": "Maintainer material linked from project/README.md.",
-    "project/repository-structure.md": "Maintainer material linked from project/README.md.",
-    "project/maturity.md": "Maintainer material linked from project/README.md.",
-    "project/example-atlas.md": "Maintainer material linked from project/README.md.",
-    "project/pattern-adoption.md": "Maintainer material linked from project/README.md.",
-    "project/idiom-modernization-program.md": "Maintainer material linked from project/README.md.",
-    "project/idiom-modernization/START-HERE.md": "Maintainer material linked from project/README.md.",
-    "project/idiom-modernization/FEATURE-SURFACES.md": "Maintainer material linked from project/README.md.",
-    "project/idiom-modernization/VERIFICATION.md": "Maintainer material linked from project/README.md.",
-    "project/idiom-modernization/AGENT-EVAL.md": "Maintainer material linked from project/README.md.",
     "project/idiom-modernization/FM-012-flow-evolution-inventory.md": "Maintainer material linked from project/README.md.",
     "project/idiom-modernization/FM-012-dynamics-field-inventory.md": "Maintainer material linked from project/README.md.",
     "project/idiom-modernization/FM-012-symbolic-derivative-inventory.md": "Maintainer material linked from project/README.md.",
     "project/idiom-modernization/FM-012-algebraic-dae-mna-inventory.md": "Maintainer material linked from project/README.md.",
     "project/fir-g.md": "Maintainer material linked from project/README.md.",
-    "project/issues-checklist.md": "Maintainer material linked from project/README.md.",
-    "project/python-in-flow.md": "Maintainer material linked from project/README.md.",
     "design/mlir-in-flow.md": "Maintainer material linked from project/README.md.",
     "design/denotational-mlir.md": "Maintainer material linked from project/README.md.",
     "design/gpu-cute-layout.md": "Maintainer material linked from project/README.md.",
     "design/representation-aware.md": "Maintainer material linked from project/README.md.",
-    "project/tests-in-flow.md": "Maintainer material linked from project/README.md.",
-    "project/runtime-in-flow.md": "Maintainer material linked from project/README.md.",
-    "project/ecosystem-recognition.md": "Maintainer material linked from project/README.md.",
-    "project/linguist.md": "Maintainer material linked from project/README.md.",
     "community/rosetta-code.md": "Maintainer material linked from project/README.md.",
     "community/tutorial-author-kit.md": "Maintainer material linked from project/README.md.",
     "community/projects.md": "Maintainer material linked from project/README.md.",
@@ -1145,7 +1337,6 @@
     "research/recognition-ssa.md": "Maintainer material linked from project/README.md.",
     "research/schur_lattice_allpass/README.md": "Maintainer material linked from project/README.md.",
     "research/compiler-optimization-2026.md": "Maintainer material linked from project/README.md.",
-    "language/spec-index.md": "Detailed specification index linked from language/README.md.",
     "library/autodiff-guide.md": "Compatibility page for library/autodiff.md.",
     "design/flow-model-dot-calls.md": "Proposed model-call syntax, linked from project/Questions.md.",
     "comparisons/c.md": "Compatibility link to the consolidated comparisons page.",
@@ -1155,6 +1346,7 @@
     "comparisons/go.md": "Compatibility link to the consolidated comparisons page.",
     "comparisons/python.md": "Compatibility link to the consolidated comparisons page.",
     "comparisons/julia.md": "Compatibility link to the consolidated comparisons page.",
-    "comparisons/mojo.md": "Compatibility link to the consolidated comparisons page."
+    "comparisons/blood.md": "Full study under Compare languages.",
+    "comparisons/mojo.md": "Full study under Compare languages."
   }
 }

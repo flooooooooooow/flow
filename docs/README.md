@@ -16,6 +16,8 @@
 | Learn the language | [The Flow Book](book/README.md) |
 | Build an application | [Build with Flow](guides/README.md) |
 | Look up syntax, functions, or commands | [Reference](language/README.md) |
+| Find libraries and packages | [Ecosystem map](https://flooooooooooow.github.io/flow/#ecosystem.md) |
+| Plan an upgrade | [Changelog](https://flooooooooooow.github.io/flow/#project/CHANGELOG.md) and [roadmap](project/release-outlook.md) |
 | Work on Flow itself | [Contribute](project/README.md) |
 
 For a shorter introduction, take [Flow in one hour](tutorials/flow-in-one-hour.md).

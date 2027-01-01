@@ -77,6 +77,19 @@ function check_generic_exports_are_listed() -> i32 {
     return T_PASS
 }
 
+function check_complete_function_rows() -> i32 {
+    let page: string = read_text("docs/library/stdlib-api.md")
+    if not s_contains(page, "| `planet_mesh_tri_count` | `(mesh_n: i32) -> i32` |") {
+        outln("the planet module ends before its last export")
+        return T_FAIL
+    }
+    if not s_contains(page, "| `audio_device_config` | `(sample_rate: i32, channels: i32, frames_per_buffer: i32, enable_input: bool, enable_output: bool) -> AudioDeviceConfig` |") {
+        outln("a multiline declaration broke the audio table")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("stdlib_api_drift")
     t_start()
@@ -89,6 +102,8 @@ function main() -> i32 {
     t_end("the_page_has_no_module_count", check_the_page_has_no_module_count())
     t_start()
     t_end("generic_exports_are_listed", check_generic_exports_are_listed())
+    t_start()
+    t_end("complete_function_rows", check_complete_function_rows())
     t_done()
     return 0
 }
