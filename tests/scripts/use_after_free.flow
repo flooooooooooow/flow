@@ -23,7 +23,7 @@ function compile_program(name: string, body: string) -> i32 {
     return rc
 }
 
-function refused(name: string, body: string) -> i32 {
+function refused_as(name: string, body: string, said: string) -> i32 {
     let need: i32 = t_need_cc()
     if need != T_PASS {
         return need
@@ -32,13 +32,17 @@ function refused(name: string, body: string) -> i32 {
         outln(name + ": the compiler accepted the program")
         return T_FAIL
     }
-    if not a_file_contains(t_out(), "use after free") and not a_file_contains(t_err(), "use after free") {
-        outln(name + ": the output does not say: use after free")
+    if not a_file_contains(t_out(), said) and not a_file_contains(t_err(), said) {
+        outln(name + ": the output does not say: " + said)
         t_cat(t_out())
         t_cat(t_err())
         return T_FAIL
     }
     return T_PASS
+}
+
+function refused(name: string, body: string) -> i32 {
+    return refused_as(name, body, "use after free")
 }
 
 function accepted(name: string, body: string) -> i32 {
@@ -61,6 +65,10 @@ function main() -> i32 {
     t_end("read", refused("read", "    free(p)\n    let n: i32 = p[0]\n"))
     t_end("copy", refused("copy", "    let q: ptr<i32> = p\n    free(p)\n    let n: i32 = q[1]\n"))
     t_end("slice", refused("slice", "    let s: span<i32> = p[0..4]\n    free(p)\n    let n: i32 = s[1]\n"))
+    t_end("twice", refused_as("twice", "    free(p)\n    free(p)\n", "double free"))
+    t_end("twice_copy", refused_as("twice_copy", "    let q: ptr<i32> = p\n    free(p)\n    free(q)\n", "double free"))
+    t_end("freed_in_branch", accepted("freed_in_branch", "    if p[0] == 0 { free(p) }\n    free(p)\n"))
+    t_end("again_in_branch", accepted("again_in_branch", "    free(p)\n    if false { free(p) }\n"))
     t_end("new_value", accepted("new_value", "    free(p)\n    p = malloc(16)\n    p[0] = 1\n    free(p)\n"))
     t_end("branch", accepted("branch", "    free(p)\n    if false { p[0] = 1 }\n"))
     t_end("length", accepted("length", "    let s: span<i32> = p[0..4]\n    free(p)\n    let n: i32 = s.len as i32\n"))

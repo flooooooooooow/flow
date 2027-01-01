@@ -1,0 +1,877 @@
+# @module flowc.fails
+# @means  Typed failures, as a source expansion before parse (#2199).
+#
+#     import std.sum
+#
+#     struct IoError { code: i32 }
+#
+#     function save(path: string) -> u64 fails { IoError } {
+#         if path == "" { fail IoError { code: 2 } }
+#         return 7
+#     }
+#
+#     try {
+#         let at: u64 = save("/a")?
+#     } catch {
+#         IoError(e) => { ... }
+#     }
+#
+# A function that `fails` returns a `Result`. `return v` is `Ok(v)` and
+# `fail e` is `Err(e)`. With several types the error is an enum with one
+# variant for each. A call of such a function is handled or passed on: `?`
+# at the end of a statement passes the failure to the caller, or to the
+# `catch` of the `try` the statement is in. A call whose result is dropped is
+# refused. The names are read from this file, so a function that `fails`
+# cannot be exported yet.
+
+import .sugar {
+    Sg, sg_lex, sg_free, sg_commit, sg_put, sg_puts, sg_span, sg_int, sg_is, sg_kw, sg_word, sg_opens, sg_closes,
+    sg_match, sg_gap, sg_newlines, sg_newline_before, sg_continues, sg_expr_end
+}
+import .token {
+    TOK_IDENT, TOK_LPAREN, TOK_RPAREN, TOK_LBRACE, TOK_RBRACE, TOK_LBRACK, TOK_COLON, TOK_COMMA,
+    TOK_DOT, TOK_ARROW, TOK_EQ, TOK_LT, TOK_QUESTION, TOK_BAR, TOK_BARBAR,
+    KW_LET, KW_MUT, KW_FUNCTION, KW_RETURN, KW_EXPORT, KW_IMPORT
+}
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function puts(s: string) -> i32
+    function printf(fmt: string, ...) -> i32
+}
+
+const FL_MAX_FNS: i32 = 128
+# name, return type from and to, count of error types, 8 of them, the body's
+# braces, the `fails` word.
+const FL_W: i32 = 15
+const FL_MAX_ARMS: i32 = 16
+
+struct Fl {
+    s: ptr<Sg>,
+    fns: ptr<i32>,
+    nfn: i32,
+    # For each token: the `?` of the statement that starts there, or -1.
+    stmt_q: ptr<i32>,
+    # For each `?` token: the function it calls and where the call starts.
+    callee: ptr<i32>,
+    call_at: ptr<i32>,
+    temps: i32
+}
+
+# The arms of one `catch`: the type name, the bound name and the block.
+struct Catch {
+    name: array<i32, 16>,
+    bind: array<i32, 16>,
+    open: array<i32, 16>,
+    used: array<bool, 16>,
+    count: i32
+}
+
+function fl_emit(f: ptr<Fl>, lo: i32, upto: i32, cur: i32)
+
+function fl_line(f: ptr<Fl>, k: i32) -> i32 {
+    let mut line: i32 = 1
+    let mut i: i32 = 0
+    while i < f.s.ts[k] {
+        if f.s.src[i] == 10 {
+            line = line + 1
+        }
+        i = i + 1
+    }
+    return line
+}
+
+# Print `flowc: line N: a X b` once, with the text of tokens x and y.
+function fl_fail(f: ptr<Fl>, k: i32, a: string, x: i32, b: string, y: i32, c: string) {
+    if f.s.bad != 0 {
+        return
+    }
+    f.s.bad = 1
+    printf("flowc: line %d: %s", fl_line(f, k), a)
+    if x >= 0 {
+        printf("%.*s", f.s.te[x] - f.s.ts[x], f.s.src + f.s.ts[x])
+    }
+    printf("%s", b)
+    if y >= 0 {
+        printf("%.*s", f.s.te[y] - f.s.ts[y], f.s.src + f.s.ts[y])
+    }
+    printf("%s\n", c)
+}
+
+function fl_same(f: ptr<Fl>, a: i32, b: i32) -> bool {
+    let n: i32 = f.s.te[a] - f.s.ts[a]
+    if n != f.s.te[b] - f.s.ts[b] {
+        return false
+    }
+    for i in 0 to n {
+        if f.s.src[f.s.ts[a] + i] != f.s.src[f.s.ts[b] + i] {
+            return false
+        }
+    }
+    return true
+}
+
+# The function that fails whose name is token k, or -1.
+function fl_find(f: ptr<Fl>, k: i32) -> i32 {
+    for i in 0 to f.nfn {
+        if fl_same(f, f.fns[i * FL_W], k) {
+            return i
+        }
+    }
+    return 0 - 1
+}
+
+# The bracket that opens the one closed at token k, or -1.
+function fl_open_of(f: ptr<Fl>, k: i32) -> i32 {
+    let mut depth: i32 = 0
+    let mut i: i32 = k
+    while i >= 0 {
+        if sg_closes(f.s, i) {
+            depth = depth + 1
+        } elif sg_opens(f.s, i) {
+            depth = depth - 1
+            if depth == 0 {
+                return i
+            }
+        }
+        i = i - 1
+    }
+    return 0 - 1
+}
+
+# 1 when token k is the first of a statement.
+function fl_starts(f: ptr<Fl>, k: i32) -> bool {
+    if k == 0 or sg_is(f.s, k - 1, TOK_LBRACE) or sg_is(f.s, k - 1, TOK_RBRACE) {
+        return true
+    }
+    return sg_newline_before(f.s, k) and not sg_continues(f.s, k) and not sg_is(f.s, k - 1, TOK_EQ) and not sg_is(f.s, k - 1, TOK_LPAREN) and not sg_is(f.s, k - 1, TOK_COMMA) and not sg_kw(f.s, k - 1, KW_RETURN) and not sg_word(f.s, k - 1, "match")
+}
+
+# 1 when the statement ends before token k.
+function fl_ends(f: ptr<Fl>, k: i32) -> bool {
+    return k >= f.s.count or sg_is(f.s, k, TOK_RBRACE) or (sg_newline_before(f.s, k) and not sg_continues(f.s, k))
+}
+
+function fl_headers(f: ptr<Fl>) {
+    let s: ptr<Sg> = f.s
+    let mut k: i32 = 0
+    while k < s.count and s.bad == 0 {
+        if not sg_kw(s, k, KW_FUNCTION) {
+            k = k + 1
+            continue
+        }
+        let name: i32 = k + 1
+        let mut i: i32 = k + 2
+        if sg_is(s, i, TOK_LT) {
+            while i < s.count and not sg_is(s, i, TOK_LPAREN) {
+                i = i + 1
+            }
+        }
+        if not sg_is(s, i, TOK_LPAREN) {
+            k = k + 1
+            continue
+        }
+        let generic: bool = i != k + 2
+        i = sg_match(s, i) + 1
+        let mut tlo: i32 = 0 - 1
+        let mut thi: i32 = 0 - 1
+        let mut word: i32 = 0 - 1
+        # To the body's brace, or to where a declaration without one ends.
+        while i > 0 and i < s.count and word < 0 {
+            if sg_is(s, i, TOK_LBRACE) or sg_is(s, i, TOK_RBRACE) or sg_kw(s, i, KW_FUNCTION) {
+                i = s.count
+                continue
+            }
+            if sg_is(s, i, TOK_ARROW) and tlo < 0 {
+                tlo = i + 1
+            } elif sg_word(s, i, "fails") and sg_is(s, i + 1, TOK_LBRACE) {
+                word = i
+            } elif sg_word(s, i, "with") and tlo >= 0 and thi < 0 {
+                thi = i
+            }
+            i = i + 1
+        }
+        k = k + 1
+        if word < 0 {
+            continue
+        }
+        if tlo >= 0 and thi < 0 {
+            thi = word
+        }
+        if sg_kw(s, name - 2, KW_EXPORT) {
+            fl_fail(f, name, "`", name, "` cannot be exported: `fails` is read from its own file for now", 0 - 1, "")
+        } elif generic {
+            fl_fail(f, name, "`", name, "` is generic, and a generic function cannot `fails` yet", 0 - 1, "")
+        } elif sg_word(s, name, "main") {
+            fl_fail(f, name, "`main` has no caller to fail to: handle the failure in a `try`", 0 - 1, "", 0 - 1, "")
+        } elif f.nfn >= FL_MAX_FNS {
+            fl_fail(f, name, "too many functions that fail", 0 - 1, "", 0 - 1, "")
+        } else {
+            let row: ptr<i32> = f.fns + f.nfn * FL_W
+            row[0] = name
+            row[1] = tlo
+            row[2] = thi
+            let close: i32 = sg_match(s, word + 1)
+            let mut count: i32 = 0
+            let mut j: i32 = word + 2
+            while j < close {
+                if sg_is(s, j, TOK_IDENT) {
+                    if count < 8 {
+                        row[4 + count] = j
+                    }
+                    count = count + 1
+                } elif not sg_is(s, j, TOK_COMMA) {
+                    fl_fail(f, j, "`fails { }` takes the names of types", 0 - 1, "", 0 - 1, "")
+                }
+                j = j + 1
+            }
+            if count < 1 or count > 8 or not sg_is(s, close + 1, TOK_LBRACE) {
+                fl_fail(f, word, "`fails { }` takes from 1 to 8 types and stands before the body", 0 - 1, "", 0 - 1, "")
+            } else {
+                row[3] = count
+                row[12] = close + 1
+                row[13] = sg_match(s, close + 1)
+                row[14] = word
+                f.nfn = f.nfn + 1
+            }
+        }
+    }
+}
+
+# Mark each `?` on a call of a function that fails, and refuse a call whose
+# result is dropped.
+function fl_calls(f: ptr<Fl>) {
+    let s: ptr<Sg> = f.s
+    let mut k: i32 = 0
+    while k < s.count and s.bad == 0 {
+        let at: i32 = k
+        k = k + 1
+        if not sg_is(s, at, TOK_IDENT) or not sg_is(s, at + 1, TOK_LPAREN) or sg_kw(s, at - 1, KW_FUNCTION) or sg_is(s, at - 1, TOK_DOT) {
+            continue
+        }
+        let g: i32 = fl_find(f, at)
+        if g < 0 {
+            continue
+        }
+        let close: i32 = sg_match(s, at + 1)
+        if close < 0 {
+            continue
+        }
+        if not sg_is(s, close + 1, TOK_QUESTION) {
+            if fl_starts(f, at) and fl_ends(f, close + 1) {
+                fl_fail(f, at, "a call of `", at, "` can fail: add `?`, or match its result", 0 - 1, "")
+            }
+            continue
+        }
+        let q: i32 = close + 1
+        let mut start: i32 = 0 - 1
+        let p: i32 = at - 1
+        if sg_kw(s, p, KW_RETURN) {
+            start = p
+        } elif sg_is(s, p, TOK_EQ) {
+            let mut j: i32 = p - 1
+            while j >= 0 and start < 0 and not sg_is(s, j, TOK_LBRACE) and not sg_is(s, j, TOK_RBRACE) {
+                if sg_kw(s, j, KW_LET) {
+                    start = j
+                } elif fl_starts(f, j) {
+                    start = j
+                }
+                j = j - 1
+            }
+        } elif fl_starts(f, at) {
+            start = at
+        }
+        if start < 0 or not fl_ends(f, q + 1) {
+            fl_fail(f, q, "`?` on a call of `", at, "` goes at the end of a `let`, an assignment, a `return` or a statement", 0 - 1, "")
+            continue
+        }
+        f.stmt_q[start] = q
+        f.callee[q] = g
+        f.call_at[q] = at
+    }
+}
+
+# The name of the enum of a function with several error types.
+function fl_set_name(f: ptr<Fl>, g: i32) {
+    sg_puts(f.s, "FailsOf")
+    let name: i32 = f.fns[g * FL_W]
+    let mut i: i32 = f.s.ts[name]
+    while i < f.s.te[name] {
+        # An underscore separates type arguments in the names of instances.
+        if f.s.src[i] != 95 {
+            sg_put(f.s, f.s.src[i])
+        }
+        i = i + 1
+    }
+}
+
+function fl_tok(f: ptr<Fl>, k: i32) {
+    sg_span(f.s, f.s.ts[k], f.s.te[k])
+}
+
+# The success type of g, on the line.
+function fl_ok_type(f: ptr<Fl>, g: i32) {
+    let lo: i32 = f.fns[g * FL_W + 1]
+    if lo < 0 {
+        sg_puts(f.s, "bool")
+        return
+    }
+    let mut i: i32 = lo
+    while i < f.fns[g * FL_W + 2] {
+        if i > lo and f.s.ts[i] > f.s.te[i - 1] {
+            sg_put(f.s, 32)
+        }
+        fl_tok(f, i)
+        i = i + 1
+    }
+}
+
+function fl_result_type(f: ptr<Fl>, g: i32) {
+    sg_puts(f.s, "Result<")
+    fl_ok_type(f, g)
+    sg_puts(f.s, ", ")
+    if f.fns[g * FL_W + 3] == 1 {
+        fl_tok(f, f.fns[g * FL_W + 4])
+    } else {
+        fl_set_name(f, g)
+    }
+    sg_put(f.s, 62)
+}
+
+# Where g lists the type named by token t, or -1.
+function fl_lists(f: ptr<Fl>, g: i32, t: i32) -> i32 {
+    for i in 0 to f.fns[g * FL_W + 3] {
+        if fl_same(f, f.fns[g * FL_W + 4 + i], t) {
+            return i
+        }
+    }
+    return 0 - 1
+}
+
+function fl_temp(f: ptr<Fl>, id: i32) {
+    sg_puts(f.s, "fl__")
+    sg_int(f.s, id)
+}
+
+# `return` of cur's `Err` holding a value of the type named by token t. The
+# value is the text `fl__<id><field>`.
+function fl_pass_on(f: ptr<Fl>, k: i32, cur: i32, t: i32, id: i32, field: string) {
+    if fl_lists(f, cur, t) < 0 {
+        fl_fail(f, k, "the failure `", t, "` is not in the `fails` of `", f.fns[cur * FL_W], "`")
+        return
+    }
+    sg_puts(f.s, " return ")
+    fl_result_type(f, cur)
+    sg_puts(f.s, ".Err(")
+    let wrapped: bool = f.fns[cur * FL_W + 3] > 1
+    if wrapped {
+        fl_set_name(f, cur)
+        sg_put(f.s, 46)
+        fl_tok(f, t)
+        sg_put(f.s, 40)
+    }
+    fl_temp(f, id)
+    sg_puts(f.s, field)
+    if wrapped {
+        sg_put(f.s, 41)
+    }
+    sg_put(f.s, 41)
+}
+
+# The `let`, the call and, later, the use of the value of the `?` statement
+# at token k.
+function fl_bind_call(f: ptr<Fl>, k: i32, q: i32, cur: i32) -> i32 {
+    let id: i32 = f.temps
+    f.temps = f.temps + 1
+    sg_gap(f.s, k)
+    sg_puts(f.s, "let ")
+    fl_temp(f, id)
+    sg_puts(f.s, " = ")
+    let at: i32 = f.call_at[q]
+    let mut i: i32 = k + 1
+    while i <= at {
+        sg_newlines(f.s, i)
+        i = i + 1
+    }
+    fl_tok(f, at)
+    fl_emit(f, at + 1, q, cur)
+    return id
+}
+
+# What the statement at k does with the value of its call.
+function fl_use(f: ptr<Fl>, k: i32, q: i32, cur: i32, id: i32) {
+    let s: ptr<Sg> = f.s
+    let g: i32 = f.callee[q]
+    let at: i32 = f.call_at[q]
+    if sg_kw(s, k, KW_RETURN) {
+        sg_puts(s, " return ")
+        if cur >= 0 {
+            fl_result_type(f, cur)
+            sg_puts(s, ".Ok(")
+            fl_temp(f, id)
+            sg_puts(s, ".value)")
+        } else {
+            fl_temp(f, id)
+            sg_puts(s, ".value")
+        }
+        return
+    }
+    if k == at {
+        return
+    }
+    sg_put(s, 32)
+    let mut typed: bool = false
+    let mut i: i32 = k
+    while i < at - 1 {
+        if i > k and s.ts[i] > s.te[i - 1] {
+            sg_put(s, 32)
+        }
+        fl_tok(f, i)
+        if sg_is(s, i, TOK_COLON) {
+            typed = true
+        }
+        i = i + 1
+    }
+    if sg_kw(s, k, KW_LET) and not typed {
+        sg_puts(s, ": ")
+        fl_ok_type(f, g)
+    }
+    sg_puts(s, " = ")
+    fl_temp(f, id)
+    sg_puts(s, ".value")
+}
+
+# A `?` statement outside any `try`: the failure goes to the caller.
+function fl_propagate(f: ptr<Fl>, k: i32, cur: i32) -> i32 {
+    let s: ptr<Sg> = f.s
+    let q: i32 = f.stmt_q[k]
+    if cur < 0 {
+        fl_fail(f, q, "`?` passes a failure on: use it in a function that `fails`, or in `try`", 0 - 1, "", 0 - 1, "")
+        return q + 1
+    }
+    let g: i32 = f.callee[q]
+    let id: i32 = fl_bind_call(f, k, q, cur)
+    sg_puts(s, " if not ")
+    fl_temp(f, id)
+    sg_puts(s, ".is_ok {")
+    let count: i32 = f.fns[g * FL_W + 3]
+    if count == 1 {
+        fl_pass_on(f, q, cur, f.fns[g * FL_W + 4], id, ".Err_0")
+    } else {
+        sg_puts(s, " match ")
+        fl_temp(f, id)
+        sg_puts(s, ".Err_0 {")
+        for i in 0 to count {
+            let t: i32 = f.fns[g * FL_W + 4 + i]
+            sg_put(s, 32)
+            fl_set_name(f, g)
+            sg_put(s, 46)
+            fl_tok(f, t)
+            sg_put(s, 40)
+            fl_temp(f, id)
+            sg_puts(s, "_e) => {")
+            fl_pass_on(f, q, cur, t, id, "_e")
+            sg_puts(s, " }")
+        }
+        sg_puts(s, " }")
+    }
+    sg_puts(s, " }")
+    fl_use(f, k, q, cur, id)
+    return q + 1
+}
+
+function fl_read_catch(f: ptr<Fl>, arms: ptr<Catch>, open: i32) {
+    let s: ptr<Sg> = f.s
+    let close: i32 = sg_match(s, open)
+    arms.count = 0
+    let mut j: i32 = open + 1
+    while j < close and s.bad == 0 {
+        if sg_is(s, j, TOK_COMMA) {
+            j = j + 1
+            continue
+        }
+        let name: i32 = j
+        let mut bind: i32 = 0 - 1
+        j = j + 1
+        if sg_is(s, j, TOK_LPAREN) and sg_is(s, j + 2, TOK_RPAREN) {
+            bind = j + 1
+            j = j + 3
+        }
+        if not sg_word(s, j, "=>") or not sg_is(s, j + 1, TOK_LBRACE) or arms.count >= FL_MAX_ARMS {
+            fl_fail(f, name, "an arm of `catch` is `Type => { }`, `Type(name) => { }` or `_ => { }`", 0 - 1, "", 0 - 1, "")
+            return
+        }
+        let n: i32 = arms.count
+        arms.name[n] = name
+        arms.bind[n] = bind
+        arms.open[n] = j + 1
+        arms.used[n] = false
+        arms.count = n + 1
+        j = sg_match(s, j + 1) + 1
+    }
+}
+
+# The arm for the type named by token t, else the `_` arm, else -1.
+function fl_arm(f: ptr<Fl>, arms: ptr<Catch>, t: i32) -> i32 {
+    for i in 0 to arms.count {
+        if fl_same(f, arms.name[i], t) {
+            return i
+        }
+    }
+    for i in 0 to arms.count {
+        if sg_word(f.s, arms.name[i], "_") {
+            return i
+        }
+    }
+    return 0 - 1
+}
+
+# The block of an arm, on the line: it is written once for each call.
+function fl_arm_body(f: ptr<Fl>, arms: ptr<Catch>, a: i32, cur: i32) {
+    arms.used[a] = true
+    let open: i32 = arms.open[a]
+    let flat: i32 = f.s.flat
+    f.s.flat = 1
+    fl_emit(f, open + 1, sg_match(f.s, open), cur)
+    f.s.flat = flat
+}
+
+# The `else` of a call in a `try`: the failure goes to its `catch` arm.
+function fl_catch(f: ptr<Fl>, q: i32, cur: i32, id: i32, arms: ptr<Catch>) {
+    let s: ptr<Sg> = f.s
+    let g: i32 = f.callee[q]
+    let count: i32 = f.fns[g * FL_W + 3]
+    if count > 1 {
+        sg_puts(s, " match ")
+        fl_temp(f, id)
+        sg_puts(s, ".Err_0 {")
+    }
+    for i in 0 to count {
+        let t: i32 = f.fns[g * FL_W + 4 + i]
+        let a: i32 = fl_arm(f, arms, t)
+        if a < 0 and (cur < 0 or fl_lists(f, cur, t) < 0) {
+            fl_fail(f, q, "the `catch` has no arm for `", t, "`, which `", f.call_at[q], "` fails with")
+            return
+        }
+        let named: bool = a >= 0 and arms.bind[a] >= 0 and not sg_word(s, arms.name[a], "_")
+        if count > 1 {
+            sg_put(s, 32)
+            fl_set_name(f, g)
+            sg_put(s, 46)
+            fl_tok(f, t)
+            sg_put(s, 40)
+            if named {
+                fl_tok(f, arms.bind[a])
+            } elif a < 0 {
+                fl_temp(f, id)
+                sg_puts(s, "_e")
+            } else {
+                sg_put(s, 95)
+            }
+            sg_puts(s, ") => {")
+        } elif named {
+            sg_puts(s, " let ")
+            fl_tok(f, arms.bind[a])
+            sg_puts(s, ": ")
+            fl_tok(f, t)
+            sg_puts(s, " = ")
+            fl_temp(f, id)
+            sg_puts(s, ".Err_0 ")
+        }
+        if a >= 0 {
+            fl_arm_body(f, arms, a, cur)
+        } else {
+            fl_pass_on(f, q, cur, t, id, if count > 1 { "_e" } else { ".Err_0" })
+        }
+        if count > 1 {
+            sg_puts(s, " }")
+        }
+    }
+    if count > 1 {
+        sg_puts(s, " }")
+    }
+}
+
+# The statements of a `try` from token lo. A call with `?` runs the rest of
+# the block when it succeeds and the `catch` when it fails.
+function fl_try_body(f: ptr<Fl>, lo: i32, upto: i32, cur: i32, arms: ptr<Catch>) {
+    let s: ptr<Sg> = f.s
+    let mut k: i32 = lo
+    while k < upto and f.stmt_q[k] < 0 {
+        k = k + 1
+    }
+    fl_emit(f, lo, k, cur)
+    if k >= upto or s.bad != 0 {
+        return
+    }
+    let q: i32 = f.stmt_q[k]
+    let id: i32 = fl_bind_call(f, k, q, cur)
+    sg_puts(s, " if ")
+    fl_temp(f, id)
+    sg_puts(s, ".is_ok {")
+    fl_use(f, k, q, cur, id)
+    fl_try_body(f, q + 1, upto, cur, arms)
+    sg_puts(s, " } else {")
+    fl_catch(f, q, cur, id, arms)
+    sg_puts(s, " }")
+}
+
+# `try { } catch { }` at token k. Returns the token after it.
+function fl_try(f: ptr<Fl>, k: i32, cur: i32) -> i32 {
+    let s: ptr<Sg> = f.s
+    let close: i32 = sg_match(s, k + 1)
+    let end: i32 = sg_match(s, close + 2)
+    if end < 0 {
+        fl_fail(f, k, "`try` has no end", 0 - 1, "", 0 - 1, "")
+        return s.count
+    }
+    # A `?` inside a nested block could not leave the `try`.
+    let mut depth: i32 = 0
+    let mut i: i32 = k + 2
+    while i < close {
+        if sg_word(s, i, "try") and sg_is(s, i + 1, TOK_LBRACE) {
+            let inner: i32 = sg_match(s, i + 1)
+            i = sg_match(s, inner + 2) + 1
+            if i <= 0 {
+                i = close
+            }
+            continue
+        }
+        if sg_is(s, i, TOK_LBRACE) {
+            depth = depth + 1
+        } elif sg_is(s, i, TOK_RBRACE) {
+            depth = depth - 1
+        }
+        if depth > 0 and f.stmt_q[i] >= 0 {
+            fl_fail(f, i, "in `try`, a call with `?` stands at the top level of the block", 0 - 1, "", 0 - 1, "")
+            return s.count
+        }
+        i = i + 1
+    }
+    let mut arms: Catch
+    fl_read_catch(f, &arms, close + 2)
+    if s.bad != 0 {
+        return s.count
+    }
+    sg_gap(s, k)
+    sg_puts(s, "if true {")
+    fl_try_body(f, k + 2, close, cur, &arms)
+    sg_gap(s, close)
+    sg_put(s, 125)
+    # The lines of the `catch`, whose arms were copied to the calls.
+    let mut c: i32 = s.te[close]
+    while c < s.te[end] {
+        if s.src[c] == 10 {
+            sg_put(s, 10)
+        }
+        c = c + 1
+    }
+    for a in 0 to arms.count {
+        if not arms.used[a] and not sg_word(s, arms.name[a], "_") {
+            fl_fail(f, arms.name[a], "`catch` names `", arms.name[a], "`, which nothing in the `try` fails with", 0 - 1, "")
+        }
+    }
+    return end + 1
+}
+
+# A function that fails, at its `function` word. Returns the token after it.
+function fl_function(f: ptr<Fl>, k: i32, g: i32) -> i32 {
+    let s: ptr<Sg> = f.s
+    let lo: i32 = f.fns[g * FL_W + 1]
+    let open: i32 = f.fns[g * FL_W + 12]
+    let close: i32 = f.fns[g * FL_W + 13]
+    let word: i32 = f.fns[g * FL_W + 14]
+    # Up to the parameters' `)`.
+    let mut params: i32 = k + 2
+    while not sg_is(s, params, TOK_LPAREN) {
+        params = params + 1
+    }
+    let shut: i32 = sg_match(s, params)
+    let mut i: i32 = k
+    while i <= shut {
+        sg_gap(s, i)
+        fl_tok(f, i)
+        i = i + 1
+    }
+    sg_puts(s, " -> ")
+    fl_result_type(f, g)
+    i = shut + 1
+    if lo >= 0 {
+        i = f.fns[g * FL_W + 2]
+    }
+    while i < word {
+        sg_gap(s, i)
+        fl_tok(f, i)
+        i = i + 1
+    }
+    while i <= open {
+        sg_newlines(s, i)
+        i = i + 1
+    }
+    sg_puts(s, " {")
+    fl_emit(f, open + 1, close, g)
+    if lo < 0 {
+        sg_puts(s, " return ")
+        fl_result_type(f, g)
+        sg_puts(s, ".Ok(true)")
+    }
+    sg_gap(s, close)
+    sg_put(s, 125)
+    return close + 1
+}
+
+# The enum of each function with several error types. `enum` starts a line,
+# and these lines follow the file's own, which keep their numbers.
+function fl_enums(f: ptr<Fl>) {
+    let s: ptr<Sg> = f.s
+    for g in 0 to f.nfn {
+        let count: i32 = f.fns[g * FL_W + 3]
+        if count < 2 {
+            continue
+        }
+        sg_puts(s, "\nenum ")
+        fl_set_name(f, g)
+        sg_puts(s, " { ")
+        for n in 0 to count {
+            let t: i32 = f.fns[g * FL_W + 4 + n]
+            if n > 0 {
+                sg_puts(s, ", ")
+            }
+            fl_tok(f, t)
+            sg_put(s, 40)
+            fl_tok(f, t)
+            sg_put(s, 41)
+        }
+        sg_puts(s, " }\n")
+    }
+}
+
+# Write tokens [lo, upto), each after its gap, as code of function cur, or of
+# a function that does not fail when cur is -1.
+function fl_emit(f: ptr<Fl>, lo: i32, upto: i32, cur: i32) {
+    let s: ptr<Sg> = f.s
+    # Up to here the code is a lambda's, whose `return` is its own.
+    let mut lambda: i32 = 0 - 1
+    let mut k: i32 = lo
+    while k < upto and s.bad == 0 {
+        let here: i32 = if k <= lambda { 0 - 1 } else { cur }
+        if sg_kw(s, k, KW_FUNCTION) {
+            let g: i32 = fl_find(f, k + 1)
+            if g >= 0 and f.fns[g * FL_W] == k + 1 {
+                k = fl_function(f, k, g)
+                continue
+            }
+        }
+        if sg_word(s, k, "try") and sg_is(s, k + 1, TOK_LBRACE) {
+            let close: i32 = sg_match(s, k + 1)
+            if close > 0 and sg_word(s, close + 1, "catch") and sg_is(s, close + 2, TOK_LBRACE) {
+                k = fl_try(f, k, here)
+                continue
+            }
+        }
+        if f.stmt_q[k] >= 0 {
+            k = fl_propagate(f, k, here)
+            continue
+        }
+        if sg_is(s, k, TOK_ARROW) and (sg_is(s, k - 1, TOK_BAR) or sg_is(s, k - 1, TOK_BARBAR)) {
+            let mut b: i32 = k
+            while b < s.count and not sg_is(s, b, TOK_LBRACE) {
+                b = b + 1
+            }
+            lambda = sg_match(s, b)
+        }
+        if here >= 0 and sg_kw(s, k, KW_RETURN) {
+            let bare: bool = sg_is(s, k + 1, TOK_RBRACE) or sg_newline_before(s, k + 1)
+            let end: i32 = if bare { k + 1 } else { sg_expr_end(s, k + 1) }
+            sg_gap(s, k)
+            sg_puts(s, "return ")
+            fl_result_type(f, here)
+            sg_puts(s, ".Ok(")
+            if bare {
+                sg_puts(s, "true")
+            } else {
+                fl_emit(f, k + 1, end, here)
+            }
+            sg_put(s, 41)
+            k = end
+            continue
+        }
+        if here >= 0 and sg_word(s, k, "fail") and sg_is(s, k + 1, TOK_IDENT) and fl_starts(f, k) and not sg_newline_before(s, k + 1) {
+            let end: i32 = sg_expr_end(s, k + 1)
+            let several: bool = f.fns[here * FL_W + 3] > 1
+            let which: i32 = fl_lists(f, here, k + 1)
+            if several and which < 0 {
+                fl_fail(f, k, "`", f.fns[here * FL_W], "` fails with several types, so name one: `fail Type { ... }`", 0 - 1, "")
+                return
+            }
+            sg_gap(s, k)
+            sg_puts(s, "return ")
+            fl_result_type(f, here)
+            sg_puts(s, ".Err(")
+            if several {
+                fl_set_name(f, here)
+                sg_put(s, 46)
+                fl_tok(f, k + 1)
+                sg_put(s, 40)
+            }
+            fl_emit(f, k + 1, end, here)
+            if several {
+                sg_put(s, 41)
+            }
+            sg_put(s, 41)
+            k = end
+            continue
+        }
+        sg_gap(s, k)
+        fl_tok(f, k)
+        k = k + 1
+    }
+}
+
+# 1 when the text has `fails` or `catch` to rewrite.
+function fl_used(s: ptr<Sg>) -> bool {
+    for k in 0 to s.count {
+        if (sg_word(s, k, "fails") or sg_word(s, k, "catch")) and sg_is(s, k + 1, TOK_LBRACE) {
+            return true
+        }
+    }
+    return false
+}
+
+# Rewrite the typed failures of src[0, n) in place. Returns the new length,
+# or -1 after printing why.
+export function flowc_fails_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut s: Sg = sg_lex(src, n, cap)
+    if not fl_used(&s) {
+        sg_free(&s)
+        return n
+    }
+    let room: i64 = ((s.count + 1) as i64) * 4
+    let mut f: Fl = Fl { s: &s, fns: malloc((FL_MAX_FNS * FL_W * 4) as i64) as ptr<i32>, nfn: 0, stmt_q: malloc(room) as ptr<i32>, callee: malloc(room) as ptr<i32>, call_at: malloc(room) as ptr<i32>, temps: 0 }
+    for i in 0 to s.count {
+        f.stmt_q[i] = 0 - 1
+    }
+    fl_headers(&f)
+    let mut sum: bool = false
+    for k in 0 to s.count {
+        if sg_kw(&s, k, KW_IMPORT) and sg_word(&s, k + 1, "std") and sg_word(&s, k + 3, "sum") {
+            sum = true
+        }
+    }
+    if f.nfn > 0 and not sum {
+        fl_fail(&f, f.fns[0], "`fails` needs `import std.sum`", 0 - 1, "", 0 - 1, "")
+    }
+    fl_calls(&f)
+    s.out = malloc(cap as i64)
+    fl_emit(&f, 0, s.count, 0 - 1)
+    sg_gap(&s, s.count)
+    fl_enums(&f)
+    let len: i32 = sg_commit(&s, "flowc: `fails` expansion overflowed the source buffer")
+    free(f.fns as ptr<u8>)
+    free(f.stmt_q as ptr<u8>)
+    free(f.callee as ptr<u8>)
+    free(f.call_at as ptr<u8>)
+    sg_free(&s)
+    return len
+}
