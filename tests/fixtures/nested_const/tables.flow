@@ -1,0 +1,2 @@
+# A table for tests/lang/test_const_nested_array.flow.
+export const IMPORTED: array<array<i32, 2>, 2> = [[21, 22], [23, 24]]
