@@ -6,6 +6,7 @@ on:
     branches: [main, master]
     paths:
       - 'CHANGELOG.md'
+      - 'changelog/**'
       - 'docs/project/CHANGELOG.md'
       - 'VERSION'
       - 'tools/flow_cli/**'
@@ -16,6 +17,7 @@ on:
     branches: [main, master]
     paths:
       - 'CHANGELOG.md'
+      - 'changelog/**'
       - 'docs/project/CHANGELOG.md'
       - 'VERSION'
       - 'tools/flow_cli/**'

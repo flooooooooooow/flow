@@ -2,6 +2,8 @@
 
 All notable changes to FLOW will be documented in this file.
 
+Changes since the last release are also in `changelog/` in the repository, one file each.
+
 ## Unreleased
 
 - `std.byte_dfa`: a search starts from the part of the pattern that says the most, such as `ms=[89]` in

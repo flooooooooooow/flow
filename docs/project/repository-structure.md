@@ -19,6 +19,7 @@ and CI.
 | `scripts/tools/` | Flow programs behind repository checks and automation, one per `scripts/tools/<name>/main.flow`, built and run by `flow tool <name>` |
 | `scripts/` | Thin shell entry points, release and CI glue |
 | `docs/` | User, language, research and project documentation |
+| `changelog/` | One entry file per visible change since the last release; `flow tool prepare_release` moves them into `docs/project/CHANGELOG.md` |
 | `docs/generated/` | Reproducibly generated documentation data |
 | `build/` | Disposable local build output, never a source of truth |
 | `.github/` | GitHub CI, templates, ownership and repository automation |

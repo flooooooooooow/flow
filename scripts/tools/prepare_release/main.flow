@@ -6,7 +6,8 @@
 #       --notes .github/releases/1.0.2.md [--root DIR]
 #
 # Steps: bump the canonical version with `flow tool sync_version`, add the
-# notes body to docs/project/CHANGELOG.md under "## Unreleased", rewrite the
+# notes body to docs/project/CHANGELOG.md under "## Unreleased", move the
+# entries in changelog/ into that release, rewrite the
 # current release paragraph and the release-history table in CHANGELOG.md,
 # then verify with `flow tool sync_version --check` and
 # `flow tool changelog_check`, all run through the root's own ./flow.
@@ -19,10 +20,12 @@
 import .text { ft_out, ft_outln, ft_err, ft_errln, ft_eq, ft_len, ft_byte, ft_at, ft_starts, ft_find, ft_contains, ft_slice, ft_from, ft_replace, ft_repr, ft_read_file, ft_write_file, ft_itoa, ft_list_new, ft_list_push, ft_list_len, ft_list_get, StrList }
 import .unicode { uc_strip, uc_decode, uc_is_space }
 import .mdtext { md_splitlines }
+import .changelog { cl_files, cl_problem, cl_fold }
 import .proc { pr_quote, pr_run, pr_resolve }
 
 extern {
     function getenv(name: string) -> string
+    function unlink(path: string) -> i32
 }
 
 const PROG: string = "flow tool prepare_release"
@@ -113,9 +116,9 @@ extern {
 
 function read_notes(path: string) -> ptr<Notes> {
     let nt: ptr<Notes> = malloc(24) as ptr<Notes>
-    nt[0].headline = null
-    nt[0].body = null
-    nt[0].error = null
+    nt[0].headline = null as string
+    nt[0].body = null as string
+    nt[0].error = null as string
     let raw: string = ft_read_file(path)
     if raw as ptr<u8> == null {
         nt[0].error = "[Errno 2] No such file or directory: " + ft_repr(path)
@@ -259,14 +262,38 @@ function update_detailed_changelog(root: string, version: string, date: string, 
     if ft_contains(text, heading) {
         return 0
     }
-    let marker: string = "## Unreleased\n"
-    let at: i32 = ft_find(text, marker, 0)
-    if at < 0 {
+    let files: ptr<StrList> = cl_files(root)
+    let mut entries: string = ""
+    let mut i: i32 = 0
+    while i < ft_list_len(files) {
+        let file: string = ft_list_get(files, i)
+        let item: string = ft_read_file(root + "/" + file)
+        let problem: string = cl_problem(file, item)
+        if ft_len(problem) > 0 {
+            return fail(file + ": " + problem)
+        }
+        entries = entries + item
+        i = i + 1
+    }
+    let page: string = cl_fold(text, entries)
+    if page as ptr<u8> == null {
         return fail("docs/project/CHANGELOG.md has no Unreleased section")
     }
+    let marker: string = "## Unreleased\n"
+    let at: i32 = ft_find(page, marker, 0)
     let entry: string = heading + "\n\n" + rstrip_ws(body) + "\n"
-    let out: string = ft_slice(text, 0, at) + marker + "\n" + entry + "\n" + ft_from(text, at + ft_len(marker))
-    let _w: bool = ft_write_file(path, out)
+    let out: string = ft_slice(page, 0, at) + marker + "\n" + entry + "\n" + ft_from(page, at + ft_len(marker))
+    # The entries go only once the page that holds them is written.
+    if ft_write_file(path, out) == false {
+        return fail("cannot write " + path)
+    }
+    i = 0
+    while i < ft_list_len(files) {
+        if unlink(root + "/" + ft_list_get(files, i)) != 0 {
+            return fail("cannot remove " + ft_list_get(files, i))
+        }
+        i = i + 1
+    }
     return 0
 }
 

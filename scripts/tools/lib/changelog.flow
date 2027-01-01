@@ -1,0 +1,103 @@
+# Changelog entries: one Markdown file per change, in changelog/.
+#
+# A pull request adds a file, so two of them do not edit the same lines of
+# docs/project/CHANGELOG.md. prepare_release moves the entries into that page.
+
+import .text { ft_eq, ft_len, ft_ends, ft_starts, ft_find, ft_from, ft_slice, ft_byte, ft_basename, ft_read_file, ft_split_lines, ft_list_new, ft_list_push, ft_list_len, ft_list_get, ft_list_sort, StrList }
+import .repo { rp_capture_in }
+
+export const CL_DIR: string = "changelog"
+export const CL_MARKER: string = "## Unreleased\n"
+
+# The entry files below `root`, sorted, as paths from `root`. The README that
+# explains the folder is left out.
+export function cl_files(root: string) -> ptr<StrList> {
+    let out: ptr<StrList> = ft_list_new()
+    let argv: ptr<StrList> = ft_list_new()
+    ft_list_push(argv, "find")
+    ft_list_push(argv, CL_DIR)
+    ft_list_push(argv, "-type")
+    ft_list_push(argv, "f")
+    let text: string = rp_capture_in(root, argv)
+    if text as ptr<u8> == null {
+        return out
+    }
+    let found: ptr<StrList> = ft_split_lines(text)
+    let mut i: i32 = 0
+    while i < ft_list_len(found) {
+        let path: string = ft_list_get(found, i)
+        if ft_len(path) > 0 and ft_eq(path, CL_DIR + "/README.md") == false {
+            ft_list_push(out, path)
+        }
+        i = i + 1
+    }
+    ft_list_sort(out)
+    return out
+}
+
+function name_ok(path: string) -> bool {
+    let name: string = ft_basename(path)
+    if ft_eq(path, CL_DIR + "/" + name) == false or ft_ends(name, ".md") == false or ft_len(name) < 4 {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < ft_len(name) {
+        let c: i32 = ft_byte(name, i)
+        let letter: bool = c >= 97 and c <= 122
+        let digit: bool = c >= 48 and c <= 57
+        if letter == false and digit == false and c != 45 and c != 46 {
+            return false
+        }
+        i = i + 1
+    }
+    return ft_byte(name, 0) != 46
+}
+
+# What is wrong with the entry at `path` holding `text`, or "".
+export function cl_problem(path: string, text: string) -> string {
+    if name_ok(path) == false {
+        return "the name must be lower-case letters, digits and hyphens, ending in .md, directly in " + CL_DIR + "/"
+    }
+    if text as ptr<u8> == null {
+        return "cannot be read"
+    }
+    if ft_starts(text, "- ") == false {
+        return "must start with \"- \""
+    }
+    if ft_ends(text, "\n") == false {
+        return "must end with a newline"
+    }
+    let lines: ptr<StrList> = ft_split_lines(text)
+    let mut i: i32 = 0
+    while i < ft_list_len(lines) {
+        let line: string = ft_list_get(lines, i)
+        if ft_starts(line, "- ") == false and ft_starts(line, "  ") == false {
+            return "every line must start with \"- \" or two spaces"
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+# `page` with the text of `entries` put at the top of its Unreleased section,
+# or null when the page has no such section.
+export function cl_fold(page: string, entries: string) -> string {
+    let at: i32 = ft_find(page, CL_MARKER, 0)
+    if at < 0 {
+        return null as string
+    }
+    if ft_len(entries) == 0 {
+        return page
+    }
+    let after: i32 = at + ft_len(CL_MARKER)
+    let mut rest: string = ft_from(page, after)
+    if ft_starts(rest, "\n") {
+        rest = ft_from(rest, 1)
+    }
+    # A list goes straight on from the entries. Anything else needs a gap.
+    let mut gap: string = ""
+    if ft_len(rest) > 0 and ft_starts(rest, "- ") == false {
+        gap = "\n"
+    }
+    return ft_slice(page, 0, after) + "\n" + entries + gap + rest
+}

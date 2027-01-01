@@ -1,0 +1,93 @@
+# `./flow tool prepare_release` moves the entry files of changelog/ into the
+# release section of docs/project/CHANGELOG.md, and `./flow tool
+# changelog_check` refuses an entry of the wrong form.
+#
+# Both built tools run on a scratch tree whose ./flow does nothing, so the
+# real repository is not touched.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function tree() -> string { return t_tmp() + "/repo" }
+function page() -> string { return tree() + "/docs/project/CHANGELOG.md" }
+
+function setup() {
+    mkdir_p(tree() + "/docs/project")
+    mkdir_p(tree() + "/changelog")
+    write_text(tree() + "/VERSION", "9.9.9\n")
+    write_text(tree() + "/notes.md", "# A headline.\n\nThe notes.\n")
+    write_text(tree() + "/CHANGELOG.md", "**Flow 9.9.8** is current.\n\n| 9.9.8 | 2026-01-01 | Old |\n")
+    write_text(page(), "# Changelog\n\n## Unreleased\n\n- Written by hand.\n\n## [9.9.8] - 2026-01-01\n\n- Old.\n")
+    write_text(tree() + "/changelog/README.md", "How to add one.\n")
+    write_text(tree() + "/changelog/b-second.md", "- Second,\n  on two lines.\n")
+    write_text(tree() + "/changelog/a-first.md", "- First.\n")
+    write_text(tree() + "/flow", "#!/bin/sh\nexit 0\n")
+    run(t_cmd(sl_of3("chmod", "+x", tree() + "/flow")))
+}
+
+function tool(name: string) -> ptr<ProcCmd> {
+    let p: ptr<ProcCmd> = cmd(sl_of3("./flow", "tool", "--path"))
+    proc_arg(p, name)
+    cmd_cwd(p, t_root())
+    let c: ptr<ProcCmd> = cmd(sl_of1(s_chomp_all(capture(p))))
+    cmd_env(c, "FLOW_REPO_ROOT", tree())
+    return c
+}
+
+function prepare() -> i32 {
+    let c: ptr<ProcCmd> = tool("prepare_release")
+    proc_arg(c, "--version=9.9.9")
+    proc_arg(c, "--release-date=2026-02-02")
+    proc_arg(c, "--notes=notes.md")
+    return t_run(c)
+}
+
+function release_takes_the_entries() -> i32 {
+    setup()
+    if not a_eq_int(prepare(), 0, "exit status") { return T_FAIL }
+    let want: string = "## Unreleased\n\n## [9.9.9] - 2026-02-02\n\nThe notes.\n\n\n- First.\n- Second,\n  on two lines.\n- Written by hand.\n\n## [9.9.8] - 2026-01-01\n"
+    if not a_file_contains(page(), want) { return T_FAIL }
+    if not a_true("the entry files are gone", not exists(tree() + "/changelog/a-first.md") and not exists(tree() + "/changelog/b-second.md")) { return T_FAIL }
+    if not a_exists(tree() + "/changelog/README.md") { return T_FAIL }
+    # A second run leaves the page as it is.
+    let once: string = read_text(page())
+    if not a_eq_int(prepare(), 0, "second exit status") { return T_FAIL }
+    if not a_eq(read_text(page()), once, "page after a second run") { return T_FAIL }
+    return T_PASS
+}
+
+function bad_entry_stops_the_release() -> i32 {
+    setup()
+    let before: string = read_text(page())
+    write_text(tree() + "/changelog/c-bad.md", "No item here.\n")
+    if not a_eq_int(prepare(), 1, "exit status") { return T_FAIL }
+    if not a_contains(read_text(t_err()), "changelog/c-bad.md: must start with") { return T_FAIL }
+    if not a_eq(read_text(page()), before, "page") { return T_FAIL }
+    if not a_exists(tree() + "/changelog/a-first.md") { return T_FAIL }
+    return T_PASS
+}
+
+function check_names_the_bad_file() -> i32 {
+    setup()
+    prepare()
+    write_text(tree() + "/changelog/good.md", "- Good.\n")
+    if not a_eq_int(t_run(tool("changelog_check")), 0, "exit status of a good entry") { return T_FAIL }
+    write_text(tree() + "/changelog/Bad_Name.md", "- Text.\n")
+    write_text(tree() + "/changelog/heading.md", "- Text.\n## Heading\n")
+    if not a_eq_int(t_run(tool("changelog_check")), 1, "exit status") { return T_FAIL }
+    if not a_contains(read_text(t_err()), "changelog/Bad_Name.md: the name") { return T_FAIL }
+    if not a_contains(read_text(t_err()), "changelog/heading.md: every line") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("changelog_entries")
+    t_start()
+    t_end("release_takes_the_entries", release_takes_the_entries())
+    t_start()
+    t_end("bad_entry_stops_the_release", bad_entry_stops_the_release())
+    t_start()
+    t_end("check_names_the_bad_file", check_names_the_bad_file())
+    t_done()
+    return 0
+}
