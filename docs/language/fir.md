@@ -56,7 +56,13 @@ sums `h[p+k*L]*x[j-k]` over `k`. No gain is applied. The state has
 | `split` | Circular state read as two contiguous spans. |
 | `mirror` | Doubled circular state read as one contiguous span. |
 | `block` | Taps read `x` directly. No delay line. |
-| `fft` | Overlap-save. `relaxed` only, up to 1024 taps. |
+| `fft` | Overlap-save on real input, two blocks to a transform. `relaxed` only, up to 1024 taps. |
+| `ola` | Overlap-add. `relaxed` only, up to 1024 taps. Never chosen. |
+| `transposed` | The state of the loop is the partial sums. `relaxed` only. Never chosen. |
+
+The twiddles of `fft` and `ola` are computed by the compiler and kept as
+tables in the program. In every form `z` holds past inputs, so the forms can
+be swapped between builds.
 
 In `block` at rate 1, a step computes `4*sums` outputs as the lanes of `sums`
 vectors of four. Every lane adds its taps in the plain order. `sums=` is 1 to
@@ -77,9 +83,19 @@ Kernels of up to 16 taps are written as straight lines. Longer ones loop.
 A step holds two vectors below 16 taps and four from 16. The measured costs
 are in `docs/project/dsp-lowering-benchmarks.md`.
 
-The choice depends only on the tap count and the options. It reads no target
-information. `form=` forces a form and `form=plain` opts out.
-`FLOW_FIR_REMARKS=1` prints the choice and why.
+The choice depends only on the tap count and the options. The compiler reads
+no information about the target. `form=` forces a form and `form=plain` opts
+out.
+
+Two options describe the program's use, and change the choice:
+
+- `block=N`, the samples a call usually has. Below 4096 a long relaxed filter
+  stays on `block`. At 64 or less a step holds two vectors.
+- `memory=B`, the most stack in bytes the filter may use. A form whose buffers
+  do not fit is passed over, down to `plain`.
+
+`FLOW_FIR_REMARKS=1` prints the choice, why, and the bytes of state and stack.
+`FLOW_DSP_DUMP=1` prints the Flow the declarations became.
 
 ### Recognised loops
 
@@ -115,22 +131,82 @@ Each section has `b0, b1, b2, a1, a2`, with `a0 = 1`, and feeds the next:
 Give five literals a section, or `coeffs=` with `sections=`. At most 64.
 Coefficients in a pointer are read once for each call.
 
+Literal sections must be stable: both poles inside the unit circle, which is
+`|a2| < 1` and `|a1| < 1 + a2`. `unstable` accepts one that is not.
+Coefficients in a pointer are not checked.
+
 `form=` is the structure. It fixes the rounding and the meaning of the state,
 so the compiler does not change it: `df2t` (default, `s1, s2` a section),
-`df1` (`x1, x2, y1, y2`) or `df2` (`w1, w2`). Nothing checks that a filter is
-stable.
+`df1` (`x1, x2, y1, y2`) or `df2` (`w1, w2`).
 
 `order=sample` passes each sample through every section. `order=section` runs
 each section over the block, and falls back to `sample` when `x` and `y`
 partly overlap. The results are equal. The default is `sample` up to 4
 sections.
 
+## Banks
+
+`@fir_bank(channels=C, ...)` and `@biquad_bank(channels=C, ...)` run one
+filter on `C` interleaved channels, 2 to 64: sample `i` of channel `c` is
+`x[i*C + c]`, and `n` counts samples of each channel. Four channels are the
+lanes of one vector. Each channel has the bits of the mono filter. `x` and `y`
+are the same buffer or apart.
+
+A FIR bank's state holds `(T-1)*C` elements, entry `j` of channel `c` at
+`j*C + c`. A biquad bank's holds element `j` of section `s` at
+`(s*m + j)*C + c`, where `m` is the elements a section has.
+
+## Fixed point
+
+`@fir_fixed(q=15, ...)` takes `ptr<i16>` state, input and output, and `q=31`
+takes `ptr<i32>`. Taps are literals from -1.0 to 1.0, rounded to the nearest
+multiple of `2^-q`. The sum is kept in `i64`, rounded to nearest once and
+saturated. `q=15` products are exact. `q=31` drops the low 16 bits of each.
+
+Against the same filter in real arithmetic, the error in output steps is at
+most `0.5`, plus half a step for each tap from rounding the taps, plus
+`T/32768` for `q=31`.
+
+## Oscillator
+
+```
+@oscillator
+function tone(z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+```
+
+`x[i]` is the frequency in cycles a sample, below 2^62 in size. `z[0]` is the
+phase in cycles. `y[i] = sin(2*pi*phase)`, then the phase advances and wraps.
+`@oscillator(relaxed)` uses a polynomial of degree 11 in place of `sin`,
+within `3e-7` of it for `f32` and `6e-8` for `f64`.
+
+## Chains
+
+```
+@chain(first, second)
+function both(za: ptr<f32>, zb: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+```
+
+The result is `second(first(x))`, computed 256 samples at a time through a
+stack buffer, so no buffer of the block's length lies between them. Both are
+filters of the shape `(z, x, y, n)`. With strict filters the bits are those of
+the two calls.
+
 ## Rounding
 
-The default is strict: no reassociation and no removed terms. The C build may
-fuse a multiply and an add, as it does for a hand written loop.
+The default is strict. Every product and every sum is rounded on its own, no
+sum is reordered and no term is removed. The compiler names each product so
+that no C compiler and no backend fuses it with a sum. The forms then give the
+same bits, and so do x86-64 and AArch64, C and MLIR. Building the C with
+`-ffp-contract=fast` or `-ffast-math` gives this up. A recognised loop is
+lowered the same way, so on a target that fused the loop as written the two
+differ by that rounding.
 
-`relaxed` allows three changes to a FIR filter. Equal or opposite mirrored
+A relaxed filter may be fused and reordered. For inputs in `[-1, 1]` the
+tests hold the `transposed` form within `T * 1.2e-7 * sum|h|` of `plain`, and
+`fft` and `ola` within `64 * 1.2e-7 * sum|h|`, for `f32` at 33 taps. These are
+measured budgets for that case and are no proof for other lengths.
+
+`relaxed` allows more to a FIR filter. Equal or opposite mirrored
 literal taps share one multiply, and zero taps are dropped (straight line
 kernels, up to 64 taps). `fft` becomes available. Results may differ in
 rounding, and for NaN, infinity and signed zero. An `fft` filter spreads a
@@ -138,6 +214,8 @@ non-finite input over its whole transform.
 
 ## Limits
 
-Mono only. No fixed point, no FFT as an operation of its own, no oscillators.
+No FFT as an operation of its own. Banks have one form. Fixed point has one
+form and FIR only. Filters use raw pointers, so nothing checks the length of a
+buffer, and no alignment is assumed.
 See `docs/project/dsp-lowering-inventory.md`, and
 `docs/project/adding-a-dsp-operation.md` to add a form.
