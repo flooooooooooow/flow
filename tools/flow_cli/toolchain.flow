@@ -1695,11 +1695,32 @@ function target_flags() -> ptr<ProcStrs> {
 # `ll` itself when that clang is missing or fails. LLVM's text is only sure to be
 # read by the same LLVM: Apple's clang refuses `float 3.333300e-03`, which LLVM 23
 # prints for an f32.
+# mlir_ll_object with the IR compiled in cached groups, joined into the one
+# object the link expects. False when any step fails.
+function split_object(clang: string, ll: string, object: string) -> bool {
+    let cflags: ptr<ProcStrs> = sl_of1("-O" + env_or("FLOW_OPT_LEVEL", "2"))
+    sl_extend(cflags, COLLECTED_CFLAGS)
+    sl_extend(cflags, target_flags())
+    sl_push2(cflags, "-fno-omit-frame-pointer", "-Wno-override-module")
+    let objects: ptr<ProcStrs> = split_compile(TC_LLVM, cache_dir("flowc_split"), cflags, ll)
+    if objects == null {
+        errln("flow: split build failed, compiling the IR whole")
+        return false
+    }
+    let join: ptr<ProcStrs> = sl_of3(clang, "-nostdlib", "-r")
+    sl_extend(join, objects)
+    sl_push2(join, "-o", object)
+    return run_argv(join) == 0
+}
+
 function mlir_ll_object(ll: string, object: string) -> string {
     resolve_llvm_path()
     let own: string = TC_LLVM + "/clang"
     if s_len(TC_LLVM) == 0 or not is_exec(own) {
         return ll
+    }
+    if s_eq(env("FLOW_SPLIT_BUILD"), "1") and split_object(own, ll, object) {
+        return object
     }
     let a: ptr<ProcStrs> = sl_of3(own, "-c", "-O" + env_or("FLOW_OPT_LEVEL", "2"))
     sl_extend(a, COLLECTED_CFLAGS)
