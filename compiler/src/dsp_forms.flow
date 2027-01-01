@@ -17,7 +17,8 @@
 import .fir_lower {
     FirGen, fir_put, fir_puts, fir_span, fir_int, fir_num, fir_x, fir_y, fir_z, fir_n,
     fir_tpl, fir_skip, fir_word_end, fir_word_is, fir_items, fir_ptr_elem, fir_header,
-    fir_run, fir_newlines, fir_fail, fir_swap, fir_unit_literal, fir_dsp_note
+    fir_run, fir_newlines, fir_fail, fir_swap, fir_unit_literal, fir_dsp_note,
+    fir_span_guard, fir_named_elem
 }
 
 extern {
@@ -205,6 +206,7 @@ function bank_declaration(g: ptr<FirGen>, at: i32) -> i32 {
         return 0 - 1
     }
     dsp_open(g, at, head, body)
+    fir_span_guard(g, (g.taps - 1) * g.channels, g.channels, g.channels)
     fir_dsp_note(g, 1)
     dsp_taps(g)
     let whole: i32 = g.channels / 4
@@ -467,7 +469,9 @@ function chain_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     if body < 0 {
         return 0 - 1
     }
-    if g.np != 5 or fir_ptr_elem(g, 0) != (if g.is_f64 == 1 { 64 } else { 32 }) {
+    let state: string = if g.is_f64 == 1 { "span<f64>" } else { "span<f32>" }
+    let state_ok: bool = if g.spans == 1 { fir_word_is(g, g.pt_s[0], g.pt_e[0], state) == 1 or fir_named_elem(g, 0) != 0 } else { fir_ptr_elem(g, 0) == (if g.is_f64 == 1 { 64 } else { 32 }) }
+    if g.np != 5 or not state_ok {
         fir_fail(g, at, "chain", "the parameters are the two states, input, output and count")
         return 0 - 1
     }
@@ -486,6 +490,10 @@ function chain_declaration(g: ptr<FirGen>, at: i32) -> i32 {
         return 0 - 1
     }
     dsp_open(g, at, head, body)
+    if g.spans == 1 {
+        chain_spans(g, a, ae, b, be)
+        return dsp_close(g, body, brace)
+    }
     fir_tpl(g, " let mut __ft: array<$e, 256> = [0.0; 256] let mut __fat: i32 = 0 while __fat < $n { let mut __fm: i32 = 256 if __fm > $n - __fat { __fm = $n - __fat } ")
     fir_span(g, a, ae)
     fir_puts(g, "(")
@@ -494,6 +502,50 @@ function chain_declaration(g: ptr<FirGen>, at: i32) -> i32 {
     fir_span(g, b, be)
     fir_tpl(g, "($z, &__ft[0], &$y[__fat], __fm) __fat = __fat + __fm }")
     return dsp_close(g, body, brace)
+}
+
+# One 256 sample piece of signal parameter p, or of the buffer between the two
+# filters when p is -1, cast to the type of parameter `as_of`.
+function chain_piece(g: ptr<FirGen>, p: i32, as_of: i32) {
+    if p < 0 {
+        fir_puts(g, "__mid[0..__fm]")
+    } else {
+        if fir_named_elem(g, p) != 0 {
+            fir_puts(g, "__u_")
+        }
+        fir_span(g, g.pn_s[p], g.pn_e[p])
+        fir_puts(g, "[__fat..__fat + __fm]")
+    }
+    if fir_named_elem(g, as_of) != 0 {
+        fir_puts(g, " as ")
+        fir_span(g, g.pt_s[as_of], g.pt_e[as_of])
+    }
+}
+
+# A chain of filters that take spans. The buffer between them has the input's
+# type, which a filter that keeps the rate also gives its output, so the type
+# checker sees each signal under the chain's own types (#2766).
+function chain_spans(g: ptr<FirGen>, a: i32, ae: i32, b: i32, be: i32) {
+    let x: i32 = g.np - 3
+    let y: i32 = g.np - 2
+    fir_span_guard(g, 0, 1, 1)
+    fir_tpl(g, " let mut __ft: array<$e, 256> = [0.0; 256] let __mid: span<$e> = __ft[0..256] let mut __fat: i32 = 0 while __fat < $n { let mut __fm: i32 = 256 if __fm > $n - __fat { __fm = $n - __fat } ")
+    fir_span(g, a, ae)
+    fir_puts(g, "(")
+    fir_span(g, g.pn_s[0], g.pn_e[0])
+    fir_puts(g, ", ")
+    chain_piece(g, x, x)
+    fir_puts(g, ", ")
+    chain_piece(g, 0 - 1, x)
+    fir_puts(g, ", __fm) ")
+    fir_span(g, b, be)
+    fir_puts(g, "(")
+    fir_span(g, g.pn_s[1], g.pn_e[1])
+    fir_puts(g, ", ")
+    chain_piece(g, 0 - 1, x)
+    fir_puts(g, ", ")
+    chain_piece(g, y, y)
+    fir_puts(g, ", __fm) __fat = __fat + __fm }")
 }
 
 # ── The pass ──────────────────────────────────────────────────────
