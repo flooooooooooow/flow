@@ -23,7 +23,6 @@ function refused(name: string, message: string, backends: i32) -> i32 {
         t_cat(t_err())
         return T_FAIL
     }
-    # A program with imports gets no semantic checker on MLIR.
     if backends == 1 { return T_PASS }
     let mlir: ptr<ProcStrs> = sl_of3("./flow", "run", "--backend=mlir")
     sl_push(mlir, src)
@@ -41,7 +40,7 @@ function main() -> i32 {
     t_end("unknown_types", refused("unknown_types", "has unknown type 'Foo'", 2))
     t_end("unknown_underscore", refused("unknown_underscore", "has unknown type 'My_Typ'", 2))
     t_end("did_you_mean", refused("did_you_mean", "did you mean 'counter'?", 2))
-    t_end("import_missing_name", refused("import_missing_name", "'renamed' is not declared in .lib.names_lib", 1))
+    t_end("import_missing_name", refused("import_missing_name", "'renamed' is not declared in .lib.names_lib", 2))
     t_end("missing_return", refused("missing_return", "can end without a `return`", 2))
     t_end("literal_range", refused("literal_range", "The number 300 does not fit in u8", 2))
     t_end("reference_type", refused("reference_type", "`&T` is no type", 2))
@@ -50,7 +49,7 @@ function main() -> i32 {
     t_end("columns_generic_call", refused("rewrite_columns", "5:35: error: Undefined variable 'zz'", 2))
     t_end("columns_payload_match", refused("rewrite_columns", "6:76: error: Undefined variable 'yy'", 2))
     t_end("columns_both", refused("rewrite_columns", "8:47: error: Undefined variable 'ww'", 2))
-    t_end("private_name_assigned", refused("private_name_message", "immutable variable 'LIMIT'", 1))
+    t_end("private_name_assigned", refused("private_name_message", "immutable variable 'LIMIT'", 2))
     t_end("private_name_twice", refused("private_name_twice", "variable 'LIMIT' is already declared", 2))
     t_done()
     return 0
