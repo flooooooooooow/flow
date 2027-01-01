@@ -13,8 +13,9 @@ import .ast {
     AST_PARAM, AST_LET, AST_FIELD, AST_STRUCT_LIT, AST_TYPE, AST_INT,
     AST_FLOAT, AST_STRING, AST_BOOL, AST_CAST, AST_CALL, AST_IDENT,
     AST_UNARY, AST_CONST, FLOWC_AST_NODE_SIZE, AST_FIELD_ACCESS, AST_ASSIGN,
-    AST_RETURN, AST_BINOP, AST_ENUM, AST_IF_EXPR, flowc_ast_enum_of_const
+    AST_RETURN, AST_BINOP, AST_ENUM, AST_IF_EXPR, flowc_ast_enum_of_const, AST_DEPLOY
 }
+import .proof_lower { flowc_proof_erase }
 import .token { TOK_MINUS, TOK_EQEQ, TOK_NE }
 import .parser {
     flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parse_patch_paths, flowc_parser_print_error, Parser
@@ -43,7 +44,7 @@ import .sem_model { Sem, sem_new, sem_add_module }
 import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count }
 import .sem_util {
     sem_ru_build_set, sem_ru_open, sem_ru_mode_get, sem_ru_count, sem_ru_out_buf, sem_ru_out_n,
-    SEM_RU_HIT, SEM_RU_MISS, SEM_RU_UNSAFE, SEM_RU_BAD
+    SEM_RU_HIT, SEM_RU_MISS, SEM_RU_UNSAFE, SEM_RU_BAD, sem_ru_hash, sem_ru_hash_s, sem_s_itoa
 }
 import .typecheck {
     TcCtx,
@@ -5041,6 +5042,210 @@ export function flowc_resolve_unlink_from(arena: AstArena, root: i32, from: i32)
     }
 }
 
+# Emitted C reuse (#2593). A bundle writes its C one module at a time, and
+# what flowc_cgen_emit_sigs writes for a module follows from the text it is
+# given (the module, the templates and structs of earlier modules), the
+# signature table of earlier modules, the flags, the settings below and the
+# compiler. FLOWC_EMIT_REUSE=1 keeps that C under a hash of all of them and
+# reads it back on the next run. FLOWC_EMIT_REUSE=verify emits every module
+# and compares it with the stored C; a difference fails the compile. It
+# needs FLOWC_BUILD_ID, which names the compiler build. The unit is a
+# module: one edited function emits its whole module again.
+
+let mut flowc_eru_hits: i32 = 0
+let mut flowc_eru_misses: i32 = 0
+let mut flowc_eru_stale: i32 = 0
+
+# 0 off, 1 reuse, 2 verify. The explain and performance reports are printed
+# while a module is emitted, so they turn it off.
+function flowc_eru_mode() -> i32 {
+    let v: string = getenv("FLOWC_EMIT_REUSE")
+    let id: string = getenv("FLOWC_BUILD_ID")
+    if v as ptr<u8> == null or id as ptr<u8> == null or (id as ptr<u8>)[0] == 0 {
+        return 0
+    }
+    if getenv("FLOWC_EXPLAIN") as ptr<u8> != null or getenv("FLOWC_EXPLAIN_SITES") as ptr<u8> != null or getenv("FLOWC_PERF_REPORT") as ptr<u8> != null {
+        return 0
+    }
+    let p: ptr<u8> = v as ptr<u8>
+    if p[0] == 49 and p[1] == 0 {
+        return 1
+    }
+    if p[0] == 118 {
+        return 2
+    }
+    return 0
+}
+
+function flowc_eru_key(path: string, flags: i32, src: ptr<u8>, nsrc: i32, own: i32, sigs: ptr<u8>, siglen: i32) -> u64 {
+    let mut h: u64 = flowc_ast_cache_salt()
+    h = sem_ru_hash_s(h, getenv("FLOWC_BUILD_ID"))
+    h = sem_ru_hash_s(h, path)
+    h = sem_ru_hash_s(h, sem_s_itoa(flags as i64))
+    h = sem_ru_hash_s(h, sem_s_itoa(own as i64))
+    h = sem_ru_hash_s(h, sem_s_itoa(nsrc as i64))
+    h = sem_ru_hash(h, src, nsrc)
+    h = sem_ru_hash_s(h, sem_s_itoa(siglen as i64))
+    if sigs != null {
+        h = sem_ru_hash(h, sigs, siglen)
+    }
+    # Every other setting the C emitter reads.
+    h = sem_ru_hash_s(h, getenv("FLOWC_PERMISSIVE_EFFECTS"))
+    h = sem_ru_hash_s(h, getenv("FLOWC_STRICT_EFFECTS"))
+    h = sem_ru_hash_s(h, getenv("FLOWC_LIBRARY"))
+    h = sem_ru_hash_s(h, getenv("FLOWC_BUNDLE"))
+    h = sem_ru_hash_s(h, getenv("FLOWC_EXPORT"))
+    h = sem_ru_hash_s(h, getenv("FLOWC_CHECKS"))
+    h = sem_ru_hash_s(h, getenv("FLOW_PROFILE"))
+    h = sem_ru_hash_s(h, getenv("FLOWC_SAFETY"))
+    h = sem_ru_hash_s(h, getenv("FLOWC_DEBUG_INFO"))
+    h = sem_ru_hash_s(h, getenv("FLOWC_EMIT"))
+    h = sem_ru_hash_s(h, getenv("FLOWC_BACKEND"))
+    h = sem_ru_hash_s(h, getenv("FLOWC_MODE"))
+    h = sem_ru_hash_s(h, getenv("FLOWC_IN"))
+    return h
+}
+
+# The record of `key` in the cache directory, or false when there is none.
+function flowc_eru_file(key: u64, file: ptr<u8>) -> bool {
+    let n: i32 = flowc_ast_cache_dir(file, 512)
+    # "/" + 16 hex bytes + ".cunit" + NUL.
+    if n <= 0 or n + 24 > 512 {
+        return false
+    }
+    file[n] = 47
+    flowc_u64_to_hex(key, file + n + 1)
+    let _e: i32 = flowc_resolve_copy_cstr(".cunit", file + n + 17, 512 - n - 17)
+    return true
+}
+
+# Read the stored C into out. Returns its length, or -1 when there is none
+# that is whole: a record is a checksum and then the C.
+function flowc_eru_load(file: ptr<u8>, out: ptr<u8>, cap: i32) -> i32 {
+    let fp: ptr<void> = flowc_io_fopen(file as string, "rb")
+    if fp == null {
+        return 0 - 1
+    }
+    let _s: i32 = flowc_io_fseek(fp, 0, 2)
+    let size: i64 = flowc_io_ftell(fp)
+    let _r: i32 = flowc_io_fseek(fp, 0, 0)
+    let mut got: i32 = 0 - 1
+    if size >= 8 and size - 8 < (cap as i64) {
+        let n: i32 = (size - 8) as i32
+        let mut sum: array<u64, 1> = [0]
+        let tmp: ptr<u8> = malloc((n + 1) as i64)
+        if tmp != null {
+            if flowc_io_fread(&sum[0] as ptr<u8>, 8, 1, fp) == 1 and flowc_io_fread(tmp, 1, n, fp) == n {
+                if sem_ru_hash(14695981039346656037, tmp, n) == sum[0] {
+                    let mut i: i32 = 0
+                    while i < n {
+                        out[i] = tmp[i]
+                        i = i + 1
+                    }
+                    got = n
+                }
+            }
+            free(tmp)
+        }
+    }
+    flowc_io_fclose(fp)
+    return got
+}
+
+# Written beside the record and moved into place, so a compile running at
+# the same moment reads a whole file.
+function flowc_eru_store(file: ptr<u8>, out: ptr<u8>, n: i32) {
+    let tmp: ptr<u8> = malloc(560)
+    if tmp == null {
+        return
+    }
+    let tn: i32 = flowc_resolve_copy_cstr(file as string, tmp, 520)
+    if tn > 0 {
+        tmp[tn] = 46
+        flowc_u64_to_hex(flowc_den_mix((file as i64) as u64, (out as i64) as u64), tmp + tn + 1)
+        let fp: ptr<void> = flowc_io_fopen(tmp as string, "wb")
+        if fp != null {
+            let mut sum: array<u64, 1> = [0]
+            sum[0] = sem_ru_hash(14695981039346656037, out, n)
+            let a: i32 = flowc_io_fwrite(&sum[0] as ptr<u8>, 8, 1, fp)
+            let w: i32 = flowc_io_fwrite(out, 1, n, fp)
+            flowc_io_fclose(fp)
+            if a != 1 or w != n or flowc_io_replace(tmp as string, file as string) != 0 {
+                let _x: i32 = flowc_io_remove(tmp as string)
+            }
+        }
+    }
+    free(tmp)
+}
+
+# flowc_cgen_emit_sigs for one module of a bundle, through the record.
+function flowc_eru_emit(path: string, arena: AstArena, root: i32, src: ptr<u8>, nsrc: i32, own: i32, out: ptr<u8>, out_cap: i32, flags: i32, sigs: ptr<u8>, siglen: i32) -> i32 {
+    let mut mode: i32 = flowc_eru_mode()
+    # A deploy block reads target manifests, which the key does not cover.
+    let mut i: i32 = 0
+    while i < arena.len and mode != 0 {
+        if arena.nodes[i].kind == AST_DEPLOY {
+            mode = 0
+        }
+        i = i + 1
+    }
+    if mode == 0 {
+        return flowc_cgen_emit_sigs(arena, root, src, out, out_cap, flags, sigs, siglen)
+    }
+    let file: ptr<u8> = malloc(512)
+    if file == null or not flowc_eru_file(flowc_eru_key(path, flags, src, nsrc, own, sigs, siglen), file) {
+        return flowc_cgen_emit_sigs(arena, root, src, out, out_cap, flags, sigs, siglen)
+    }
+    if mode == 1 {
+        let had: i32 = flowc_eru_load(file, out, out_cap)
+        if had >= 0 {
+            # The one change the emitter makes to the arena that the
+            # signature pass after it reads.
+            let _p: i32 = flowc_proof_erase(arena, root)
+            flowc_eru_hits = flowc_eru_hits + 1
+            free(file)
+            return had
+        }
+    }
+    let n: i32 = flowc_cgen_emit_sigs(arena, root, src, out, out_cap, flags, sigs, siglen)
+    if n >= 0 {
+        flowc_eru_misses = flowc_eru_misses + 1
+        if mode == 1 {
+            flowc_eru_store(file, out, n)
+        } else {
+            let old: ptr<u8> = malloc(out_cap as i64)
+            if old != null {
+                let had: i32 = flowc_eru_load(file, old, out_cap)
+                let mut same: bool = had < 0 or had == n
+                let mut k: i32 = 0
+                while same and k < had {
+                    same = old[k] == out[k]
+                    k = k + 1
+                }
+                if not same {
+                    flowc_eru_stale = flowc_eru_stale + 1
+                    puts("emit reuse: the stored C differs from the emitted C of " + path)
+                }
+                free(old)
+            }
+        }
+    }
+    free(file)
+    return n
+}
+
+# Print the counts when asked and clear them. Returns the stale count.
+function flowc_eru_close() -> i32 {
+    let stale: i32 = flowc_eru_stale
+    if getenv("FLOWC_EMIT_REUSE_STATS") as ptr<u8> != null and flowc_eru_mode() != 0 {
+        printf("emit reuse: reused=%d emitted=%d stale=%d\n", flowc_eru_hits, flowc_eru_misses, stale)
+    }
+    flowc_eru_hits = 0
+    flowc_eru_misses = 0
+    flowc_eru_stale = 0
+    return stale
+}
+
 function flowc_resolve_emit_one(
     path: string,
     out: ptr<u8>,
@@ -5122,7 +5327,7 @@ function flowc_resolve_emit_one(
     let m0: i64 = flowc_prof_phase_ns(FLOWC_PROF_MONO)
     let l0: i64 = flowc_prof_phase_ns(FLOWC_PROF_LOWERING)
     let t_gen: i64 = flowc_prof_span_begin()
-    let mut n: i32 = flowc_cgen_emit_sigs(p.arena, root, src, out, out_cap, flags, sigs, siglen[0])
+    let mut n: i32 = flowc_eru_emit(path, p.arena, root, src, nsrc, own, out, out_cap, flags, sigs, siglen[0])
     flowc_prof_span_end(FLOWC_PROF_CODEGEN, t_gen)
     flowc_prof_carve(FLOWC_PROF_CODEGEN, FLOWC_PROF_MONO, m0, FLOWC_PROF_LOWERING, l0)
     if sigs != null {
@@ -5976,5 +6181,8 @@ export function flowc_bundle_emit(
     free(sigs)
     free(order_store)
     free(path_store)
+    if flowc_eru_close() != 0 {
+        return 0 - 1
+    }
     return written
 }
