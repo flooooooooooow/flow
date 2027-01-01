@@ -1,0 +1,58 @@
+# `let a = [0.5, 1.5]` has the type of its values, wherever it goes (#2517).
+# The C backend read an element as an i32.
+function total(xs: &[i32]) -> i32 {
+    let mut t: i32 = 0
+    for x in xs { t = t + x }
+    return t
+}
+
+function reader(x: i32) -> i32 { return x * 2 }
+
+function main() -> i32 {
+    # An element keeps its type.
+    let f = [0.5, 1.5]
+    let y = f[1]
+    if y * 2.0 != 3.0 { return 1 }
+
+    # A loop, a length and a span argument.
+    let a = [1, 2, 4]
+    let mut t: i32 = 0
+    for x in a { t = t + x }
+    if t != 7 or len(a) != 3 or total(a) != 7 { return 2 }
+
+    # A copy of a copy is an array of its own.
+    let b = a
+    let mut c = b
+    c[0] = 10
+    t = 0
+    for x in c { t = t + x }
+    if t != 16 or a[0] != 1 or b[0] != 1 or total(c) != 16 { return 3 }
+
+    # Strings, bools, rows, a repeat, signs and several lines.
+    let words = ["a", "bc"]
+    if len(words[1]) != 2 { return 4 }
+    let flags = [true, false]
+    if flags[1] { return 5 }
+    let grid = [[1, 2], [3, 4], [5, 6]]
+    if grid[2][1] != 6 or len(grid) != 3 or len(grid[0]) != 2 { return 6 }
+    let zeros = [0; 8]
+    if len(zeros) != 8 or zeros[7] != 0 { return 7 }
+    let signed = [
+        -1,     # first
+        2
+    ]
+    if signed[0] + signed[1] != 1 { return 8 }
+
+    # A longer value that starts with a literal keeps its own meaning.
+    let first = [7, 8][1]
+    if first != 8 or reader(first) != 16 { return 9 }
+
+    # A remainder of floats.
+    let whole: f64 = 7.5
+    if whole % 2.0 != 1.5 { return 10 }
+    let mut half: f32 = 7.5
+    half = half % (2.0 as f32)
+    if half != (1.5 as f32) { return 11 }
+    if -7.5 % 2.0 != -1.5 { return 12 }
+    return 0
+}

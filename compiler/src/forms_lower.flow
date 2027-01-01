@@ -1612,12 +1612,227 @@ function fl_value_start(src: ptr<u8>, i: i32, n: i32) -> i32 {
 
 # Rewrite src[0..n]. Returns the new length, or -1 after a message when src
 # has no room.
+# --- the type of an array literal (#2517) -----------------------------------
+# `let a = [0.5, 1.5]` has no type to read, and the C backend took an element
+# for an `i32`, a loop over it for a loop over a span, and a copy of it for a
+# number. The type is written after the name, `let a: array<f64, 2> = ...`,
+# on the same line. Only a literal of plain values gets one: whole numbers
+# that fit an `i32`, decimals, strings, bools, and rows of those of one size.
+
+const FL_LIT_NONE: i32 = 0
+const FL_LIT_I32: i32 = 1
+const FL_LIT_F64: i32 = 2
+const FL_LIT_STRING: i32 = 3
+const FL_LIT_BOOL: i32 = 4
+
+# Where the value at i ends, with its kind in kind[0], or -1.
+function fl_lit_value(src: ptr<u8>, i: i32, n: i32, kind: ptr<i32>) -> i32 {
+    kind[0] = FL_LIT_NONE
+    if fl_word_is(src, i, n, "true") or fl_word_is(src, i, n, "false") {
+        kind[0] = FL_LIT_BOOL
+        return fl_ident_end(src, i, n)
+    }
+    if i < n and src[i] == 34 {
+        kind[0] = FL_LIT_STRING
+        return fl_opaque_end(src, i, n)
+    }
+    let mut k: i32 = i
+    if k < n and src[k] == 45 {
+        k = k + 1
+    }
+    let digits: i32 = k
+    let mut value: i64 = 0
+    while k < n and src[k] >= 48 and src[k] <= 57 {
+        if k - digits < 11 {
+            value = value * 10 + ((src[k] as i64) - 48)
+        }
+        k = k + 1
+    }
+    if k == digits {
+        return 0 - 1
+    }
+    kind[0] = FL_LIT_I32
+    if k + 1 < n and src[k] == 46 and src[k + 1] >= 48 and src[k + 1] <= 57 {
+        kind[0] = FL_LIT_F64
+        k = k + 1
+        while k < n and src[k] >= 48 and src[k] <= 57 {
+            k = k + 1
+        }
+        if k < n and (src[k] == 101 or src[k] == 69) {
+            k = k + 1
+            if k < n and (src[k] == 45 or src[k] == 43) {
+                k = k + 1
+            }
+            while k < n and src[k] >= 48 and src[k] <= 57 {
+                k = k + 1
+            }
+        }
+    } elif value > 2147483647 {
+        return 0 - 1
+    }
+    # A suffix, or the start of a longer expression.
+    return if k < n and (fl_ident(src[k] as i32) or src[k] == 46) { 0 - 1 } else { k }
+}
+
+# Where the array literal at i ends, or -1 when it has no type of its own.
+# shape gets the element kind, the length, and the row length or 0.
+function fl_lit_array(src: ptr<u8>, i: i32, n: i32, shape: ptr<i32>, rows: bool) -> i32 {
+    let mut kind: array<i32, 1> = [0]
+    let mut row: array<i32, 3> = [0, 0, 0]
+    shape[0] = FL_LIT_NONE
+    shape[1] = 0
+    shape[2] = 0
+    let mut k: i32 = fl_skip(src, i + 1, n)
+    while k < n and src[k] != 93 {
+        if rows and src[k] == 91 {
+            k = fl_lit_array(src, k, n, &row[0], false)
+            kind[0] = row[0]
+        } else {
+            k = fl_lit_value(src, k, n, &kind[0])
+            row[1] = 0
+        }
+        if k < 0 or (shape[1] > 0 and (kind[0] != shape[0] or row[1] != shape[2])) {
+            return 0 - 1
+        }
+        shape[0] = kind[0]
+        shape[2] = row[1]
+        shape[1] = shape[1] + 1
+        k = fl_skip(src, k, n)
+        if k < n and src[k] == 59 and shape[1] == 1 and shape[2] == 0 {
+            # `[0; 8]`: the length is written.
+            let mut size: i32 = fl_skip(src, k + 1, n)
+            let first: i32 = size
+            let mut len: i32 = 0
+            while size < n and src[size] >= 48 and src[size] <= 57 and size - first < 9 {
+                len = len * 10 + ((src[size] as i32) - 48)
+                size = size + 1
+            }
+            shape[1] = len
+            k = fl_skip(src, size, n)
+            return if len > 0 and k < n and src[k] == 93 { k + 1 } else { 0 - 1 }
+        }
+        if k < n and src[k] == 44 {
+            k = fl_skip(src, k + 1, n)
+        } elif k >= n or src[k] != 93 {
+            return 0 - 1
+        }
+    }
+    return if k < n and shape[1] > 0 { k + 1 } else { 0 - 1 }
+}
+
+# 1 when the literal that ends at i is the whole value of its `let`.
+function fl_lit_is_all(src: ptr<u8>, i: i32, n: i32) -> bool {
+    let mut k: i32 = i
+    while k < n and (src[k] == 32 or src[k] == 9 or src[k] == 13) {
+        k = k + 1
+    }
+    if k >= n or src[k] == 125 or fl_ident(src[k] as i32) {
+        return not (fl_word_is(src, k, n, "as") or fl_word_is(src, k, n, "in"))
+    }
+    if src[k] != 10 and src[k] != 35 {
+        return false
+    }
+    let next: i32 = fl_skip(src, k, n)
+    return next >= n or (src[next] != 124 and src[next] != 46)
+}
+
+function fl_lit_types(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut out: ptr<ByteBuf> = null
+    let mut shape: array<i32, 3> = [0, 0, 0]
+    let mut done: i32 = 0
+    let mut depth: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if src[i] == 123 {
+            depth = depth + 1
+        } elif src[i] == 125 {
+            depth = depth - 1
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        let word_end: i32 = fl_ident_end(src, i, n)
+        if depth <= 0 or fl_word_is(src, i, n, "let") == false {
+            i = word_end
+            continue
+        }
+        let mut name: i32 = fl_skip(src, word_end, n)
+        if fl_word_is(src, name, n, "mut") {
+            name = fl_skip(src, name + 3, n)
+        }
+        let name_e: i32 = fl_ident_end(src, name, n)
+        let eq: i32 = fl_skip(src, name_e, n)
+        i = word_end
+        if name_e == name or eq >= n or src[eq] != 61 {
+            continue
+        }
+        let lit: i32 = fl_skip(src, eq + 1, n)
+        if lit >= n or src[lit] != 91 {
+            continue
+        }
+        let end: i32 = fl_lit_array(src, lit, n, &shape[0], true)
+        if end < 0 or fl_lit_is_all(src, end, n) == false {
+            continue
+        }
+        if out == null {
+            out = bb_new(n + 4096)
+        }
+        bb_put_span(out, src, done, name_e)
+        bb_puts(out, if shape[2] > 0 { ": array<array<" } else { ": array<" })
+        if shape[0] == FL_LIT_I32 {
+            bb_puts(out, "i32")
+        } elif shape[0] == FL_LIT_F64 {
+            bb_puts(out, "f64")
+        } elif shape[0] == FL_LIT_STRING {
+            bb_puts(out, "string")
+        } else {
+            bb_puts(out, "bool")
+        }
+        if shape[2] > 0 {
+            bb_puts(out, ", ")
+            bb_put_i32(out, shape[2])
+            bb_putc(out, 62)
+        }
+        bb_puts(out, ", ")
+        bb_put_i32(out, shape[1])
+        bb_putc(out, 62)
+        done = name_e
+        i = end
+    }
+    if out == null {
+        return n
+    }
+    bb_put_span(out, src, done, n)
+    let len: i32 = bb_len(out)
+    if len >= cap {
+        bb_free(out)
+        puts("flowc: source too long after the types of its array literals")
+        return 0 - 1
+    }
+    for k in 0..len {
+        src[k] = bb_at(out, k)
+    }
+    src[len] = 0
+    bb_free(out)
+    return len
+}
+
 export function flowc_forms_expand_in_place(src: ptr<u8>, n0: i32, cap: i32) -> i32 {
     if n0 <= 0 {
         return n0
     }
     fl_literals(src, n0)
-    let n1: i32 = if bb_has_text(src, n0, "type") { fl_aliases(src, n0, cap) } else { n0 }
+    let nt: i32 = fl_lit_types(src, n0, cap)
+    if nt < 0 {
+        return nt
+    }
+    let n1: i32 = if bb_has_text(src, nt, "type") { fl_aliases(src, nt, cap) } else { nt }
     if n1 < 0 {
         return n1
     }
