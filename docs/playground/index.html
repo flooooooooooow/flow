@@ -1451,7 +1451,7 @@ function main() -> i32 {
         loadFromUrl();
         refreshHighlight();
         enableBrowserRunIfAvailable();
-        probeNativeCompile();
+        if (new URLSearchParams(location.search).get('mode') !== 'browser') probeNativeCompile();
         clearOutput();
     </script>
 </body>
