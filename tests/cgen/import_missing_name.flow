@@ -1,0 +1,3 @@
+import .lib.names_lib { kept, renamed }
+
+function main() -> i32 { return renamed(kept(1)) }

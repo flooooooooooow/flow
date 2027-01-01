@@ -1,0 +1,2 @@
+reject Field 'a' of struct 'H' has unknown type 'My_Typ', which is not declared in this scope: did you mean 'My_Type'?
+reject Parameter 'x' of function 'f' has unknown type 'My_Tpye', which is not declared in this scope: did you mean 'My_Type'?

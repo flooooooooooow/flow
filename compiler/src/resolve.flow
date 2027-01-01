@@ -46,9 +46,10 @@ import .fails { flowc_fails_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads, flowc_cgen_is_libc_symbol }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
-import .sem_model { Sem, sem_new, sem_add_module }
-import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count }
+import .sem_model { Sem, sem_new, sem_add_module, sem_set_mod, sem_err }
+import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count, sem_source_names, sem_is_builtin_name }
 import .sem_util {
+    sem_s_span, sem_s_contains, sem_s_starts, SemStrMap, sem_sm_new, sem_sm_has,
     sem_ru_build_set, sem_ru_open, sem_ru_mode_get, sem_ru_count, sem_ru_out_buf, sem_ru_out_n,
     SEM_RU_HIT, SEM_RU_MISS, SEM_RU_UNSAFE, SEM_RU_BAD, sem_ru_hash, sem_ru_hash_s, sem_s_itoa
 }
@@ -6203,14 +6204,100 @@ function flowc_bundle_semcheck(
     }
     let norder: i32 = flowc_semcheck_visit(0, deps, ndeps, max_deps, state, order, 0)
     let c: ptr<Sem> = sem_new(flowc_resolve_strict())
+    let modix: ptr<i32> = malloc((all_n * 4) as i64) as ptr<i32>
     i = 0
     while i < norder {
         let k: i32 = order[i]
         let mpath2: string = (all_store + (k * FLOWC_RESOLVE_PATH_CAP)) as string
         let m: i32 = sem_add_module(c, arenas[k], roots[k], srcs[k], flowc_strdup(mpath2))
         sem_build_module(c, m, k == 0)
+        modix[k] = m
         i = i + 1
     }
+    # `import M { a }`: `a` is declared in M or in what M imports. Each
+    # module's names are read once, so the check is linear. A claim module
+    # (a `/` or `-` in its path) and a claim name (with `-`) are the claim
+    # resolver's to answer for.
+    let names_of: ptr<ptr<SemStrMap>> = calloc(all_n as i64, 8) as ptr<ptr<SemStrMap>>
+    let seen: ptr<i32> = calloc(all_n as i64, 4) as ptr<i32>
+    let queue: ptr<i32> = malloc((all_n * 4) as i64) as ptr<i32>
+    let mut stamp: i32 = 0
+    let mut oi: i32 = 0
+    while oi < norder {
+        let k3: i32 = order[oi]
+        let path3: string = (all_store + (k3 * FLOWC_RESOLVE_PATH_CAP)) as string
+        let dl3: i32 = flowc_resolve_dirname(path3, mod_dir, FLOWC_RESOLVE_PATH_CAP)
+        let mut search3: string = search_dir
+        if dl3 > 0 {
+            search3 = mod_dir as string
+        }
+        let mut ni: i32 = 0
+        while ni < arenas[k3].len {
+            if arenas[k3].nodes[ni].kind == AST_IMPORT and arenas[k3].nodes[ni].a != AST_NONE {
+                let s0: i32 = arenas[k3].nodes[ni].name_start
+                let e0: i32 = arenas[k3].nodes[ni].name_end
+                let spelled: string = sem_s_span(srcs[k3], s0, e0)
+                let pl: i32 = flowc_resolve_import_at(srcs[k3], s0, e0, arenas[k3].nodes[ni].ival, search3, search_dir, project_root, imp_path)
+                let mut target: i32 = 0 - 1
+                if pl >= 0 and sem_s_contains(spelled, "/") == false and sem_s_contains(spelled, "-") == false {
+                    target = flowc_resolve_find_path(all_store, all_n, FLOWC_RESOLVE_PATH_CAP, imp_path)
+                }
+                # `.name` with no file beside the importer resolves elsewhere,
+                # and the build may take another module of that name: any
+                # loaded module that declares the name answers then.
+                let beside: bool = arenas[k3].nodes[ni].ival != 1 or dl3 <= 0 or sem_s_starts(imp_path as string, mod_dir as string)
+                let mut nm: i32 = arenas[k3].nodes[ni].a
+                while nm != AST_NONE and target >= 0 {
+                    let want: string = sem_s_span(srcs[k3], arenas[k3].nodes[nm].name_start, arenas[k3].nodes[nm].name_end)
+                    stamp = stamp + 1
+                    seen[target] = stamp
+                    queue[0] = target
+                    let mut head: i32 = 0
+                    let mut tail: i32 = 1
+                    let mut found: bool = sem_s_contains(want, "-") or sem_is_builtin_name(want)
+                    let mut every: i32 = 0
+                    while beside == false and found == false and every < all_n {
+                        if names_of[every] == null {
+                            names_of[every] = sem_sm_new()
+                            sem_source_names(srcs[every], strlen(srcs[every] as string) as i32, names_of[every])
+                        }
+                        found = sem_sm_has(names_of[every], want)
+                        every = every + 1
+                    }
+                    while head < tail and found == false {
+                        let q: i32 = queue[head]
+                        head = head + 1
+                        if names_of[q] == null {
+                            names_of[q] = sem_sm_new()
+                            sem_source_names(srcs[q], strlen(srcs[q] as string) as i32, names_of[q])
+                        }
+                        found = sem_sm_has(names_of[q], want) or sem_sm_has(names_of[q], "@cimport")
+                        let mut di: i32 = 0
+                        while di < ndeps[q] {
+                            let nx: i32 = deps[q * max_deps + di]
+                            if seen[nx] != stamp {
+                                seen[nx] = stamp
+                                queue[tail] = nx
+                                tail = tail + 1
+                            }
+                            di = di + 1
+                        }
+                    }
+                    if found == false {
+                        sem_set_mod(c, modix[k3])
+                        c.pos = arenas[k3].nodes[nm].name_start
+                        sem_err(c, "'" + want + "' is not declared in " + spelled)
+                    }
+                    nm = arenas[k3].nodes[nm].next
+                }
+            }
+            ni = ni + 1
+        }
+        oi = oi + 1
+    }
+    free(seen)
+    free(queue)
+    free(modix)
     let reuse: ptr<u8> = flowc_sem_reuse_open(all_store as string)
     sem_check_program(c)
     let stale: i32 = flowc_sem_reuse_close(reuse)
