@@ -21,6 +21,31 @@ The [Types section of the specification](../LANGUAGE_SPEC.md#2-types) defines
 primitive types, composite types, conversions, and units.
 For a first introduction, read [Values and types](../book/02-values-and-types.md).
 
+## Scalar types
+
+| Family | Spelling |
+|---|---|
+| Signed integers | `i8`, `i16`, `i32`, `i64`, `i128` |
+| Unsigned integers | `u8`, `u16`, `u32`, `u64`, `u128` |
+| Floating point | `f32`, `f64` |
+| Complex | `c64`, `c128` |
+| Boolean | `bool` |
+| Text | `string` |
+
+Use `void` for an empty function result. See [primitive types](../LANGUAGE_SPEC.md#21-primitive-types) for overflow behaviour and floating-point comparisons.
+
+## Arrays and views
+
+| Type | Meaning |
+|---|---|
+| `array<f32, 4>` | Fixed array of four samples |
+| `array<f32>` | Dynamic array of samples |
+| `span<f32>` | Borrowed view for reading |
+| `span<mut f32>` | Borrowed view for reading and writing |
+| `ptr<f32>` | Pointer to a sample |
+
+See [array parameters](functions.md#array-parameters) for a complete program and [spans](spans.md) for the borrowing rules.
+
 ## Find a type rule
 
 | Topic | Read |

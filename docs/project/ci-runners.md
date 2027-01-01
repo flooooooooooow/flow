@@ -121,7 +121,7 @@ content of everything it is built from:
 A build of the compiler does two things beside each other. One regenerates
 the C from the seed to its fixed point and runs the self-test of the result.
 The other proves that the checked-in snapshot still compiles the sources.
-`./flow tool ci_gating` fails when `compiler/src` imports a standard module
+`flow tool ci_gating` fails when `compiler/src` imports a standard module
 that the key does not name.
 
 A cache saved by a pull request can be read only by that pull request, and

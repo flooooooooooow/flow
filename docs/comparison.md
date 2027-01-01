@@ -1,11 +1,12 @@
 # Compare Flow
 
-Flow is a compiled language for systems that evolve through time. Its strongest case is a simulation or audio model whose state and equations remain visible in the source. Choosing a language also means choosing its libraries, tools and deployment constraints.
-
-Reviewed 2026-12-27. Performance measurements below are dated separately.
+Choose a language to compare programming models, deployment constraints and available measurements.
 
 <nav class="comparison-menu" aria-label="Language comparisons">
+<a href="comparison.md">Overview</a>
 <a href="comparison.md#benchmarks">Benchmarks</a>
+<a href="comparison.md#blood">Blood</a>
+<a href="comparison.md#mojo">Mojo</a>
 <a href="comparison.md#c">C</a>
 <a href="comparison.md#cpp">C++</a>
 <a href="comparison.md#rust">Rust</a>
@@ -13,11 +14,31 @@ Reviewed 2026-12-27. Performance measurements below are dated separately.
 <a href="comparison.md#go">Go</a>
 <a href="comparison.md#python">Python</a>
 <a href="comparison.md#julia">Julia</a>
-<a href="comparison.md#mojo">Mojo</a>
 <a href="comparison.md#rattle">Rattle</a>
-<a href="comparison.md#blood">Blood</a>
+<a href="comparison.md#what-flow-offers-today">Flow</a>
 <a href="comparison.md#funding-and-outlook">Funding and outlook</a>
 </nav>
+
+## Language guide
+
+| Compare with Flow | What to examine | Measurements |
+| --- | --- | --- |
+| [Blood](comparison.md#blood) | Checked examples, lifetimes and effects | [Paired runs](comparisons/blood.md#paired-runs-on-x86-64) |
+| [Mojo](comparison.md#mojo) | Numerical kernels and Python integration | [CPU kernels](comparisons/mojo.md#cpu-results) |
+| [C](comparison.md#c) | Memory, real-time work and the C ABI | [Runtime and build](comparison.md#benchmarks) |
+| [C++](comparison.md#cpp) | Ownership, audio frameworks and SDKs | No matched run |
+| [Rust](comparison.md#rust) | Borrowing, concurrency and deployment | [Runtime and build](comparison.md#benchmarks) |
+| [Zig](comparison.md#zig) | Allocators, compile-time code and C interop | No matched run |
+| [Go](comparison.md#go) | Scheduling, cancellation and services | No matched run |
+| [Python](comparison.md#python) | Native extensions and numerical libraries | [Plain CPython loops](comparison.md#benchmarks) |
+| [Julia](comparison.md#julia) | Solvers, specialization and differentiation | No matched run |
+| [Rattle](comparison.md#rattle) | Proof scope and trusted components | No matched run |
+
+## Reading the measurements
+
+The Blood study compares workloads on matched machines. The Mojo study changes a loop guard on Apple Silicon. The historical C, Rust and CPython report uses a separate set of kernels on an Intel Xeon. Compare results within each study. A missing run means this collection has no matched result for that language.
+
+[Flow's programming model](comparison.md#what-flow-offers-today) · [Funding and outlook](comparison.md#funding-and-outlook)
 
 ## What Flow offers today
 
@@ -48,6 +69,10 @@ The generated `_new` and `_step` calls are the current API. Dot-call syntax is a
 
 ## Benchmarks
 
+[Blood paired runs](comparisons/blood.md#paired-runs-on-x86-64) · [Mojo CPU kernels](comparisons/mojo.md#cpu-results)
+
+### Historical runtime
+
 These charts reproduce the medians in the [2026-10-03 benchmark report](../benchmarks/RESULTS.md). They are a historical snapshot at commit `b57895b270760126a191777f6138bb938d8b940f`. Current compiler performance needs a new run.
 
 ![Historical runtime comparison of Flow, C, Rust and plain CPython across five kernels. Logarithmic axis, lower is faster.](assets/comparisons/runtime.svg)
@@ -63,6 +88,8 @@ These charts reproduce the medians in the [2026-10-03 benchmark report](../bench
 The report used an Intel Xeon at 2.30 GHz, Ubuntu clang 18.1.3, Rust 1.94.0 and Python 3.12.13. Flow and C used `-O3 -march=native`, with no fast-math. Each workload had one warmup and five timed repetitions; results were checked for agreement. Timings exclude compilation and process startup.
 
 Flow was near C on four kernels and slower on N-body. Rust was fastest on N-body. Small differences need repeated measurement. CPython here uses plain loops; these results say nothing about NumPy, PyTorch or other native kernels called from Python. Equivalent measurements for C++, Zig, Go, Julia, Mojo and Rattle are absent from this dataset.
+
+### Historical build time
 
 ![Historical single-observation build times for Flow including its C compiler stage, C and Rust. Lower is faster.](assets/comparisons/build-time.svg)
 
@@ -455,7 +482,7 @@ Mojo can call Python through CPython and expose Mojo code to Python. Operations 
 
 Flow's generated Python-wheel target handles a narrower scalar/string boundary. Bulk buffers use the separate C ABI and its layout checks. [Python target](python-target.md), [FFI audit](language/ffi-boundary-audit.md).
 
-There is no matched Mojo result in Flow's [historical benchmark corpus](../benchmarks/RESULTS.md). A useful evaluation would implement the same model or kernel, use identical precision and tolerances, include transfers and compilation separately, and run on the intended device. Mojo is a strong candidate for specialized kernels integrated with its accelerator stack. Flow merits a trial where model declarations and C deployment reduce application work. Claims about an eventual overall winner require evidence beyond release pace or funding.
+The [matched Mojo experiment](comparisons/mojo.md#cpu-results) uses a different harness from the [historical report](../benchmarks/RESULTS.md). The experiment compares the same kernels with and without an early return for nonpositive lengths.
 
 ## Rattle
 
@@ -505,7 +532,7 @@ Rattle is a substantial reference for verification research. Flow is worth evalu
 
 ## Blood
 
-[Flow vs Blood](comparisons/blood.md) sets Blood's eleven published examples beside the Flow programs that do the same jobs.
+[Flow vs Blood](comparisons/blood.md) compares published examples with the corresponding Flow tests. The [paired runs](comparisons/blood.md#paired-runs-on-x86-64) separate backend choices from workload differences.
 
 ## Funding and outlook
 

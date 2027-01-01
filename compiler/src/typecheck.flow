@@ -1170,6 +1170,35 @@ function flowc_tc_eff_check_call(ctx: ptr<TcCtx>, arena: AstArena, call: i32, es
     }
 }
 
+# 1 when the call written at [ns, ne) is `x.name(...)` and an impl block of
+# this module gives some type a method `name`. An impl has become functions
+# by now, and its method ends in `_name`.
+function flowc_tc_is_method_call(ctx: ptr<TcCtx>, arena: AstArena, ns: i32, ne: i32) -> i32 {
+    let src: ptr<u8> = ctx[0].src
+    if ns < 1 or src[ns - 1] != 46 {
+        return 0
+    }
+    let n: i32 = ne - ns
+    let mut i: i32 = 0
+    while i < arena.len {
+        if arena.nodes[i].kind == AST_FN {
+            let fe: i32 = arena.nodes[i].name_end
+            let at: i32 = fe - n
+            if at > arena.nodes[i].name_start and src[at - 1] == 95 {
+                let mut k: i32 = 0
+                while k < n and src[at + k] == src[ns + k] {
+                    k = k + 1
+                }
+                if k == n {
+                    return 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
 # A call to an unknown name that is an operation of a handled effect:
 # the Python host asks for the qualified form. 1 if reported.
 function flowc_tc_eff_unqualified(ctx: ptr<TcCtx>, arena: AstArena, call: i32) -> i32 {
@@ -1666,7 +1695,7 @@ function flowc_tc_check_expr(ctx: ptr<TcCtx>, arena: AstArena, id: i32) {
             # Check if it's a bound local variable (e.g. a lambda function pointer).
             if flowc_tc_lookup(ctx[0], ns, ne) == 0 and is_gpu_builtin == 0 {
                 # extern { ... } bodies are brace-skipped — allow unknown calls.
-                if ctx[0].has_extern == 0 {
+                if ctx[0].has_extern == 0 and flowc_tc_is_method_call(ctx, arena, ns, ne) == 0 {
                     flowc_tc_note(ctx, "flowc tc: unbound call", ns, ne)
                     flowc_tc_err(ctx)
                 }

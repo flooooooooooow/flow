@@ -2227,7 +2227,7 @@ footer a { color: var(--dim); }
         <div class="card-body">
           <h3>TCP Echo</h3>
           <p>A TCP round trip from inside a browser tab</p>
-          <div class="degrade">Uses Flow's BSD socket API (runtime/flow_tcp.c). Start ./flow tool ws_echo_relay --port 9505 first; the browser maps connect() to a WebSocket on that port. Without the relay the program times out and exits 1. The same source also runs natively against the relay's TCP port.</div>
+          <div class="degrade">Uses Flow's BSD socket API (runtime/flow_tcp.c). Start flow tool ws_echo_relay --port 9505 first; the browser maps connect() to a WebSocket on that port. Without the relay the program times out and exits 1. The same source also runs natively against the relay's TCP port.</div>
           <div class="row">
             <button class="run" data-run="tcp_echo/index.html" data-run-mlir="tcp_echo/mlir/index.html" data-title="TCP Echo">Run</button>
             <span class="tag">console</span>
@@ -2294,7 +2294,7 @@ footer a { color: var(--dim); }
         <td>digits_mlp_parallel and parallel_sum run on real Emscripten pthreads over SharedArrayBuffer and Web Workers. SharedArrayBuffer needs a cross-origin-isolated page, so open those cards in a tab and let their service worker reload once.</td></tr>
       <tr><td>Sockets and HTTP</td>
         <td class="state runs">Runs today</td>
-        <td>tcp_echo is a gallery card. It uses Flow's BSD socket API (runtime/flow_tcp.c). In the browser, connect() is a WebSocket, so start ./flow tool ws_echo_relay --port 9505 and open the card. Without the relay the program times out and exits 1. The same source also runs natively against the relay's TCP port.</td></tr>
+        <td>tcp_echo is a gallery card. It uses Flow's BSD socket API (runtime/flow_tcp.c). In the browser, connect() is a WebSocket, so start flow tool ws_echo_relay --port 9505 and open the card. Without the relay the program times out and exits 1. The same source also runs natively against the relay's TCP port.</td></tr>
       <tr><td>GPU kernels</td>
         <td class="state wip">In progress</td>
         <td>WebGPU, with WGSL generated from the same @gpu AST that already emits Metal. Not built here.</td></tr>
@@ -2310,7 +2310,7 @@ footer a { color: var(--dim); }
   </table></div>
 
   <footer>
-    Built by <code>./flow tool wasm_build gallery</code>.
+    Built by <code>flow tool wasm_build gallery</code>.
     Total payload 6.2 MB across 161 examples on the C backend.
     142 also build through MLIR.
     Machine-readable index: <a href="manifest.json">manifest.json</a>.

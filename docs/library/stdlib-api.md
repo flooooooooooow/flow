@@ -363,15 +363,7 @@ Audio Graph Helpers (High-Level)  Simple, pragmatic effect chains for real-time 
 | `effect_chain_set_pan` | `(c: EffectChain, pan: f32) -> EffectChain` | - |
 | `effect_chain_enable_lowpass` | `(c: EffectChain, cutoff: f32, q: f32, rate: SampleRate) -> EffectChain` | - |
 | `effect_chain_enable_delay` | `(c: EffectChain, time_ms: f32, feedback: f32, mix: f32, rate: SampleRate) -> EffectChain` | - |
-| `effect_chain_update` | `(c: EffectChain,
-                                    gain_db: f32,
-                                    pan: f32,
-                                    enable_lowpass: bool,
-                                    cutoff: f32,
-                                    enable_delay: bool,
-                                    delay_ms: f32,
-                                    feedback: f32,
-                                    mix: f32) -> EffectChain` | - |
+| `effect_chain_update` | `(c: EffectChain, gain_db: f32, pan: f32, enable_lowpass: bool, cutoff: f32, enable_delay: bool, delay_ms: f32, feedback: f32, mix: f32) -> EffectChain` | - |
 | `effect_chain_tick` | `(c: EffectChain, input: Frame) -> EffectChain` | - |
 | `effect_chain_output` | `(c: EffectChain) -> Frame` | - |
 | `effect_chain_process_interleaved` | `(c: EffectChain, buf: AudioBufferF32) -> EffectChain` | - |
@@ -446,8 +438,7 @@ Audio I/O Module (Real-Time)  Cross-platform audio I/O facade. The backend is Fl
 
 | Name | Signature | Docs |
 |------|-----------|------|
-| `audio_device_config` | `(sample_rate: i32, channels: i32, frames_per_buffer: i32,
-                                    enable_input: bool, enable_output: bool) -> AudioDeviceConfig` | - |
+| `audio_device_config` | `(sample_rate: i32, channels: i32, frames_per_buffer: i32, enable_input: bool, enable_output: bool) -> AudioDeviceConfig` | - |
 | `audio_device_ok` | `(dev: AudioDevice) -> bool` | - |
 | `audio_device_open` | `(config: AudioDeviceConfig) -> AudioDevice` | - |
 | `audio_device_start` | `(dev: AudioDevice) -> i32` | - |
@@ -472,20 +463,8 @@ Many-pole lattice all-pass: Schur reflections, fast per-sample modulation Import
 
 | Name | Signature | Docs |
 |------|-----------|------|
-| `lattice_allpass_design_from_poles` | `(
-    poles: ptr<f64>,
-    pole_count: i32,
-    a_buf: ptr<f64>,
-    ctrl_buf: ptr<f64>,
-    apow_buf: ptr<f64>,
-    blk_buf: ptr<f64>,
-    na_buf: ptr<f64>
-) -> LatticeAllpassDesign` | - |
-| `lattice_allpass_new` | `(
-    design: LatticeAllpassDesign,
-    mod_depth: f32,
-    mod_rate_hz: f32
-) -> LatticeAllpass` | - |
+| `lattice_allpass_design_from_poles` | `( poles: ptr<f64>, pole_count: i32, a_buf: ptr<f64>, ctrl_buf: ptr<f64>, apow_buf: ptr<f64>, blk_buf: ptr<f64>, na_buf: ptr<f64> ) -> LatticeAllpassDesign` | - |
+| `lattice_allpass_new` | `( design: LatticeAllpassDesign, mod_depth: f32, mod_rate_hz: f32 ) -> LatticeAllpass` | - |
 | `lattice_allpass_modulate` | `(ap: LatticeAllpass, rate: SampleRate) -> LatticeAllpass` | Retune reflections from GA/WFC-style modulation signal (per-pole phase offsets). |
 | `lattice_allpass_tick` | `(ap: LatticeAllpass, input: f32) -> LatticeAllpass` | Cascade all-pass sections H_i(z)=(k_i+z^{-1})/(1+k_i z^{-1}); g[2i]=x_prev, g[2i+1]=y_prev. |
 | `lattice_allpass_output` | `(ap: LatticeAllpass) -> f32` | - |
@@ -655,13 +634,10 @@ Audio Safety Module  The master chain every Flow audio example runs through befo
 | `true_peak_new` | `() -> TruePeak` | - |
 | `true_peak_push` | `(d: ptr<TruePeak>, l: f32, r: f32) -> f32` | - |
 | `true_peak_reset` | `(d: ptr<TruePeak>) -> void` | - |
-| `limiter_new` | `(ceiling_db: f32, lookahead_ms: f32,
-                            release_fast_ms: f32, release_slow_ms: f32,
-                            hold_ms: f32, rate: SampleRate) -> Limiter` | - |
+| `limiter_new` | `(ceiling_db: f32, lookahead_ms: f32, release_fast_ms: f32, release_slow_ms: f32, hold_ms: f32, rate: SampleRate) -> Limiter` | - |
 | `limiter_reset` | `(l: ptr<Limiter>) -> void` | - |
 | `limiter_set_ceiling_db` | `(l: ptr<Limiter>, ceiling_db: f32) -> void` | - |
-| `limiter_step` | `(l: ptr<Limiter>, in_l: f32, in_r: f32,
-                             out_l: ptr<f32>, out_r: ptr<f32>) -> f32` | - |
+| `limiter_step` | `(l: ptr<Limiter>, in_l: f32, in_r: f32, out_l: ptr<f32>, out_r: ptr<f32>) -> f32` | - |
 | `limiter_gain` | `(l: ptr<Limiter>) -> f32` | - |
 | `limiter_gain_reduction_db` | `(l: ptr<Limiter>) -> f32` | - |
 | `limiter_max_gain_reduction_db` | `(l: ptr<Limiter>) -> f32` | - |
@@ -1057,60 +1033,33 @@ automata: a cellular-automaton framework.  Import: import "stdlib/automata.flow"
 | `ca_rand_below` | `(n: i32) -> i32` | Uniform on [0, n). |
 | `ca_rand_unit` | `() -> f64` | Uniform on [0, 1). |
 | `ca_fold` | `(i: i32, n: i32, bound: i32) -> i32` | Fold one axis index into range under `bound`. Returns -1 when the index is outside a fixed boundary. |
-| `ca_get` | `(grid: ptr<i32>, w: i32, h: i32, x: i32, y: i32,
-                       bound: i32, outside: i32) -> i32` | Read a cell, returning `outside` where a fixed boundary bites. |
-| `ca_set` | `(grid: ptr<i32>, w: i32, h: i32, x: i32, y: i32,
-                       v: i32) -> void` | - |
+| `ca_get` | `(grid: ptr<i32>, w: i32, h: i32, x: i32, y: i32, bound: i32, outside: i32) -> i32` | Read a cell, returning `outside` where a fixed boundary bites. |
+| `ca_set` | `(grid: ptr<i32>, w: i32, h: i32, x: i32, y: i32, v: i32) -> void` | - |
 | `ca_nb_count` | `(nb: i32) -> i32` | ---------------------------------------------------------- neighbourhoods |
 | `ca_nb_dx` | `(nb: i32, k: i32, x: i32, y: i32) -> i32` | Offsets depend on the cell for the two non-square tilings: hexagonal rows are staggered (odd-r), and a triangle points up or down by parity. |
 | `ca_nb_dy` | `(nb: i32, k: i32, x: i32, y: i32) -> i32` | - |
-| `ca_count_state` | `(grid: ptr<i32>, w: i32, h: i32, x: i32, y: i32,
-                               nb: i32, bound: i32, state: i32) -> i32` | How many neighbours hold `state`. |
-| `ca_nb_sum` | `(grid: ptr<i32>, w: i32, h: i32, x: i32, y: i32,
-                          nb: i32, bound: i32, outside: i32) -> i32` | Sum over the neighbourhood, with `outside` counted where fixed. |
+| `ca_count_state` | `(grid: ptr<i32>, w: i32, h: i32, x: i32, y: i32, nb: i32, bound: i32, state: i32) -> i32` | How many neighbours hold `state`. |
+| `ca_nb_sum` | `(grid: ptr<i32>, w: i32, h: i32, x: i32, y: i32, nb: i32, bound: i32, outside: i32) -> i32` | Sum over the neighbourhood, with `outside` counted where fixed. |
 | `ca_elementary_bit` | `(rule: i32, l: i32, c: i32, r: i32) -> i32` | Wolfram's numbering: the rule byte's bit (4l + 2c + r) is the new centre. |
-| `ca_elementary_step` | `(src: ptr<i32>, dst: ptr<i32>, n: i32,
-                                   rule: i32, bound: i32) -> i32` | - |
-| `ca_elementary_raster` | `(rows: ptr<i32>, n: i32, gens: i32,
-                                     rule: i32, bound: i32) -> void` | Fill a `gens x n` raster, row 0 already holding the initial condition. The raster is the usual space-time diagram: time increases downward. |
+| `ca_elementary_step` | `(src: ptr<i32>, dst: ptr<i32>, n: i32, rule: i32, bound: i32) -> i32` | - |
+| `ca_elementary_raster` | `(rows: ptr<i32>, n: i32, gens: i32, rule: i32, bound: i32) -> void` | Fill a `gens x n` raster, row 0 already holding the initial condition. The raster is the usual space-time diagram: time increases downward. |
 | `ca_seed_single` | `(row: ptr<i32>, n: i32) -> void` | A single 1 in the middle of an otherwise empty row. |
 | `ca_seed_random` | `(row: ptr<i32>, n: i32, nstates: i32) -> void` | - |
-| `ca_totalistic_step` | `(src: ptr<i32>, dst: ptr<i32>, n: i32,
-                                   k: i32, radius: i32, code: i32,
-                                   bound: i32) -> i32` | k-state totalistic: the new value is digit (sum of the 2r+1 window) of the code written in base k. Radius 1, k = 3 gives Wolfram's totalistic codes. |
-| `ca_outer_totalistic_step` | `(src: ptr<i32>, dst: ptr<i32>, n: i32,
-                                         k: i32, radius: i32, code: i32,
-                                         bound: i32) -> i32` | Outer totalistic: the centre keeps its own identity, so the code is indexed by (centre, outer sum) rather than by the total alone. |
+| `ca_totalistic_step` | `(src: ptr<i32>, dst: ptr<i32>, n: i32, k: i32, radius: i32, code: i32, bound: i32) -> i32` | k-state totalistic: the new value is digit (sum of the 2r+1 window) of the code written in base k. Radius 1, k = 3 gives Wolfram's totalistic codes. |
+| `ca_outer_totalistic_step` | `(src: ptr<i32>, dst: ptr<i32>, n: i32, k: i32, radius: i32, code: i32, bound: i32) -> i32` | Outer totalistic: the centre keeps its own identity, so the code is indexed by (centre, outer sum) rather than by the total alone. |
 | `ca_parse_bs` | `(spec: string, out: ptr<i32>) -> bool` | Parse B/S notation ("B3/S23", "b36/s23", "23/3" is not accepted) into two bitmasks: out[0] births, out[1] survivals, bit n meaning n neighbours. Returns false if the string names no neighbour counts or holds a character outside "BbSs0-9/ ". |
 | `ca_bs_has` | `(mask: i32, count: i32) -> bool` | - |
-| `ca_life_step` | `(src: ptr<i32>, dst: ptr<i32>, w: i32, h: i32,
-                             birth: i32, survive: i32, nb: i32,
-                             bound: i32) -> i32` | One synchronous life-like generation. Cells are 0 or 1. |
-| `ca_life_step_mode` | `(src: ptr<i32>, dst: ptr<i32>, w: i32, h: i32,
-                                  birth: i32, survive: i32, nb: i32,
-                                  bound: i32, mode: i32,
-                                  alpha_ppm: i32) -> i32` | The same rule under a chosen schedule. CA_SYNC            classic: dst is a full new generation CA_ASYNC_RANDOM    dst starts as a copy of src; each cell is offered an update with probability alpha_ppm / 1e6, and the |
-| `ca_generations_step` | `(src: ptr<i32>, dst: ptr<i32>, w: i32,
-                                    h: i32, birth: i32, survive: i32,
-                                    nstates: i32, nb: i32, bound: i32) -> i32` | Multi-state "generations" rules. State 1 is alive; states 2 .. nstates-1 are the refractory tail, counting up and then dying; state 0 is empty. Only state-1 neighbours count. Brian's Brain is nstates 3 with B2/S. |
-| `ca_cyclic_step` | `(src: ptr<i32>, dst: ptr<i32>, w: i32, h: i32,
-                               nstates: i32, threshold: i32, nb: i32,
-                               bound: i32) -> i32` | Greenberg-Hastings / cyclic CA: state s is eaten by s+1 mod nstates once `threshold` neighbours already hold s+1. |
-| `ca_wireworld_step` | `(src: ptr<i32>, dst: ptr<i32>, w: i32,
-                                  h: i32, bound: i32) -> i32` | Wireworld: head -> tail -> wire, and wire -> head when exactly one or two of its eight neighbours are heads. That single clause is what makes the rule a logic family rather than a decoration. |
-| `ca_sandpile_sweep` | `(grid: ptr<i32>, delta: ptr<i32>, w: i32,
-                                  h: i32, threshold: i32, bound: i32) -> i32` | One parallel toppling sweep of the abelian sandpile. Every site holding at least `threshold` grains gives one grain to each von Neumann neighbour; grains that leave a fixed boundary are lost. Returns the number of sites that toppled, so zero means the configuration is stable. |
-| `ca_sandpile_avalanche` | `(grid: ptr<i32>, delta: ptr<i32>,
-                                      touched: ptr<i32>, w: i32, h: i32,
-                                      x: i32, y: i32, threshold: i32,
-                                      bound: i32, max_sweeps: i32,
-                                      stats: ptr<i32>) -> i32` | Drop one grain and relax to stability. Fills stats with the avalanche observables the scaling laws are stated in: stats[0] size      total topplings stats[1] duration  sweeps needed to return to stability |
-| `ca_turmite_step` | `(grid: ptr<i32>, w: i32, h: i32, st: ptr<i32>,
-                                table: ptr<i32>, ncolours: i32, bound: i32) -> i32` | - |
+| `ca_life_step` | `(src: ptr<i32>, dst: ptr<i32>, w: i32, h: i32, birth: i32, survive: i32, nb: i32, bound: i32) -> i32` | One synchronous life-like generation. Cells are 0 or 1. |
+| `ca_life_step_mode` | `(src: ptr<i32>, dst: ptr<i32>, w: i32, h: i32, birth: i32, survive: i32, nb: i32, bound: i32, mode: i32, alpha_ppm: i32) -> i32` | The same rule under a chosen schedule. CA_SYNC            classic: dst is a full new generation CA_ASYNC_RANDOM    dst starts as a copy of src; each cell is offered an update with probability alpha_ppm / 1e6, and the |
+| `ca_generations_step` | `(src: ptr<i32>, dst: ptr<i32>, w: i32, h: i32, birth: i32, survive: i32, nstates: i32, nb: i32, bound: i32) -> i32` | Multi-state "generations" rules. State 1 is alive; states 2 .. nstates-1 are the refractory tail, counting up and then dying; state 0 is empty. Only state-1 neighbours count. Brian's Brain is nstates 3 with B2/S. |
+| `ca_cyclic_step` | `(src: ptr<i32>, dst: ptr<i32>, w: i32, h: i32, nstates: i32, threshold: i32, nb: i32, bound: i32) -> i32` | Greenberg-Hastings / cyclic CA: state s is eaten by s+1 mod nstates once `threshold` neighbours already hold s+1. |
+| `ca_wireworld_step` | `(src: ptr<i32>, dst: ptr<i32>, w: i32, h: i32, bound: i32) -> i32` | Wireworld: head -> tail -> wire, and wire -> head when exactly one or two of its eight neighbours are heads. That single clause is what makes the rule a logic family rather than a decoration. |
+| `ca_sandpile_sweep` | `(grid: ptr<i32>, delta: ptr<i32>, w: i32, h: i32, threshold: i32, bound: i32) -> i32` | One parallel toppling sweep of the abelian sandpile. Every site holding at least `threshold` grains gives one grain to each von Neumann neighbour; grains that leave a fixed boundary are lost. Returns the number of sites that toppled, so zero means the configuration is stable. |
+| `ca_sandpile_avalanche` | `(grid: ptr<i32>, delta: ptr<i32>, touched: ptr<i32>, w: i32, h: i32, x: i32, y: i32, threshold: i32, bound: i32, max_sweeps: i32, stats: ptr<i32>) -> i32` | Drop one grain and relax to stability. Fills stats with the avalanche observables the scaling laws are stated in: stats[0] size      total topplings stats[1] duration  sweeps needed to return to stability |
+| `ca_turmite_step` | `(grid: ptr<i32>, w: i32, h: i32, st: ptr<i32>, table: ptr<i32>, ncolours: i32, bound: i32) -> i32` | - |
 | `ca_langton_table` | `(out: ptr<i32>) -> void` | Langton's ant as a one-state, two-colour turmite: RL. |
 | `ca_ant_table` | `(turns: string, out: ptr<i32>) -> i32` | A turmite table from a turn string over {L, R, N, U}: "RL" is Langton's ant, "RLR" and "LLRR" are the well-known multi-colour ants. Returns the number of colours, or 0 if the string holds an unknown letter. |
-| `ca_margolus_step` | `(grid: ptr<i32>, w: i32, h: i32,
-                                 table: ptr<i32>, parity: i32) -> void` | The Margolus neighbourhood partitions the grid into 2x2 blocks, offset by one cell on odd steps. A rule is a table of 16 entries mapping the block's 4-bit occupancy to the next one, with bit 0 top-left, bit 1 top-right, bit 2 bottom-left, bit 3 bottom-right. When the table is a permutation of |
+| `ca_margolus_step` | `(grid: ptr<i32>, w: i32, h: i32, table: ptr<i32>, parity: i32) -> void` | The Margolus neighbourhood partitions the grid into 2x2 blocks, offset by one cell on odd steps. A rule is a table of 16 entries mapping the block's 4-bit occupancy to the next one, with bit 0 top-left, bit 1 top-right, bit 2 bottom-left, bit 3 bottom-right. When the table is a permutation of |
 | `ca_margolus_is_permutation` | `(table: ptr<i32>) -> bool` | - |
 | `ca_margolus_invert` | `(table: ptr<i32>, inv: ptr<i32>) -> bool` | The inverse table, so the same stepper runs the CA backwards. |
 | `ca_margolus_hpp_table` | `(out: ptr<i32>) -> void` | HPP lattice gas in Margolus form: every particle moves diagonally across its block (a 180 degree rotation), except that a pair meeting head-on along one diagonal leaves along the other. This is the billiard-ball model's collision, and the table is its own inverse. |
@@ -1120,23 +1069,15 @@ automata: a cellular-automaton framework.  Import: import "stdlib/automata.flow"
 | `ca_count_value` | `(grid: ptr<i32>, n: i32, v: i32) -> i32` | - |
 | `ca_density` | `(grid: ptr<i32>, n: i32) -> f64` | - |
 | `ca_hamming` | `(a: ptr<i32>, b: ptr<i32>, n: i32) -> i32` | - |
-| `ca_entropy` | `(grid: ptr<i32>, n: i32, nstates: i32,
-                           bins: ptr<i32>) -> f64` | Shannon entropy of the state distribution, in bits per cell. `bins` must hold at least `nstates` entries and is used as scratch. |
-| `ca_block_entropy` | `(row: ptr<i32>, n: i32, len: i32,
-                                 bins: ptr<i32>) -> f64` | Block entropy of a binary row: Shannon entropy over the 2^len sliding windows, divided by len, so a maximally random row scores 1 bit per cell and a constant row scores 0. `bins` needs 2^len entries; len <= 12. |
+| `ca_entropy` | `(grid: ptr<i32>, n: i32, nstates: i32, bins: ptr<i32>) -> f64` | Shannon entropy of the state distribution, in bits per cell. `bins` must hold at least `nstates` entries and is used as scratch. |
+| `ca_block_entropy` | `(row: ptr<i32>, n: i32, len: i32, bins: ptr<i32>) -> f64` | Block entropy of a binary row: Shannon entropy over the 2^len sliding windows, divided by len, so a maximally random row scores 1 bit per cell and a constant row scores 0. `bins` needs 2^len entries; len <= 12. |
 | `ca_hash` | `(grid: ptr<i32>, n: i32) -> i64` | FNV-1a over the cell values: a configuration fingerprint for cycle detection. Two different configurations colliding is a 2^-64 event, and callers that cannot accept even that should compare the states directly once a hash matches. |
 | `ca_cycle_find` | `(ring: ptr<i64>, len: i32, h: i64) -> i32` | Search a ring of past hashes for `h`; returns the slot, or -1. |
-| `ca_find_cycle` | `(a: ptr<i32>, b: ptr<i32>, n: i32, rule: i32,
-                              bound: i32, max_steps: i32, ring: ptr<i64>,
-                              out: ptr<i32>) -> i32` | Run a 1D rule until the configuration repeats. Fills out[0] with the period and out[1] with the transient length, both -1 if nothing repeated within `max_steps`. `ring` must hold `max_steps` hashes. |
-| `ca_input_entropy` | `(row: ptr<i32>, n: i32, bound: i32,
-                                 bins: ptr<i32>) -> f64` | Shannon entropy, in bits, of how often each of the eight elementary neighbourhood patterns was looked up over one row. |
-| `ca_classify` | `(rule: i32, width: i32, gens: i32, bound: i32,
-                            wk: CAWork, evidence: ptr<f64>) -> i32` | - |
+| `ca_find_cycle` | `(a: ptr<i32>, b: ptr<i32>, n: i32, rule: i32, bound: i32, max_steps: i32, ring: ptr<i64>, out: ptr<i32>) -> i32` | Run a 1D rule until the configuration repeats. Fills out[0] with the period and out[1] with the transient length, both -1 if nothing repeated within `max_steps`. `ring` must hold `max_steps` hashes. |
+| `ca_input_entropy` | `(row: ptr<i32>, n: i32, bound: i32, bins: ptr<i32>) -> f64` | Shannon entropy, in bits, of how often each of the eight elementary neighbourhood patterns was looked up over one row. |
+| `ca_classify` | `(rule: i32, width: i32, gens: i32, bound: i32, wk: CAWork, evidence: ptr<f64>) -> i32` | - |
 | `ca_class_name` | `(cls: i32) -> string` | - |
-| `ca_blit_pack` | `(grid: ptr<i32>, w: i32, h: i32, px: i32,
-                             pal: ptr<u8>, nstates: i32,
-                             out: ptr<u8>) -> void` | Pack a grid into an RGB8 buffer for one gfx_blit_rgb call, scaling each cell to `px` by `px` device pixels. `pal` holds 3 bytes per state. A dense grid drawn cell by cell with fill_rect is tens of thousands of calls a frame; this is one. |
+| `ca_blit_pack` | `(grid: ptr<i32>, w: i32, h: i32, px: i32, pal: ptr<u8>, nstates: i32, out: ptr<u8>) -> void` | Pack a grid into an RGB8 buffer for one gfx_blit_rgb call, scaling each cell to `px` by `px` device pixels. `pal` holds 3 bytes per state. A dense grid drawn cell by cell with fill_rect is tens of thousands of calls a frame; this is one. |
 
 ### `bigint.flow`
 
@@ -1285,13 +1226,10 @@ MODIFIED NODAL ANALYSIS: a small circuit simulator core, in Flow.  WHY A MATRIX 
 | `circ_add_l` | `(n1: i32, n2: i32, henries: f64, i0: f64) -> i32` | Inductor with an initial current (flowing n1 -> n2). |
 | `circ_add_v` | `(n1: i32, n2: i32, volts: f64) -> i32` | - |
 | `circ_add_i` | `(n1: i32, n2: i32, amps: f64) -> i32` | Current amps flows into n1, through the source, out of n2 (SPICE sign). |
-| `circ_add_e` | `(n1: i32, n2: i32, c1: i32, c2: i32,
-                           gain: f64) -> i32` | VCVS: v(n1) - v(n2) = gain * (v(c1) - v(c2)) |
-| `circ_add_g` | `(n1: i32, n2: i32, c1: i32, c2: i32,
-                           gm: f64) -> i32` | VCCS: current gm * (v(c1) - v(c2)) flows into n1 and out of n2. |
+| `circ_add_e` | `(n1: i32, n2: i32, c1: i32, c2: i32, gain: f64) -> i32` | VCVS: v(n1) - v(n2) = gain * (v(c1) - v(c2)) |
+| `circ_add_g` | `(n1: i32, n2: i32, c1: i32, c2: i32, gm: f64) -> i32` | VCCS: current gm * (v(c1) - v(c2)) flows into n1 and out of n2. |
 | `circ_add_d` | `(n1: i32, n2: i32, is_sat: f64, nvt: f64) -> i32` | Diode: i = Is * (exp(v / (n*VT)) - 1), anode n1, cathode n2. |
-| `circ_add_q` | `(nc: i32, nb: i32, ne: i32, is_sat: f64,
-                           bf: f64, br: f64, vt: f64) -> i32` | NPN BJT, Ebers-Moll transport form. Terminals collector, base, emitter. |
+| `circ_add_q` | `(nc: i32, nb: i32, ne: i32, is_sat: f64, bf: f64, br: f64, vt: f64) -> i32` | NPN BJT, Ebers-Moll transport form. Terminals collector, base, emitter. |
 | `circ_set_value` | `(e: i32, val: f64) -> void` | Change an element value in place (a source waveform, a switch resistance). |
 | `circ_get_value` | `(e: i32) -> f64` | - |
 | `circ_set_method` | `(m: i32) -> void` | - |
@@ -1315,8 +1253,7 @@ MODIFIED NODAL ANALYSIS: a small circuit simulator core, in Flow.  WHY A MATRIX 
 | `circ_tran_init` | `(use_ic: bool, dt_prime: f64) -> bool` | Prepare for transient analysis. With use_ic the reactive states start from the values passed to circ_add_c / circ_add_l; otherwise they start from the DC operating point. The trapezoidal companion model needs the branch derivative at t = 0 as well |
 | `circ_tran_step` | `(dt: f64) -> bool` | One fixed step. Returns false if Newton or LU failed. |
 | `circ_time_now` | `() -> f64` | - |
-| `circ_tran_step_adaptive` | `(dt_try: f64, tol: f64,
-                                        dt_min: f64, dt_max: f64) -> f64` | Adaptive step by step doubling: one step of dt against two of dt/2. The error estimate is the largest normalized difference between the two results over the reactive state variables. Returns the step actually taken, or 0.0 on failure; circ_next_dt() suggests the next trial step. |
+| `circ_tran_step_adaptive` | `(dt_try: f64, tol: f64, dt_min: f64, dt_max: f64) -> f64` | Adaptive step by step doubling: one step of dt against two of dt/2. The error estimate is the largest normalized difference between the two results over the reactive state variables. Returns the step actually taken, or 0.0 on failure; circ_next_dt() suggests the next trial step. |
 | `circ_next_dt` | `() -> f64` | - |
 
 ### `clock.flow`
@@ -1415,8 +1352,7 @@ std.deflate: DEFLATE (RFC 1951), with the gzip (RFC 1952) and zlib (RFC 1950) co
 | `inflate_raw` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64) -> i64` | - |
 | `deflate_bound` | `(n: i64) -> i64` | A dst size that deflate_raw never overruns for n bytes of input, at any level. |
 | `deflate_raw` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32) -> i64` | Compress src[0 .. n) into dst[0 .. cap) as a raw DEFLATE stream. Level 0 stores, 1 is the fastest that compresses, 6 is the usual choice and 9 searches longest. The number of bytes written, or a negative DF_ code. |
-| `deflate_raw_part` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32,
-                                 skip: i64, final: bool) -> i64` | Compress src[skip .. n) as one piece of a raw DEFLATE stream. The bytes src[0 .. skip) are what came before it in the stream: the piece may copy from them and does not write them. With `final` false the piece ends on a byte boundary with an empty stored block and leaves the stream open, so |
+| `deflate_raw_part` | `(src: ptr<u8>, n: i64, dst: ptr<u8>, cap: i64, level: i32, skip: i64, final: bool) -> i64` | Compress src[skip .. n) as one piece of a raw DEFLATE stream. The bytes src[0 .. skip) are what came before it in the stream: the piece may copy from them and does not write them. With `final` false the piece ends on a byte boundary with an empty stored block and leaves the stream open, so |
 | `crc32_update` | `(crc: u32, p: ptr<u8>, n: i64) -> u32` | CRC-32 (the gzip and zip polynomial) of p[0 .. n), continuing from `crc`. Start with 0. |
 | `crc32_bytes` | `(p: ptr<u8>, n: i64) -> u32` | - |
 | `adler32_update` | `(adler: u32, p: ptr<u8>, n: i64) -> u32` | Adler-32 (the zlib checksum) of p[0 .. n), continuing from `adler`. Start with 1. |
@@ -1569,17 +1505,8 @@ Discrete LQR helpers (pattern-adoption #162). Scalar-input (m=1) discrete Riccat
 
 | Name | Signature | Docs |
 |------|-----------|------|
-| `dlqr_diag_q_scalar_u` | `(
-    ad: ptr<f64>,
-    bd: ptr<f64>,
-    q_diag: ptr<f64>,
-    r: f64,
-    n: i32,
-    k_out: ptr<f64>,
-    max_iter: i32
-) -> i32` | Discrete LQR for Ad (n×n), Bd (n×1), diagonal Q, scalar R. Writes gain row K into k_out (length n); control law u = -K x. Returns iteration count on success, or -1 if n out of range / no converge. |
-| `lqr_diag_q` | `(ad: ptr<f64>, bd: ptr<f64>, q_diag: ptr<f64>, r: f64,
-                           n: i32, k_out: ptr<f64>, max_iter: i32) -> i32` | Alias matching pattern-adoption sketch naming. |
+| `dlqr_diag_q_scalar_u` | `( ad: ptr<f64>, bd: ptr<f64>, q_diag: ptr<f64>, r: f64, n: i32, k_out: ptr<f64>, max_iter: i32 ) -> i32` | Discrete LQR for Ad (n×n), Bd (n×1), diagonal Q, scalar R. Writes gain row K into k_out (length n); control law u = -K x. Returns iteration count on success, or -1 if n out of range / no converge. |
+| `lqr_diag_q` | `(ad: ptr<f64>, bd: ptr<f64>, q_diag: ptr<f64>, r: f64, n: i32, k_out: ptr<f64>, max_iter: i32) -> i32` | Alias matching pattern-adoption sketch naming. |
 
 ### `dynamics/pde.flow`
 
@@ -1591,34 +1518,10 @@ PDE helpers (pattern-adoption #163). Stdlib MVP for field evolution without `fie
 |------|-----------|------|
 | `laplacian_1d_at` | `(u: ptr<f64>, i: i32, dx: f64) -> f64` | Second difference at interior index i: (u[i-1] - 2 u[i] + u[i+1]) / dx^2. Caller must ensure 0 < i < n-1. |
 | `laplacian_1d` | `(u: ptr<f64>, out: ptr<f64>, n: i32, dx: f64) -> void` | Write laplacian into out for interior cells; out[0] and out[n-1] set to 0. |
-| `heat_euler_step_1d` | `(
-    u: ptr<f64>,
-    next: ptr<f64>,
-    n: i32,
-    r: f64,
-    left_bc: f64,
-    right_bc: f64
-) -> void` | One explicit Euler heat step with Dirichlet ends: next[i] = u[i] + r * (u[i-1] - 2 u[i] + u[i+1])   for interior next[0] = left_bc, next[n-1] = right_bc where r = alpha * dt / dx^2 (stable for r <= 0.5 on a unit grid). |
+| `heat_euler_step_1d` | `( u: ptr<f64>, next: ptr<f64>, n: i32, r: f64, left_bc: f64, right_bc: f64 ) -> void` | One explicit Euler heat step with Dirichlet ends: next[i] = u[i] + r * (u[i-1] - 2 u[i] + u[i+1])   for interior next[0] = left_bc, next[n-1] = right_bc where r = alpha * dt / dx^2 (stable for r <= 0.5 on a unit grid). |
 | `field_copy_1d` | `(src: ptr<f64>, dst: ptr<f64>, n: i32) -> void` | Copy n samples from src into dst. |
-| `heat_euler_step_csr` | `(
-    u: ptr<f64>,
-    next: ptr<f64>,
-    n: i32,
-    r: f64,
-    row_ptrs: ptr<i32>,
-    col_indices: ptr<i32>,
-    weights: ptr<f64>
-) -> void` | Graph field evolution on an irregular neighbor network (CSR format). Computes: next[i] = u[i] + r * sum_{j in N(i)} w_ij * (u[j] - u[i]) If weights is null, w_ij = 1.0 is assumed. Boundaries: This operator is purely defined over the adjacency provided. |
-| `heat_euler_step_csr_ordered_inplace` | `(
-    field: ptr<f64>,
-    scratch: ptr<f64>,
-    n: i32,
-    rate: f64,
-    dt: f64,
-    row_ptrs: ptr<i32>,
-    col_indices: ptr<i32>,
-    first_node: i32
-) -> void` | In-place, order-preserving diffusion over CSR adjacency. field and scratch must be distinct buffers. The active field indices are first_node .. first_node + n - 1, and col_indices stores field indices in that same index space (not necessarily zero-based). |
+| `heat_euler_step_csr` | `( u: ptr<f64>, next: ptr<f64>, n: i32, r: f64, row_ptrs: ptr<i32>, col_indices: ptr<i32>, weights: ptr<f64> ) -> void` | Graph field evolution on an irregular neighbor network (CSR format). Computes: next[i] = u[i] + r * sum_{j in N(i)} w_ij * (u[j] - u[i]) If weights is null, w_ij = 1.0 is assumed. Boundaries: This operator is purely defined over the adjacency provided. |
+| `heat_euler_step_csr_ordered_inplace` | `( field: ptr<f64>, scratch: ptr<f64>, n: i32, rate: f64, dt: f64, row_ptrs: ptr<i32>, col_indices: ptr<i32>, first_node: i32 ) -> void` | In-place, order-preserving diffusion over CSR adjacency. field and scratch must be distinct buffers. The active field indices are first_node .. first_node + n - 1, and col_indices stores field indices in that same index space (not necessarily zero-based). |
 
 ### `dynamics/portrait.flow`
 
@@ -1628,15 +1531,7 @@ Phase-portrait trail helpers (pattern-adoption #165). Ring-buffer + project help
 
 | Name | Signature | Docs |
 |------|-----------|------|
-| `trail_push_2d` | `(
-    xs: ptr<f64>,
-    zs: ptr<f64>,
-    capacity: i32,
-    head: ptr<i32>,
-    count: ptr<i32>,
-    x: f64,
-    z: f64
-) -> void` | Push (x, z) into a fixed-capacity ring. Updates head/count in place via ptrs. xs/zs must each have length >= capacity. |
+| `trail_push_2d` | `( xs: ptr<f64>, zs: ptr<f64>, capacity: i32, head: ptr<i32>, count: ptr<i32>, x: f64, z: f64 ) -> void` | Push (x, z) into a fixed-capacity ring. Updates head/count in place via ptrs. xs/zs must each have length >= capacity. |
 | `trail_index` | `(head: i32, count: i32, capacity: i32, i: i32) -> i32` | Oldest→newest index for draw order: i in 0..count maps to ring slot. |
 | `project_axis` | `(v: f64, vmin: f64, vmax: f64, width: i32, pad: i32) -> i32` | Linear map from world v in [vmin, xmax] to pixel in [pad, width-pad). vmin>vmax is allowed (inverted axis, e.g. screen y). |
 
@@ -1758,17 +1653,14 @@ experiment: running behavioural and psychophysical experiments in Flow.  The cas
 | `xp_latin` | `(n: i32, row: i32, pos: i32) -> i32` | Balanced Latin square (Williams design): condition to run at position `pos` for the participant in row `row`, with `n` conditions. Every condition appears once per row and once per column, and for even n every ordered pair of conditions is immediately adjacent exactly once, which |
 | `xp_latin_balanced` | `(n: i32) -> bool` | - |
 | `xp_response_miss` | `(timeout_ms: f64, onset_err_us: f64) -> XpResponse` | - |
-| `xp_response_make` | `(key: i32, rt_ms: f64, expected: i32,
-                                 onset_err_us: f64) -> XpResponse` | - |
+| `xp_response_make` | `(key: i32, rt_ms: f64, expected: i32, onset_err_us: f64) -> XpResponse` | - |
 | `xp_isi_ns` | `(min_ms: f64, jitter_ms: f64) -> i64` | Fixation duration is jittered so the participant cannot use a rhythm to predict onset, which is the single most common way an RT effect leaks away. |
-| `xp_trial_begin` | `(fix_ms: f64, jitter_ms: f64, timeout_ms: f64,
-                               feedback_ms: f64, expected: i32) -> void` | - |
+| `xp_trial_begin` | `(fix_ms: f64, jitter_ms: f64, timeout_ms: f64, feedback_ms: f64, expected: i32) -> void` | - |
 | `xp_trial_state` | `() -> i32` | - |
 | `xp_trial_onset_ns` | `() -> i64` | - |
 | `xp_trial_result` | `() -> XpResponse` | - |
 | `xp_trial_poll` | `(g: Gfx, k0: i32, k1: i32, k2: i32, k3: i32) -> i32` | Call once per frame, after gfx_poll and before drawing. Returns the state to draw. The stimulus onset time is stamped on the first frame in which the state is XP_STIMULUS, which is the frame the caller then draws and presents; the residual is the present-to-photon latency, which software |
-| `xp_response_sim` | `(onset: XpOnset, key: i32, rt_ms: f64,
-                                expected: i32, timeout_ms: f64) -> XpResponse` | Simulated participant. The presentation wait is real, so onset_err_us is a real measurement of this machine; the key and the RT come from the caller's responder model. Nothing here pretends a finger was involved. |
+| `xp_response_sim` | `(onset: XpOnset, key: i32, rt_ms: f64, expected: i32, timeout_ms: f64) -> XpResponse` | Simulated participant. The presentation wait is real, so onset_err_us is a real measurement of this machine; the key and the RT come from the caller's responder model. Nothing here pretends a finger was involved. |
 | `xp_fmt_reset` | `() -> void` | - |
 | `xp_fmt_str` | `(s: string) -> void` | - |
 | `xp_fmt_i32` | `(v: i32) -> void` | - |
@@ -1781,17 +1673,12 @@ experiment: running behavioural and psychophysical experiments in Flow.  The cas
 | `xp_log_rows` | `() -> i32` | - |
 | `xp_log_close` | `() -> void` | - |
 | `xp_timing_write` | `(path: string, label: string) -> bool` | Write the timing report. Kept out of stdout on purpose: these numbers are a property of the machine and the run, and stdout has to stay byte-identical for the CI gate. Returns false if the file could not be written. |
-| `xp_fixation` | `(g: Gfx, cx: i32, cy: i32, arm: i32, thick: i32,
-                            r: i32, gr: i32, b: i32) -> void` | A fixation cross: two bars, centred, drawn in one call so every paradigm gets the same one. |
-| `xp_center_text` | `(g: Gfx, cx: i32, y: i32, s: string, scale: i32,
-                               r: i32, gr: i32, b: i32) -> void` | - |
+| `xp_fixation` | `(g: Gfx, cx: i32, cy: i32, arm: i32, thick: i32, r: i32, gr: i32, b: i32) -> void` | A fixation cross: two bars, centred, drawn in one call so every paradigm gets the same one. |
+| `xp_center_text` | `(g: Gfx, cx: i32, y: i32, s: string, scale: i32, r: i32, gr: i32, b: i32) -> void` | - |
 | `xp_instruction_panel` | `(g: Gfx, w: i32, h: i32, title: string) -> void` | Instruction screen scaffolding: a panel, a title, then numbered lines the caller adds with xp_instruction_line. |
-| `xp_instruction_line` | `(g: Gfx, x: i32, y: i32, s: string,
-                                    r: i32, gr: i32, b: i32) -> void` | - |
-| `xp_progress` | `(g: Gfx, x: i32, y: i32, w: i32, h: i32,
-                            done: i32, total: i32) -> void` | Progress bar over the block: filled fraction is trials done over total. |
-| `xp_feedback_bar` | `(g: Gfx, cx: i32, y: i32, w: i32, h: i32,
-                                resp: XpResponse) -> void` | Correct / incorrect / too-slow feedback, as a coloured bar under fixation. |
+| `xp_instruction_line` | `(g: Gfx, x: i32, y: i32, s: string, r: i32, gr: i32, b: i32) -> void` | - |
+| `xp_progress` | `(g: Gfx, x: i32, y: i32, w: i32, h: i32, done: i32, total: i32) -> void` | Progress bar over the block: filled fraction is trials done over total. |
+| `xp_feedback_bar` | `(g: Gfx, cx: i32, y: i32, w: i32, h: i32, resp: XpResponse) -> void` | Correct / incorrect / too-slow feedback, as a coloured bar under fixation. |
 
 ### `fixed_point.flow`
 
@@ -1909,12 +1796,7 @@ Finite State Machine (FSM) primitives.  Provides deterministic state transitions
 |------|-----------|------|
 | `fsm_new` | `(initial_state: i32) -> StateMachine` | - |
 | `fsm_free` | `(fsm: ptr<StateMachine>) -> void` | - |
-| `fsm_add_transition` | `(
-    fsm: ptr<StateMachine>,
-    from_state: i32,
-    event: i32,
-    to_state: i32
-) -> bool` | - |
+| `fsm_add_transition` | `( fsm: ptr<StateMachine>, from_state: i32, event: i32, to_state: i32 ) -> bool` | - |
 | `fsm_can_trigger` | `(fsm: ptr<StateMachine>, event: i32) -> bool` | - |
 | `fsm_trigger` | `(fsm: ptr<StateMachine>, event: i32) -> bool` | - |
 | `fsm_reset` | `(fsm: ptr<StateMachine>) -> void` | - |
@@ -1955,8 +1837,7 @@ gfx: explicit native graphics API (macOS / Linux SDL2 / Windows)  Backend: runti
 | `gfx_key_down` | `(g: Gfx, keycode: i32) -> bool` | - |
 | `gfx_clear` | `(g: Gfx, r: i32, g2: i32, b: i32) -> void` | - |
 | `gfx_fill_rect` | `(g: Gfx, x: i32, y: i32, w: i32, h: i32, r: i32, g2: i32, b: i32) -> void` | - |
-| `gfx_text` | `(g: Gfx, x: i32, y: i32, text: string, size: i32,
-                         r: i32, g2: i32, b: i32) -> void` | Native platform text. The macOS backend uses CoreText/SF Pro; other backends provide a link-compatible fallback. |
+| `gfx_text` | `(g: Gfx, x: i32, y: i32, text: string, size: i32, r: i32, g2: i32, b: i32) -> void` | Native platform text. The macOS backend uses CoreText/SF Pro; other backends provide a link-compatible fallback. |
 | `gfx_blit_rgb` | `(g: Gfx, x: i32, y: i32, w: i32, h: i32, src: ptr<u8>) -> void` | Blit a packed RGB8 buffer (w*h*3 bytes, row-major) at (x, y). Per-pixel fields (particle sands, software rasterizers, image filters) should build a buffer and blit it once per frame. A fill_rect per pixel is tens of thousands of calls a frame and will not keep up. |
 | `gfx_blit_rgb_region` | `(g: Gfx, src: ptr<u8>, src_w: i32, x: i32, y: i32, w: i32, h: i32) -> void` | Copy only the rectangle (x, y, w, h) of src, a packed RGB8 canvas src_w pixels wide that covers the whole framebuffer. |
 | `gfx_present` | `(g: Gfx) -> void` | - |
@@ -2011,8 +1892,7 @@ std.gpu_cpu: run @gpu kernels on the CPU with workgroups, barriers and workgroup
 
 | Name | Signature | Docs |
 |------|-----------|------|
-| `gpu_cpu_launch` | `(body: ptr<void>, env: ptr<void>, groups_x: i32, groups_y: i32, groups_z: i32,
-                               local_x: i32, local_y: i32, local_z: i32) -> i32` | Run `body(env)` once per work-item of a groups_x x groups_y x groups_z grid of local_x x local_y x local_z workgroups. Returns 0, 1 for a bad size (above 1024 work-items a group) or a nested launch, 2 for a barrier that not every work-item of a group reached. |
+| `gpu_cpu_launch` | `(body: ptr<void>, env: ptr<void>, groups_x: i32, groups_y: i32, groups_z: i32, local_x: i32, local_y: i32, local_z: i32) -> i32` | Run `body(env)` once per work-item of a groups_x x groups_y x groups_z grid of local_x x local_y x local_z workgroups. Returns 0, 1 for a bad size (above 1024 work-items a group) or a nested launch, 2 for a barrier that not every work-item of a group reached. |
 | `gpu_mma_m8n8k16_s8` | `(a: i32, b: i32, c0: i32, c1: i32, j: i32) -> i32` | One warp's mma.sync m8n8k16 s8 (see gpu_mma_m8n8k16_s8 in compiler/src/mlirgen.flow): each lane posts its A and B fragments, waits for the workgroup, computes its D element j from the warp's fragments in PTX's layout, and waits again so the next call cannot overwrite them first. |
 | `gpu_f16x2` | `(lo: f32, hi: f32) -> i32` | lo and hi rounded to f16 (to nearest, ties to even), packed with lo in the low 16 bits: one register of an f16 mma fragment. |
 | `gpu_f16` | `(v: i32, j: i32) -> f32` | The f16 in half j of v (0 low, 1 high), widened to f32 exactly. |
@@ -2253,6 +2133,22 @@ gpu_live: a resident Metal host for real-time frame loops.  One device, one comm
 - `GL_LOAD_CLEAR: i32`
 - `GL_LOAD_KEEP: i32`
 - `GL_WINDOW: i32`
+- `GL_STAT_BUFFERS: i32`
+- `GL_STAT_TEXTURES: i32`
+- `GL_STAT_PIPELINES: i32`
+- `GL_STAT_RESOURCE_BYTES: i32`
+- `GL_STAT_ALLOCATIONS: i32`
+- `GL_STAT_FRAMES_SUBMITTED: i32`
+- `GL_STAT_FRAMES_COMPLETED: i32`
+- `GL_STAT_DEVICE_BYTES: i32`
+- `GL_STAT_PROCESS_RSS: i32`
+- `GL_STAT_LIBRARY_COMPILES: i32`
+- `GL_STAT_LIBRARY_HITS: i32`
+- `GL_STAT_DRAWABLES: i32`
+- `GL_STAT_FRAME_SLOTS: i32`
+- `GL_STAT_PASS_TIMING: i32`
+- `GL_STAT_UNIFIED_MEMORY: i32`
+- `GL_STAT_OVERLAY_TEXTURE: i32`
 
 **Functions:**
 
@@ -2401,9 +2297,7 @@ Render jobs: textured, instanced, depth-tested and multisampled geometry from Fl
 | `gpu_uniform_buffer` | `(j: ptr<GpuJob>, data: ptr<f32>, nvec4: i32) -> i32` | A uniform block of `nvec4` vec4s (4 floats each). |
 | `gpu_texture` | `(j: ptr<GpuJob>, d: GpuTextureDesc, data: ptr<u8>) -> i32` | A texture. `data` holds every layer's rgba8 texels, or null for a render target. |
 | `gpu_sampler` | `(j: ptr<GpuJob>, d: GpuSamplerDesc) -> i32` | - |
-| `gpu_pipeline_new` | `(j: ptr<GpuJob>, name: string,
-                                 vs_out: ptr<GpuVarying>, nv: i32,
-                                 fs_in: ptr<GpuVarying>, nf: i32) -> ptr<GpuPipeline>` | A pipeline whose vertex stage writes `vs_out` and whose fragment stage reads `fs_in`. The two lists must link (gpu_stage_links): flowc checks this at compile time when both are constant arrays, and this call checks it again at run time. |
+| `gpu_pipeline_new` | `(j: ptr<GpuJob>, name: string, vs_out: ptr<GpuVarying>, nv: i32, fs_in: ptr<GpuVarying>, nf: i32) -> ptr<GpuPipeline>` | A pipeline whose vertex stage writes `vs_out` and whose fragment stage reads `fs_in`. The two lists must link (gpu_stage_links): flowc checks this at compile time when both are constant arrays, and this call checks it again at run time. |
 | `gpu_pipeline_vs` | `(p: ptr<GpuPipeline>) -> ptr<GxFn>` | - |
 | `gpu_pipeline_fs` | `(p: ptr<GpuPipeline>) -> ptr<GxFn>` | - |
 | `gpu_pipeline_state` | `(p: ptr<GpuPipeline>, topology: i32, cull: i32, depth: i32, blend: i32) -> void` | - |
@@ -2415,23 +2309,17 @@ Render jobs: textured, instanced, depth-tested and multisampled geometry from Fl
 | `gpu_pipeline_finish` | `(p: ptr<GpuPipeline>) -> i32` | Emit both stages and register the pipeline. Returns its id, or -1. |
 | `gpu_group` | `(j: ptr<GpuJob>, p: ptr<GpuPipeline>, uniform: i32) -> i32` | A bind group for pipeline `p`: its uniform buffer (or -1) and, through gpu_group_texture, one texture and sampler per declared slot. |
 | `gpu_group_texture` | `(j: ptr<GpuJob>, p: ptr<GpuPipeline>, g: i32, slot: i32, tex: i32, smp: i32) -> void` | Put texture `tex` and sampler `smp` in `slot` of group `g`. The texture must be the kind the pipeline declared for that slot. |
-| `gpu_pass` | `(j: ptr<GpuJob>, color: i32, resolve: i32, depth: i32,
-                         r: f32, g: f32, b: f32, a: f32) -> void` | Begin a pass that renders into `color` (resolving into `resolve` when multisampled, -1 otherwise) with optional `depth` (-1 for none). The colour is cleared to (r, g, b, a) and depth to 1. |
+| `gpu_pass` | `(j: ptr<GpuJob>, color: i32, resolve: i32, depth: i32, r: f32, g: f32, b: f32, a: f32) -> void` | Begin a pass that renders into `color` (resolving into `resolve` when multisampled, -1 otherwise) with optional `depth` (-1 for none). The colour is cleared to (r, g, b, a) and depth to 1. |
 | `gpu_bundle_begin` | `(j: ptr<GpuJob>) -> void` | Draws between these two calls are recorded once as a render bundle on WebGPU and encoded directly on Metal. |
 | `gpu_bundle_end` | `(j: ptr<GpuJob>) -> void` | - |
-| `gpu_draw` | `(j: ptr<GpuJob>, p: ptr<GpuPipeline>, g: i32, vbs: ptr<i32>, nvb: i32,
-                         count: i32, instances: i32, first: i32, first_instance: i32) -> void` | A non-indexed draw of `count` vertices and `instances` instances. |
-| `gpu_draw_indexed` | `(j: ptr<GpuJob>, p: ptr<GpuPipeline>, g: i32, vbs: ptr<i32>, nvb: i32,
-                                 ibuf: i32, count: i32, instances: i32, first: i32,
-                                 base_vertex: i32, first_instance: i32) -> void` | An indexed draw of `count` indices from `first`, with `base_vertex` added to each index. |
+| `gpu_draw` | `(j: ptr<GpuJob>, p: ptr<GpuPipeline>, g: i32, vbs: ptr<i32>, nvb: i32, count: i32, instances: i32, first: i32, first_instance: i32) -> void` | A non-indexed draw of `count` vertices and `instances` instances. |
+| `gpu_draw_indexed` | `(j: ptr<GpuJob>, p: ptr<GpuPipeline>, g: i32, vbs: ptr<i32>, nvb: i32, ibuf: i32, count: i32, instances: i32, first: i32, base_vertex: i32, first_instance: i32) -> void` | An indexed draw of `count` indices from `first`, with `base_vertex` added to each index. |
 | `gpu_output` | `(j: ptr<GpuJob>, tex: i32) -> void` | The texture the hosts read back: a single-sample 2d rgba8 texture of the job's size. |
-| `gpu_probe_pixel` | `(j: ptr<GpuJob>, label: string, x: i32, y: i32,
-                                r: i32, g: i32, b: i32, a: i32, tol: i32) -> void` | Pixel (x, y) has every channel within `tol` of (r, g, b, a) in 0..255. |
+| `gpu_probe_pixel` | `(j: ptr<GpuJob>, label: string, x: i32, y: i32, r: i32, g: i32, b: i32, a: i32, tol: i32) -> void` | Pixel (x, y) has every channel within `tol` of (r, g, b, a) in 0..255. |
 | `gpu_probe_dominant` | `(j: ptr<GpuJob>, label: string, x: i32, y: i32, ch: i32, margin: i32) -> void` | Channel `ch` (0 r, 1 g, 2 b) of pixel (x, y) exceeds both others by at least `margin`. |
 | `gpu_probe_differ` | `(j: ptr<GpuJob>, label: string, x0: i32, y0: i32, x1: i32, y1: i32, min_diff: i32) -> void` | The summed channel difference of two pixels is at least `min_diff`. |
 | `gpu_probe_brighter` | `(j: ptr<GpuJob>, label: string, x0: i32, y0: i32, x1: i32, y1: i32, margin: i32) -> void` | Pixel (x, y) is brighter (sum of r, g, b) than pixel (x1, y1) by `margin`. |
-| `gpu_probe_between` | `(j: ptr<GpuJob>, label: string, x0: i32, y0: i32, x1: i32, y1: i32,
-                                  lo: i32, hi: i32, min_n: i32, max_n: i32) -> void` | In the rectangle [x0, x1) x [y0, y1), the number of pixels whose red channel lies strictly between `lo` and `hi` is within [min_n, max_n]. Used to count partially covered edge pixels. |
+| `gpu_probe_between` | `(j: ptr<GpuJob>, label: string, x0: i32, y0: i32, x1: i32, y1: i32, lo: i32, hi: i32, min_n: i32, max_n: i32) -> void` | In the rectangle [x0, x1) x [y0, y1), the number of pixels whose red channel lies strictly between `lo` and `hi` is within [min_n, max_n]. Used to count partially covered edge pixels. |
 | `gpu_job_write` | `(j: ptr<GpuJob>) -> bool` | Write job.txt and probes.txt. False (with gpu_job_error) when any step of the job failed. |
 
 ### `gpu_render_host.flow`
@@ -2501,8 +2389,7 @@ Resource and stage-interface contracts for the cross-backend GPU IR (#811). Thes
 | `gpu_texture_total_bytes` | `(d: GpuTextureDesc) -> i64` | - |
 | `gpu_sampler_valid` | `(d: GpuSamplerDesc) -> bool` | - |
 | `gpu_varying_valid` | `(v: GpuVarying) -> bool` | - |
-| `gpu_stage_links` | `(vertex: ptr<GpuVarying>, nv: i32,
-                                fragment: ptr<GpuVarying>, nf: i32) -> bool` | Every fragment input needs one precisely matching vertex output; extra vertex outputs are legal. Duplicate locations are rejected on both sides. |
+| `gpu_stage_links` | `(vertex: ptr<GpuVarying>, nv: i32, fragment: ptr<GpuVarying>, nf: i32) -> bool` | Every fragment input needs one precisely matching vertex output; extra vertex outputs are legal. Duplicate locations are rejected on both sides. |
 | `gpu_vertex_attribute_valid` | `(a: GpuVertexAttribute) -> bool` | - |
 | `gpu_texture_binding_valid` | `(b: GpuTextureBinding) -> bool` | The binding's access must be one the texture was created for. Sampling needs GPU_USE_SAMPLED and a single-sample color texture. Storage access needs GPU_USE_STORAGE on a single-sample 2D color texture, and a vertex stage cannot write a storage texture. |
 
@@ -2525,8 +2412,7 @@ Scene helpers for render jobs (#811): column-major 4x4 matrices in the Metal and
 | `gpu_m4_identity` | `(m: ptr<f32>) -> void` | - |
 | `gpu_m4_mul` | `(out: ptr<f32>, a: ptr<f32>, b: ptr<f32>) -> void` | out = a * b (out may alias neither). |
 | `gpu_m4_perspective` | `(m: ptr<f32>, fovy: f32, aspect: f32, near: f32, far: f32) -> void` | Right-handed perspective onto depth 0..1. |
-| `gpu_m4_look_at` | `(m: ptr<f32>, ex: f32, ey: f32, ez: f32,
-                               tx: f32, ty: f32, tz: f32) -> void` | - |
+| `gpu_m4_look_at` | `(m: ptr<f32>, ex: f32, ey: f32, ez: f32, tx: f32, ty: f32, tz: f32) -> void` | - |
 | `gpu_m4_translate` | `(m: ptr<f32>, x: f32, y: f32, z: f32) -> void` | - |
 | `gpu_m4_rotate_y` | `(m: ptr<f32>, a: f32) -> void` | - |
 | `gpu_m4_rotate_x` | `(m: ptr<f32>, a: f32) -> void` | - |
@@ -2535,13 +2421,9 @@ Scene helpers for render jobs (#811): column-major 4x4 matrices in the Metal and
 | `gpu_v4_store` | `(dst: ptr<f32>, at: i32, x: f32, y: f32, z: f32, w: f32) -> void` | - |
 | `gpu_m4_apply` | `(out: ptr<f32>, m: ptr<f32>, x: f32, y: f32, z: f32) -> void` | Apply a matrix to the point (x, y, z, 1); the result's xyzw is in out[0..3]. |
 | `gpu_mesh_new` | `() -> ptr<GpuMesh>` | Meshes |
-| `gpu_mesh_vertex` | `(m: ptr<GpuMesh>, x: f32, y: f32, z: f32,
-                                nx: f32, ny: f32, nz: f32, u: f32, v: f32) -> i32` | Append a vertex; returns its index. |
+| `gpu_mesh_vertex` | `(m: ptr<GpuMesh>, x: f32, y: f32, z: f32, nx: f32, ny: f32, nz: f32, u: f32, v: f32) -> i32` | Append a vertex; returns its index. |
 | `gpu_mesh_tri` | `(m: ptr<GpuMesh>, a: i32, b: i32, c: i32) -> void` | - |
-| `gpu_mesh_face3` | `(m: ptr<GpuMesh>, base: i32,
-                               ax: f32, ay: f32, az: f32,
-                               bx: f32, by: f32, bz: f32,
-                               cx: f32, cy: f32, cz: f32) -> void` | A flat-shaded triangle from three points (counter-clockwise seen from its front); indices are relative to `base` so ranges can share a mesh. |
+| `gpu_mesh_face3` | `(m: ptr<GpuMesh>, base: i32, ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, cx: f32, cy: f32, cz: f32) -> void` | A flat-shaded triangle from three points (counter-clockwise seen from its front); indices are relative to `base` so ranges can share a mesh. |
 | `gpu_mesh_cube` | `(m: ptr<GpuMesh>, h: f32, base: i32) -> void` | An axis-aligned cube of half-size h centred at the origin, 24 vertices with face normals. Indices are relative to `base`. |
 | `gpu_mesh_plane` | `(m: ptr<GpuMesh>, h: f32, y: f32, base: i32) -> void` | A square in the xz plane at height y, facing +y. |
 | `gpu_mesh_uv_sphere` | `(m: ptr<GpuMesh>, r: f32, rings: i32, segments: i32, base: i32) -> void` | A UV sphere of radius r with smooth normals. |
@@ -3208,9 +3090,7 @@ An explicit-state model checker.  A model is three things: an initial state, a s
 
 | Name | Signature | Docs |
 |------|-----------|------|
-| `mc_explore` | `(init: i64, n_actions: i32, cap: i32,
-                           step: (i64, i32) -> i64,
-                           check: (i64) -> i32) -> McReport` | - |
+| `mc_explore` | `(init: i64, n_actions: i32, cap: i32, step: (i64, i32) -> i64, check: (i64) -> i32) -> McReport` | - |
 
 ### `net.flow`
 
@@ -3297,16 +3177,8 @@ std.orchestrate: composition combinators for the Structural Orchestration Algebr
 | `fanout3_i32` | `(f: (i32) -> i32, g: (i32) -> i32, h: (i32) -> i32, a: i32) -> Fanout3_i32` | - |
 | `fanout2_f32` | `(f: (f32) -> f32, g: (f32) -> f32, a: f32) -> Fanout2_f32` | - |
 | `fanout3_f32` | `(f: (f32) -> f32, g: (f32) -> f32, h: (f32) -> f32, a: f32) -> Fanout3_f32` | - |
-| `seq_result_i32` | `(
-    f: (i32) -> Result_i32_string,
-    g: (i32) -> Result_i32_string,
-    a: i32
-) -> Result_i32_string` | f, then g on f's value. An error from f is returned without calling g. |
-| `fanout2_result_i32` | `(
-    f: (i32) -> Result_i32_string,
-    g: (i32) -> Result_i32_string,
-    a: i32
-) -> Fanout2_Result_i32` | Runs both branches and keeps both results; the caller picks a join. |
+| `seq_result_i32` | `( f: (i32) -> Result_i32_string, g: (i32) -> Result_i32_string, a: i32 ) -> Result_i32_string` | f, then g on f's value. An error from f is returned without calling g. |
+| `fanout2_result_i32` | `( f: (i32) -> Result_i32_string, g: (i32) -> Result_i32_string, a: i32 ) -> Fanout2_Result_i32` | Runs both branches and keeps both results; the caller picks a join. |
 | `join2_result_i32` | `(f2: Fanout2_Result_i32) -> Joined2_i32` | Join that requires every branch: ok with both values when both succeed, otherwise the error of the first failed branch in order. |
 | `join2_first_ok_i32` | `(f2: Fanout2_Result_i32) -> Result_i32_string` | Join that accepts the first successful branch in order, for an optional branch with a fallback. The error of the last branch when neither succeeds. |
 | `plan_new` | `(name: string) -> Plan` | - |
@@ -3392,8 +3264,7 @@ planet: a procedural planet as a system that evolves through time.  A planet is 
 | `planet_set_relief` | `(r: f32) -> void` | - |
 | `planet_set_erosion` | `(k: f32, m: f32, uplift: f32, diff: f32) -> void` | - |
 | `planet_hypsometric` | `(e: f32) -> f32` | Area-weighted fraction of the sphere at or below `e` kilometres. This is the hypsometric curve, evaluated pointwise. |
-| `planet_hypsometric_hist` | `(lo: f32, hi: f32, bins: i32,
-                                        out: ptr<f32>) -> void` | Area-weighted elevation histogram: bin count in [lo, hi) split `bins` ways, written as fractions into `out`. |
+| `planet_hypsometric_hist` | `(lo: f32, hi: f32, bins: i32, out: ptr<f32>) -> void` | Area-weighted elevation histogram: bin count in [lo, hi) split `bins` ways, written as fractions into `out`. |
 | `planet_flood` | `() -> void` | Priority flood. Fills pl_w (the depression-free surface) and pl_order (the pop order, ascending in pl_w). |
 | `planet_route` | `() -> void` | Steepest descent on the filled surface. Ocean cells are terminal. |
 | `planet_accumulate` | `() -> void` | Upstream drainage area and longest upstream flow path, in one reverse pass over the flood order (which is descending in pl_w, so every contributor is already accumulated when its receiver is reached). |
@@ -3416,8 +3287,7 @@ planet: a procedural planet as a system that evolves through time.  A planet is 
 | `planet_upwind` | `(i: i32) -> i32` | - |
 | `planet_mean_land_precip` | `() -> f32` | - |
 | `planet_rain_shadow_ratio` | `(hmin: f32) -> f32` | Rain-shadow evidence. Over every land cell above `hmin` kilometres that is on a slope, compare the mean precipitation where the wind is climbing (windward) against where it is descending (leeward). A real orographic model gives a ratio well above one; a noise field gives one. |
-| `planet_classify_biome` | `(elev: f32, temp: f32, precip: f32,
-                                      lake: f32) -> i32` | STAGE 6 --- biomes Whittaker's classification: mean annual temperature against annual precipitation, with the polar and alpine cutoffs that Whittaker's diagram leaves implicit. Precipitation thresholds are in millimetres per year. |
+| `planet_classify_biome` | `(elev: f32, temp: f32, precip: f32, lake: f32) -> i32` | STAGE 6 --- biomes Whittaker's classification: mean annual temperature against annual precipitation, with the polar and alpine cutoffs that Whittaker's diagram leaves implicit. Precipitation thresholds are in millimetres per year. |
 | `planet_stage_biomes` | `() -> void` | - |
 | `planet_biome` | `(i: i32) -> i32` | - |
 | `planet_biome_name` | `(b: i32) -> string` | - |
@@ -3425,7 +3295,20 @@ planet: a procedural planet as a system that evolves through time.  A planet is 
 | `planet_biome_g` | `(b: i32) -> f32` | - |
 | `planet_biome_b` | `(b: i32) -> f32` | - |
 | `planet_biome_land_fraction` | `(b: i32) -> f32` | Area-weighted fraction of land covered by biome `b`. Lakes count as land. |
-| … | 14 more | |
+| `planet_set_river_threshold` | `(a: f32) -> void` | - |
+| `planet_stage_hydrology` | `() -> void` | - |
+| `planet_is_river` | `(i: i32) -> bool` | - |
+| `planet_river_cells` | `() -> i32` | - |
+| `planet_river_length_km` | `() -> f32` | - |
+| `planet_lake_cells` | `() -> i32` | - |
+| `planet_lake_area_km2` | `() -> f32` | - |
+| `planet_basin_count` | `() -> i32` | Number of distinct river mouths: land cells whose receiver is ocean and whose upstream area passes the river threshold. One per basin outlet. |
+| `planet_drained_fraction` | `() -> f32` | Fraction of land that drains to the ocean rather than terminating inland. |
+| `planet_generate` | `(seed: u32, nplates: i32, erosion_iters: i32) -> bool` | Orchestration |
+| `planet_total_ms` | `() -> f32` | Total generation time, milliseconds. |
+| `planet_mesh_corner` | `(face: i32, j: i32, k: i32, mesh_n: i32) -> PVec3` | Mesh helper for the globe view The simulation grid is finer than a software rasterizer wants, so the globe is drawn from a coarser cubesphere whose vertices are looked up in the simulation grid. `mesh_n` cells per face gives 6*(mesh_n+1)^2 vertices and |
+| `planet_mesh_vertex_count` | `(mesh_n: i32) -> i32` | - |
+| `planet_mesh_tri_count` | `(mesh_n: i32) -> i32` | - |
 
 ### `posix.flow`
 
@@ -3508,16 +3391,12 @@ procgen: self-contained 2D/3D gradient and value noise for general use.  A proce
 | `procgen_hash` | `(ix: i32, iy: i32, iz: i32, salt: i32) -> u32` | Integer hash. Three rounds of xor-multiply, seeded from pg_seed0 so noise fields move with the module seed. |
 | `procgen_noise3` | `(x: f32, y: f32, z: f32, salt: i32) -> f32` | Gradient noise in approximately [-1, 1]. |
 | `procgen_noise2` | `(x: f32, y: f32, salt: i32) -> f32` | - |
-| `procgen_fbm3` | `(x: f32, y: f32, z: f32, octaves: i32,
-                             salt: i32) -> f32` | Fractional Brownian motion: octaves of gradient noise at doubling frequency and halving amplitude, normalised to roughly [-1, 1]. |
+| `procgen_fbm3` | `(x: f32, y: f32, z: f32, octaves: i32, salt: i32) -> f32` | Fractional Brownian motion: octaves of gradient noise at doubling frequency and halving amplitude, normalised to roughly [-1, 1]. |
 | `procgen_fbm2` | `(x: f32, y: f32, octaves: i32, salt: i32) -> f32` | - |
-| `procgen_ridged3` | `(x: f32, y: f32, z: f32, octaves: i32,
-                                salt: i32) -> f32` | Ridged multifractal: 1 - \|noise\| per octave, which turns the zero crossings into creases. Range [0, 1]. |
+| `procgen_ridged3` | `(x: f32, y: f32, z: f32, octaves: i32, salt: i32) -> f32` | Ridged multifractal: 1 - \|noise\| per octave, which turns the zero crossings into creases. Range [0, 1]. |
 | `procgen_ridged2` | `(x: f32, y: f32, octaves: i32, salt: i32) -> f32` | - |
-| `procgen_warped3` | `(x: f32, y: f32, z: f32, octaves: i32, warp: f32,
-                                salt: i32) -> f32` | Domain-warped fBm: the sample point is displaced by another noise field first, which breaks the axis-aligned look of plain fBm. |
-| `procgen_warped2` | `(x: f32, y: f32, octaves: i32, warp: f32,
-                                salt: i32) -> f32` | - |
+| `procgen_warped3` | `(x: f32, y: f32, z: f32, octaves: i32, warp: f32, salt: i32) -> f32` | Domain-warped fBm: the sample point is displaced by another noise field first, which breaks the axis-aligned look of plain fBm. |
+| `procgen_warped2` | `(x: f32, y: f32, octaves: i32, warp: f32, salt: i32) -> f32` | - |
 | `procgen_value2` | `(x: f32, y: f32, salt: i32) -> f32` | Value noise in [0, 1]. Hashes the integer lattice and interpolates the four corner values with a smoothstep weight, matching examples/threed/heightmap_terrain. |
 
 ### `proptest.flow`
@@ -3586,23 +3465,16 @@ psychstats: the analysis half of Flow's behavioural-experiment support.  Everyth
 | `ps_anova_rm1` | `(data: ptr<f64>, n_subj: i32, k: i32) -> PsAnovaTerm` | One-way repeated-measures ANOVA. data is n_subj rows of k condition means, row-major: data[s * k + c]. Error term is the subject x condition interaction. |
 | `ps_anova_rm2` | `(data: ptr<f64>, n_subj: i32, na: i32, nb: i32) -> PsAnova2` | Two-way repeated-measures ANOVA, both factors within subject. data is n_subj rows of (na * nb) cell means, row-major within a row: data[s * na * nb + ia * nb + ib]. Each effect gets its own subject-interaction error term, which is the |
 | `ps_perm_paired` | `(x: ptr<f64>, y: ptr<f64>, n: i32, iters: i32, seed: u32) -> f64` | Sign-flip permutation test on paired data. Two-tailed p on the mean difference, with the observed arrangement included in the count: p = (1 + #{\|mean*\| >= \|mean_obs\|}) / (1 + iters) which keeps p strictly positive (Phipson & Smyth 2010). |
-| `ps_perm_ind` | `(x: ptr<f64>, nx: i32, y: ptr<f64>, ny: i32,
-                            iters: i32, seed: u32) -> f64` | Label-shuffling permutation test for two independent groups. |
+| `ps_perm_ind` | `(x: ptr<f64>, nx: i32, y: ptr<f64>, ny: i32, iters: i32, seed: u32) -> f64` | Label-shuffling permutation test for two independent groups. |
 | `ps_trim_sd` | `(x: ptr<f64>, n: i32, k: f64, out: ptr<f64>) -> PsTrim` | Drop trials more than k SDs from the mean; write survivors to out. The cut is computed once from the full sample (no iteration), which is what "2.5 SD trimming" means in the RT literature and what a reader will assume. |
 | `ps_trim_abs` | `(x: ptr<f64>, n: i32, lo: f64, hi: f64, out: ptr<f64>) -> PsTrim` | Drop trials outside an absolute window, the usual 200 ms / 2000 ms cut. |
 | `ps_ies` | `(mean_rt: f64, accuracy: f64) -> f64` | Inverse efficiency score: mean correct RT divided by proportion correct (Townsend & Ashby 1983). Undefined at zero accuracy; returns 0 there. |
 | `ps_lognormal_fit` | `(x: ptr<f64>, n: i32) -> PsLogNormal` | Maximum-likelihood log-normal fit. For the log-normal the MLE is exactly the mean and (population) SD of the logs, so no search is needed. |
-| `ps_psy_p` | `(kind: i32, s: f64, alpha: f64, beta: f64,
-                         gamma: f64, lambda: f64) -> f64` | Predicted proportion correct at stimulus level s. logistic: gamma + (1 - gamma - lambda) / (1 + exp(-(s - alpha) / beta)) Weibull:  gamma + (1 - gamma - lambda) * (1 - exp(-(s / alpha)^beta)) alpha is the threshold parameter, beta the width (logistic) or shape |
-| `ps_fit` | `(kind: i32, s: ptr<f64>, k: ptr<f64>, m: ptr<f64>, n: i32,
-                       gamma: f64, lambda: f64) -> PsFit` | Maximum-likelihood fit of a psychometric function to binomial counts. s[i]  stimulus level of block i k[i]  number correct at that level m[i]  number of trials at that level |
-| `ps_fit_logistic` | `(s: ptr<f64>, k: ptr<f64>, m: ptr<f64>, n: i32,
-                                gamma: f64, lambda: f64) -> PsFit` | - |
-| `ps_fit_weibull` | `(s: ptr<f64>, k: ptr<f64>, m: ptr<f64>, n: i32,
-                               gamma: f64, lambda: f64) -> PsFit` | - |
-| `ps_fit_boot_ci` | `(kind: i32, s: ptr<f64>, k: ptr<f64>, m: ptr<f64>, n: i32,
-                               gamma: f64, lambda: f64,
-                               iters: i32, level: f64, seed: u32) -> PsBootCI` | Parametric bootstrap CI on the threshold: resample each level's correct count from Binomial(m[i], p_hat(s[i])) at the fitted parameters, refit, and take the empirical percentile interval. `level` is the two-sided coverage, so 0.95 gives the 2.5th and 97.5th percentiles. |
+| `ps_psy_p` | `(kind: i32, s: f64, alpha: f64, beta: f64, gamma: f64, lambda: f64) -> f64` | Predicted proportion correct at stimulus level s. logistic: gamma + (1 - gamma - lambda) / (1 + exp(-(s - alpha) / beta)) Weibull:  gamma + (1 - gamma - lambda) * (1 - exp(-(s / alpha)^beta)) alpha is the threshold parameter, beta the width (logistic) or shape |
+| `ps_fit` | `(kind: i32, s: ptr<f64>, k: ptr<f64>, m: ptr<f64>, n: i32, gamma: f64, lambda: f64) -> PsFit` | Maximum-likelihood fit of a psychometric function to binomial counts. s[i]  stimulus level of block i k[i]  number correct at that level m[i]  number of trials at that level |
+| `ps_fit_logistic` | `(s: ptr<f64>, k: ptr<f64>, m: ptr<f64>, n: i32, gamma: f64, lambda: f64) -> PsFit` | - |
+| `ps_fit_weibull` | `(s: ptr<f64>, k: ptr<f64>, m: ptr<f64>, n: i32, gamma: f64, lambda: f64) -> PsFit` | - |
+| `ps_fit_boot_ci` | `(kind: i32, s: ptr<f64>, k: ptr<f64>, m: ptr<f64>, n: i32, gamma: f64, lambda: f64, iters: i32, level: f64, seed: u32) -> PsBootCI` | Parametric bootstrap CI on the threshold: resample each level's correct count from Binomial(m[i], p_hat(s[i])) at the fitted parameters, refit, and take the empirical percentile interval. `level` is the two-sided coverage, so 0.95 gives the 2.5th and 97.5th percentiles. |
 | `ps_sdt` | `(hits: i32, misses: i32, fas: i32, crs: i32) -> PsSdt` | d-prime and criterion from a 2x2 confusion table. Rates of exactly 0 or 1 make z infinite, so the log-linear correction of Hautus (1995) is applied to the whole table when that happens: add 0.5 to every cell and 1 to both totals. `corrected` says whether it fired. |
 | `ps_auc` | `(signal: ptr<f64>, n1: i32, noise: ptr<f64>, n2: i32) -> f64` | Area under the ROC by the Mann-Whitney statistic: the probability that a random signal trial outranks a random noise trial, ties counting a half. Exact, and O(n1 * n2), which is nothing at experiment sizes. |
 | `ps_auc_from_dprime` | `(d: f64) -> f64` | The equal-variance Gaussian relationship between d-prime and ROC area. |
@@ -3732,8 +3604,7 @@ render3d: a software 3D renderer written in Flow.  Everything below runs on the 
 | `m4_rotation_z` | `(out: ptr<f32>, a: f32) -> void` | - |
 | `m4_mul` | `(out: ptr<f32>, a: &[f32], b: &[f32]) -> void` | out = a * b. `out` must not alias `a` or `b`. |
 | `m4_copy` | `(out: ptr<f32>, src: &[f32]) -> void` | - |
-| `m4_perspective` | `(out: ptr<f32>, fovy: f32, aspect: f32,
-                               znear: f32, zfar: f32) -> void` | OpenGL-style perspective. fovy is the vertical field of view in radians. clip.w comes out equal to the view-space distance in front of the eye. |
+| `m4_perspective` | `(out: ptr<f32>, fovy: f32, aspect: f32, znear: f32, zfar: f32) -> void` | OpenGL-style perspective. fovy is the vertical field of view in radians. clip.w comes out equal to the view-space distance in front of the eye. |
 | `m4_look_at` | `(out: ptr<f32>, eye: V3, target: V3, up: V3) -> void` | Right-handed look-at. `up` need not be perpendicular to the view direction. |
 | `m4_point` | `(m: &[f32], p: V3) -> V3` | Transform a position (w = 1) and drop the resulting w. |
 | `m4_dir` | `(m: &[f32], d: V3) -> V3` | Transform a direction (w = 0): the translation column is ignored. |
@@ -3772,26 +3643,21 @@ render3d: a software 3D renderer written in Flow.  Everything below runs on the 
 | `r3d_mesh_quad` | `(a: V3, b: V3, c: V3, d: V3, col: V3) -> void` | A flat quad a-b-c-d, wound counter-clockwise, with one shared normal. |
 | `r3d_mesh_box` | `(centre: V3, half: V3, col: V3) -> void` | An axis-aligned box given its centre and half-extents. Six quads, each with its own normal, so the faces shade separately. |
 | `r3d_mesh_box_face` | `(centre: V3, half: V3, face: i32, col: V3) -> void` | One box face by index: 0 +Z, 1 -Z, 2 +X, 3 -X, 4 +Y, 5 -Y. Voxel worlds need faces one at a time so hidden ones can be skipped. |
-| `r3d_mesh_sphere` | `(centre: V3, radius: f32, segs: i32, rings: i32,
-                                col: V3) -> void` | A UV sphere. `segs` divisions around, `rings` divisions top to bottom. Normals are exact, so this is the mesh to use for Gouraud shading. |
+| `r3d_mesh_sphere` | `(centre: V3, radius: f32, segs: i32, rings: i32, col: V3) -> void` | A UV sphere. `segs` divisions around, `rings` divisions top to bottom. Normals are exact, so this is the mesh to use for Gouraud shading. |
 | `r3d_raster_tri` | `(a: SVert, b: SVert, c: SVert) -> void` | Fill one screen-space triangle with a depth test, back/front culling and perspective-correct colour. Coordinates are pixels, z is in [0, 1], iw is 1 / w_clip. |
 | `r3d_clip_and_raster` | `(a: V4C, b: V4C, c: V4C) -> void` | Sutherland-Hodgman against w >= r3d_near, then fan-triangulate and raster. Everything in front of the eye survives untouched; a triangle straddling the plane becomes one or two triangles; one entirely behind disappears. |
-| `r3d_tri` | `(viewproj: &[f32], pa: V3, pb: V3, pc: V3,
-                       ca: V3, cb: V3, cc: V3) -> void` | Immediate-mode triangle: three world positions, three colours, one matrix. |
+| `r3d_tri` | `(viewproj: &[f32], pa: V3, pb: V3, pc: V3, ca: V3, cb: V3, cc: V3) -> void` | Immediate-mode triangle: three world positions, three colours, one matrix. |
 | `r3d_line` | `(x0: i32, y0: i32, x1: i32, y1: i32, col: V3) -> void` | Bresenham in screen space, no depth test. |
-| `r3d_line_depth` | `(x0: i32, y0: i32, z0: f32,
-                               x1: i32, y1: i32, z1: f32, col: V3) -> void` | Bresenham with a depth test, interpolating z linearly between the endpoints. |
+| `r3d_line_depth` | `(x0: i32, y0: i32, z0: f32, x1: i32, y1: i32, z1: f32, col: V3) -> void` | Bresenham with a depth test, interpolating z linearly between the endpoints. |
 | `r3d_line_clip` | `(a: V4C, b: V4C, col: V3) -> void` | A clip-space line segment, clipped to the near plane and depth-tested. This is the entry point the wireframe path uses, because the mesh vertices are already in clip space by then and re-transforming them per edge would triple the matrix work. |
 | `r3d_line3` | `(viewproj: &[f32], pa: V3, pb: V3, col: V3) -> void` | A world-space line segment, clipped to the near plane and depth-tested. |
 | `r3d_sprite` | `(viewproj: &[f32], centre: V3, radius: f32, col: V3) -> void` | A screen-aligned depth-tested disc at a world point, sized by `radius` in world units at the point's distance. This is the billboard primitive: it always faces the camera because it is drawn in screen space. |
-| `r3d_sprite_blend` | `(viewproj: &[f32], centre: V3, radius: f32,
-                                 col: V3, alpha: f32) -> i32` | Alpha-blended billboard. The depth buffer is read but never written, so a translucent sprite is hidden by solid geometry in front of it without occluding the sprites behind it. That makes the result order-dependent: the caller must submit these back to front. Returns the number of pixels touched. |
-| `r3d_draw_mesh` | `(model: &[f32], viewproj: &[f32], to_light: V3,
-                              mode: i32) -> void` | Transform, light, clip and rasterize the whole current mesh. model     object to world viewproj  world to clip to_light  direction from a surface towards the directional light |
+| `r3d_sprite_blend` | `(viewproj: &[f32], centre: V3, radius: f32, col: V3, alpha: f32) -> i32` | Alpha-blended billboard. The depth buffer is read but never written, so a translucent sprite is hidden by solid geometry in front of it without occluding the sprites behind it. That makes the result order-dependent: the caller must submit these back to front. Returns the number of pixels touched. |
+| `r3d_draw_mesh` | `(model: &[f32], viewproj: &[f32], to_light: V3, mode: i32) -> void` | Transform, light, clip and rasterize the whole current mesh. model     object to world viewproj  world to clip to_light  direction from a surface towards the directional light |
 | `r3d_ray_aabb` | `(origin: V3, dir: V3, lo: V3, hi: V3) -> f32` | Slab test against an axis-aligned box. Returns the entry distance along the ray, or -1.0 when there is no hit in front of the origin. |
 | `r3d_ray_sphere` | `(origin: V3, dir: V3, centre: V3, radius: f32) -> f32` | Nearest intersection of a ray with a sphere, or -1.0 for a miss. |
 | `r3d_forward` | `(yaw: f32, pitch: f32) -> V3` | The view direction for a camera given yaw (around +Y, 0 looks down -Z) and pitch (positive looks up). |
-| … | 1 more | |
+| `r3d_right` | `(yaw: f32) -> V3` | The right vector for the same camera, on the horizontal plane. |
 
 ### `result.flow`
 
@@ -3847,12 +3713,7 @@ Real-Time Operating System (RTOS) and scheduler primitives.  Provides determinis
 |------|-----------|------|
 | `scheduler_new` | `() -> RtosScheduler` | - |
 | `scheduler_free` | `(sched: ptr<RtosScheduler>) -> void` | - |
-| `scheduler_add_task` | `(
-    sched: ptr<RtosScheduler>,
-    id: i32,
-    priority: i32,
-    period_ticks: i64
-) -> bool` | - |
+| `scheduler_add_task` | `( sched: ptr<RtosScheduler>, id: i32, priority: i32, period_ticks: i64 ) -> bool` | - |
 | `scheduler_set_state` | `(sched: ptr<RtosScheduler>, task_id: i32, state: i32) -> bool` | - |
 | `scheduler_tick` | `(sched: ptr<RtosScheduler>) -> i32` | Advances scheduler by one tick and returns the task ID of the highest priority ready task. Returns -1 if no task is eligible. |
 | `sem_new` | `(initial: i32, max: i32) -> RtosSemaphore` | - |
@@ -4257,22 +4118,14 @@ Text drawing for the gfx backends: blits stdlib/font.flow glyphs as rects.  Game
 
 | Name | Signature | Docs |
 |------|-----------|------|
-| `gfx_draw_char` | `(g: Gfx, x: i32, y: i32, ch: i32, scale: i32,
-                              r: i32, gr: i32, b: i32) -> i32` | One character. Returns the x advance so callers can chain. |
-| `gfx_draw_text` | `(g: Gfx, x: i32, y: i32, s: string, scale: i32,
-                              r: i32, gr: i32, b: i32) -> i32` | - |
-| `gfx_draw_text_centered` | `(g: Gfx, cx: i32, y: i32, s: string, scale: i32,
-                                       r: i32, gr: i32, b: i32) -> i32` | Centered on `cx`. |
-| `gfx_draw_text_right` | `(g: Gfx, rx: i32, y: i32, s: string, scale: i32,
-                                    r: i32, gr: i32, b: i32) -> i32` | Right edge at `rx`. |
-| `gfx_draw_int` | `(g: Gfx, x: i32, y: i32, n: i32, scale: i32,
-                             r: i32, gr: i32, b: i32) -> i32` | Integers without going through string formatting: draw digits directly so callers need no scratch buffer. |
-| `gfx_draw_int_right` | `(g: Gfx, rx: i32, y: i32, n: i32, scale: i32,
-                                   r: i32, gr: i32, b: i32) -> i32` | - |
-| `gfx_draw_int_padded` | `(g: Gfx, x: i32, y: i32, n: i32, width: i32, scale: i32,
-                                    r: i32, gr: i32, b: i32) -> i32` | Zero-padded to `width` digits (clock and score displays). |
-| `gfx_draw_fixed` | `(g: Gfx, x: i32, y: i32, value: f64, decimals: i32, scale: i32,
-                               r: i32, gr: i32, b: i32) -> i32` | Fixed-point float with `decimals` places (no printf, no allocation). |
+| `gfx_draw_char` | `(g: Gfx, x: i32, y: i32, ch: i32, scale: i32, r: i32, gr: i32, b: i32) -> i32` | One character. Returns the x advance so callers can chain. |
+| `gfx_draw_text` | `(g: Gfx, x: i32, y: i32, s: string, scale: i32, r: i32, gr: i32, b: i32) -> i32` | - |
+| `gfx_draw_text_centered` | `(g: Gfx, cx: i32, y: i32, s: string, scale: i32, r: i32, gr: i32, b: i32) -> i32` | Centered on `cx`. |
+| `gfx_draw_text_right` | `(g: Gfx, rx: i32, y: i32, s: string, scale: i32, r: i32, gr: i32, b: i32) -> i32` | Right edge at `rx`. |
+| `gfx_draw_int` | `(g: Gfx, x: i32, y: i32, n: i32, scale: i32, r: i32, gr: i32, b: i32) -> i32` | Integers without going through string formatting: draw digits directly so callers need no scratch buffer. |
+| `gfx_draw_int_right` | `(g: Gfx, rx: i32, y: i32, n: i32, scale: i32, r: i32, gr: i32, b: i32) -> i32` | - |
+| `gfx_draw_int_padded` | `(g: Gfx, x: i32, y: i32, n: i32, width: i32, scale: i32, r: i32, gr: i32, b: i32) -> i32` | Zero-padded to `width` digits (clock and score displays). |
+| `gfx_draw_fixed` | `(g: Gfx, x: i32, y: i32, value: f64, decimals: i32, scale: i32, r: i32, gr: i32, b: i32) -> i32` | Fixed-point float with `decimals` places (no printf, no allocation). |
 
 ### `time.flow`
 
