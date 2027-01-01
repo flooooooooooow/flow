@@ -1,0 +1,50 @@
+# The errors of `x is .Variant(_)`: an unknown variant, a variant two enums
+# share, and a binding.
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function compile_program(name: string, source: string) -> i32 {
+    let stem: string = "enum_is_test_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, source) {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    return rc
+}
+
+function refused(name: string, source: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_program(name, source) == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("enum_is_test")
+    t_end("unknown_variant", refused("unknown", "enum Door { Open, Shut }\n\nfunction main() -> i32 {\n    let d: Door = Door.Open\n    if d is .Ajar { return 1 }\n    return 0\n}\n", "no enum here has a variant of that name"))
+    t_end("unknown_dotted", refused("dotted", "enum Door { Open, Shut }\n\nfunction main() -> i32 {\n    let d: Door = Door.Open\n    if d is Door.Ajar { return 1 }\n    return 0\n}\n", "the enum has no variant"))
+    t_end("shared_name", refused("shared", "enum Door { Open, Shut }\nenum Lid { Open, Closed }\n\nfunction main() -> i32 {\n    let d: Door = Door.Open\n    if d is .Open { return 1 }\n    return 0\n}\n", "more than one enum has this variant"))
+    t_end("binding", refused("binding", "enum Shape { Circle(f64), Empty }\n\nfunction main() -> i32 {\n    let s: Shape = Shape.Empty\n    if s is .Circle(r) { return 1 }\n    return 0\n}\n", "binds no names"))
+    t_done()
+    return 0
+}

@@ -37,6 +37,9 @@
 # A scrutinee that is not a plain path is read once into a local when the
 # `match` starts a statement.
 #
+# `x is .Variant(_)` is true when x holds that variant. It binds no names.
+# `is Enum.Variant` says which enum when two share the variant's name.
+#
 # A variant named `Ok` or `Some` with one value is the one the `?` operator
 # reads: its slot is the field `value` and the struct has an `is_ok` flag.
 # `let n: i32 = half(x)?` then works in a function that returns the same
@@ -806,6 +809,100 @@ function ep_arrow_after(src: ptr<u8>, i: i32, n: i32) -> i32 {
     return 0 - 1
 }
 
+# `x is .Variant(_)` and `x is Enum.Variant(_)`. For the `is` at i, the start
+# of the variant's name, or -1 when this `is` is not such a test. It follows
+# an expression on its line and a variant path follows it.
+function ep_is_test(t: ptr<EpTable>, src: ptr<u8>, n: i32, i: i32) -> i32 {
+    let mut b: i32 = i
+    while b > 0 and (src[b - 1] == 32 or src[b - 1] == 9) {
+        b = b - 1
+    }
+    if b == 0 or b == i or (ep_is_ident(src[b - 1] as i32) == 0 and src[b - 1] != 41 and src[b - 1] != 93) {
+        return 0 - 1
+    }
+    let s: i32 = ep_skip_ws(src, i + 2, n)
+    if s >= n {
+        return 0 - 1
+    }
+    if src[s] == 46 {
+        if ep_ident_end(src, s + 1, n) > s + 1 {
+            return s + 1
+        }
+        return 0 - 1
+    }
+    let e: i32 = ep_ident_end(src, s, n)
+    if e == s or ep_find_enum(t, src, s, e) < 0 {
+        return 0 - 1
+    }
+    let mut d: i32 = e
+    let ge: i32 = ep_angle_end(src, e, n)
+    if ge > 0 {
+        d = ge
+    }
+    if d < n and src[d] == 46 {
+        return d + 1
+    }
+    return 0 - 1
+}
+
+# How many enums have the variant at [s, e). `used`, when not null, marks
+# them.
+function ep_enums_with(t: ptr<EpTable>, src: ptr<u8>, s: i32, e: i32, used: ptr<u8>) -> i32 {
+    let mut count: i32 = 0
+    let mut k: i32 = 0
+    while k < t[0].n_en {
+        if ep_find_variant(t, k, src, s, e) >= 0 {
+            count = count + 1
+            if used != null {
+                used[k] = 1
+            }
+        }
+        k = k + 1
+    }
+    return count
+}
+
+function ep_is_error(src: ptr<u8>, s: i32, e: i32, before: string, after: string) -> void {
+    let msg: ptr<u8> = malloc(512 as i64)
+    let mut o: i32 = ep_puts(msg, 0, 500, before)
+    o = ep_put_span(msg, o, 500, src, s, e)
+    o = ep_puts(msg, o, 500, after)
+    if o >= 0 {
+        msg[o] = 0
+        puts(msg as string)
+    }
+    free(msg)
+}
+
+# Where the expression that ends out[0, end) starts: a path with its calls
+# and indexes.
+function ep_out_operand_start(out: ptr<u8>, end: i32) -> i32 {
+    let mut q: i32 = end
+    let mut more: bool = true
+    while more and q > 0 {
+        let c: i32 = out[q - 1] as i32
+        if c == 41 or c == 93 {
+            let mut depth: i32 = 0
+            let mut open: bool = false
+            while q > 0 and open == false {
+                let d: i32 = out[q - 1] as i32
+                if d == 41 or d == 93 {
+                    depth = depth + 1
+                } elif d == 40 or d == 91 {
+                    depth = depth - 1
+                }
+                q = q - 1
+                open = depth == 0
+            }
+        } elif ep_is_ident(c) == 1 or c == 46 {
+            q = q - 1
+        } else {
+            more = false
+        }
+    }
+    return q
+}
+
 # Expand the payload enums in src, in place. Declarations come from the
 # table, which the caller fills with flowc_ep_scan. Returns the new length,
 # or -1 after printing why.
@@ -1057,6 +1154,76 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
             }
             o = ep_put_span(out, o, cap, src, i, e)
             i = e
+            continue
+        }
+        # `x is .Variant(_)` is `(x.tag == Enum_Variant)`.
+        if e - i == 2 and ep_at_kw(src, i, n, "is") == 1 and ep_is_test(t, src, n, i) >= 0 {
+            let vs: i32 = ep_is_test(t, src, n, i)
+            let ve: i32 = ep_ident_end(src, vs, n)
+            let s: i32 = ep_skip_ws(src, e, n)
+            let mut k: i32 = 0 - 1
+            if src[s] == 46 {
+                let count: i32 = ep_enums_with(t, src, vs, ve, null)
+                if count == 0 {
+                    ep_is_error(src, vs, ve, "flowc: `is .", "`: no enum here has a variant of that name")
+                    bad = 1
+                    continue
+                }
+                if count > 1 {
+                    ep_is_error(src, vs, ve, "flowc: `is .", "`: more than one enum has this variant, write `is Enum.Variant`")
+                    bad = 1
+                    continue
+                }
+                let mut j: i32 = 0
+                while j < t[0].n_en {
+                    if ep_find_variant(t, j, src, vs, ve) >= 0 {
+                        k = j
+                    }
+                    j = j + 1
+                }
+            } else {
+                k = ep_find_enum(t, src, s, ep_ident_end(src, s, n))
+            }
+            let v: i32 = ep_find_variant(t, k, src, vs, ve)
+            if v < 0 {
+                ep_is_error(src, vs, ve, "flowc: `is`: the enum has no variant `", "`")
+                bad = 1
+                continue
+            }
+            let mut after: i32 = ve
+            if after < n and src[after] == 40 {
+                let mut p: i32 = after + 1
+                let mut blanks: i32 = 0
+                while p < n and (src[p] == 32 or src[p] == 44 or (src[p] == 95 and ep_ident_end(src, p, n) == p + 1)) {
+                    if src[p] == 95 {
+                        blanks = blanks + 1
+                    }
+                    p = p + 1
+                }
+                if p >= n or src[p] != 41 or blanks != t[0].va[v * EP_VAR_W + 3] {
+                    ep_is_error(src, vs, ve, "flowc: `is ", "` binds no names: write one `_` for each payload")
+                    bad = 1
+                    continue
+                }
+                after = p + 1
+            }
+            let mut end: i32 = o
+            while end > 0 and (out[end - 1] == 32 or out[end - 1] == 9) {
+                end = end - 1
+            }
+            o = ep_out_insert(out, end, cap, ep_out_operand_start(out, end), "(")
+            if t[0].en[k * EP_ENUM_W + 8] == 1 {
+                o = ep_puts(out, o, cap, ".tag == ")
+                o = ep_put_enum_name(t, out, o, cap, k)
+                o = ep_put(out, o, cap, 95)
+            } else {
+                o = ep_puts(out, o, cap, ".tag.tag == ")
+                o = ep_put_enum_name(t, out, o, cap, k)
+                o = ep_puts(out, o, cap, "__Tag_")
+            }
+            o = ep_put_var_name(t, out, o, cap, v)
+            o = ep_put(out, o, cap, 41)
+            i = after
             continue
         }
         # A function header: remember its return type, which gives a bare
@@ -1391,6 +1558,20 @@ function ep_keep_used(t: ptr<EpTable>, src: ptr<u8>, n: i32) -> void {
             i = ep_string_end(src, i, n)
         } elif ep_is_ident(c) == 1 and (i == 0 or (ep_is_ident(src[i - 1] as i32) == 0 and src[i - 1] != 46)) {
             let e: i32 = ep_ident_end(src, i, n)
+            if e - i == 2 and ep_at_kw(src, i, n, "is") == 1 {
+                let vs: i32 = ep_is_test(t, src, n, i)
+                if vs >= 0 {
+                    # An unknown variant keeps every enum, so the expansion
+                    # runs and reports it.
+                    if ep_enums_with(t, src, vs, ep_ident_end(src, vs, n), used) == 0 {
+                        let mut j: i32 = 0
+                        while j < t[0].n_en {
+                            used[j] = 1
+                            j = j + 1
+                        }
+                    }
+                }
+            }
             let mut d: i32 = e
             let ge: i32 = ep_angle_end(src, e, n)
             if ge > 0 {
