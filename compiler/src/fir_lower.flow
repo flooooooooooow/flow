@@ -1090,7 +1090,7 @@ export function flowc_fir_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32
     let mut bad: i32 = 0
     while at >= 0 and bad == 0 {
         fir_span(g, done, at)
-        from = fir_declaration(g, at)
+        done = fir_declaration(g, at)
         if done < 0 {
             bad = 1
         } else {
