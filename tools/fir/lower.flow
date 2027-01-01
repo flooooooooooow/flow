@@ -16,6 +16,7 @@ import "compiler/src/ast.flow"
 import "compiler/src/token.flow"
 import "compiler/src/parser.flow"
 import "compiler/src/resolve.flow"
+import "compiler/src/refine.flow"
 
 extern {
     function malloc(size: i64) -> ptr<void>
@@ -548,6 +549,14 @@ function parse_module(ld: ptr<Loader>, path: string, text: string) -> i32 {
     let buf: ptr<u8> = calloc((cap + 1) as i64, 1) as ptr<u8>
     memcpy(buf as ptr<void>, text as ptr<void>, n as i64)
     let mut m: i32 = flowc_expand_stages_in_place(buf, n, cap, 15)
+    # The refinement types of this file become what the compiler sees. A
+    # checked conversion to an imported one is relaxed so that it parses.
+    if m >= 0 {
+        m = flowc_refine_expand_in_place(buf, m, cap)
+    }
+    if m >= 0 {
+        flowc_refine_relax_in_place(buf, m)
+    }
     if m < 0 {
         ld.err = t_cat3("error: could not expand ", path, "")
         return -1
