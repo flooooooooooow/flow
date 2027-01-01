@@ -28,7 +28,7 @@ import .flow_blocks { flowc_flow_blocks_expand_in_place }
 import .pipeline_fusion { flowc_fuse_pipelines }
 import .shader_dsl { flowc_shader_expand_in_place }
 import .enum_payload { flowc_ep_expand_local_in_place, flowc_ep_expand_with_in_place, flowc_ep_exported_decls }
-import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place, flowc_derive_exported_templates }
+import .derive { flowc_derive_expand_in_place, flowc_derive_expand_with_in_place, flowc_derive_exported_templates, flowc_derive_refinements }
 import .refine { flowc_refine_expand_with_in_place, flowc_refine_exports, flowc_refine_pick }
 import .array_size { flowc_array_size_any, flowc_array_size_exports, flowc_array_size_expand_in_place }
 import .embed { flowc_embed_expand_in_place }
@@ -410,10 +410,10 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
         }
     }
     let m2r: i32 = flowc_refine_expand_with_in_place(src, mf, cap, refined, rlen)
-    if refined != null {
-        free(refined)
-    }
     if m2r < 0 {
+        if refined != null {
+            free(refined)
+        }
         return m2r
     }
     # @derive writes functions after the struct or enum it sits on. It runs
@@ -428,10 +428,16 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
             tlen = flowc_xenum_imported(path, src, m2r, templates, FLOWC_XENUM_IMPORT_CAP, 1)
         }
     }
+    # A derived function checks the fields of a refinement type.
+    flowc_derive_refinements(refined, rlen)
     if tlen > 0 {
         m3 = flowc_derive_expand_with_in_place(src, m2r, cap, templates, tlen)
     } else {
         m3 = flowc_derive_expand_in_place(src, m2r, cap)
+    }
+    flowc_derive_refinements(null, 0)
+    if refined != null {
+        free(refined)
     }
     if templates != null {
         free(templates)
