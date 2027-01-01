@@ -1,0 +1,23 @@
+# A callee that only reads a const array is given the constant, so the
+# pointers that two calls return are equal, as in C (#2729).
+const WIDE: array<i32, 5000> = [7; 5000]
+
+function at(t: ptr<i32>, i: i32) -> ptr<i32> { return &t[i] }
+function at_sized(t: array<i32, 5000>, i: i32) -> ptr<i32> { return at(t, i) }
+function at_span(t: span<i32>, i: i32) -> ptr<i32> { return &t[i] }
+function same(x: ptr<i32>, y: ptr<i32>) -> bool { return x == y }
+
+function a() -> ptr<i32> { return at(WIDE, 4999) }
+function b() -> ptr<i32> { return at(WIDE, 4999) }
+function c() -> ptr<i32> { return at_sized(WIDE, 4999) }
+function d() -> ptr<i32> { return at_span(WIDE, 4999) }
+
+function main() -> i32 {
+    if a() != b() { return 1 }
+    if a() != c() { return 2 }
+    if a() != d() { return 3 }
+    if not same(WIDE, WIDE) { return 4 }
+    let p: ptr<i32> = a()
+    if p[0] != 7 { return 5 }
+    return 0
+}
