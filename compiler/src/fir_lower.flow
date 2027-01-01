@@ -61,13 +61,14 @@ const FIR_MAX_TAPS: i32 = 4096
 const FIR_UNROLL_TAPS: i32 = 16
 # Folded taps need a straight-line kernel, so relaxed filters unroll further.
 const FIR_UNROLL_RELAXED: i32 = 64
-# Moving this much state costs less than keeping a doubled delay line.
-const FIR_SHIFT_TAPS: i32 = 8
+# Up to this many taps the overlap fallback shifts its state. The doubled
+# delay line measured faster from 8 taps.
+const FIR_SHIFT_TAPS: i32 = 4
 const FIR_MAX_PARAMS: i32 = 16
 # Vectors of four outputs that a block step keeps in flight.
 const FIR_VEC_SUMS: i32 = 2
-# From this many taps a step holds four vectors.
-const FIR_WIDE_TAPS: i32 = 64
+# From this many taps a step holds four vectors (tools/fir_bench).
+const FIR_WIDE_TAPS: i32 = 16
 # From this many taps a relaxed filter uses fft, and no fft runs past the
 # second figure, which bounds its stack arrays.
 const FIR_FFT_TAPS: i32 = 192
@@ -905,23 +906,25 @@ function fir_emit_kernel_body(g: ptr<FirGen>) {
         fir_num(g, " __fi = __fi + ", step, " }")
         g.head = 0
     }
-    fir_puts(g, " while __fi < ")
-    fir_n(g)
-    if g.rkind == 1 {
-        fir_num(g, " and __fi * ", g.rate, " < ")
-        fir_num(g, "", cells, " {")
-        fir_num(g, " let __fm: i32 = __fi * ", g.rate, "")
-    } else {
-        fir_num(g, " and __fi < ", cells, " {")
-        fir_puts(g, " let __fm: i32 = __fi")
+    if cells > 0 {
+        fir_puts(g, " while __fi < ")
+        fir_n(g)
+        if g.rkind == 1 {
+            fir_num(g, " and __fi * ", g.rate, " < ")
+            fir_num(g, "", cells, " {")
+            fir_num(g, " let __fm: i32 = __fi * ", g.rate, "")
+        } else {
+            fir_num(g, " and __fi < ", cells, " {")
+            fir_puts(g, " let __fm: i32 = __fi")
+        }
+        if g.rkind == 2 {
+            fir_emit_phases(g, FIR_S_WINDOW)
+        } else {
+            fir_kernel(g, FIR_S_WINDOW, 1)
+            fir_store(g, 0)
+        }
+        fir_puts(g, " __fi = __fi + 1 }")
     }
-    if g.rkind == 2 {
-        fir_emit_phases(g, FIR_S_WINDOW)
-    } else {
-        fir_kernel(g, FIR_S_WINDOW, 1)
-        fir_store(g, 0)
-    }
-    fir_puts(g, " __fi = __fi + 1 }")
     if g.rkind == 2 {
         fir_puts(g, " while __fi < ")
         fir_n(g)
@@ -942,7 +945,19 @@ function fir_emit_kernel_body(g: ptr<FirGen>) {
                 a = a + 1
             }
         }
-        fir_num(g, " __fi = __fi + ", step, " } while __fi < ")
+        fir_num(g, " __fi = __fi + ", step, " }")
+        if g.rkind == 0 and g.sums > 1 {
+            # Then one vector a step, so a short block keeps its lanes.
+            let sums: i32 = g.sums
+            g.sums = 1
+            fir_puts(g, " while __fi + 3 < ")
+            fir_n(g)
+            fir_puts(g, " {")
+            fir_vec_kernel(g)
+            fir_puts(g, " __fi = __fi + 4 }")
+            g.sums = sums
+        }
+        fir_puts(g, " while __fi < ")
         fir_n(g)
         fir_puts(g, " {")
         fir_kernel(g, FIR_S_LINEAR, 1)

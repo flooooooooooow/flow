@@ -124,7 +124,7 @@ function main() -> i32 {
     b.calls = ""
     b.csrc = BASELINE
     b.externs = "    function bench_now() -> f64\n"
-    let taps: array<i32, 8> = [8, 16, 31, 32, 64, 128, 256, 1024]
+    let taps: array<i32, 8> = [8, 16, 31, 64, 128, 256, 512, 1024]
     for i in 0 to 8 {
         fir_cases(b, taps[i])
     }
