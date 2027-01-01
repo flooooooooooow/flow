@@ -29,9 +29,11 @@ cost rule is followed here. No code is shared.
 
 ## Plan items
 
-"`@fir`" means `compiler/src/fir_lower.flow`, a source expansion run from
+"`@fir`" means `compiler/src/fir_lower.flow` and "`@biquad`" means
+`compiler/src/biquad_lower.flow`, source expansions run from
 `flowc_expand_stages_in_place` in `compiler/src/resolve.flow`. Tests are
-`tests/lang/test_fir_lower.flow` and `tests/scripts/fir_lower.flow`.
+`tests/lang/test_fir_lower.flow`, `test_fir_property.flow`,
+`test_fir_rates.flow`, `test_biquad.flow` and `tests/scripts/fir_lower.flow`.
 
 ### 0. Inventory and baseline
 
@@ -39,48 +41,51 @@ cost rule is followed here. No code is shared.
 | --- | --- |
 | Audit with source locations | done, this page |
 | Classify and reconcile with #1668 | partial: no subissues filed |
-| C/C++ and Flow baselines, assembly dumps, harness | missing |
-| Which FIR-G analyses can be reused | done: none is needed by `@fir` |
+| C and Flow baselines, flags, fixtures, harness | done: `tools/fir_bench/main.flow` |
+| CPU features and assembly dumps with the baselines | missing |
+| Which FIR-G analyses can be reused | done: none is needed |
 
 ### 1. Semantic contracts and domain IR
 
 | Item | Status |
 | --- | --- |
-| Typed semantics | partial: FIR blocks and state only |
-| State, reset, continuity, coefficients, aliasing, latency | done for FIR (`docs/language/fir.md`). Alignment needs no assumption. Latency is zero samples |
-| Floating point contracts | partial: strict and `relaxed`. No fixed point, no error budget |
-| Domain operations through production IR | missing: `@fir` lowers before parse |
-| Recognition from primitives or loops | partial: the `@fir` declaration only. No loop recognition |
-| Verifier, dumps, source mapping, tests | partial: signature checks, remarks, line numbers kept. No dump of the generated text |
+| Streams, state, delays, convolution, recurrence, resampling, blocks | done for FIR, biquad, decimation and interpolation (`docs/language/fir.md`) |
+| Sample rates, channels, reductions as typed notions | missing |
+| State, reset, continuity, coefficients, aliasing, latency | done. No alignment is assumed. `fft` adds no output delay |
+| Floating point contracts | partial: strict and `relaxed`. No fixed point, no stated error budget |
+| Domain operations through production IR | missing: lowering happens before parse |
+| Recognition from primitives and loops | partial: the declarations, and one exact loop shape under `@fir(auto)` |
+| Verifier, dumps, source mapping, tests | partial: declaration checks, remarks, line numbers kept. No dump of the generated text |
 
 ### 2. Representation catalogue and legality
 
 | Item | Status |
 | --- | --- |
 | Direct, ring, split, mirrored, block linear | done |
-| Reversed coefficients, duplicated coefficients, power of two mask | missing: the newest first delay line needs no reversal |
-| Symmetric, antisymmetric, zero taps, constant taps | done under `relaxed` for constant taps up to 64 |
-| Half band plans, transposed form, SIMD across taps or channels, FFT | missing |
-| IIR | missing |
-| Multirate | missing |
-| FFT plans | missing |
-| Oscillators | missing |
-| Graph fusion and channel elimination | missing for DSP |
+| Reversed or duplicated coefficients, power of two mask | missing |
+| Symmetric, antisymmetric, zero taps, constant taps | done under `relaxed`, constant taps up to 64 |
+| SIMD across output lanes | done: `vec4` kernels |
+| SIMD across channels, transposed FIR, half band plans | missing |
+| Overlap-save FFT | done under `relaxed`, up to 1024 taps. No overlap-add |
+| IIR DF1, DF2, DF2T, cascades, layout, order | done. No stability check and no transformation between forms |
+| Polyphase decimation and interpolation, unused samples dropped | done. No fusion of two stages |
+| FFT layout, real input, twiddle reuse, radix, plans | missing: radix 2 complex, twiddles computed per call |
+| Oscillators and lookup | missing |
+| Graph fusion, dead channels, format conversions | missing |
 | Preconditions and equivalence of each candidate | done for the forms above |
-| Rejection of unsafe rewrites | done: overlap is tested at run time, strict taps are never folded. `z` overlap is a stated precondition |
-| Mirroring kept apart from reversal | done: only mirroring is used |
+| Rejection of unsafe rewrites | done: overlap tested at run time, strict never folds or uses `fft`. State overlap in a declaration is a stated precondition |
 
 ### 3. Automatic selection
 
 | Item | Status |
 | --- | --- |
-| Selection in production compiler | done for `@fir` |
-| Bounded, deterministic | done: a fixed table over tap count and options |
-| Cost model over instructions, registers, cache and the rest | partial: counts of state moves, wrap tests, buffers and independent sums |
-| Real time constraints | partial: no allocation or locks, stack at most 2 x 4096 elements. No WCET |
+| Selection in the production compiler | done |
+| Bounded, deterministic | done: a fixed table |
+| Cost model over instructions, registers, cache and the rest | partial: tap count, rate and options. Constants from one benchmark run |
+| Real time constraints | partial: no allocation or locks, bounded stack. The `fft` form puts up to 160 KB on the stack for `f64` at 1024 taps. No WCET |
 | Target features | missing |
-| Short and long filters, static and dynamic taps, channels, block size | partial: tap count and static or dynamic only |
-| Calibration | missing. Static defaults only |
+| Short and long, static and dynamic, block size, channels | partial: block size is unknown at compile time, mono only |
+| Calibration | partial: `fir_bench` by hand, static defaults |
 | Opt out, forced form, remarks, reasons | done |
 | Conservative fallback | done |
 
@@ -88,52 +93,51 @@ cost rule is followed here. No code is shared.
 
 | Item | Status |
 | --- | --- |
-| Real state, packing and loops in C and MLIR | done for `@fir`: both compile the same expanded source |
-| No modulo or wrap in `split`, `mirror`, `block` tap loops | done |
+| State, packing and loops in C and MLIR | done |
+| No modulo or wrap in `split`, `mirror`, `block` | done |
 | Hoisted indexing and bounds checks | missing |
-| Vector loads, reductions, tails | partial: four output unrolling and a scalar tail. No vector types |
-| Alias and alignment metadata | missing |
-| Custom backend work | not started, no evidence asks for it |
-| Odd tap counts, short blocks, unaligned buffers | odd and short tested. Alignment is not assumed |
-| ABI, reset, coefficient updates, partition invariance | done, tested |
-| Source to assembly fixtures | partial: the test checks the emitted C. Assembly was read once by hand, not in a test |
+| Vector loads, sums, tails, unrolling, FMA | done for the rate 1 block form |
+| Alias facts | done: the block helper is `restrict` / `llvm.noalias`, after a run time test |
+| Alignment and loop metadata | missing: no alignment is proven |
+| Custom backend work | not started |
+| Odd taps, short blocks, unaligned buffers | tested. No unsupported ISA path was run |
+| ABI, reset, updates, partition invariance, parity | done, tested on x86-64 |
+| Source to assembly fixtures | done for x86-64: packed multiplies in `block`, none in `plain` |
 
 ### 5. Correctness and verification
 
 | Item | Status |
 | --- | --- |
-| Reference and differential tests | done for FIR |
-| Impulse, extremes, NaN, Inf, wrap, partitions, reset, updates | partial: NaN, Inf, -0, wrap, partitions, updates. No subnormal or huge amplitude case |
-| Exact strict results, budget for relaxed | partial: relaxed is checked to 1e-4 on small data, not a derived bound |
+| Reference and differential tests | done |
+| Random lengths, taps, blocks, in place, subnormal, huge, NaN, Inf, wrap, reset, updates | done |
+| Relaxed error budget | partial: fixed tolerances in the tests, no derived bound |
 | Fixed point | missing |
-| Property tests, proofs | missing |
-| Negative tests | done for refused declarations |
-| Sanitizers | missing |
-| C and MLIR parity gate | missing as a CI gate. The language test passed once with each backend on x86-64 Linux |
+| Property tests | done. No proofs or translation validation |
+| Negative tests | done |
+| Address and undefined behaviour sanitizers | done, x86-64 |
+| C and MLIR parity gate | partial: the language tests run on the C backend in CI. The MLIR runs were made by hand |
 
 ### 6. Performance evidence
 
-All missing. No timing has been measured. No speed claim is made.
+| Item | Status |
+| --- | --- |
+| Taps 8 to 1024, block sizes | done, `docs/project/dsp-lowering-benchmarks.md`. Taps 32 was in an earlier run only. No sample by sample case, mono only |
+| Forms against scalar C under one contract | done |
+| Throughput | done |
+| Latency, code size, memory, counters, spills | missing |
+| Hot loop wrap arithmetic removed | partial: by construction, and read once in assembly |
+| x86-64 and AArch64 hardware | x86-64 only |
+| Regression thresholds | missing |
+| Selection regret | partial: visible in the tables, not computed |
+| Cases where generic lowering wins | done |
 
 ### 7. Delivery and documentation
 
 | Item | Status |
 | --- | --- |
 | Semantics, forms, contracts, flags, cost model | done, `docs/language/fir.md` |
-| Example from ordinary source | done, same page. It needs the `@fir` annotation |
-| How to add a form | done. Adding a new domain operation is not described |
-| CI | partial: the two tests run with the suites. No assembly or performance job |
+| Example from ordinary source | done: `@fir(auto)` needs the annotation and one loop shape |
+| How to add an operation | done, `docs/project/adding-a-dsp-operation.md` |
+| CI | partial: tests and script checks run with the suites. No benchmark job |
 | Obsolete prototypes | kept |
 | Capability matrix | done, this page |
-
-## First vertical slice
-
-Done: declaration, ring, split and mirrored candidates, deterministic choice,
-C and MLIR lowering, equivalence tests.
-
-Assembly from gcc 13.3 `-O2` on x86-64 was read once for a 24 tap filter. The
-`mirror` tap loop reads one contiguous run, and neither `mirror` nor `block`
-contains a division.
-
-Open: the choice ignores target and memory budget, equality has not been run
-on AArch64, and there is no measured benefit over the plain loop.

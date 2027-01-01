@@ -296,7 +296,7 @@ function trial(kind: i32, which: i32, t: i32, m: i32, up: bool, inplace: bool) -
     return 0
 }
 
-@fir(taps=h, count=200, relaxed)
+@fir(taps=h, count=200, relaxed, form=fft)
 function long(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
 
 @fir(taps=h, count=16, relaxed, form=fft)
@@ -364,7 +364,7 @@ function fft_trial(t: i32, inplace: bool) -> i32 {
     return 0
 }
 
-@fir(taps=h, count=200, relaxed)
+@fir(taps=h, count=200, relaxed, form=fft)
 function long64(h: ptr<f64>, z: ptr<f64>, x: ptr<f64>, y: ptr<f64>, n: i32) {}
 
 @fir(taps=h, count=16, relaxed, form=fft)

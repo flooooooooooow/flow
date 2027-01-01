@@ -866,6 +866,10 @@
           "path": "project/adding-a-dsp-operation.md"
         },
         {
+          "label": "DSP lowering benchmarks",
+          "path": "project/dsp-lowering-benchmarks.md"
+        },
+        {
           "label": "Bootstrap Regeneration",
           "path": "project/bootstrap-regeneration.md"
         },

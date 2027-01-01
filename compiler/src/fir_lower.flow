@@ -70,8 +70,9 @@ const FIR_VEC_SUMS: i32 = 2
 # From this many taps a step holds four vectors (tools/fir_bench).
 const FIR_WIDE_TAPS: i32 = 16
 # From this many taps a relaxed filter uses fft, and no fft runs past the
-# second figure, which bounds its stack arrays.
-const FIR_FFT_TAPS: i32 = 192
+# second figure, which bounds its stack arrays. At 512 taps and below
+# tools/fir_bench measured the block form equal or faster.
+const FIR_FFT_TAPS: i32 = 1024
 const FIR_FFT_MAX_TAPS: i32 = 1024
 const FIR_MAX_RATE: i32 = 64
 

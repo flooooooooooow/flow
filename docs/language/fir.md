@@ -69,10 +69,13 @@ The default is `block`. It needs the buffers apart. This is tested when the
 function runs. When they overlap, filters of up to 8 taps, rate filters and
 recognised loops run `plain`, and longer ones run `mirror`.
 
-A `relaxed` filter of 192 to 1024 taps at rate 1 takes `fft`. Calls shorter
+A `relaxed` filter of 1024 taps at rate 1 takes `fft`. Calls shorter
 than half the transform length run `block`.
 
 Kernels of up to 16 taps are written as straight lines. Longer ones loop.
+
+A step holds two vectors below 16 taps and four from 16. The measured costs
+are in `docs/project/dsp-lowering-benchmarks.md`.
 
 The choice depends only on the tap count and the options. It reads no target
 information. `form=` forces a form and `form=plain` opts out.
@@ -129,7 +132,7 @@ fuse a multiply and an add, as it does for a hand written loop.
 
 `relaxed` allows three changes to a FIR filter. Equal or opposite mirrored
 literal taps share one multiply, and zero taps are dropped (straight line
-kernels, up to 64 taps). Long filters use `fft`. Results may differ in
+kernels, up to 64 taps). `fft` becomes available. Results may differ in
 rounding, and for NaN, infinity and signed zero. An `fft` filter spreads a
 non-finite input over its whole transform.
 
