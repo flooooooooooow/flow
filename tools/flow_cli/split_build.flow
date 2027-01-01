@@ -320,7 +320,9 @@ export function split_compile(lp: string, cache: string, cflags: ptr<ProcStrs>, 
         # Copy the name out of the shared buffer before the next group.
         let name: string = s_slice(object, 0, s_len(object))
         sl_push(objects, name)
-        if not is_file(name) {
+        if is_file(name) {
+            touch(name)
+        } else {
             let a: ptr<ProcStrs> = sl_of1(clang)
             sl_extend(a, cflags)
             sl_push2(a, "-w", "-c")

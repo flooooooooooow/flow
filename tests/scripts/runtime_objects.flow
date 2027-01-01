@@ -91,10 +91,30 @@ function runtime_objects() -> i32 {
     return T_PASS
 }
 
+# The least recently used entries go, and the kept one stays.
+function pruned() -> i32 {
+    let dir: string = t_tmp() + "/prune"
+    let _m: bool = mkdir_p(dir)
+    let _a: bool = write_text(dir + "/a.o", "0123456789")
+    let _s: bool = write_text(dir + "/a.o.sum", "x")
+    let _b: bool = write_text(dir + "/b.o", "0123456789")
+    let _c: bool = write_text(dir + "/c.o", "0123456789")
+    let _k: bool = write_text(dir + "/keep.txt", "0123456789")
+    touch(dir + "/a.o")
+    if prune_cache(dir, ".o", 100, "") != 0 { return T_FAIL }
+    # 30 bytes over a limit of 28: down to 21, so the oldest one goes.
+    if prune_cache(dir, ".o", 28, "") != 1 { return T_FAIL }
+    if is_file(dir + "/b.o") or not is_file(dir + "/a.o") or not is_file(dir + "/keep.txt") { return T_FAIL }
+    if prune_cache(dir, ".o", 1, dir + "/c.o") != 1 { return T_FAIL }
+    if is_file(dir + "/a.o") or is_file(dir + "/a.o.sum") or not is_file(dir + "/c.o") { return T_FAIL }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("runtime_objects")
     t_start()
     t_end("cached_by_source_and_header", runtime_objects())
+    t_end("pruned_to_the_limit", pruned())
     t_done()
     return 0
 }

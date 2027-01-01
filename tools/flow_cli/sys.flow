@@ -20,6 +20,8 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/utsname.h>
+#include <sys/time.h>
+static int32_t flow_cli_touch(const char *p) { return utimes(p, 0) == 0 ? 0 : -1; }
 #include <unistd.h>
 static int32_t flow_cli_kind(const char *p) {
   struct stat st;
@@ -132,6 +134,7 @@ extern {
     function flow_cli_is_link(p: string) -> i32
     function flow_cli_lexists(p: string) -> i32
     function flow_cli_mtime_ns(p: string) -> i64
+    function flow_cli_touch(p: string) -> i32
     function flow_cli_size(p: string) -> i64
     function flow_cli_access(p: string, mode: i32) -> i32
     function flow_cli_mkdir(p: string) -> i32
@@ -1532,4 +1535,88 @@ export function exec_or_exit(argv: ptr<ProcStrs>) {
 
 export function pid() -> i32 {
     return proc_pid()
+}
+
+# Mark a cached file as just used, so a pruner drops it last.
+export function touch(p: string) {
+    let _t: i32 = flow_cli_touch(p)
+}
+
+# The bytes of the files under `p`.
+export function tree_size(p: string) -> i64 {
+    if not is_dir(p) or is_link(p) {
+        let n: i64 = file_size(p)
+        if n < 0 {
+            return 0
+        }
+        return n
+    }
+    let names: ptr<ProcStrs> = list_dir(p)
+    let mut total: i64 = 0
+    let mut i: i32 = 0
+    while i < sl_len(names) {
+        total = total + tree_size(p + "/" + sl_get(names, i))
+        i = i + 1
+    }
+    return total
+}
+
+# Keep a cache directory under `limit` bytes. Its entries are the files that
+# end in `suffix` or, when `suffix` is "", its directories named by a key
+# (digits and a dash). When they are over the limit, the least recently
+# written or touched go, with their ".sum" files, until three quarters of the
+# limit are left. `keep` is an entry that stays. Returns how many went.
+export function prune_cache(dir: string, suffix: string, limit: i64, keep: string) -> i32 {
+    let names: ptr<ProcStrs> = list_dir(dir)
+    let n: i32 = sl_len(names)
+    let size: ptr<i64> = malloc(((n + 1) as i64) * 8) as ptr<i64>
+    let at: ptr<i64> = malloc(((n + 1) as i64) * 8) as ptr<i64>
+    let paths: ptr<ProcStrs> = sl_new()
+    let mut total: i64 = 0
+    let mut count: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let name: string = sl_get(names, i)
+        let p: string = dir + "/" + name
+        let mut wanted: bool = false
+        if s_len(suffix) > 0 {
+            wanted = s_ends(name, suffix) and is_file(p)
+        } else {
+            let first: u8 = (name as ptr<u8>)[0]
+            wanted = first >= 48 and first <= 57 and is_dir(p)
+        }
+        if wanted {
+            size[count] = tree_size(p)
+            at[count] = mtime(p)
+            total = total + size[count]
+            if s_eq(p, keep) {
+                size[count] = 0 - 1
+            }
+            sl_push(paths, p)
+            count = count + 1
+        }
+        i = i + 1
+    }
+    let mut gone: i32 = 0
+    if total > limit {
+        while total > limit / 4 * 3 {
+            let mut oldest: i32 = 0 - 1
+            let mut k: i32 = 0
+            while k < count {
+                if size[k] >= 0 and (oldest < 0 or at[k] < at[oldest]) {
+                    oldest = k
+                }
+                k = k + 1
+            }
+            if oldest < 0 {
+                break
+            }
+            rm_rf(sl_get(paths, oldest))
+            rm_f(sl_get(paths, oldest) + ".sum")
+            total = total - size[oldest]
+            size[oldest] = 0 - 1
+            gone = gone + 1
+        }
+    }
+    return gone
 }

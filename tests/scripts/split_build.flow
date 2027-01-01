@@ -1,6 +1,6 @@
 # FLOW_SPLIT_BUILD=1 compiles the generated C in cached groups. The program
-# must behave as it does built whole, an unchanged program must reuse every
-# group, and groups must be keyed by content.
+# must behave as it does built whole, an unchanged program must reuse the
+# group and the executable itself, and groups must be keyed by content.
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
@@ -31,7 +31,9 @@ function splits() -> i32 {
     if not a_contains(first, "42") { return T_FAIL }
     if not a_contains(first, "split build: compiled") { return T_FAIL }
     let again: string = run_split(src)
-    if not a_contains(again, "compiled 0 of") { return T_FAIL }
+    # Nothing changed: the executable is kept as it is.
+    if not a_contains(again, "unchanged, executable reused") { return T_FAIL }
+    if not a_contains(again, "first word") { return T_FAIL }
     if not write_text(src, source("second word")) { return T_FAIL }
     let edited: string = run_split(src)
     if not a_contains(edited, "second word") { return T_FAIL }

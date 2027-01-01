@@ -922,41 +922,89 @@ function u32_str(v: u64) -> string {
     return s
 }
 
-# The native object cache of the runtime archive (#2593 phase 2). An object
-# is kept under a hash of its source (the C or assembly file, or the C that
-# flowc wrote for a Flow module), the compiler, the flags and every header
-# of runtime/, which is where all their local includes live. Beside it a
-# checksum, so a torn or damaged object is compiled again.
-function rt_obj_key(base: u64, source: string) -> string {
+# The caches of the runtime archive (#2593 phase 2): the C flowc wrote for
+# each Flow module, and the native object of each source. Beside an entry is
+# its checksum, so a torn or damaged one is made again. Each store keeps
+# under CACHE_LIMIT, the least recently used going first.
+export const CACHE_LIMIT: i64 = 536870912
+
+function fnv_start(h: u64) -> ptr<Fnv> {
     let f: ptr<Fnv> = malloc(8) as ptr<Fnv>
-    f.h = base
+    f.h = h
+    return f
+}
+
+function fnv_text(f: ptr<Fnv>) -> string {
+    return u32_str(f.h >> 32) + "-" + u32_str(f.h)
+}
+
+# The C of a module follows from the module (runtime modules import nothing),
+# the compiler and these settings. `base` covers the compiler's bytes.
+function rt_c_key(base: u64, module: string) -> string {
+    let f: ptr<Fnv> = fnv_start(base)
+    fnv_str(f, module)
+    fnv_file(f, module)
+    return fnv_text(f)
+}
+
+# An object follows from its source (the C or assembly file, or the C that
+# flowc wrote for a Flow module) and `base`: the compiler, the flags and every
+# header of runtime/, which is where all their local includes live.
+function rt_obj_key(base: u64, source: string) -> string {
+    let f: ptr<Fnv> = fnv_start(base)
     fnv_str(f, path_basename(source))
     fnv_file(f, source)
-    return u32_str(f.h >> 32) + "-" + u32_str(f.h)
+    return fnv_text(f)
 }
 
-function rt_obj_sum(path: string) -> string {
-    let f: ptr<Fnv> = malloc(8) as ptr<Fnv>
-    f.h = 14695981039346656037
+function rt_sum(path: string) -> string {
+    let f: ptr<Fnv> = fnv_start(14695981039346656037)
     fnv_file(f, path)
-    return u32_str(f.h >> 32) + "-" + u32_str(f.h)
+    return fnv_text(f)
 }
 
-# Copy the cached object of `key` to `obj`. False when there is none whole.
-function rt_obj_take(store: string, key: string, obj: string) -> bool {
-    let kept: string = store + "/" + key + ".o"
-    if not is_file(kept) or not s_eq(read_text(kept + ".sum"), rt_obj_sum(kept)) {
+# Copy the cached entry `name` to `out`. False when there is none whole.
+function rt_take(store: string, name: string, out: string) -> bool {
+    let kept: string = store + "/" + name
+    if not is_file(kept) or not s_eq(read_text(kept + ".sum"), rt_sum(kept)) {
         return false
     }
-    return copy_file(kept, obj)
+    touch(kept)
+    return copy_file(kept, out)
 }
 
-function rt_obj_keep(store: string, key: string, obj: string) {
-    let kept: string = store + "/" + key + ".o"
-    let part: string = obj + ".keep"
-    if copy_file(obj, part) and move_file(part, kept) {
-        let _s: bool = write_text(kept + ".sum", rt_obj_sum(kept))
+function rt_keep(store: string, name: string, made: string) {
+    let kept: string = store + "/" + name
+    let part: string = made + ".keep"
+    if copy_file(made, part) and move_file(part, kept) {
+        let _s: bool = write_text(kept + ".sum", rt_sum(kept))
     }
+}
+
+# The identity of the C compiler: what it says of itself and the bytes of its
+# binary. The bytes are hashed once and kept with the size and time they had.
+function cc_identity(cc: string) -> string {
+    let path: string = which(cc)
+    let said: string = capture(cmd(sl_of2(cc, "--version")))
+    let stamp: string = path + " " + s_itoa(file_size(path) as i32) + " " + u32_str((mtime(path) as u64) >> 32) + "." + u32_str(mtime(path) as u64)
+    let f: ptr<Fnv> = fnv_start(14695981039346656037)
+    fnv_str(f, stamp)
+    let memo: string = cache_dir("flowc_cc") + "/" + fnv_text(f)
+    let mut bytes: string = read_text(memo)
+    if s_len(bytes) == 0 {
+        bytes = rt_sum(path)
+        let _w: bool = write_text(memo, bytes)
+    }
+    return said + "\n" + bytes
+}
+
+# The C caches flowc itself fills, under the user cache.
+function prune_emitted_c() {
+    let mut dir: string = env("XDG_CACHE_HOME")
+    if s_len(dir) == 0 {
+        dir = env("HOME") + "/.cache"
+    }
+    let _n: i32 = prune_cache(dir + "/flow/ast", ".cunit", CACHE_LIMIT, "")
 }
 
 export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
@@ -1001,6 +1049,7 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     # Two compilers called clang make archives the other's linker may reject:
     # Apple's ld refuses the message stubs of LLVM's clang.
     fnv_str(fnv, "library\n" + cc_bin + "\n" + which(cc_bin) + "\n")
+    fnv_str(fnv, cc_identity(cc_bin))
     fnv_str(fnv, sl_join(COLLECTED_CFLAGS, "\n") + "\n" + sl_join(CONC_CFLAGS, "\n") + "\n")
     # The local includes of every source are the headers of runtime/.
     let headers: ptr<ProcStrs> = glob_suffix(TC_ROOT + "/runtime", ".h")
@@ -1099,7 +1148,29 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         sl_push(objs, tmp + "/c_" + base + ".o")
         m = m + 1
     }
-    if not runtime_jobs(emit, emit_logs, jobs, sl_of2("FLOWC_BUNDLE", "FLOWC_EXPORT")) {
+    # Only the modules whose C the cache does not hold are emitted.
+    let cstore: string = rootdir + "/c"
+    let ckeep: bool = mkdir_p(cstore)
+    let dkey: ptr<Fnv> = fnv_start(14695981039346656037)
+    fnv_file(dkey, driver)
+    fnv_str(dkey, env("FLOW_PROFILE") + "\n" + env("FLOWC_SAFETY") + "\n" + env("FLOWC_CHECKS") + "\n" + env("FLOWC_DEBUG_INFO"))
+    let unemitted: ptr<ptr<ProcCmd>> = malloc(((count + 1) * 8) as i64) as ptr<ptr<ProcCmd>>
+    let unemitted_logs: ptr<ProcStrs> = sl_new()
+    let unemitted_keys: ptr<ProcStrs> = sl_new()
+    let unemitted_c: ptr<ProcStrs> = sl_new()
+    let mut e: i32 = 0
+    while e < sl_len(flow_srcs) {
+        let cfile: string = path_drop_ext(sl_get(objs, e)) + ".c"
+        let ckey: string = rt_c_key(dkey.h, sl_get(flow_srcs, e)) + ".c"
+        if not (ckeep and rt_take(cstore, ckey, cfile)) {
+            unemitted[sl_len(unemitted_c)] = emit[e]
+            sl_push(unemitted_logs, sl_get(emit_logs, e))
+            sl_push(unemitted_keys, ckey)
+            sl_push(unemitted_c, cfile)
+        }
+        e = e + 1
+    }
+    if not runtime_jobs(unemitted, unemitted_logs, jobs, sl_of2("FLOWC_BUNDLE", "FLOWC_EXPORT")) {
         rm_rf(tmp)
         return false
     }
@@ -1110,6 +1181,11 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     let missed_logs: ptr<ProcStrs> = sl_new()
     let missed_keys: ptr<ProcStrs> = sl_new()
     let missed_objs: ptr<ProcStrs> = sl_new()
+    let mut c: i32 = 0
+    while ckeep and c < sl_len(unemitted_c) {
+        rt_keep(cstore, sl_get(unemitted_keys, c), sl_get(unemitted_c, c))
+        c = c + 1
+    }
     let nflow: i32 = sl_len(flow_srcs)
     let mut o: i32 = 0
     while o < count {
@@ -1118,8 +1194,8 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         if o >= nflow {
             source = sl_get(c_srcs, o - nflow)
         }
-        let ok_key: string = rt_obj_key(obj_base, source)
-        if not (keep and rt_obj_take(store, ok_key, obj)) {
+        let ok_key: string = rt_obj_key(obj_base, source) + ".o"
+        if not (keep and rt_take(store, ok_key, obj)) {
             missed[sl_len(missed_objs)] = native[o]
             sl_push(missed_logs, sl_get(cc_logs, o))
             sl_push(missed_keys, ok_key)
@@ -1133,7 +1209,7 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     }
     let mut q: i32 = 0
     while keep and q < sl_len(missed_objs) {
-        rt_obj_keep(store, sl_get(missed_keys, q), sl_get(missed_objs, q))
+        rt_keep(store, sl_get(missed_keys, q), sl_get(missed_objs, q))
         q = q + 1
     }
     rm_f(tmp + "/libflowrt.a")
@@ -1147,6 +1223,9 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     if not move_file(tmp, dir) {
         rm_rf(tmp)
     }
+    let _po: i32 = prune_cache(store, ".o", CACHE_LIMIT, "")
+    let _pc: i32 = prune_cache(cstore, ".c", CACHE_LIMIT, "")
+    let _pa: i32 = prune_cache(rootdir, "", CACHE_LIMIT, dir)
     return is_file(TC_RT_ARCHIVE)
 }
 
@@ -1420,6 +1499,37 @@ function link_trimmed(probe: ptr<ProcStrs>, exe_file: string) -> bool {
 }
 
 # Link generated C with the runtime archive. Status.
+# Executable reuse in a split build (#2593 phase 5). The key covers the
+# compilers, the flags, the runtime archive and the preprocessed C, which
+# holds every header it includes. "" when a link input is not covered: native
+# objects of packages, FLOW_LDFLAGS or a sanitizer.
+function exe_key(cc: string, cflags: ptr<ProcStrs>, native: ptr<ProcStrs>, c_file: string, exe_file: string) -> string {
+    let sanitized: bool = s_eq(TC_SAN_UB, "1") or s_eq(TC_SAN_A, "1") or s_eq(TC_SAN_T, "1") or s_len(env("FLOW_SANITIZE")) > 0
+    if sl_len(native) > 0 or s_len(env("FLOW_LDFLAGS")) > 0 or sanitized {
+        return ""
+    }
+    let pre: string = exe_file + ".flowi"
+    let front: ptr<ProcStrs> = sl_of1(llvm_path() + "/clang")
+    sl_extend(front, cflags)
+    sl_push2(front, "-w", "-E")
+    sl_push2(front, c_file, "-o")
+    sl_push(front, pre)
+    if not is_exec(llvm_path() + "/clang") or run_argv(front) != 0 {
+        return ""
+    }
+    let f: ptr<Fnv> = fnv_start(14695981039346656037)
+    fnv_str(f, cc_identity(cc) + "\n" + cc_identity(llvm_path() + "/clang"))
+    fnv_str(f, sl_join(cflags, "\n") + "\n" + sl_join(GPU_LDFLAGS, "\n") + "\n" + sl_join(CONC_LDFLAGS, "\n") + "\n" + sl_join(COLLECTED_LDFLAGS, "\n"))
+    fnv_str(f, TC_RT_ARCHIVE + "\n" + env("FLOW_SPLIT_GROUPS"))
+    fnv_file(f, pre)
+    rm_f(pre)
+    return fnv_text(f)
+}
+
+function exe_stamp(key: string, exe_file: string) -> string {
+    return key + " " + rt_sum(exe_file) + "\n"
+}
+
 # The link of flowc_link_c with the program's C compiled in cached groups.
 # False when any step fails, and the caller links the C file whole.
 function link_split(cc: string, opt: string, inc: ptr<ProcStrs>, native: ptr<ProcStrs>, c_file: string, exe_file: string) -> bool {
@@ -1430,6 +1540,14 @@ function link_split(cc: string, opt: string, inc: ptr<ProcStrs>, native: ptr<Pro
     sl_push(cflags, "-I" + TC_ROOT + "/runtime")
     sl_extend(cflags, inc)
     resolve_llvm_path()
+    # An executable made from these very inputs and unchanged since is kept.
+    let stamp: string = exe_file + ".flowstamp"
+    let key: string = exe_key(cc, cflags, native, c_file, exe_file)
+    if s_len(key) > 0 and is_file(exe_file) and s_eq(read_text(stamp), exe_stamp(key, exe_file)) {
+        info("split build: unchanged, executable reused")
+        return true
+    }
+    rm_f(stamp)
     let objects: ptr<ProcStrs> = split_compile(llvm_path(), cache_dir("flowc_split"), cflags, c_file)
     if objects == null {
         errln("flow: split build failed, building the file whole")
@@ -1448,6 +1566,10 @@ function link_split(cc: string, opt: string, inc: ptr<ProcStrs>, native: ptr<Pro
         errln("flow: split link failed, building the file whole")
         return false
     }
+    if s_len(key) > 0 {
+        let _w: bool = write_text(stamp, exe_stamp(key, exe_file))
+    }
+    let _p: i32 = prune_cache(cache_dir("flowc_split"), ".o", CACHE_LIMIT, "")
     return true
 }
 
@@ -1488,6 +1610,8 @@ export function flowc_link_c(c_file: string, exe_file: string, program: string) 
         error("C compilation/linking failed (flowc host): no runtime archive")
         return 1
     }
+
+    prune_emitted_c()
 
     # FLOW_SPLIT_BUILD=1 compiles the C in cached groups (split_build.flow).
     # Any failure there leaves the ordinary whole-file link below.
