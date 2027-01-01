@@ -1,6 +1,8 @@
 # FLOW_SPLIT_BUILD=1 compiles the generated C in cached groups. The program
-# must behave as it does built whole, an unchanged program must reuse the
-# group and the executable itself, and groups must be keyed by content.
+# must behave as it does built whole, an unchanged program must reuse every
+# group, and groups must be keyed by content. `flow compile` of an unchanged
+# program keeps the executable it made.
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
@@ -10,9 +12,9 @@ function source(word: string) -> string {
     return "function twice(k: i32) -> i32 { return k * 2 }\nfunction main() -> i32 {\n    println(\"" + word + "\")\n    println(twice(21))\n    return 0\n}\n"
 }
 
-# `flow run` with the split build on; its stdout and stderr together.
-function run_split(src: string) -> string {
-    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "run", src))
+# `flow VERB` with the split build on; its stdout and stderr together.
+function flow_split(verb: string, src: string) -> string {
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", verb, src))
     proc_env(c, "FLOW_SPLIT_BUILD", "1")
     proc_env(c, "FLOW_SPLIT_GROUPS", "4")
     let rc: i32 = t_run(c)
@@ -25,18 +27,28 @@ function run_split(src: string) -> string {
 function splits() -> i32 {
     let src: string = t_tmp() + "/split.flow"
     if not write_text(src, source("first word")) { return T_FAIL }
-    let first: string = run_split(src)
+    let first: string = flow_split("run", src)
     if s_contains(first, "split build needs") { return T_SKIP }
     if not a_contains(first, "first word") { return T_FAIL }
     if not a_contains(first, "42") { return T_FAIL }
     if not a_contains(first, "split build: compiled") { return T_FAIL }
-    let again: string = run_split(src)
-    # Nothing changed: the executable is kept as it is.
-    if not a_contains(again, "unchanged, executable reused") { return T_FAIL }
-    if not a_contains(again, "first word") { return T_FAIL }
+    let again: string = flow_split("run", src)
+    if not a_contains(again, "compiled 0 of") { return T_FAIL }
     if not write_text(src, source("second word")) { return T_FAIL }
-    let edited: string = run_split(src)
+    let edited: string = flow_split("run", src)
     if not a_contains(edited, "second word") { return T_FAIL }
+
+    # Nothing changed between two compiles: the second keeps the executable.
+    let built: string = flow_split("compile", src)
+    if not a_contains(built, "split build: compiled") { return T_FAIL }
+    let kept: string = flow_split("compile", src)
+    if not a_contains(kept, "unchanged, executable reused") { return T_FAIL }
+    if not write_text(src, source("third word")) { return T_FAIL }
+    let changed: string = flow_split("compile", src)
+    if not a_contains(changed, "split build: compiled") { return T_FAIL }
+    let c: ptr<ProcCmd> = t_cmd(sl_of1("build/split"))
+    let _r: i32 = t_run(c)
+    if not a_contains(read_text(t_out()), "third word") { return T_FAIL }
     return T_PASS
 }
 

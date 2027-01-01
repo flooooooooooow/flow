@@ -1,6 +1,7 @@
 # Proof for #2593: the runtime archive is built with any number of jobs into
 # the same members, a failing build leaves no archive, and a change compiles
 # only the objects it reaches. A header reaches all of them.
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"
