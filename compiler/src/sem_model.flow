@@ -111,6 +111,8 @@ export struct Sem {
     fi_alen: ptr<SemIntVec>,
     fi_extern: ptr<SemIntVec>,
     fi_variadic: ptr<SemIntVec>,
+    # by the type id of a function: the module that declares it, else -1
+    fn_ty_mod: ptr<SemIntVec>,
     fi_tpstart: ptr<SemIntVec>,
     fi_tplen: ptr<SemIntVec>,
     fi_estart: ptr<SemIntVec>,
@@ -404,6 +406,7 @@ export function sem_new(strict: bool) -> ptr<Sem> {
     c.fi_alen = sem_iv_new()
     c.fi_extern = sem_iv_new()
     c.fi_variadic = sem_iv_new()
+    c.fn_ty_mod = sem_iv_new()
     c.fi_tpstart = sem_iv_new()
     c.fi_tplen = sem_iv_new()
     c.fi_estart = sem_iv_new()
