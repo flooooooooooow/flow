@@ -6818,6 +6818,11 @@ const CC_CLASS: i32 = 4
 const CC_TYPED: i32 = 4
 const CC_BODY: i32 = 8
 
+struct CcSeen {
+    len: i32,
+    at: array<i32, 1280>
+}
+
 # The scan of one name in one function body.
 struct CcScan {
     f: i32,
@@ -6839,11 +6844,6 @@ struct CcScan {
 # many locals is read again for each path through them.
 const CC_SEEN_MAX: i32 = 256
 const CC_SEEN_BYTES: i32 = 5124
-
-struct CcSeen {
-    len: i32,
-    at: array<i32, 1280>
-}
 
 # 1 when the scan followed this alias before, else 0 and it is noted. 2 when
 # there is no room left.
