@@ -116,6 +116,10 @@ logical_or_expr::= logical_and_expr ("||" logical_and_expr)*
 …
 primary_expr   ::= literal | variable | function_call | struct_literal
                  | array_literal | paren_expr | array_access | member_access
+                 | if_expr
+if_expr        ::= "if" expression "{" expression "}"
+                   ("elif" expression "{" expression "}")*
+                   ("else" "{" expression "}")?
 ```
 
 ---
