@@ -22,6 +22,34 @@ void flow_fctx_init(flow_fctx *ctx, void *stack, size_t stack_size,
     ctx->sp = frame;
 }
 
+#elif defined(__x86_64__) && defined(_WIN32)
+
+/* The frame flow_fctx_swap pops on Win64, from the low address: xmm6-15,
+ * MXCSR and the x87 control word (176 bytes), the three TEB stack fields,
+ * r15 r14 r13 r12 rsi rdi rbx rbp and the return address. */
+void flow_fctx_init(flow_fctx *ctx, void *stack, size_t stack_size,
+                    void (*start_fn)(void *), void *start_arg) {
+    uintptr_t top = (uintptr_t)stack + stack_size;
+    top &= ~(uintptr_t)15;
+    uint64_t *sp = (uint64_t *)(top - 32);
+    *(--sp) = (uint64_t)(uintptr_t)flow_fctx_bootstrap; /* return address */
+    *(--sp) = 0;                                         /* rbp */
+    *(--sp) = 0;                                         /* rbx */
+    *(--sp) = 0;                                         /* rdi */
+    *(--sp) = 0;                                         /* rsi */
+    *(--sp) = (uint64_t)(uintptr_t)start_arg;            /* r12 = arg */
+    *(--sp) = (uint64_t)(uintptr_t)start_fn;             /* r13 = fn */
+    *(--sp) = 0;                                         /* r14 */
+    *(--sp) = 0;                                         /* r15 */
+    *(--sp) = (uint64_t)top;                             /* StackBase */
+    *(--sp) = (uint64_t)(uintptr_t)stack;                /* StackLimit */
+    *(--sp) = (uint64_t)(uintptr_t)stack;                /* DeallocationStack */
+    sp -= 22;
+    memset(sp, 0, 176);
+    sp[20] = 0x0000037F00001F80ULL; /* default MXCSR, then x87 control word */
+    ctx->sp = sp;
+}
+
 #elif defined(__x86_64__)
 
 void flow_fctx_init(flow_fctx *ctx, void *stack, size_t stack_size,

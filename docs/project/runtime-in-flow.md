@@ -80,7 +80,9 @@ The native Windows C and MLIR links share a runtime archive containing
 `time.flow` and `flow_rt_support.c`. This provides `jit_time` and the support
 helpers through the native MinGW toolchain, including its winpthreads library.
 Fiber, networking, GPU and Python modules are excluded until their Windows
-ports pass runtime tests. Unresolved runtime calls fail at link time.
+ports pass runtime tests. `flow_fiber.c`, a Win64 context switch,
+`flow_tcp.c` and `flow_http_bench.c` now cross-compile with MinGW-w64. None
+of them has run on native Windows. Unresolved runtime calls fail at link time.
 Full runtime qualification is tracked in
 [#2181](https://github.com/flooooooooooow/flow/issues/2181).
 

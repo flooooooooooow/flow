@@ -4,19 +4,17 @@
  * sockets, the middleware state globals, and the selftest thread harnesses. */
 #include "flow_fiber.h"
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
+#include "flow_sock.h"
+
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 /* Connect to 127.0.0.1:port. host_hash reserved (ignored; loopback only). */
 int32_t flow_rt_tcp_connect(int32_t host_hash, int32_t port) {
     (void)host_hash;
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    int fd = flow_socket();
     if (fd < 0) return -1;
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
@@ -24,28 +22,27 @@ int32_t flow_rt_tcp_connect(int32_t host_hash, int32_t port) {
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons((uint16_t)port);
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        close(fd);
+        flow_sock_close(fd);
         return -1;
     }
     return (int32_t)fd;
 }
 
 int32_t flow_rt_tcp_listen(int32_t port) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    int fd = flow_socket();
     if (fd < 0) return -1;
-    int yes = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    flow_sock_reuse(fd);
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
     addr.sin_port = htons((uint16_t)port);
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        close(fd);
+        flow_sock_close(fd);
         return -1;
     }
     if (listen(fd, 128) < 0) {
-        close(fd);
+        flow_sock_close(fd);
         return -1;
     }
     return (int32_t)fd;
@@ -53,12 +50,12 @@ int32_t flow_rt_tcp_listen(int32_t port) {
 
 int32_t flow_rt_tcp_accept(int32_t listen_fd) {
     if (listen_fd < 0) return -1;
-    return (int32_t)accept(listen_fd, NULL, NULL);
+    return (int32_t)flow_accept(listen_fd);
 }
 
 int32_t flow_rt_tcp_close(int32_t fd) {
     if (fd < 0) return -1;
-    return close(fd) == 0 ? 0 : -1;
+    return flow_sock_close(fd) == 0 ? 0 : -1;
 }
 
 int32_t flow_rt_tcp_recv(int32_t fd, void *buf, int32_t len) {
@@ -153,7 +150,7 @@ static void *fiber_accept_thread(void *arg) {
 
 static int client_get_ex(int32_t port, const char *path, const char *extra_hdr,
                          char *out, int out_cap) {
-    int c = socket(AF_INET, SOCK_STREAM, 0);
+    int c = flow_socket();
     if (c < 0) return -1;
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
@@ -161,7 +158,7 @@ static int client_get_ex(int32_t port, const char *path, const char *extra_hdr,
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons((uint16_t)port);
     if (connect(c, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        close(c);
+        flow_sock_close(c);
         return -1;
     }
     char req[384];
@@ -174,7 +171,7 @@ static int client_get_ex(int32_t port, const char *path, const char *extra_hdr,
     int n = (int)recv(c, out, (size_t)(out_cap - 1), 0);
     if (n < 0) n = 0;
     out[n] = '\0';
-    close(c);
+    flow_sock_close(c);
     return n;
 }
 
