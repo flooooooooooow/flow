@@ -243,7 +243,7 @@ function main() -> i32 {
         if s_eq(k, "--base") {
             base.dir = abs_dir(v)
         } elif s_eq(k, "--new") {
-            new.dir = abs_dir(v)
+            other.dir = abs_dir(v)
         } elif s_eq(k, "--file") {
             t.file = v
         } elif s_eq(k, "--edit") {
@@ -261,15 +261,15 @@ function main() -> i32 {
         } elif s_eq(k, "--base-env") {
             sl_push(base.env, v)
         } elif s_eq(k, "--new-env") {
-            sl_push(new.env, v)
+            sl_push(other.env, v)
         } elif s_eq(k, "--base-bin") {
             base.bin = v
         } elif s_eq(k, "--new-bin") {
-            new.bin = v
+            other.bin = v
         } elif s_eq(k, "--base-commit") {
             base.commit = v
         } elif s_eq(k, "--new-commit") {
-            new.commit = v
+            other.commit = v
         } elif s_eq(k, "--cc-timer") {
             t.timer = v
         } elif s_eq(k, "--limit") {
@@ -281,7 +281,7 @@ function main() -> i32 {
         }
         a = a + 2
     }
-    if a != proc_argc() or s_len(base.dir) == 0 or s_len(new.dir) == 0 or s_len(t.file) == 0 or trials < 1 {
+    if a != proc_argc() or s_len(base.dir) == 0 or s_len(other.dir) == 0 or s_len(t.file) == 0 or trials < 1 {
         return usage()
     }
     if s_len(t.edit) == 0 {
@@ -293,15 +293,15 @@ function main() -> i32 {
     if s_len(base.commit) == 0 {
         base.commit = head_of(base.dir, "")
     }
-    if s_len(new.commit) == 0 {
-        new.commit = head_of(new.dir, "")
+    if s_len(other.commit) == 0 {
+        other.commit = head_of(other.dir, "")
     }
     let original_base: string = read_text(base.dir + "/" + t.edit)
     let original_new: string = read_text(other.dir + "/" + t.edit)
 
     let mut header: string = "# " + label + " mode=" + t.mode + " file=" + t.file + "\n"
     header = header + "# base=" + base.commit + " env=" + sl_join(base.env, " ") + "\n"
-    header = header + "# new=" + new.commit + " env=" + sl_join(new.env, " ") + "\n"
+    header = header + "# new=" + other.commit + " env=" + sl_join(other.env, " ") + "\n"
     header = header + "# harness=" + head_of(".", "tools/build_trials") + "\n"
     header = header + "# " + machine() + ", " + s_chomp_all(capture(cmd(sl_of3("date", "-u", "+%FT%TZ")))) + "\n"
     if not write_text(out_file, header + "label,state,side,trial,ms,cc_ms,exit\n") {
