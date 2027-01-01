@@ -288,10 +288,9 @@ function main() -> i32 {
 `d` holds a pointer to `s` and which type it is. `s` is borrowed: it has to
 outlive `d`, and a change to `s` shows through `d`.
 
-Write `export trait` to use the trait from other files. Import it by name:
+Write `export trait` to use the trait from other files:
 
-```text
-# shape.flow
+```flow
 export trait Shape {
     function area(self) -> i32
 }
@@ -299,9 +298,6 @@ export trait Shape {
 export function total(a: dyn Shape, b: dyn Shape) -> i32 {
     return a.area() + b.area()
 }
-
-# main.flow
-import shape { Shape, total }
 
 struct Rect { w: i32, h: i32 }
 
@@ -315,6 +311,9 @@ function main() -> i32 {
     return total(d, d) - 20
 }
 ```
+
+With the trait and `total` in `shape.flow`, a file that has the rest starts
+with `import shape { Shape, total }`.
 
 A type that implements the trait can be in any file. Every method of an
 exported trait takes `self`. Without `export`, the trait, its impls and the
