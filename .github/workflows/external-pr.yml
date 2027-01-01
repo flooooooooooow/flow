@@ -1,0 +1,23 @@
+# ACTIONS-INTENDED: label PR metadata only. Never check out a PR here.
+name: External PR label
+on:
+  pull_request_target:
+    types: [opened, reopened]
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+jobs:
+  label:
+    if: github.event.pull_request.user.id != 11516291
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Mark for manual review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh label create external --repo "$GITHUB_REPOSITORY" --color BFDADC \
+            --description "Manual review required for a non-owner pull request" --force
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" -f 'labels[]=external'
