@@ -1,0 +1,105 @@
+# `for i in a to b` counts up or down, and which one is known only at run
+# time when a bound is a variable. The MLIR backend compiles such a loop
+# twice, once for each direction, so both copies must do the same work.
+
+@noinline
+function digits(a: i32, b: i32) -> i32 {
+    let mut n: i32 = 0
+    for i in a to b { n = n * 10 + i }
+    return n
+}
+
+@noinline
+function leaves_early(a: i32, b: i32, stop: i32) -> i32 {
+    let mut n: i32 = 0
+    for i in a to b {
+        if i == stop { break }
+        if i == 2 { continue }
+        n = n * 10 + i
+    }
+    return n
+}
+
+@noinline
+function returns_early(a: i32, b: i32, stop: i32) -> i32 {
+    for i in a to b { if i == stop { return i * 100 } }
+    return 0 - 1
+}
+
+@noinline
+function add(p: ptr<i32>, v: i32) { p[0] = p[0] * 10 + v }
+
+# The body takes the address of a local of the enclosing scope.
+@noinline
+function through_address(a: i32, b: i32) -> i32 {
+    let mut n: i32 = 0
+    for i in a to b { add(&n, i) }
+    return n
+}
+
+# A local declared before the loop and first addressed after it.
+@noinline
+function addressed_later(a: i32, b: i32) -> i32 {
+    let mut n: i32 = 0
+    let mut k: i32 = 1
+    for i in a to b {
+        n = n * 10 + i
+        k = k + 1
+    }
+    add(&n, k)
+    return n + k
+}
+
+@noinline
+function nested(a: i32, b: i32) -> i32 {
+    let mut n: i32 = 0
+    for i in a to b { for j in b to a { n = n * 3 + i * 5 + j } }
+    return n
+}
+
+@noinline
+function two_values(a: i32, b: i32) -> i32 {
+    let mut x: i32 = 0
+    let mut y: f32 = 1.0
+    for i in a to b {
+        let t: i32 = i + x
+        x = t
+        y = y + t as f32
+    }
+    return x * 1000 + y as i32
+}
+
+@noinline
+function over(xs: span<i32>) -> i32 {
+    let mut n: i32 = 0
+    for i in 0 to xs.len { n = n * 10 + xs[i] }
+    return n
+}
+
+function main() -> i32 {
+    if digits(1, 5) != 1234 or digits(5, 1) != 5432 or digits(3, 3) != 0 { return 1 }
+    if digits(0 - 1, 2) != 0 - 99 { return 2 }
+    if leaves_early(1, 6, 5) != 134 or leaves_early(6, 0, 1) != 6543 { return 3 }
+    if returns_early(0, 9, 4) != 400 or returns_early(9, 0, 4) != 400 or returns_early(0, 3, 7) != 0 - 1 { return 4 }
+    if through_address(1, 4) != 123 or through_address(4, 1) != 432 { return 5 }
+    if addressed_later(1, 4) != 1238 or addressed_later(4, 1) != 4328 { return 6 }
+    let mut want: i32 = 0
+    let mut i: i32 = 1
+    while i < 3 {
+        let mut j: i32 = 3
+        while j > 1 {
+            want = want * 3 + i * 5 + j
+            j = j - 1
+        }
+        i = i + 1
+    }
+    if nested(1, 3) != want { return 7 }
+    if two_values(1, 4) != 6011 or two_values(3, 0) != 6015 { return 8 }
+    let m: [i32; 4] = [1, 2, 3, 4]
+    if over(m[0..4]) != 1234 or over(m[2..2]) != 0 { return 9 }
+    let mut s: i32 = 0
+    for k in 3 to 0 { s = s * 10 + k }
+    for k in 0 to 3 { s = s * 10 + k }
+    if s != 321012 { return 10 }
+    return 0
+}

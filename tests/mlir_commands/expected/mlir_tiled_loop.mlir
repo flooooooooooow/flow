@@ -1,6 +1,25 @@
 module {
+func.func private @strlen(!llvm.ptr) -> i64
+func.func private @write(i32, !llvm.ptr, i64) -> i64
+func.func private @abort() -> ()
 llvm.func @printf(!llvm.ptr, ...) -> i32
 llvm.mlir.global internal constant @str_0("%lld\0A\00") {addr_space = 0 : i32} : !llvm.array<6 x i8>
+llvm.mlir.global internal constant @str_1("flow: \00") {addr_space = 0 : i32} : !llvm.array<7 x i8>
+llvm.mlir.global internal constant @str_2("\0A\00") {addr_space = 0 : i32} : !llvm.array<2 x i8>
+llvm.mlir.global internal constant @str_3("array index out of bounds\00") {addr_space = 0 : i32} : !llvm.array<26 x i8>
+func.func private @__flow_fault(%arg0: !llvm.ptr) {
+%fd = arith.constant 2 : i32
+%pre = llvm.mlir.addressof @str_1 : !llvm.ptr
+%n6 = arith.constant 6 : i64
+%w0 = func.call @write(%fd, %pre, %n6) : (i32, !llvm.ptr, i64) -> i64
+%n = func.call @strlen(%arg0) : (!llvm.ptr) -> i64
+%w1 = func.call @write(%fd, %arg0, %n) : (i32, !llvm.ptr, i64) -> i64
+%nl = llvm.mlir.addressof @str_2 : !llvm.ptr
+%n1 = arith.constant 1 : i64
+%w2 = func.call @write(%fd, %nl, %n1) : (i32, !llvm.ptr, i64) -> i64
+func.call @abort() : () -> ()
+func.return
+}
 func.func @fill(%arg0: memref<?xf32>, %arg1: i32) -> () {
 %v1 = arith.constant 0 : i32
 %v2 = arith.index_cast %v1 : i32 to index
@@ -82,52 +101,73 @@ affine.for %v53 = %v48 to %v51 step 4 {
 affine.for %v56 = %v49 to %v55 step 1 {
 %v57 = arith.addi %v53, %v56 : index
 %v58 = arith.constant 4.0 : f64
-%v59 = arith.truncf %v58 : f64 to f32
-%v60 = arith.index_cast %v57 : index to i64
-%v61 = llvm.getelementptr %arg0[0, %v60] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<8 x f32>
-llvm.store %v59, %v61 : f32, !llvm.ptr
+%v59 = arith.index_cast %v57 : index to i32
+%v60 = arith.constant 8 : i32
+%v61 = arith.cmpi uge, %v59, %v60 : i32
+scf.if %v61 {
+%v62 = llvm.mlir.addressof @str_3 : !llvm.ptr
+func.call @__flow_fault(%v62) : (!llvm.ptr) -> ()
+}
+%v63 = arith.truncf %v58 : f64 to f32
+%v64 = arith.index_cast %v57 : index to i64
+%v65 = llvm.getelementptr %arg0[0, %v64] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<8 x f32>
+llvm.store %v63, %v65 : f32, !llvm.ptr
 }
 }
 func.return
 }
 func.func @fill_tiled_offset(%arg0: !llvm.ptr) -> () {
-%v62 = arith.constant 2 : i32
-%v63 = arith.index_cast %v62 : i32 to index
-%v64 = arith.constant 0 : index
-%v65 = arith.constant 10 : i32
-%v66 = arith.index_cast %v65 : i32 to index
-%v67 = arith.constant 4 : index
-affine.for %v68 = %v63 to %v66 step 4 {
-%v69 = arith.subi %v66, %v68 : index
-%v70 = affine.min affine_map<(d0) -> (d0, 4)> (%v69)
-affine.for %v71 = %v64 to %v70 step 1 {
-%v72 = arith.addi %v68, %v71 : index
-%v73 = arith.constant 5.0 : f64
-%v74 = arith.truncf %v73 : f64 to f32
-%v75 = arith.index_cast %v72 : index to i64
-%v76 = llvm.getelementptr %arg0[0, %v75] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<12 x f32>
-llvm.store %v74, %v76 : f32, !llvm.ptr
+%v66 = arith.constant 2 : i32
+%v67 = arith.index_cast %v66 : i32 to index
+%v68 = arith.constant 0 : index
+%v69 = arith.constant 10 : i32
+%v70 = arith.index_cast %v69 : i32 to index
+%v71 = arith.constant 4 : index
+affine.for %v72 = %v67 to %v70 step 4 {
+%v73 = arith.subi %v70, %v72 : index
+%v74 = affine.min affine_map<(d0) -> (d0, 4)> (%v73)
+affine.for %v75 = %v68 to %v74 step 1 {
+%v76 = arith.addi %v72, %v75 : index
+%v77 = arith.constant 5.0 : f64
+%v78 = arith.index_cast %v76 : index to i32
+%v79 = arith.constant 12 : i32
+%v80 = arith.cmpi uge, %v78, %v79 : i32
+scf.if %v80 {
+%v81 = llvm.mlir.addressof @str_3 : !llvm.ptr
+func.call @__flow_fault(%v81) : (!llvm.ptr) -> ()
+}
+%v82 = arith.truncf %v77 : f64 to f32
+%v83 = arith.index_cast %v76 : index to i64
+%v84 = llvm.getelementptr %arg0[0, %v83] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<12 x f32>
+llvm.store %v82, %v84 : f32, !llvm.ptr
 }
 }
 func.return
 }
 func.func @fill_multitiled(%arg0: !llvm.ptr) -> () {
-%v77 = arith.constant 0 : i32
-%v78 = arith.index_cast %v77 : i32 to index
-%v79 = arith.constant 0 : index
-%v80 = arith.constant 12 : i32
-%v81 = arith.index_cast %v80 : i32 to index
-%v82 = arith.constant 4 : index
-affine.for %v83 = %v78 to %v81 step 4 {
-%v84 = arith.subi %v81, %v83 : index
-%v85 = affine.min affine_map<(d0) -> (d0, 4)> (%v84)
-affine.for %v86 = %v79 to %v85 step 1 {
-%v87 = arith.addi %v83, %v86 : index
-%v88 = arith.constant 6.0 : f64
-%v89 = arith.truncf %v88 : f64 to f32
-%v90 = arith.index_cast %v87 : index to i64
-%v91 = llvm.getelementptr %arg0[0, %v90] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<12 x f32>
-llvm.store %v89, %v91 : f32, !llvm.ptr
+%v85 = arith.constant 0 : i32
+%v86 = arith.index_cast %v85 : i32 to index
+%v87 = arith.constant 0 : index
+%v88 = arith.constant 12 : i32
+%v89 = arith.index_cast %v88 : i32 to index
+%v90 = arith.constant 4 : index
+affine.for %v91 = %v86 to %v89 step 4 {
+%v92 = arith.subi %v89, %v91 : index
+%v93 = affine.min affine_map<(d0) -> (d0, 4)> (%v92)
+affine.for %v94 = %v87 to %v93 step 1 {
+%v95 = arith.addi %v91, %v94 : index
+%v96 = arith.constant 6.0 : f64
+%v97 = arith.index_cast %v95 : index to i32
+%v98 = arith.constant 12 : i32
+%v99 = arith.cmpi uge, %v97, %v98 : i32
+scf.if %v99 {
+%v100 = llvm.mlir.addressof @str_3 : !llvm.ptr
+func.call @__flow_fault(%v100) : (!llvm.ptr) -> ()
+}
+%v101 = arith.truncf %v96 : f64 to f32
+%v102 = arith.index_cast %v95 : index to i64
+%v103 = llvm.getelementptr %arg0[0, %v102] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<12 x f32>
+llvm.store %v101, %v103 : f32, !llvm.ptr
 }
 }
 func.return

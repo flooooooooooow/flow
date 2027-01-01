@@ -107,6 +107,22 @@ function check_pattern(pattern: string, which: i32) -> i32 {
         }
     }
     if bd_count_lines(d, all, total) != matching { return which * 10 + 6 }
+    # An input longer than a span is searched in windows that end on a
+    # newline. Small windows find the same lines.
+    let whole: i32 = d.window
+    for size in 160 to 176 {
+        d.window = size
+        if bd_count_lines(d, all, total) != matching { return which * 10 + 6 }
+    }
+    let mut at: i64 = 0
+    while at >= 0 {
+        let small: i64 = bd_find(d, all, at, total)
+        d.window = whole
+        if small != bd_find(d, all, at, total) { return which * 10 + 6 }
+        d.window = 160
+        at = if small < 0 { small } else { small + 1 }
+    }
+    d.window = whole
 
     # Walk the lines one at a time: each hit is a whole line, in order.
     let mut pos: i64 = 0

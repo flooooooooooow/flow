@@ -1,0 +1,53 @@
+# ACTIONS-INTENDED: public repository; frees cache space no run can read.
+name: Cache prune
+
+# A cache saved by a pull request or a merge queue branch can be read only by
+# that ref. When the ref is gone the entry is dead weight, and the repository
+# has 10 GB for all of them. This deletes the entries of closed pull requests
+# and of queue branches that no longer exist. Entries of main and of release
+# branches are left alone.
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: cache-prune
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Delete the caches of refs that are gone
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPO/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | [.id, .ref, .size_in_bytes] | @tsv' > caches.tsv
+          gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" \
+            --jq '.[] | "refs/pull/\(.number)/merge"' > live.txt
+          gh api --paginate "repos/$GH_REPO/git/matching-refs/heads/gh-readonly-queue/" \
+            --jq '.[].ref' >> live.txt
+          count=0
+          bytes=0
+          while IFS=$'\t' read -r id ref size; do
+            case "$ref" in
+              refs/pull/*/merge | refs/heads/gh-readonly-queue/*) ;;
+              *) continue ;;
+            esac
+            if grep -qxF "$ref" live.txt; then continue; fi
+            gh api -X DELETE "repos/$GH_REPO/actions/caches/$id" > /dev/null || continue
+            count=$((count + 1))
+            bytes=$((bytes + size))
+          done < caches.tsv
+          echo "Deleted $count caches, $((bytes / 1048576)) MiB." | tee -a "$GITHUB_STEP_SUMMARY"

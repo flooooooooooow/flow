@@ -111,7 +111,8 @@ function key_text(d: ptr<JDoc>, id: i32) -> string {
     let ks: i32 = d.nodes[id].key_start
     let ke: i32 = d.nodes[id].key_end
     # Reuse jstr by viewing the key, with its quotes, as a string node.
-    let mut probe: JDoc = JDoc { src: d.src, len: d.len, nodes: malloc(64) as ptr<JNode>, n: 1, cap: 1, pos: 0, err: 0, root: 0 }
+    let mut one: [JNode; 1]
+    let mut probe: JDoc = JDoc { src: d.src, len: d.len, nodes: one[0..1], n: 1, cap: 1, pos: 0, err: 0, root: 0 }
     probe.nodes[0].kind = J_STR
     probe.nodes[0].start = ks - 1
     probe.nodes[0].end = ke + 1

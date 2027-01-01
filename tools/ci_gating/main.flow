@@ -13,6 +13,10 @@
 #     not match one;
 #   - the job is not gated on `needs.changes.outputs.goldens`, or the
 #     filter step is missing.
+#   - a standard module that compiler/src imports, directly or through
+#     another module, is missing from the compiler key in
+#     .github/actions/flow-bin-cache/action.yml. An edit to that module would
+#     restore a compiler built without it.
 #   - a pull request that changes `tests/scripts/**` would skip the existing
 #     script-test matrix, or the required-check summary accepts that matrix
 #     being skipped when it was expected.
@@ -29,6 +33,7 @@ import std.process { ProcStrs }
 
 const CI: string = ".github/workflows/ci.yml"
 const CORPUS: string = "compiler/fixtures/mlir/corpus.d"
+const CACHE_ACTION: string = ".github/actions/flow-bin-cache/action.yml"
 const DIGEST_EXT: string = ".sha256"
 const JOB_NAME: string = "    name: flowc goldens and MLIR (no Python)"
 const SCRIPT_JOB_NAME: string = "    name: Script tests (shard ${{ matrix.shard }} of 4)"
@@ -130,6 +135,51 @@ function corpus_programs(dir: string, rel: string, out: ptr<ProcStrs>) {
         }
         i = i + 1
     }
+}
+
+# Adds lib/stdlib/<name>.flow to `found` for each `import std.<name>` in the
+# file at `path`.
+function std_imports(path: string, found: ptr<ProcStrs>) {
+    let lines: ptr<ProcStrs> = s_lines(read_text(path))
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let words: ptr<ProcStrs> = s_words(sl_get(lines, i))
+        if sl_len(words) > 1 and s_eq(sl_get(words, 0), "import") and s_starts(sl_get(words, 1), "std.") {
+            let name: string = s_replace(s_from(sl_get(words, 1), 4), ".", "/")
+            let file: string = "lib/stdlib/" + name + ".flow"
+            if not sl_has(found, file) {
+                sl_push(found, file)
+            }
+        }
+        i = i + 1
+    }
+}
+
+# The standard modules compiler/src reads that the cache key leaves out.
+function unkeyed_imports(root: string) -> ptr<ProcStrs> {
+    let found: ptr<ProcStrs> = sl_new()
+    let sources: ptr<ProcStrs> = glob_suffix(root + "/compiler/src", ".flow")
+    let mut i: i32 = 0
+    while i < sl_len(sources) {
+        std_imports(sl_get(sources, i), found)
+        i = i + 1
+    }
+    # `found` grows while it is read, which follows imports of imports.
+    i = 0
+    while i < sl_len(found) {
+        std_imports(root + "/" + sl_get(found, i), found)
+        i = i + 1
+    }
+    let action: string = read_text(root + "/" + CACHE_ACTION)
+    let missing: ptr<ProcStrs> = sl_new()
+    i = 0
+    while i < sl_len(found) {
+        if not s_contains(action, "'" + sl_get(found, i) + "'") {
+            sl_push(missing, sl_get(found, i))
+        }
+        i = i + 1
+    }
+    return missing
 }
 
 # Leading spaces in `line`.
@@ -259,6 +309,14 @@ function main() -> i32 {
         s_contains(workflow, "add script-tests      '${{ needs.script-tests.result }}'") {
         errln("ci_gating: script-test detection or strict required-check reporting is missing")
         bad = bad + 1
+    }
+
+    let unkeyed: ptr<ProcStrs> = unkeyed_imports(root)
+    let mut u: i32 = 0
+    while u < sl_len(unkeyed) {
+        errln("ci_gating: compiler/src imports " + sl_get(unkeyed, u) + ", which is not in the compiler key of " + CACHE_ACTION)
+        bad = bad + 1
+        u = u + 1
     }
 
     let paths: ptr<ProcStrs> = sl_new()

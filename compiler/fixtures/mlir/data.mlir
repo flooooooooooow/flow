@@ -312,247 +312,244 @@ llvm.store %v3, %v2 : i32, !llvm.ptr
 %v6 = arith.index_cast %v4 : i32 to index
 %v7 = arith.index_cast %v5 : i32 to index
 %v8 = arith.constant 1 : index
-%v9 = arith.constant -1 : index
-%v10 = arith.cmpi sle, %v6, %v7 : index
-%v11 = arith.select %v10, %v8, %v9 : index
 cf.br ^b1(%v6 : index)
-^b1(%v12: index):
-%v13 = arith.cmpi slt, %v12, %v7 : index
-%v14 = arith.cmpi sgt, %v12, %v7 : index
-%v15 = arith.select %v10, %v13, %v14 : i1
-cf.cond_br %v15, ^b2(%v12 : index), ^b3(%v12 : index)
-^b2(%v16: index):
-%v17 = llvm.load %v2 : !llvm.ptr -> i32
-%v18 = arith.index_cast %v16 : index to i64
-%v19 = llvm.getelementptr %arg0[0, %v18] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x !llvm.struct<(i32, f32)>>
-%v20 = llvm.load %v19 : !llvm.ptr -> !llvm.struct<(i32, f32)>
-%v21 = arith.index_cast %v16 : index to i64
-%v22 = llvm.getelementptr %arg0[0, %v21] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x !llvm.struct<(i32, f32)>>
-%v23 = llvm.getelementptr %v22[0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32, f32)>
-%v24 = llvm.load %v23 : !llvm.ptr -> i32
-%v25 = arith.addi %v17, %v24 : i32
-llvm.store %v25, %v2 : i32, !llvm.ptr
-%v26 = arith.addi %v16, %v11 : index
-cf.br ^b1(%v26 : index)
-^b3(%v27: index):
-%v28 = llvm.load %v2 : !llvm.ptr -> i32
-func.return %v28 : i32
+^b1(%v9: index):
+%v10 = arith.cmpi slt, %v9, %v7 : index
+cf.cond_br %v10, ^b2(%v9 : index), ^b3(%v9 : index)
+^b2(%v11: index):
+%v12 = llvm.load %v2 : !llvm.ptr -> i32
+%v13 = arith.index_cast %v11 : index to i64
+%v14 = llvm.getelementptr %arg0[0, %v13] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x !llvm.struct<(i32, f32)>>
+%v15 = llvm.load %v14 : !llvm.ptr -> !llvm.struct<(i32, f32)>
+%v16 = arith.index_cast %v11 : index to i64
+%v17 = llvm.getelementptr %arg0[0, %v16] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x !llvm.struct<(i32, f32)>>
+%v18 = llvm.getelementptr %v17[0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32, f32)>
+%v19 = llvm.load %v18 : !llvm.ptr -> i32
+%v20 = arith.addi %v12, %v19 : i32
+llvm.store %v20, %v2 : i32, !llvm.ptr
+%v21 = arith.addi %v11, %v8 : index
+cf.br ^b1(%v21 : index)
+^b3(%v22: index):
+%v23 = llvm.load %v2 : !llvm.ptr -> i32
+func.return %v23 : i32
 }
 func.func @add4(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: !llvm.ptr, %arg3: i32) -> () {
-%v29 = arith.constant 0 : i32
-%v30 = arith.index_cast %v29 : i32 to index
-%v31 = arith.index_cast %arg3 : i32 to index
-%v32 = arith.constant 1 : index
-%v33 = arith.constant -1 : index
-%v34 = arith.cmpi sle, %v30, %v31 : index
-%v35 = arith.select %v34, %v32, %v33 : index
-cf.br ^b4(%v30 : index)
-^b4(%v36: index):
-%v37 = arith.cmpi slt, %v36, %v31 : index
-%v38 = arith.cmpi sgt, %v36, %v31 : index
-%v39 = arith.select %v34, %v37, %v38 : i1
-cf.cond_br %v39, ^b5(%v36 : index), ^b6(%v36 : index)
-^b5(%v40: index):
-%v41 = arith.index_cast %v40 : index to i64
-%v42 = llvm.getelementptr %arg1[%v41] : (!llvm.ptr, i64) -> !llvm.ptr, f32
-%v43 = llvm.load %v42 : !llvm.ptr -> f32
-%v44 = arith.index_cast %v40 : index to i64
-%v45 = llvm.getelementptr %arg2[%v44] : (!llvm.ptr, i64) -> !llvm.ptr, f32
-%v46 = llvm.load %v45 : !llvm.ptr -> f32
-%v47 = arith.addf %v43, %v46 : f32
-%v48 = arith.index_cast %v40 : index to i64
-%v49 = llvm.getelementptr %arg0[%v48] : (!llvm.ptr, i64) -> !llvm.ptr, f32
-llvm.store %v47, %v49 : f32, !llvm.ptr
-%v50 = arith.addi %v40, %v35 : index
-cf.br ^b4(%v50 : index)
-^b6(%v51: index):
+%v24 = arith.constant 0 : i32
+%v25 = arith.index_cast %v24 : i32 to index
+%v26 = arith.index_cast %arg3 : i32 to index
+%v27 = arith.cmpi sle, %v25, %v26 : index
+cf.cond_br %v27, ^b4, ^b5
+^b4:
+%v28 = arith.constant 1 : index
+cf.br ^b6(%v25 : index)
+^b6(%v29: index):
+%v30 = arith.cmpi slt, %v29, %v26 : index
+cf.cond_br %v30, ^b7(%v29 : index), ^b8(%v29 : index)
+^b7(%v31: index):
+%v32 = arith.index_cast %v31 : index to i64
+%v33 = llvm.getelementptr %arg1[%v32] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+%v34 = llvm.load %v33 : !llvm.ptr -> f32
+%v35 = arith.index_cast %v31 : index to i64
+%v36 = llvm.getelementptr %arg2[%v35] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+%v37 = llvm.load %v36 : !llvm.ptr -> f32
+%v38 = arith.addf %v34, %v37 : f32
+%v39 = arith.index_cast %v31 : index to i64
+%v40 = llvm.getelementptr %arg0[%v39] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+llvm.store %v38, %v40 : f32, !llvm.ptr
+%v41 = arith.addi %v31, %v28 : index
+cf.br ^b6(%v41 : index)
+^b5:
+%v42 = arith.constant -1 : index
+cf.br ^b9(%v25 : index)
+^b9(%v43: index):
+%v44 = arith.cmpi sgt, %v43, %v26 : index
+cf.cond_br %v44, ^b10(%v43 : index), ^b8(%v43 : index)
+^b10(%v45: index):
+%v46 = arith.index_cast %v45 : index to i64
+%v47 = llvm.getelementptr %arg1[%v46] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+%v48 = llvm.load %v47 : !llvm.ptr -> f32
+%v49 = arith.index_cast %v45 : index to i64
+%v50 = llvm.getelementptr %arg2[%v49] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+%v51 = llvm.load %v50 : !llvm.ptr -> f32
+%v52 = arith.addf %v48, %v51 : f32
+%v53 = arith.index_cast %v45 : index to i64
+%v54 = llvm.getelementptr %arg0[%v53] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+llvm.store %v52, %v54 : f32, !llvm.ptr
+%v55 = arith.addi %v45, %v42 : index
+cf.br ^b9(%v55 : index)
+^b8(%v56: index):
 func.return
 }
 func.func @main() -> i32 {
-%v52 = llvm.mlir.constant(1 : i64) : i64
-%v53 = llvm.alloca %v52 x !llvm.array<3 x !llvm.struct<(i32, f32)>> : (i64) -> !llvm.ptr
-%v54 = llvm.mlir.constant(1 : i64) : i64
-%v55 = llvm.alloca %v54 x !llvm.ptr : (i64) -> !llvm.ptr
-%v56 = llvm.mlir.constant(1 : i64) : i64
-%v57 = llvm.alloca %v56 x !llvm.struct<(i32, f32)> : (i64) -> !llvm.ptr
-%v58 = llvm.mlir.constant(1 : i64) : i64
-%v59 = llvm.alloca %v58 x !llvm.struct<(!llvm.array<4 x i32>, i32)> : (i64) -> !llvm.ptr
-%v60 = llvm.mlir.constant(1 : i64) : i64
-%v61 = llvm.alloca %v60 x i32 : (i64) -> !llvm.ptr
-%v62 = llvm.mlir.undef : !llvm.struct<(i32, f32)>
-%v63 = arith.constant 1 : i32
-%v64 = llvm.insertvalue %v63, %v62[0] : !llvm.struct<(i32, f32)>
-%v65 = arith.constant 1.0 : f64
-%v66 = arith.truncf %v65 : f64 to f32
-%v67 = llvm.insertvalue %v66, %v64[1] : !llvm.struct<(i32, f32)>
-%v68 = llvm.mlir.undef : !llvm.struct<(i32, f32)>
-%v69 = arith.constant 2 : i32
-%v70 = llvm.insertvalue %v69, %v68[0] : !llvm.struct<(i32, f32)>
-%v71 = arith.constant 2.0 : f64
-%v72 = arith.truncf %v71 : f64 to f32
-%v73 = llvm.insertvalue %v72, %v70[1] : !llvm.struct<(i32, f32)>
-%v74 = llvm.mlir.undef : !llvm.struct<(i32, f32)>
-%v75 = arith.constant 3 : i32
-%v76 = llvm.insertvalue %v75, %v74[0] : !llvm.struct<(i32, f32)>
-%v77 = arith.constant 3.0 : f64
-%v78 = arith.truncf %v77 : f64 to f32
-%v79 = llvm.insertvalue %v78, %v76[1] : !llvm.struct<(i32, f32)>
-%v80 = arith.constant 24 : i64
-func.call @flow_mem_note_stack(%v80) : (i64) -> ()
-%v81 = llvm.mlir.zero : !llvm.array<3 x !llvm.struct<(i32, f32)>>
-llvm.store %v81, %v53 : !llvm.array<3 x !llvm.struct<(i32, f32)>>, !llvm.ptr
-%v82 = llvm.mlir.constant(0 : i64) : i64
-%v83 = llvm.getelementptr %v53[0, %v82] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x !llvm.struct<(i32, f32)>>
-llvm.store %v67, %v83 : !llvm.struct<(i32, f32)>, !llvm.ptr
-%v84 = llvm.mlir.constant(1 : i64) : i64
-%v85 = llvm.getelementptr %v53[0, %v84] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x !llvm.struct<(i32, f32)>>
-llvm.store %v73, %v85 : !llvm.struct<(i32, f32)>, !llvm.ptr
-%v86 = llvm.mlir.constant(2 : i64) : i64
-%v87 = llvm.getelementptr %v53[0, %v86] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x !llvm.struct<(i32, f32)>>
-llvm.store %v79, %v87 : !llvm.struct<(i32, f32)>, !llvm.ptr
-llvm.store %v53, %v55 : !llvm.ptr, !llvm.ptr
-%v88 = arith.constant 20 : i32
-%v89 = llvm.load %v55 : !llvm.ptr -> !llvm.ptr
-%v90 = arith.constant 1 : i32
-%v91 = arith.extsi %v90 : i32 to i64
-%v92 = llvm.getelementptr %v89[0, %v91] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x !llvm.struct<(i32, f32)>>
-%v93 = llvm.getelementptr %v92[0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32, f32)>
-llvm.store %v88, %v93 : i32, !llvm.ptr
-%v94 = llvm.load %v55 : !llvm.ptr -> !llvm.ptr
-%v95 = arith.constant 2 : i32
+%v57 = llvm.mlir.constant(1 : i64) : i64
+%v58 = llvm.alloca %v57 x !llvm.array<3 x !llvm.struct<(i32, f32)>> : (i64) -> !llvm.ptr
+%v59 = llvm.mlir.constant(1 : i64) : i64
+%v60 = llvm.alloca %v59 x !llvm.ptr : (i64) -> !llvm.ptr
+%v61 = llvm.mlir.constant(1 : i64) : i64
+%v62 = llvm.alloca %v61 x !llvm.struct<(i32, f32)> : (i64) -> !llvm.ptr
+%v63 = llvm.mlir.constant(1 : i64) : i64
+%v64 = llvm.alloca %v63 x !llvm.struct<(!llvm.array<4 x i32>, i32)> : (i64) -> !llvm.ptr
+%v65 = llvm.mlir.constant(1 : i64) : i64
+%v66 = llvm.alloca %v65 x i32 : (i64) -> !llvm.ptr
+%v67 = llvm.mlir.undef : !llvm.struct<(i32, f32)>
+%v68 = arith.constant 1 : i32
+%v69 = llvm.insertvalue %v68, %v67[0] : !llvm.struct<(i32, f32)>
+%v70 = arith.constant 1.0 : f64
+%v71 = arith.truncf %v70 : f64 to f32
+%v72 = llvm.insertvalue %v71, %v69[1] : !llvm.struct<(i32, f32)>
+%v73 = llvm.mlir.undef : !llvm.struct<(i32, f32)>
+%v74 = arith.constant 2 : i32
+%v75 = llvm.insertvalue %v74, %v73[0] : !llvm.struct<(i32, f32)>
+%v76 = arith.constant 2.0 : f64
+%v77 = arith.truncf %v76 : f64 to f32
+%v78 = llvm.insertvalue %v77, %v75[1] : !llvm.struct<(i32, f32)>
+%v79 = llvm.mlir.undef : !llvm.struct<(i32, f32)>
+%v80 = arith.constant 3 : i32
+%v81 = llvm.insertvalue %v80, %v79[0] : !llvm.struct<(i32, f32)>
+%v82 = arith.constant 3.0 : f64
+%v83 = arith.truncf %v82 : f64 to f32
+%v84 = llvm.insertvalue %v83, %v81[1] : !llvm.struct<(i32, f32)>
+%v85 = arith.constant 24 : i64
+func.call @flow_mem_note_stack(%v85) : (i64) -> ()
+%v86 = llvm.mlir.zero : !llvm.array<3 x !llvm.struct<(i32, f32)>>
+llvm.store %v86, %v58 : !llvm.array<3 x !llvm.struct<(i32, f32)>>, !llvm.ptr
+%v87 = llvm.mlir.constant(0 : i64) : i64
+%v88 = llvm.getelementptr %v58[0, %v87] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x !llvm.struct<(i32, f32)>>
+llvm.store %v72, %v88 : !llvm.struct<(i32, f32)>, !llvm.ptr
+%v89 = llvm.mlir.constant(1 : i64) : i64
+%v90 = llvm.getelementptr %v58[0, %v89] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x !llvm.struct<(i32, f32)>>
+llvm.store %v78, %v90 : !llvm.struct<(i32, f32)>, !llvm.ptr
+%v91 = llvm.mlir.constant(2 : i64) : i64
+%v92 = llvm.getelementptr %v58[0, %v91] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x !llvm.struct<(i32, f32)>>
+llvm.store %v84, %v92 : !llvm.struct<(i32, f32)>, !llvm.ptr
+llvm.store %v58, %v60 : !llvm.ptr, !llvm.ptr
+%v93 = arith.constant 20 : i32
+%v94 = llvm.load %v60 : !llvm.ptr -> !llvm.ptr
+%v95 = arith.constant 1 : i32
 %v96 = arith.extsi %v95 : i32 to i64
 %v97 = llvm.getelementptr %v94[0, %v96] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x !llvm.struct<(i32, f32)>>
-%v98 = llvm.load %v97 : !llvm.ptr -> !llvm.struct<(i32, f32)>
-llvm.store %v98, %v57 : !llvm.struct<(i32, f32)>, !llvm.ptr
-%v99 = llvm.mlir.undef : !llvm.struct<(!llvm.array<4 x i32>, i32)>
-%v100 = llvm.mlir.zero : !llvm.array<4 x i32>
-%v101 = arith.constant 1 : i32
-%v102 = llvm.insertvalue %v101, %v100[0] : !llvm.array<4 x i32>
-%v103 = arith.constant 2 : i32
-%v104 = llvm.insertvalue %v103, %v102[1] : !llvm.array<4 x i32>
-%v105 = arith.constant 3 : i32
-%v106 = llvm.insertvalue %v105, %v104[2] : !llvm.array<4 x i32>
-%v107 = arith.constant 4 : i32
-%v108 = llvm.insertvalue %v107, %v106[3] : !llvm.array<4 x i32>
-%v109 = llvm.insertvalue %v108, %v99[0] : !llvm.struct<(!llvm.array<4 x i32>, i32)>
-%v110 = arith.constant 4 : i32
-%v111 = llvm.insertvalue %v110, %v109[1] : !llvm.struct<(!llvm.array<4 x i32>, i32)>
-llvm.store %v111, %v59 : !llvm.struct<(!llvm.array<4 x i32>, i32)>, !llvm.ptr
-%v112 = llvm.load %v55 : !llvm.ptr -> !llvm.ptr
-%v113 = func.call @sum(%v112) : (!llvm.ptr) -> i32
-%v114 = llvm.load %v57 : !llvm.ptr -> !llvm.struct<(i32, f32)>
-%v115 = llvm.getelementptr %v57[0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32, f32)>
-%v116 = llvm.load %v115 : !llvm.ptr -> i32
-%v117 = arith.addi %v113, %v116 : i32
-%v118 = llvm.load %v59 : !llvm.ptr -> !llvm.struct<(!llvm.array<4 x i32>, i32)>
-%v119 = llvm.getelementptr %v59[0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(!llvm.array<4 x i32>, i32)>
-%v120 = arith.constant 3 : i32
-%v121 = arith.extsi %v120 : i32 to i64
-%v122 = llvm.getelementptr %v119[0, %v121] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<4 x i32>
-%v123 = llvm.load %v122 : !llvm.ptr -> i32
-%v124 = arith.addi %v117, %v123 : i32
-%v125 = llvm.mlir.addressof @str_12 : !llvm.ptr
-%v126 = llvm.call @printf(%v125, %v124) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
-%v127 = arith.constant 0 : i32
-%v128 = memref.alloca() : memref<8xi32>
-%v129 = arith.constant 0 : i32
-%v130 = arith.constant 8 : i32
-%v131 = arith.index_cast %v129 : i32 to index
-%v132 = arith.index_cast %v130 : i32 to index
-%v133 = arith.constant 1 : index
-%v134 = arith.constant -1 : index
-%v135 = arith.cmpi sle, %v131, %v132 : index
-%v136 = arith.select %v135, %v133, %v134 : index
-cf.br ^b7(%v131 : index)
-^b7(%v137: index):
-%v138 = arith.cmpi slt, %v137, %v132 : index
-%v139 = arith.cmpi sgt, %v137, %v132 : index
-%v140 = arith.select %v135, %v138, %v139 : i1
-cf.cond_br %v140, ^b8(%v137 : index), ^b9(%v137 : index)
-^b8(%v141: index):
+%v98 = llvm.getelementptr %v97[0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32, f32)>
+llvm.store %v93, %v98 : i32, !llvm.ptr
+%v99 = llvm.load %v60 : !llvm.ptr -> !llvm.ptr
+%v100 = arith.constant 2 : i32
+%v101 = arith.extsi %v100 : i32 to i64
+%v102 = llvm.getelementptr %v99[0, %v101] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<3 x !llvm.struct<(i32, f32)>>
+%v103 = llvm.load %v102 : !llvm.ptr -> !llvm.struct<(i32, f32)>
+llvm.store %v103, %v62 : !llvm.struct<(i32, f32)>, !llvm.ptr
+%v104 = llvm.mlir.undef : !llvm.struct<(!llvm.array<4 x i32>, i32)>
+%v105 = llvm.mlir.zero : !llvm.array<4 x i32>
+%v106 = arith.constant 1 : i32
+%v107 = llvm.insertvalue %v106, %v105[0] : !llvm.array<4 x i32>
+%v108 = arith.constant 2 : i32
+%v109 = llvm.insertvalue %v108, %v107[1] : !llvm.array<4 x i32>
+%v110 = arith.constant 3 : i32
+%v111 = llvm.insertvalue %v110, %v109[2] : !llvm.array<4 x i32>
+%v112 = arith.constant 4 : i32
+%v113 = llvm.insertvalue %v112, %v111[3] : !llvm.array<4 x i32>
+%v114 = llvm.insertvalue %v113, %v104[0] : !llvm.struct<(!llvm.array<4 x i32>, i32)>
+%v115 = arith.constant 4 : i32
+%v116 = llvm.insertvalue %v115, %v114[1] : !llvm.struct<(!llvm.array<4 x i32>, i32)>
+llvm.store %v116, %v64 : !llvm.struct<(!llvm.array<4 x i32>, i32)>, !llvm.ptr
+%v117 = llvm.load %v60 : !llvm.ptr -> !llvm.ptr
+%v118 = func.call @sum(%v117) : (!llvm.ptr) -> i32
+%v119 = llvm.load %v62 : !llvm.ptr -> !llvm.struct<(i32, f32)>
+%v120 = llvm.getelementptr %v62[0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(i32, f32)>
+%v121 = llvm.load %v120 : !llvm.ptr -> i32
+%v122 = arith.addi %v118, %v121 : i32
+%v123 = llvm.load %v64 : !llvm.ptr -> !llvm.struct<(!llvm.array<4 x i32>, i32)>
+%v124 = llvm.getelementptr %v64[0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(!llvm.array<4 x i32>, i32)>
+%v125 = arith.constant 3 : i32
+%v126 = arith.extsi %v125 : i32 to i64
+%v127 = llvm.getelementptr %v124[0, %v126] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<4 x i32>
+%v128 = llvm.load %v127 : !llvm.ptr -> i32
+%v129 = arith.addi %v122, %v128 : i32
+%v130 = llvm.mlir.addressof @str_12 : !llvm.ptr
+%v131 = llvm.call @printf(%v130, %v129) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
+%v132 = arith.constant 0 : i32
+%v133 = memref.alloca() : memref<8xi32>
+%v134 = arith.constant 0 : i32
+%v135 = arith.constant 8 : i32
+%v136 = arith.index_cast %v134 : i32 to index
+%v137 = arith.index_cast %v135 : i32 to index
+%v138 = arith.constant 1 : index
+cf.br ^b11(%v136 : index)
+^b11(%v139: index):
+%v140 = arith.cmpi slt, %v139, %v137 : index
+cf.cond_br %v140, ^b12(%v139 : index), ^b13(%v139 : index)
+^b12(%v141: index):
 %v142 = arith.constant 2 : i32
 %v143 = arith.index_cast %v141 : index to i32
 %v144 = arith.muli %v143, %v142 : i32
-memref.store %v144, %v128[%v141] : memref<8xi32>
-%v145 = arith.addi %v141, %v136 : index
-cf.br ^b7(%v145 : index)
-^b9(%v146: index):
+memref.store %v144, %v133[%v141] : memref<8xi32>
+%v145 = arith.addi %v141, %v138 : index
+cf.br ^b11(%v145 : index)
+^b13(%v146: index):
 %v147 = arith.constant 0 : i32
-llvm.store %v147, %v61 : i32, !llvm.ptr
+llvm.store %v147, %v66 : i32, !llvm.ptr
 %v148 = arith.constant 0 : i32
 %v149 = arith.constant 8 : i32
 %v150 = arith.index_cast %v148 : i32 to index
 %v151 = arith.index_cast %v149 : i32 to index
 %v152 = arith.constant 1 : index
-%v153 = arith.constant -1 : index
-%v154 = arith.cmpi sle, %v150, %v151 : index
-%v155 = arith.select %v154, %v152, %v153 : index
-cf.br ^b10(%v150 : index)
-^b10(%v156: index):
-%v157 = arith.cmpi slt, %v156, %v151 : index
-%v158 = arith.cmpi sgt, %v156, %v151 : index
-%v159 = arith.select %v154, %v157, %v158 : i1
-cf.cond_br %v159, ^b11(%v156 : index), ^b12(%v156 : index)
-^b11(%v160: index):
-%v161 = llvm.load %v61 : !llvm.ptr -> i32
-%v162 = memref.load %v128[%v160] : memref<8xi32>
-%v163 = arith.addi %v161, %v162 : i32
-llvm.store %v163, %v61 : i32, !llvm.ptr
-%v164 = arith.addi %v160, %v155 : index
-cf.br ^b10(%v164 : index)
-^b12(%v165: index):
-%v166 = llvm.load %v61 : !llvm.ptr -> i32
-%v167 = llvm.mlir.addressof @str_12 : !llvm.ptr
-%v168 = llvm.call @printf(%v167, %v166) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
-%v169 = arith.constant 0 : i32
-%v170 = arith.constant 16 : i32
-%v171 = arith.extsi %v170 : i32 to i64
-%v172 = func.call @flow_mem_malloc(%v171) : (i64) -> !llvm.ptr
-%v173 = arith.constant 16 : i32
-%v174 = arith.extsi %v173 : i32 to i64
-%v175 = func.call @flow_mem_malloc(%v174) : (i64) -> !llvm.ptr
-%v176 = arith.constant 16 : i32
-%v177 = arith.extsi %v176 : i32 to i64
-%v178 = func.call @flow_mem_malloc(%v177) : (i64) -> !llvm.ptr
-%v179 = arith.constant 0 : i32
-%v180 = arith.constant 4 : i32
-%v181 = arith.index_cast %v179 : i32 to index
-%v182 = arith.index_cast %v180 : i32 to index
-%v183 = arith.constant 1 : index
-%v184 = arith.constant -1 : index
-%v185 = arith.cmpi sle, %v181, %v182 : index
-%v186 = arith.select %v185, %v183, %v184 : index
-cf.br ^b13(%v181 : index)
-^b13(%v187: index):
-%v188 = arith.cmpi slt, %v187, %v182 : index
-%v189 = arith.cmpi sgt, %v187, %v182 : index
-%v190 = arith.select %v185, %v188, %v189 : i1
-cf.cond_br %v190, ^b14(%v187 : index), ^b15(%v187 : index)
-^b14(%v191: index):
-%v192 = arith.constant 1.5 : f64
-%v193 = arith.truncf %v192 : f64 to f32
-%v194 = arith.index_cast %v191 : index to i64
-%v195 = llvm.getelementptr %v175[%v194] : (!llvm.ptr, i64) -> !llvm.ptr, f32
-llvm.store %v193, %v195 : f32, !llvm.ptr
-%v196 = arith.constant 2.0 : f64
-%v197 = arith.truncf %v196 : f64 to f32
-%v198 = arith.index_cast %v191 : index to i64
-%v199 = llvm.getelementptr %v178[%v198] : (!llvm.ptr, i64) -> !llvm.ptr, f32
-llvm.store %v197, %v199 : f32, !llvm.ptr
-%v200 = arith.addi %v191, %v186 : index
-cf.br ^b13(%v200 : index)
-^b15(%v201: index):
-%v202 = arith.constant 4 : i32
-func.call @add4(%v172, %v175, %v178, %v202) : (!llvm.ptr, !llvm.ptr, !llvm.ptr, i32) -> ()
-%v203 = arith.constant 3 : i32
-%v204 = arith.extsi %v203 : i32 to i64
-%v205 = llvm.getelementptr %v172[%v204] : (!llvm.ptr, i64) -> !llvm.ptr, f32
-%v206 = llvm.load %v205 : !llvm.ptr -> f32
-%v207 = arith.extf %v206 : f32 to f64
-%v208 = llvm.mlir.addressof @str_13 : !llvm.ptr
-%v209 = llvm.call @printf(%v208, %v207) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, f64) -> i32
-%v210 = arith.constant 0 : i32
-%v211 = arith.constant 0 : i32
-func.return %v211 : i32
+cf.br ^b14(%v150 : index)
+^b14(%v153: index):
+%v154 = arith.cmpi slt, %v153, %v151 : index
+cf.cond_br %v154, ^b15(%v153 : index), ^b16(%v153 : index)
+^b15(%v155: index):
+%v156 = llvm.load %v66 : !llvm.ptr -> i32
+%v157 = memref.load %v133[%v155] : memref<8xi32>
+%v158 = arith.addi %v156, %v157 : i32
+llvm.store %v158, %v66 : i32, !llvm.ptr
+%v159 = arith.addi %v155, %v152 : index
+cf.br ^b14(%v159 : index)
+^b16(%v160: index):
+%v161 = llvm.load %v66 : !llvm.ptr -> i32
+%v162 = llvm.mlir.addressof @str_12 : !llvm.ptr
+%v163 = llvm.call @printf(%v162, %v161) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
+%v164 = arith.constant 0 : i32
+%v165 = arith.constant 16 : i32
+%v166 = arith.extsi %v165 : i32 to i64
+%v167 = func.call @flow_mem_malloc(%v166) : (i64) -> !llvm.ptr
+%v168 = arith.constant 16 : i32
+%v169 = arith.extsi %v168 : i32 to i64
+%v170 = func.call @flow_mem_malloc(%v169) : (i64) -> !llvm.ptr
+%v171 = arith.constant 16 : i32
+%v172 = arith.extsi %v171 : i32 to i64
+%v173 = func.call @flow_mem_malloc(%v172) : (i64) -> !llvm.ptr
+%v174 = arith.constant 0 : i32
+%v175 = arith.constant 4 : i32
+%v176 = arith.index_cast %v174 : i32 to index
+%v177 = arith.index_cast %v175 : i32 to index
+%v178 = arith.constant 1 : index
+cf.br ^b17(%v176 : index)
+^b17(%v179: index):
+%v180 = arith.cmpi slt, %v179, %v177 : index
+cf.cond_br %v180, ^b18(%v179 : index), ^b19(%v179 : index)
+^b18(%v181: index):
+%v182 = arith.constant 1.5 : f64
+%v183 = arith.truncf %v182 : f64 to f32
+%v184 = arith.index_cast %v181 : index to i64
+%v185 = llvm.getelementptr %v170[%v184] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+llvm.store %v183, %v185 : f32, !llvm.ptr
+%v186 = arith.constant 2.0 : f64
+%v187 = arith.truncf %v186 : f64 to f32
+%v188 = arith.index_cast %v181 : index to i64
+%v189 = llvm.getelementptr %v173[%v188] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+llvm.store %v187, %v189 : f32, !llvm.ptr
+%v190 = arith.addi %v181, %v178 : index
+cf.br ^b17(%v190 : index)
+^b19(%v191: index):
+%v192 = arith.constant 4 : i32
+func.call @add4(%v167, %v170, %v173, %v192) : (!llvm.ptr, !llvm.ptr, !llvm.ptr, i32) -> ()
+%v193 = arith.constant 3 : i32
+%v194 = arith.extsi %v193 : i32 to i64
+%v195 = llvm.getelementptr %v167[%v194] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+%v196 = llvm.load %v195 : !llvm.ptr -> f32
+%v197 = arith.extf %v196 : f32 to f64
+%v198 = llvm.mlir.addressof @str_13 : !llvm.ptr
+%v199 = llvm.call @printf(%v198, %v197) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, f64) -> i32
+%v200 = arith.constant 0 : i32
+%v201 = arith.constant 0 : i32
+func.return %v201 : i32
 }
 }

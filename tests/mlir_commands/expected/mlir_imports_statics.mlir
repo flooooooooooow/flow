@@ -87,68 +87,69 @@ func.func @main() -> i32 {
 %v36 = arith.constant 9 : i32
 %v37 = llvm.mlir.addressof @table : !llvm.ptr
 %v38 = arith.constant 2 : i32
-%v39 = arith.extsi %v38 : i32 to i64
-%v40 = llvm.getelementptr %v37[0, %v39] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<4 x i32>
-llvm.store %v36, %v40 : i32, !llvm.ptr
-%v41 = arith.constant 0 : i32
-llvm.store %v41, %v28 : i32, !llvm.ptr
-%v42 = arith.constant 0 : i32
-%v43 = arith.constant 4 : i32
-%v44 = arith.index_cast %v42 : i32 to index
-%v45 = arith.index_cast %v43 : i32 to index
-%v46 = arith.constant 1 : index
-%v47 = arith.constant -1 : index
-%v48 = arith.cmpi sle, %v44, %v45 : index
-%v49 = arith.select %v48, %v46, %v47 : index
-cf.br ^b1(%v44 : index)
-^b1(%v50: index):
-%v51 = arith.cmpi slt, %v50, %v45 : index
-%v52 = arith.cmpi sgt, %v50, %v45 : index
-%v53 = arith.select %v48, %v51, %v52 : i1
-cf.cond_br %v53, ^b2(%v50 : index), ^b3(%v50 : index)
-^b2(%v54: index):
-%v55 = llvm.load %v28 : !llvm.ptr -> i32
-%v56 = llvm.mlir.addressof @table : !llvm.ptr
-%v57 = arith.index_cast %v54 : index to i32
-%v58 = arith.constant 4 : i32
-%v59 = arith.cmpi uge, %v57, %v58 : i32
-scf.if %v59 {
-%v60 = llvm.mlir.addressof @str_4 : !llvm.ptr
-func.call @__flow_fault(%v60) : (!llvm.ptr) -> ()
+%v39 = arith.constant 4 : i32
+%v40 = arith.cmpi uge, %v38, %v39 : i32
+scf.if %v40 {
+%v41 = llvm.mlir.addressof @str_4 : !llvm.ptr
+func.call @__flow_fault(%v41) : (!llvm.ptr) -> ()
 }
-%v61 = arith.index_cast %v54 : index to i64
-%v62 = llvm.getelementptr %v56[0, %v61] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<4 x i32>
-%v63 = llvm.load %v62 : !llvm.ptr -> i32
-%v64 = arith.addi %v55, %v63 : i32
-llvm.store %v64, %v28 : i32, !llvm.ptr
-%v65 = arith.addi %v54, %v49 : index
-cf.br ^b1(%v65 : index)
-^b3(%v66: index):
-%v67 = llvm.load %v28 : !llvm.ptr -> i32
-%v68 = llvm.mlir.addressof @str_1 : !llvm.ptr
-%v69 = llvm.call @printf(%v68, %v67) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
-%v70 = arith.constant 0 : i32
-%v71 = llvm.mlir.addressof @scale : !llvm.ptr
-%v72 = llvm.load %v71 : !llvm.ptr -> f64
-%v73 = llvm.mlir.addressof @str_5 : !llvm.ptr
-%v74 = llvm.call @printf(%v73, %v72) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, f64) -> i32
-%v75 = arith.constant 0 : i32
-%v76 = llvm.mlir.addressof @label : !llvm.ptr
-%v77 = llvm.load %v76 : !llvm.ptr -> !llvm.ptr
-%v78 = llvm.mlir.addressof @str_6 : !llvm.ptr
-%v79 = llvm.call @printf(%v78, %v77) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, !llvm.ptr) -> i32
-%v80 = arith.constant 0 : i32
-%v81 = arith.constant 7 : i32
-%v82 = func.call @dep_scale(%v81) : (i32) -> i32
-%v83 = llvm.mlir.addressof @str_1 : !llvm.ptr
-%v84 = llvm.call @printf(%v83, %v82) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
-%v85 = arith.constant 0 : i32
-%v86 = llvm.mlir.addressof @dep_calls : !llvm.ptr
-%v87 = llvm.load %v86 : !llvm.ptr -> i32
-%v88 = llvm.mlir.addressof @str_1 : !llvm.ptr
-%v89 = llvm.call @printf(%v88, %v87) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
-%v90 = arith.constant 0 : i32
-%v91 = arith.constant 0 : i32
-func.return %v91 : i32
+%v42 = arith.extsi %v38 : i32 to i64
+%v43 = llvm.getelementptr %v37[0, %v42] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<4 x i32>
+llvm.store %v36, %v43 : i32, !llvm.ptr
+%v44 = arith.constant 0 : i32
+llvm.store %v44, %v28 : i32, !llvm.ptr
+%v45 = arith.constant 0 : i32
+%v46 = arith.constant 4 : i32
+%v47 = arith.index_cast %v45 : i32 to index
+%v48 = arith.index_cast %v46 : i32 to index
+%v49 = arith.constant 1 : index
+cf.br ^b1(%v47 : index)
+^b1(%v50: index):
+%v51 = arith.cmpi slt, %v50, %v48 : index
+cf.cond_br %v51, ^b2(%v50 : index), ^b3(%v50 : index)
+^b2(%v52: index):
+%v53 = llvm.load %v28 : !llvm.ptr -> i32
+%v54 = llvm.mlir.addressof @table : !llvm.ptr
+%v55 = arith.index_cast %v52 : index to i32
+%v56 = arith.constant 4 : i32
+%v57 = arith.cmpi uge, %v55, %v56 : i32
+scf.if %v57 {
+%v58 = llvm.mlir.addressof @str_4 : !llvm.ptr
+func.call @__flow_fault(%v58) : (!llvm.ptr) -> ()
+}
+%v59 = arith.index_cast %v52 : index to i64
+%v60 = llvm.getelementptr %v54[0, %v59] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<4 x i32>
+%v61 = llvm.load %v60 : !llvm.ptr -> i32
+%v62 = arith.addi %v53, %v61 : i32
+llvm.store %v62, %v28 : i32, !llvm.ptr
+%v63 = arith.addi %v52, %v49 : index
+cf.br ^b1(%v63 : index)
+^b3(%v64: index):
+%v65 = llvm.load %v28 : !llvm.ptr -> i32
+%v66 = llvm.mlir.addressof @str_1 : !llvm.ptr
+%v67 = llvm.call @printf(%v66, %v65) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
+%v68 = arith.constant 0 : i32
+%v69 = llvm.mlir.addressof @scale : !llvm.ptr
+%v70 = llvm.load %v69 : !llvm.ptr -> f64
+%v71 = llvm.mlir.addressof @str_5 : !llvm.ptr
+%v72 = llvm.call @printf(%v71, %v70) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, f64) -> i32
+%v73 = arith.constant 0 : i32
+%v74 = llvm.mlir.addressof @label : !llvm.ptr
+%v75 = llvm.load %v74 : !llvm.ptr -> !llvm.ptr
+%v76 = llvm.mlir.addressof @str_6 : !llvm.ptr
+%v77 = llvm.call @printf(%v76, %v75) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, !llvm.ptr) -> i32
+%v78 = arith.constant 0 : i32
+%v79 = arith.constant 7 : i32
+%v80 = func.call @dep_scale(%v79) : (i32) -> i32
+%v81 = llvm.mlir.addressof @str_1 : !llvm.ptr
+%v82 = llvm.call @printf(%v81, %v80) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
+%v83 = arith.constant 0 : i32
+%v84 = llvm.mlir.addressof @dep_calls : !llvm.ptr
+%v85 = llvm.load %v84 : !llvm.ptr -> i32
+%v86 = llvm.mlir.addressof @str_1 : !llvm.ptr
+%v87 = llvm.call @printf(%v86, %v85) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
+%v88 = arith.constant 0 : i32
+%v89 = arith.constant 0 : i32
+func.return %v89 : i32
 }
 }

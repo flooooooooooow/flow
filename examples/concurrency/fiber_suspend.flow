@@ -1,4 +1,3 @@
-# effects-mode: permissive
 # FiberAsync runs main on a fiber — delay/park suspends mid-function Flow frames.
 # Run: ./flow run examples/concurrency/fiber_suspend.flow
 
@@ -8,7 +7,7 @@ extern {
     function flow_fiber_current_id() -> i32
 }
 
-function work() -> i32 {
+function work() -> i32 with Async {
     # Mid-function suspend via Async.delay while on a fiber
     let before: i32 = flow_fiber_current_id()
     async_delay(1)

@@ -1,0 +1,71 @@
+# The helpers in lib/stdlib/async.flow declare their effects (#2479), so a
+# strict program can import the module. A call with no handler and no `with`
+# is refused at the call site.
+#
+# The probes also import `concurrent`: `flow test-lang` links the socket
+# runtime that async.flow's BlockingTcp needs only for that import.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+const HEAD: string = "import \"stdlib/concurrent.flow\"\nimport \"stdlib/async.flow\"\n\n"
+
+const HANDLED: string = "function tasks() -> i32 with Async {\n    async_delay(0)\n    async_spawn(2)\n    return async_join(2)\n}\n\nfunction io() -> i32 with AsyncIO {\n    async_sleep_ms(0)\n    return async_poll_read(3, 100)\n}\n\nfunction main() -> i32 {\n    let mut got: i32 = 0\n    handle Async with SimulatedAsync {\n        got = tasks()\n    }\n    let mut ready: i32 = 0\n    handle AsyncIO with BlockingAsyncIO {\n        ready = io()\n    }\n    if got != 20 { return 1 }\n    if ready != 1 { return 2 }\n    return 0\n}\n"
+
+function run_probe(name: string, body: string) -> i32 {
+    let path: string = t_tmp() + "/async_effects_" + name + ".flow"
+    if not write_text(path, HEAD + body) {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow test-lang")
+    sl_push(argv, path)
+    return t_run_argv(argv)
+}
+
+function says(message: string) -> bool {
+    return a_file_contains(t_out(), message) or a_file_contains(t_err(), message)
+}
+
+function handled() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if run_probe("handled", HANDLED) != 0 {
+        outln("handled: the program was refused or failed")
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function unhandled(name: string, statement: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if run_probe(name, "function main() -> i32 {\n    " + statement + "\n    return 0\n}\n") == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not says(message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("async_effects_declared")
+    t_end("handled", handled())
+    t_end("delay", unhandled("delay", "async_delay(0)", "Call to 'async_delay' from 'main' requires effect(s) Async"))
+    t_end("spawn", unhandled("spawn", "async_spawn(1)", "Call to 'async_spawn' from 'main' requires effect(s) Async"))
+    t_end("join", unhandled("join", "let a: i32 = async_join(1)", "Call to 'async_join' from 'main' requires effect(s) Async"))
+    t_end("sleep", unhandled("sleep", "async_sleep_ms(0)", "Call to 'async_sleep_ms' from 'main' requires effect(s) AsyncIO"))
+    t_end("poll", unhandled("poll", "let r: i32 = async_poll_read(0, 0)", "Call to 'async_poll_read' from 'main' requires effect(s) AsyncIO"))
+    t_done()
+    return 0
+}

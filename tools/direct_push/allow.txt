@@ -1,0 +1,19 @@
+# Files that may go straight to main with `./flow tool direct_push send`.
+#
+# One pattern per line. A plain path names one file. `dir/*.md` names every
+# Markdown file below dir, at any depth. Anything else is refused.
+#
+# The check reads this list from main, so a change to it takes effect after
+# it has landed through an ordinary pull request.
+#
+# Leave out: agent instructions (AGENTS.md, docs/project/), licence and policy
+# files, generated pages, and anything that is compiled or run.
+
+README.md
+VISION.md
+docs/faq.md
+docs/getting-started.md
+docs/start-here.md
+docs/guides/*.md
+docs/tutorials/*.md
+docs/book/*.md

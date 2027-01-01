@@ -30,6 +30,19 @@ flow tool queue_keeper --from-file rows.tsv --snapshot-stale true
 It needs an authenticated `gh`. Exit codes: 0 done, 1 an action failed, 2 a
 usage error, `gh` missing, or facts that could not be read.
 
+### The token
+
+GitHub starts no workflow for what the built-in `GITHUB_TOKEN` does. A pull
+request that token enqueues gets no merge queue checks. It waits until the
+queue times out and holds every entry behind it. This happened to #2714 on
+2027-01-01, for 38 minutes.
+
+So the workflow's own token has read access to the repository, and GitHub
+refuses its enqueue. To let the workflow enqueue, the owner creates a
+fine-grained token for this repository with read and write access to contents,
+pull requests and issues, and stores it as the secret `QUEUE_KEEPER_TOKEN`.
+Until then `gh pr merge --auto` under a person's login is what enqueues.
+
 The output is a table of pull request number, decision, reason, branch and
 the steps taken, then one line of counts. When `GITHUB_STEP_SUMMARY` is set,
 the same table is appended to that file as Markdown.

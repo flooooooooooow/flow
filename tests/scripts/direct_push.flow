@@ -1,0 +1,156 @@
+# `./flow tool direct_push check` accepts a commit that edits listed files
+# and refuses every other kind of commit.
+#
+# The commits are made in a scratch repository. The built tool is run with
+# FLOW_REPO_ROOT pointing there, so the real repository is not touched.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function tree() -> string { return t_tmp() + "/repo" }
+
+function git(args: string) -> i32 {
+    let argv: ptr<ProcStrs> = s_words("git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null")
+    sl_extend(argv, s_words(args))
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_cwd(c, tree())
+    cmd_quiet(c)
+    return run(c)
+}
+
+function setup() -> bool {
+    mkdir_p(tree() + "/docs/guides")
+    mkdir_p(tree() + "/docs/project")
+    mkdir_p(tree() + "/tools/direct_push")
+    write_text(tree() + "/README.md", "one\n")
+    write_text(tree() + "/main.c", "int x;\n")
+    write_text(tree() + "/tools/direct_push/allow.txt", "# list\nREADME.md\ndocs/guides/*.md\n")
+    return git("init -q -b main") == 0 and git("add -A") == 0 and git("commit -q -m base") == 0
+}
+
+# Makes the scratch repository and a branch, for one case. The harness
+# gives every case its own directory.
+function fresh(name: string) {
+    if not setup() {
+        outln("could not make the scratch repository")
+    }
+    git("checkout -q -b " + name)
+}
+
+function commit(message: string) {
+    git("add -A")
+    git("commit -q -m " + message)
+}
+
+function tool_rc() -> i32 {
+    let p: ptr<ProcCmd> = cmd(sl_of3("./flow", "tool", "--path"))
+    proc_arg(p, "direct_push")
+    cmd_cwd(p, t_root())
+    let bin: string = s_chomp_all(capture(p))
+    let argv: ptr<ProcStrs> = sl_of3(bin, "check", "HEAD")
+    sl_push2(argv, "--base", "main")
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_env(c, "FLOW_REPO_ROOT", tree())
+    return t_run(c)
+}
+
+function refused(want: string) -> i32 {
+    if not a_eq_int(tool_rc(), 1, "exit status") { return T_FAIL }
+    if not a_contains(read_text(t_err()), want) { return T_FAIL }
+    return T_PASS
+}
+
+function listed_files() -> i32 {
+    fresh("listed")
+    write_text(tree() + "/README.md", "two\n")
+    write_text(tree() + "/docs/guides/new.md", "new\n")
+    commit("docs")
+    if not a_eq_int(tool_rc(), 0, "exit status") { return T_FAIL }
+    return T_PASS
+}
+
+function unlisted_file() -> i32 {
+    fresh("unlisted")
+    write_text(tree() + "/README.md", "two\n")
+    write_text(tree() + "/main.c", "int y;\n")
+    commit("mixed")
+    return refused("main.c: not in tools/direct_push/allow.txt")
+}
+
+# The list is read from the base, so a commit cannot add itself to it.
+function own_list() -> i32 {
+    fresh("ownlist")
+    write_text(tree() + "/tools/direct_push/allow.txt", "main.c\ntools/direct_push/allow.txt\n")
+    commit("list")
+    return refused("allow.txt: not in")
+}
+
+function other_extension() -> i32 {
+    fresh("extension")
+    write_text(tree() + "/docs/guides/run.flow", "x\n")
+    commit("program")
+    return refused("docs/guides/run.flow: not in")
+}
+
+function deletion() -> i32 {
+    fresh("deletion")
+    rm_f(tree() + "/README.md")
+    commit("delete")
+    return refused("only edits and new files")
+}
+
+function linked_file() -> i32 {
+    fresh("symlink")
+    symlink_replace("../../main.c", tree() + "/docs/guides/link.md")
+    commit("link")
+    return refused("not a regular file")
+}
+
+function executable_file() -> i32 {
+    fresh("executable")
+    set_mode(tree() + "/README.md", 493)
+    commit("mode")
+    return refused("not a regular file")
+}
+
+function two_commits() -> i32 {
+    fresh("two")
+    write_text(tree() + "/main.c", "int z;\n")
+    commit("hidden")
+    write_text(tree() + "/README.md", "two\n")
+    commit("docs")
+    return refused("the parent is not on main")
+}
+
+function skip_ci() -> i32 {
+    fresh("skip")
+    write_text(tree() + "/README.md", "two\n")
+    git("add -A")
+    write_text(t_tmp() + "/msg", "docs [skip ci]\n")
+    git("commit -q -F " + t_tmp() + "/msg")
+    return refused("asks CI to skip")
+}
+
+function main() -> i32 {
+    t_begin("direct_push")
+    t_start()
+    t_end("listed_files", listed_files())
+    t_start()
+    t_end("unlisted_file", unlisted_file())
+    t_start()
+    t_end("own_list", own_list())
+    t_start()
+    t_end("other_extension", other_extension())
+    t_start()
+    t_end("deletion", deletion())
+    t_start()
+    t_end("symlink", linked_file())
+    t_start()
+    t_end("executable", executable_file())
+    t_start()
+    t_end("two_commits", two_commits())
+    t_start()
+    t_end("skip_ci", skip_ci())
+    t_done()
+    return 0
+}
