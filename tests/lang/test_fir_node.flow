@@ -1,4 +1,4 @@
-# The verifier of the `@fir` node refuses a malformed one (#2767).
+# The verifiers of the `@fir` and `@biquad` nodes refuse a malformed one (#2767).
 
 import "compiler/src/fir_node.flow"
 
@@ -11,7 +11,34 @@ function refused(n: FirNode) -> bool {
     return strlen(fir_node_verify(&m)) > 0
 }
 
+function biquad() -> BiquadNode {
+    return BiquadNode { sections: 2, form: 0, order: 1, channels: 0, element_bits: 32, spans: 0, constant: 1, hz: 0, state_cells: 4 }
+}
+
+function bq_refused(n: BiquadNode) -> bool {
+    let mut m: BiquadNode = n
+    return strlen(biquad_node_verify(&m)) > 0
+}
+
 function main() -> i32 {
+    if bq_refused(biquad()) {
+        return 8
+    }
+    let mut b: BiquadNode = biquad()
+    b.sections = 0
+    if not bq_refused(b) {
+        return 9
+    }
+    b = biquad()
+    b.channels = 1
+    if not bq_refused(b) {
+        return 10
+    }
+    b = biquad()
+    b.state_cells = 3
+    if not bq_refused(b) {
+        return 11
+    }
     if refused(good()) {
         return 1
     }
