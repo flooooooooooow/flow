@@ -872,7 +872,7 @@ function insertStudy(content, study, source) {
         'paired-runs-on-x86-64': 'Paired results',
         'where-the-lines-went': 'Feature comparison',
         'metaprogramming': 'Code examples',
-        'when-blood-is-the-better-choice': 'When to use Blood',
+        'how-flow-models-a-program': 'Programming model',
     } : {
         'cpu-results': 'CPU results',
         'one-equation-two-programs': 'Code examples',

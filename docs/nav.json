@@ -72,6 +72,11 @@
         {
           "label": "Compare languages",
           "path": "comparison.md"
+        },
+        {
+          "label": "Flow vs Blood",
+          "path": "vs-blood/",
+          "external": true
         }
       ]
     },
