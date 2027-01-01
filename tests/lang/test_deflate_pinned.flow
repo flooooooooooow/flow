@@ -1,0 +1,44 @@
+# The compressed bytes of std.deflate for one input, pinned by length and
+# CRC-32 at levels 1, 4, 6 and 9, and the way back. The constants are the
+# output of the decoder and encoder before their tables became spans.
+import "stdlib/deflate.flow"
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+    function printf(fmt: string, ...) -> i32
+    function memcmp(a: ptr<u8>, b: ptr<u8>, n: i64) -> i32
+}
+
+const N: i64 = 400000
+
+function main() -> i32 {
+    # Words, then noise, then long runs, so that every block kind is used.
+    let src: ptr<u8> = malloc(N) as ptr<u8>
+    let mut s: u64 = 0x9e3779b97f4a7c15
+    for i in 0 to N {
+        s = s ^ (s << 13)
+        s = s ^ (s >> 7)
+        s = s ^ (s << 17)
+        let mut b: u64 = 97 + ((s >> 40) % 6)
+        if i % 11 == 0 { b = 32 }
+        if i > 200000 and i < 280000 { b = (s >> 24) & 255 }
+        if i > 300000 { b = (i / 700) & 255 }
+        src[i] = b as u8
+    }
+    let cap: i64 = deflate_bound(N)
+    let out: ptr<u8> = malloc(cap) as ptr<u8>
+    let back: ptr<u8> = malloc(N + 16) as ptr<u8>
+    let levels: [i32; 4] = [1, 4, 6, 9]
+    let lengths: [i64; 4] = [0, 0, 0, 0]
+    let sums: [u32; 4] = [0, 0, 0, 0]
+    let mut bad: i32 = 0
+    for k in 0 to 4 {
+        let n: i64 = deflate_raw(src, N, out, cap, levels[k])
+        if n < 0 { return 1 }
+        let sum: u32 = crc32_bytes(out, n)
+        printf("PIN %d %lld %u\n", levels[k], n, sum)
+        if n != lengths[k] or sum != sums[k] { bad = 2 }
+        if inflate_raw(out, n, back, N) != N or memcmp(back, src, N) != 0 { return 3 }
+    }
+    return bad
+}
