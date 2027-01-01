@@ -110,11 +110,114 @@ function pruned() -> i32 {
     return T_PASS
 }
 
+# A program that builds the archive of the root it is given, as one publisher.
+function probe_binary() -> string {
+    let mut text: string = "import \"tools/flow_cli/toolchain.flow\"\nimport \"tools/flow_cli/sys.flow\"\n\n"
+    text = text + "function main() -> i32 {\n    toolchain_init(env(\"RT_ROOT\"))\n    collect_cflags()\n"
+    text = text + "    if flowc_runtime_archive(env(\"RT_DRIVER\"), \"cc\") {\n        return 0\n    }\n    return 1\n}\n"
+    let _m: bool = mkdir_p("build/rt_publisher")
+    if not write_text("build/rt_publisher/probe.flow", text) {
+        return ""
+    }
+    let argv: ptr<ProcStrs> = sl_of3("./flow", "tool", "--path")
+    sl_push(argv, "build/rt_publisher/probe.flow")
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    let _r: i32 = t_run(c)
+    if t_rc() != 0 {
+        outln(read_text(t_out()) + read_text(t_err()))
+        return ""
+    }
+    return s_chomp_all(read_text(t_out()))
+}
+
+function publisher(bin: string, root: string, driver: string) -> ptr<ProcCmd> {
+    let c: ptr<ProcCmd> = cmd(sl_of1(bin))
+    cmd_env(c, "RT_ROOT", root)
+    cmd_env(c, "RT_DRIVER", driver)
+    return c
+}
+
+function publishers() -> i32 {
+    if t_need_cc() != T_PASS {
+        return T_SKIP
+    }
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "compiler/scripts/flowc_host.flow"))
+    let _r: i32 = t_run(c)
+    if t_rc() != 0 {
+        return T_FAIL
+    }
+    let host: string = s_chomp_all(read_text(t_out()))
+    let bin: string = probe_binary()
+    if s_len(bin) == 0 {
+        return T_FAIL
+    }
+    let root: string = t_tmp() + "/rtpub"
+    copy_dir("runtime", root + "/runtime")
+    copy_dir("lib/runtime", root + "/lib/runtime")
+
+    # Two at once: both succeed, one archive stays and no work directory.
+    let cmds: ptr<ptr<ProcCmd>> = malloc(16) as ptr<ptr<ProcCmd>>
+    cmds[0] = publisher(bin, root, host)
+    cmds[1] = publisher(bin, root, host)
+    let logs: ptr<ProcStrs> = sl_of2(root + "/one.log", root + "/two.log")
+    let status: ptr<i32> = run_pool(cmds, logs, 2)
+    if status[0] != 0 or status[1] != 0 {
+        outln(read_text(root + "/one.log") + read_text(root + "/two.log"))
+        return T_FAIL
+    }
+    let entries: ptr<ProcStrs> = list_dir(root + "/build/flowc_runtime")
+    let mut archives: i32 = 0
+    let mut i: i32 = 0
+    while i < sl_len(entries) {
+        let name: string = sl_get(entries, i)
+        if s_starts(name, "tmp.") {
+            return T_FAIL
+        }
+        if is_file(root + "/build/flowc_runtime/" + name + "/libflowrt.a") {
+            archives = archives + 1
+        }
+        i = i + 1
+    }
+    if archives != 1 {
+        return T_FAIL
+    }
+
+    # A failing module is named, and the others are not blamed.
+    rm_rf(root + "/build")
+    let src: string = root + "/lib/runtime/time.flow"
+    let whole: string = read_text(src)
+    let _e: bool = write_text(src, whole + "\nfunction broken( {\n")
+    cmds[0] = publisher(bin, root, host)
+    let one_log: ptr<ProcStrs> = sl_of1(root + "/bad.log")
+    let bad: ptr<i32> = run_pool(cmds, one_log, 1)
+    let said: string = read_text(root + "/bad.log")
+    if bad[0] == 0 or not s_contains(said, "Runtime compilation failed for rt_time") or s_contains(said, "failed for rt_tcp") {
+        outln(said)
+        return T_FAIL
+    }
+
+    # The variables a library emit must not see are put back, also after a failure.
+    env_set("FLOWC_BUNDLE", "1")
+    env_set("FLOWC_EXPORT", "kept")
+    let failed: bool = build(root, host, "4")
+    let restored: bool = s_eq(env("FLOWC_BUNDLE"), "1") and s_eq(env("FLOWC_EXPORT"), "kept")
+    let _f: bool = write_text(src, whole)
+    let built: bool = build(root, host, "4")
+    let after: bool = s_eq(env("FLOWC_BUNDLE"), "1") and s_eq(env("FLOWC_EXPORT"), "kept")
+    env_unset("FLOWC_BUNDLE")
+    env_unset("FLOWC_EXPORT")
+    if failed or not built or not restored or not after {
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("runtime_objects")
     t_start()
     t_end("cached_by_source_and_header", runtime_objects())
     t_end("pruned_to_the_limit", pruned())
+    t_end("logs_environment_and_two_publishers", publishers())
     t_done()
     return 0
 }
