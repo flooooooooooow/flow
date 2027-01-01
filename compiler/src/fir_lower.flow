@@ -1723,6 +1723,95 @@ export function fir_remarks_on() -> i32 {
     return 1
 }
 
+# Why `form` cannot be used for this declaration, or "" when it can. The
+# errors for a forced form and the candidate report both ask here.
+function fir_refusal(g: ptr<FirGen>, form: i32, reversed: i32) -> string {
+    if g.rkind != 0 and (reversed == 1 or (form != FIR_AUTO and form != FIR_PLAIN and form != FIR_BLOCK)) {
+        return "decimate and interpolate have the forms plain and block"
+    }
+    let transforms: i32 = if g.taps >= 2 and g.taps <= FIR_FFT_MAX_TAPS and g.relaxed == 1 { 1 } else { 0 }
+    if form == FIR_TRANSPOSED and (g.relaxed == 0 or g.taps < 2) {
+        return "form=transposed changes rounding: it needs relaxed and at least 2 taps"
+    }
+    if form == FIR_OLA and transforms == 0 {
+        return "form=ola changes rounding: it needs relaxed and 2 to 1024 taps"
+    }
+    if form == FIR_FFT and transforms == 0 {
+        return "form=fft changes rounding: it needs relaxed and 2 to 1024 taps"
+    }
+    return ""
+}
+
+function fir_say(g: ptr<FirGen>, before: string, v: i32, after: string) {
+    let num: ptr<u8> = malloc(256)
+    let save: ptr<u8> = g.out
+    let so: i32 = g.o
+    g.out = num
+    g.o = 0
+    fir_num(g, before, v, after)
+    num[g.o] = 0
+    g.out = save
+    g.o = so
+    fir_note(num as string)
+    free(num)
+}
+
+# One line for each form, under FLOW_FIR_REMARKS=all: whether it is legal here
+# and, when it is, what it costs and what it promises (#1993).
+function fir_candidate(g: ptr<FirGen>, label: string, form: i32, reversed: i32) {
+    fir_note("flowc: fir candidate ")
+    fir_note(label)
+    let why: string = fir_refusal(g, form, reversed)
+    if strlen(why) > 0 {
+        fir_note(": refused, ")
+        fir_note(why)
+        fir_note("\n")
+        return
+    }
+    let chosen: i32 = if g.form == form and g.reversed == reversed { 1 } else { 0 }
+    fir_note(if chosen == 1 { ": chosen" } else { ": legal" })
+    if form == FIR_FFT or form == FIR_OLA {
+        fir_say(g, ", transform of ", fir_fft_len(g), " points")
+    } else {
+        let mut products: i32 = g.taps
+        if g.rkind == 2 {
+            products = (g.taps + g.rate - 1) / g.rate
+        }
+        fir_say(g, ", at most ", products, " multiplies an output")
+    }
+    let size: i32 = if g.is_f64 == 1 { 8 } else { 4 }
+    fir_say(g, ", state ", fir_state_cells(g) * size, " bytes")
+    fir_say(g, ", stack ", fir_stack_bytes(g, form), " bytes, no added latency")
+    if form == FIR_FFT or form == FIR_OLA or form == FIR_TRANSPOSED {
+        fir_note(", rounding differs from the plain order")
+    } elif g.relaxed == 1 {
+        fir_note(", may fuse and reorder (relaxed)")
+    } else {
+        fir_note(", rounds as the plain order does")
+    }
+    if form == FIR_BLOCK or form == FIR_FFT or form == FIR_OLA {
+        fir_note(", needs the buffers apart")
+    }
+    fir_note("\n")
+}
+
+function fir_candidates(g: ptr<FirGen>) {
+    let flag: string = getenv("FLOW_FIR_REMARKS")
+    if flag as ptr<u8> == null or strcmp(flag, "all") != 0 {
+        return
+    }
+    fir_candidate(g, "plain", FIR_PLAIN, 0)
+    fir_candidate(g, "ring", FIR_RING, 0)
+    fir_candidate(g, "split", FIR_SPLIT, 0)
+    fir_candidate(g, "mirror", FIR_MIRROR, 0)
+    fir_candidate(g, "mask", FIR_MASK, 0)
+    fir_candidate(g, "block", FIR_BLOCK, 0)
+    fir_candidate(g, "reversed", FIR_BLOCK, 1)
+    fir_candidate(g, "fft", FIR_FFT, 0)
+    fir_candidate(g, "ola", FIR_OLA, 0)
+    fir_candidate(g, "transposed", FIR_TRANSPOSED, 0)
+}
+
 function fir_remark(g: ptr<FirGen>) {
     if fir_remarks_on() == 0 {
         return
@@ -2574,32 +2663,18 @@ function fir_declaration(g: ptr<FirGen>, at: i32) -> i32 {
         fir_fail(g, at, "fir", "channels= belongs to @fir_bank and q= to @fir_fixed")
         return 0 - 1
     }
-    if g.form == FIR_TRANSPOSED and (g.relaxed == 0 or g.taps < 2) {
-        fir_fail(g, at, "fir", "form=transposed changes rounding: it needs relaxed and at least 2 taps")
-        return 0 - 1
-    }
-    if g.form == FIR_OLA and (g.relaxed == 0 or g.taps > FIR_FFT_MAX_TAPS or g.taps < 2) {
-        fir_fail(g, at, "fir", "form=ola changes rounding: it needs relaxed and 2 to 1024 taps")
-        return 0 - 1
-    }
-    if g.reversed == 1 and g.rkind != 0 {
-        fir_fail(g, at, "fir", "decimate and interpolate have the forms plain and block")
-        return 0 - 1
-    }
     if g.rkind == 2 and g.taps < g.rate {
         fir_fail(g, at, "fir", "interpolate=L needs at least L taps")
         return 0 - 1
     }
-    if g.rkind != 0 and g.form != FIR_AUTO and g.form != FIR_PLAIN and g.form != FIR_BLOCK {
-        fir_fail(g, at, "fir", "decimate and interpolate have the forms plain and block")
-        return 0 - 1
-    }
-    if g.form == FIR_FFT and (g.relaxed == 0 or g.taps > FIR_FFT_MAX_TAPS or g.taps < 2) {
-        fir_fail(g, at, "fir", "form=fft changes rounding: it needs relaxed and 2 to 1024 taps")
+    let refused: string = fir_refusal(g, g.form, g.reversed)
+    if strlen(refused) > 0 {
+        fir_fail(g, at, "fir", refused)
         return 0 - 1
     }
     fir_choose(g)
     fir_remark(g)
+    fir_candidates(g)
     fir_dsp_note(g, if g.rkind != 0 { 1 } else { 0 })
     # The line count stays what it was: the attribute and the old body leave
     # their line ends, and the new body is one line.

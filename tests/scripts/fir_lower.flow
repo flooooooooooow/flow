@@ -93,6 +93,31 @@ function emitted(name: string, attr: string, wanted: string) -> i32 {
     return emitted_source(name, program(attr, ""), wanted, true)
 }
 
+# FLOW_FIR_REMARKS=all lists every form with what it costs or why not.
+function candidates() -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    env_set("FLOW_FIR_REMARKS", "all")
+    let rc: i32 = compile_program("candidates", program("@fir(taps=x, count=64)", ""))
+    env_set("FLOW_FIR_REMARKS", "")
+    forget("candidates")
+    let mut missing: i32 = if rc == 0 { 0 } else { 1 }
+    let mut wanted: array<string, 4> = ["candidate plain: legal, at most 64 multiplies an output, state 252 bytes, stack 0 bytes", "candidate mirror: legal, at most 64 multiplies an output, state 252 bytes, stack 512 bytes", "candidate block: chosen", "candidate fft: refused, form=fft changes rounding"]
+    for i in 0 to 4 {
+        if not a_file_contains(t_err(), wanted[i]) {
+            outln("candidates: the report does not say: " + wanted[i])
+            missing = 1
+        }
+    }
+    if missing == 1 {
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 # The C of `source` holds `wanted`, or does not when `has` is false.
 function emitted_source(name: string, source: string, wanted: string, has: bool) -> i32 {
     let need: i32 = t_need_cc()
@@ -230,6 +255,7 @@ function main() -> i32 {
     t_end("long_strict_is_direct", emitted("direct_c", "@fir(taps=x, count=256)", "__fir_blk_f"))
     t_end("block_pointers_restrict", emitted("restrict_c", "@fir(0.5, 0.5)", "restrict"))
     t_end("block_vectorizes", vectorizes())
+    t_end("candidates_listed", candidates())
     t_end("sanitized_property", sanitized("test_fir_property"))
     t_end("sanitized_rates", sanitized("test_fir_rates"))
     t_end("sanitized_biquad", sanitized("test_biquad"))

@@ -46,7 +46,7 @@ Every line of the plan in issue #1993 and its state. `done`, `partial` or
 | FFT layout, real symmetry, twiddle reuse, radix and plan | partial | radix 2, one plan, [fir_lower](../../compiler/src/fir_lower.flow), [test_fir_rates](../../tests/lang/test_fir_rates.flow) |
 | Oscillator recurrence and lookup under accuracy contracts | done | [dsp_forms](../../compiler/src/dsp_forms.flow), [test_dsp_checked](../../tests/lang/test_dsp_checked.flow), [test_dsp_forms](../../tests/lang/test_dsp_forms.flow) |
 | Fuse stages, remove buffers, constants, dead channels, conversions | partial | `@chain` of two literal sections is one loop, [biquad_lower](../../compiler/src/biquad_lower.flow), [test_dsp_checked](../../tests/lang/test_dsp_checked.flow). Other chains keep a 256 sample buffer. No dead channel removal |
-| Preconditions, equivalence argument, state map, memory, latency, numerics per candidate | partial | comments in [fir_lower](../../compiler/src/fir_lower.flow) and [fir.md](../language/fir.md). No per candidate record |
+| Preconditions, equivalence argument, state map, memory, latency, numerics per candidate | partial | `FLOW_FIR_REMARKS=all` for each `@fir` form, [script tests](../../tests/scripts/fir_lower.flow). `@biquad` and the banks have no record. The equivalence argument is prose in [fir.md](../language/fir.md) |
 | Reject unsafe rewrites | done | overlap fallback and `refused` checks in [script tests](../../tests/scripts/fir_lower.flow) |
 | Mirroring kept distinct from coefficient reversal | done | `form=mirror` and `form=reversed` |
 

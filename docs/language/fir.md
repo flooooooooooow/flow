@@ -108,6 +108,10 @@ Two options describe the program's use, and change the choice:
   do not fit is passed over, down to `plain`.
 
 `FLOW_FIR_REMARKS=1` prints the choice, why, and the bytes of state and stack.
+`FLOW_FIR_REMARKS=all` adds a line for each form: the multiplies an output,
+state, stack, rounding and whether the buffers must be apart, or why the form
+is refused. In every form `z[j]` is `x[n-1-j]` after a call, and no form adds
+latency.
 `FLOW_DSP_DUMP=1` prints the Flow the declarations became.
 
 ### Recognised loops
