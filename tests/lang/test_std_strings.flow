@@ -1,0 +1,30 @@
+# std.strings: searches, slices, case, padding and the Text builder (#2517).
+
+import std.strings {
+    find, find_from, contains, starts_with, ends_with, slice, trim, upper, lower,
+    same_word, compare, repeat, pad_left, pad_right, to_int, Text
+}
+import std.sum { Option, unwrap_or }
+
+extern { function strcmp(a: string, b: string) -> i32 }
+
+function main() -> i32 {
+    if find("banana", "na") != 2 or find_from("banana", "na", 3) != 4 { return 1 }
+    if not contains("banana", "nan") or contains("banana", "x") { return 2 }
+    if not starts_with("banana", "ban") or not ends_with("banana", "ana") { return 3 }
+    if strcmp(slice("banana", 1, 4), "ana") != 0 { return 4 }
+    if strcmp(trim("  a b \n"), "a b") != 0 { return 5 }
+    if strcmp(upper("aZ9"), "AZ9") != 0 or strcmp(lower("aZ9"), "az9") != 0 { return 6 }
+    if not same_word("Flow", "fLOW") { return 7 }
+    if compare("a", "b") >= 0 or compare("ab", "ab") != 0 { return 8 }
+    if strcmp(repeat("ab", 3), "ababab") != 0 { return 9 }
+    if strcmp(pad_left("7", 3), "  7") != 0 or strcmp(pad_right("7", 3), "7  ") != 0 { return 10 }
+    if unwrap_or(to_int(" 42 "), 0) != 42 or unwrap_or(to_int("x"), 5) != 5 { return 11 }
+    let mut t: Text = Text.new()
+    t.add("n=")
+    t.add_int(-12)
+    t.add_byte(33)
+    if strcmp(t.view(), "n=-12!") != 0 { return 12 }
+    t.free()
+    return 0
+}

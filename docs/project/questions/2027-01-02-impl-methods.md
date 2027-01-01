@@ -3,7 +3,8 @@
 **Status:** open
 
 **Context:** `x.m()` has long meant `m(x)`. A method of `impl Type` is now also
-reached this way.
+reached this way, on plain and generic types. A `T: Trait` parameter calls the
+trait's method of the type it stands for.
 
 **Options:**
 1. A function named `m` wins, and the method is the fallback. No program that
@@ -12,7 +13,8 @@ reached this way.
 
 **Recommendation:** option 1.
 
-Generic `impl<T>` blocks, `dyn Trait`, `std.list`, `std.map`, `std.strings` and
-`examples/database` are not built. Method calls on a generic type need the type
-of the receiver before monomorphization, which the compiler does not have
-there. The three modules and the example rest on that.
+Not built: a method on a receiver whose type is not written (a call result in
+a chain, an untyped `let` of a generic static call), a method with its own
+type parameters, and a static call that leaves out the type arguments of a
+generic type. `dyn Trait`, `std.list`, `std.map` and `examples/database` are
+not built.

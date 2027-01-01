@@ -218,3 +218,28 @@ impl Counter {
 `c.bump()` calls `Counter_bump` with the address of `c`. `&self` is a pointer,
 `self` is the value and `Self` is the type. A function named `bump` wins over
 the method.
+
+### Methods of a generic type
+
+```flow
+struct Cell<T> { v: T }
+
+impl<T> Cell<T> {
+    function get(self) -> T { return self.v }
+    function put(&self, v: T) { self.v = v }
+}
+```
+
+`c.put(5)` on a `Cell<i32>` is written as `Cell_put<i32>(&c, 5)` before the
+program is parsed. The receiver must be a name, a field or an element whose
+type is written, such as `let mut c: Cell<i32> = ...`. A chain like
+`a.b().c()` and a method with type parameters of its own are not resolved.
+
+### Trait calls on a bounded parameter
+
+```flow
+function doubled<T: Area>(x: T) -> i32 { return x.area() * 2 }
+```
+
+Each instance of `doubled` calls the `area` of its own type. A struct with no
+such method is refused where the call writes the type argument.
