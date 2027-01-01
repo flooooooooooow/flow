@@ -20,6 +20,9 @@
 #   --save PATH      also write the per-program table to PATH
 #   --shards N --shard I  run only programs whose index mod N is I (I from 0).
 #                    The floor is not checked on a shard.
+#   --reuse FILE     take "same" results from FILE for programs whose key is
+#                    in it (see "Reuse" below). A missing file is empty.
+#   --record FILE    write the key and row of every "same" program to FILE
 #   --aggregate FILE...  run nothing; merge the tables written by --save on
 #                    each shard, print the report and apply --check
 #
@@ -37,6 +40,15 @@
 # and for the rest:
 #   c-fail        the C backend does not build it (not gated)
 #   c-fail-mlir   the C backend does not build it, the MLIR backend does
+#
+# Reuse. Most compiler changes leave the output for most programs as it was.
+# The key of a program is the SHA-256 of its source, the C and the MLIR that
+# flowc emits for it, the files beside it, and everything shared: runtime/,
+# lib/ without its .flow files, the C emitted for lib/runtime, third_party/,
+# tools/flow_cli, this runner, the C and MLIR tool versions and the machine
+# image. Only "same" is ever reused. A program can still read a file the key
+# does not name, so one program in ten runs again whatever its key says. Which
+# ones depends on FLOW_REUSE_SEED, and a result that moved is reported.
 #
 # Failure causes are clustered by the first diagnostic line with file names,
 # positions, numbers and quoted names replaced, and ranked by count.
@@ -60,6 +72,10 @@ const DATA: string = "compiler/mlir_vs_c"
 const FLOOR_FILE: string = "compiler/mlir_vs_c/floor.txt"
 const REPORT: string = "compiler/mlir_vs_c/report.txt"
 const SELF_SRC: string = "compiler/scripts/mlir_vs_c.flow"
+
+const RUNTIME_MODULES: string = "lib/runtime"
+# Inputs shared by every program, as git names them.
+const SHARED_INPUTS: string = "flow runtime lib third_party include tools/flow_cli compiler/mlir_vs_c/nondet.txt compiler/scripts/mlir_vs_c.flow compiler/scripts/corpus_lib.flow compiler/scripts/gate_lib.flow"
 
 let mut SECS: i32 = 10
 let mut BUILD_SECS: i32 = 300
@@ -169,6 +185,142 @@ function first_diff_line(a: string, b: string) -> string {
     return ""
 }
 
+# The tracked files under `paths` as `git ls-files -s` prints them: mode,
+# content hash and name. Flow sources of lib/ are left out, because the
+# emitted text holds what a program takes from them.
+function tracked_inputs(paths: ptr<ProcStrs>, work: string) -> string {
+    let argv: ptr<ProcStrs> = sl_of3("git", "ls-files", "-s")
+    sl_push(argv, "--")
+    sl_extend(argv, paths)
+    if gl_run_file(argv, work + "/ls", GL_ERR_NULL, 0) != 0 {
+        return ""
+    }
+    let lines: ptr<ProcStrs> = gl_file_lines(work + "/ls")
+    let kept: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        if not (s_ends(l, ".flow") and s_contains(l, "\tlib/")) and not s_ends(l, ".md") {
+            sl_push(kept, l)
+        }
+        i = i + 1
+    }
+    return gl_join_lines(kept)
+}
+
+# Every tracked file outside compiler/ and docs/ that is not a Flow source.
+function besides(work: string) -> string {
+    let lines: ptr<ProcStrs> = s_lines(tracked_inputs(sl_of1("."), work))
+    let kept: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let l: string = sl_get(lines, i)
+        if not s_ends(l, ".flow") and not s_contains(l, "\tcompiler/") and not s_contains(l, "\tdocs/") and not s_empty(l) {
+            sl_push(kept, l)
+        }
+        i = i + 1
+    }
+    return gl_join_lines(kept)
+}
+
+# The output of `argv`, or "" when it fails.
+function text_of(argv: ptr<ProcStrs>, work: string) -> string {
+    if gl_run_file(argv, work + "/text", GL_ERR_TO_OUT, 60) != 0 {
+        return ""
+    }
+    return read_text(work + "/text")
+}
+
+# The key part that every program shares, or "" when a piece of it cannot be
+# read. Without it nothing is reused.
+function shared_key(flowc: string, work: string) -> string {
+    let tracked: string = tracked_inputs(s_words(SHARED_INPUTS), work)
+    # Uncommitted edits are not in the index.
+    if gl_run_file(sl_of3("git", "diff", "HEAD"), work + "/edits", GL_ERR_NULL, 0) != 0 or s_empty(tracked) {
+        return ""
+    }
+    let mut text: string = tracked + gl_sha256_text(read_text(work + "/edits")) + "\n"
+    # The runtime archive, through the C this compiler writes for it. The same
+    # variables as flowc_emit_runtime_module in tools/flow_cli/toolchain.flow.
+    let modules: ptr<ProcStrs> = glob_suffix(RUNTIME_MODULES, ".flow")
+    let mut i: i32 = 0
+    while i < sl_len(modules) {
+        let c: ptr<ProcCmd> = cmd(sl_of1(flowc))
+        cmd_env(c, "FLOWC_LIBRARY", "1")
+        cmd_env(c, "FLOWC_LENIENT", "1")
+        cmd_env(c, "FLOWC_IN", sl_get(modules, i))
+        cmd_env(c, "FLOWC_OUT", work + "/rt.c")
+        rm_f(work + "/rt.c")
+        # A module for another system may not build here. Its status is then
+        # what the key holds.
+        let rc: i32 = run_to_file(c, work + "/rt.log", true)
+        text = text + sl_get(modules, i) + " " + s_itoa(rc) + " " + gl_sha256_text(read_text(work + "/rt.c")) + "\n"
+        i = i + 1
+    }
+    let cc: string = text_of(sl_of2(env_or("CC", "cc"), "--version"), work)
+    let clang: string = text_of(sl_of2("clang", "--version"), work)
+    let lower: string = text_of(sl_of3("./flow", "mlir-lower", "--tools"), work)
+    if s_empty(cc) or s_empty(clang) or s_empty(lower) {
+        return ""
+    }
+    text = text + cc + clang + lower
+    let tools: ptr<ProcStrs> = s_words(lower)
+    i = 0
+    while i < sl_len(tools) {
+        if is_exec(sl_get(tools, i)) {
+            text = text + text_of(sl_of2(sl_get(tools, i), "--version"), work)
+        }
+        i = i + 1
+    }
+    text = text + text_of(sl_of2("uname", "-srm"), work) + env("ImageOS") + " " + env("ImageVersion") + "\n"
+    text = text + env("CFLAGS") + "|" + env("FLOW_OPT_LEVEL") + "|" + s_itoa(SECS) + "|" + s_itoa(BUILD_SECS) + "\n"
+    return gl_sha256_text(text)
+}
+
+# The files beside `file` that are not Flow sources, from work/beside.
+function beside_key(file: string, beside: ptr<ProcStrs>) -> string {
+    let dir: string = "\t" + path_dirname(file) + "/"
+    let mut text: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(beside) {
+        if s_contains(sl_get(beside, i), dir) {
+            text = text + sl_get(beside, i) + "\n"
+        }
+        i = i + 1
+    }
+    return gl_sha256_text(text)
+}
+
+# The key of `file`, or "" when a backend does not emit it.
+function program_key(file: string, dir: string, shared: string, beside: ptr<ProcStrs>) -> string {
+    if s_empty(shared) {
+        return ""
+    }
+    let base: string = path_stem(file, ".flow")
+    mkdir_p_or_exit(dir)
+    env_set("FLOW_BUILD_ROOT", dir)
+    env_set("FLOW_EMIT_ONLY", "1")
+    let c_rc: i32 = gl_run_file(sl_of3("./flow", "compile", file), dir + "/c.log", GL_ERR_TO_OUT, BUILD_SECS)
+    let mut m_rc: i32 = 1
+    if c_rc == 0 {
+        let argv: ptr<ProcStrs> = sl_of3("./flow", "compile", "--backend=mlir")
+        sl_push(argv, file)
+        m_rc = gl_run_file(argv, dir + "/m.log", GL_ERR_TO_OUT, BUILD_SECS)
+    }
+    env_unset("FLOW_EMIT_ONLY")
+    let c_text: string = read_text(dir + "/" + base + ".c")
+    let m_text: string = read_text(dir + "/" + base + ".mlir")
+    if c_rc != 0 or m_rc != 0 or s_empty(c_text) or s_empty(m_text) {
+        return ""
+    }
+    # Each backend names its build directory in no output, but a path that
+    # slipped in would only cost a run.
+    let mut text: string = shared + "\n" + file + "\n" + gl_sha256_text(read_text(file)) + "\n"
+    text = text + gl_sha256_text(c_text) + "\n" + gl_sha256_text(m_text) + "\n"
+    text = text + gl_sha256_text(read_text(dir + "/" + base + ".mlir.c")) + "\n" + beside_key(file, beside)
+    return gl_sha256_text(text)
+}
+
 # One TSV record: path status c-exit mlir-exit cause.
 function worker(file: string, work: string, nondet: ptr<GlMap>, root: string) -> string {
     let dir: string = mktemp_dir(work + "/job.XXXXXX")
@@ -222,6 +374,15 @@ function worker(file: string, work: string, nondet: ptr<GlMap>, root: string) ->
     return file + "\t" + st + "\t" + ce + "\t" + me + "\t" + why + "\n"
 }
 
+# The last byte of a decimal number. One name in ten has the same one as
+# the seed.
+function last_digit(s: string) -> i32 {
+    if s_empty(s) {
+        return 48
+    }
+    return s_byte(s, s_len(s) - 1)
+}
+
 # --worker <work> <secs> <build secs> <chunk>: one worker's files.
 function worker_main(args: ptr<ProcStrs>, root: string) -> i32 {
     let work: string = sl_get(args, 1)
@@ -233,10 +394,42 @@ function worker_main(args: ptr<ProcStrs>, root: string) -> i32 {
     let files: ptr<ProcStrs> = gl_file_lines(sl_get(args, 4))
     let nondet: ptr<GlMap> = gl_set_of(gl_file_lines(work + "/nondet"))
     let results: string = work + "/results." + s_itoa(pid())
+    let keyed: string = work + "/keyed." + s_itoa(pid())
+    let shared: string = s_chomp_all(read_text(work + "/shared"))
+    let beside: ptr<ProcStrs> = gl_file_lines(work + "/beside")
+    let known: ptr<GlMap> = gl_map_new()
+    let old: ptr<ProcStrs> = gl_file_lines(work + "/reuse")
     let mut i: i32 = 0
-    while i < sl_len(files) {
-        let _a: bool = append_text(results, worker(sl_get(files, i), work, nondet, root))
+    while i < sl_len(old) {
+        let at: i32 = s_find_byte(sl_get(old, i), 9, 0)
+        if at > 0 {
+            gl_map_put(known, s_slice(sl_get(old, i), 0, at), s_from(sl_get(old, i), at + 1))
+        }
         i = i + 1
+    }
+    i = 0
+    while i < sl_len(files) {
+        let file: string = sl_get(files, i)
+        i = i + 1
+        let scratch: string = work + "/key." + s_itoa(pid())
+        let key: string = program_key(file, scratch, shared, beside)
+        rm_rf(scratch)
+        let hit: bool = not s_empty(key) and gl_map_has(known, key)
+        let spot: bool = last_digit(gl_cksum_text(file)) == last_digit(env("FLOW_REUSE_SEED"))
+        let mut row: string = ""
+        if hit and not spot {
+            row = gl_map_get(known, key) + "\n"
+            let _r: bool = append_text(work + "/reused." + s_itoa(pid()), file + "\n")
+        } else {
+            row = worker(file, work, nondet, root)
+            if hit and not s_eq(row, gl_map_get(known, key) + "\n") {
+                let _m: bool = append_text(work + "/moved." + s_itoa(pid()), file + "\n")
+            }
+        }
+        let _a: bool = append_text(results, row)
+        if not s_empty(key) and s_eq(gl_field(row, 1), "same") {
+            let _k: bool = append_text(keyed, key + "\t" + row)
+        }
     }
     return 0
 }
@@ -302,6 +495,8 @@ function main() -> i32 {
     let mut failures: bool = false
     let mut only: string = ""
     let mut save: string = ""
+    let mut reuse: string = ""
+    let mut record: string = ""
     let mut jobs: i32 = cl_default_jobs()
     let mut shards: i32 = 1
     let mut shard: i32 = 0
@@ -310,7 +505,7 @@ function main() -> i32 {
     let mut i: i32 = 0
     while i < sl_len(args) {
         let a: string = sl_get(args, i)
-        let needs_value: bool = s_eq(a, "--jobs") or s_eq(a, "--timeout") or s_eq(a, "--build-timeout") or s_eq(a, "--only") or s_eq(a, "--save") or s_eq(a, "--shards") or s_eq(a, "--shard")
+        let needs_value: bool = s_eq(a, "--jobs") or s_eq(a, "--timeout") or s_eq(a, "--build-timeout") or s_eq(a, "--only") or s_eq(a, "--save") or s_eq(a, "--reuse") or s_eq(a, "--record") or s_eq(a, "--shards") or s_eq(a, "--shard")
         if needs_value and i + 1 >= sl_len(args) {
             errln("mlir_vs_c: " + a + " needs a value")
             return 1
@@ -336,6 +531,12 @@ function main() -> i32 {
         } elif s_eq(a, "--save") {
             i = i + 1
             save = sl_get(args, i)
+        } elif s_eq(a, "--reuse") {
+            i = i + 1
+            reuse = sl_get(args, i)
+        } elif s_eq(a, "--record") {
+            i = i + 1
+            record = sl_get(args, i)
         } elif s_eq(a, "--shards") {
             i = i + 1
             shards = s_atoi(sl_get(args, i), 1)
@@ -406,6 +607,17 @@ function main() -> i32 {
         }
         let _n: bool = write_text(work + "/nondet", gl_join_lines(gl_list_file(DATA + "/nondet.txt")))
         let before: ptr<ProcStrs> = cl_untracked()
+        if not s_empty(reuse) or not s_empty(record) {
+            let shared: string = shared_key(flowc, work)
+            if s_empty(shared) {
+                errln("mlir_vs_c: cannot read every shared input; no result is reused")
+            }
+            let _k: bool = write_text(work + "/shared", shared)
+            let _b: bool = write_text(work + "/beside", besides(work))
+            if not s_empty(reuse) and is_file(reuse) {
+                let _o: bool = copy_file(reuse, work + "/reuse")
+            }
+        }
         errln("mlir_vs_c: " + s_itoa(sl_len(files)) + " programs, jobs: " + s_itoa(jobs) + ", timeout: " + s_itoa(SECS) + "s")
 
         let wargs: ptr<ProcStrs> = sl_of3("--worker", work, s_itoa(SECS))
@@ -415,6 +627,20 @@ function main() -> i32 {
         joined = cl_collect(work, "results.")
         gl_sort(joined)
         cl_report_left_behind("mlir_vs_c", before)
+        if not s_empty(reuse) or not s_empty(record) {
+            let moved: ptr<ProcStrs> = cl_collect(work, "moved.")
+            errln("mlir_vs_c: reused " + s_itoa(sl_len(cl_collect(work, "reused."))) + " of " + s_itoa(sl_len(files)) + " results")
+            let mut m: i32 = 0
+            while m < sl_len(moved) {
+                outln("::warning::mlir_vs_c: " + sl_get(moved, m) + " gave another result with the same key; the key misses one of its inputs, or the program is not deterministic")
+                m = m + 1
+            }
+        }
+        if not s_empty(record) {
+            let keyed: ptr<ProcStrs> = cl_collect(work, "keyed.")
+            gl_sort(keyed)
+            let _w: bool = write_text(record, gl_join_lines(keyed))
+        }
     }
     let total: i32 = sl_len(joined)
 
