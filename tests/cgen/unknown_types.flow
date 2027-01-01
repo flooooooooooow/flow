@@ -1,0 +1,8 @@
+# A type that nothing declares is named where it is written.
+struct A { x: ptr<Foo> }
+function f(x: Bar) -> i32 { return 1 }
+function g<T>(x: T, y: ptr<T>) -> i32 { return 1 }
+function main() -> i32 {
+    let z: array<Zed, 2> = []
+    return 0
+}

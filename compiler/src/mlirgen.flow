@@ -14859,7 +14859,8 @@ function mlg_match_cmp(m: ptr<Mlg>, scrut: i32, val: i32, val_t: i32, arm: i32, 
     } else {
         pv = mlg_emit_pat_value(m, arm, pat)
     }
-    if mlg_is_int_mt(ct) == 1 or mlg_is_float_mt(ct) == 1 {
+    if mlg_is_int_mt(ct) == 1 or mlg_is_float_mt(ct) == 1 or ct == MT_INDEX {
+        # A `for` counter is an index.
         # The pattern takes the scrutinee's type (an i64 matched against
         # a literal, a float against an integer).
         let pt: i32 = mlg_vty(m, pv)
