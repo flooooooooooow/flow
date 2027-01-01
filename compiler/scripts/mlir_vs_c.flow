@@ -235,8 +235,12 @@ function text_of(argv: ptr<ProcStrs>, work: string) -> string {
 # read. Without it nothing is reused.
 function shared_key(flowc: string, work: string) -> string {
     let tracked: string = tracked_inputs(s_words(SHARED_INPUTS), work)
-    # Uncommitted edits are not in the index.
-    if gl_run_file(sl_of3("git", "diff", "HEAD"), work + "/edits", GL_ERR_NULL, 0) != 0 or s_empty(tracked) {
+    # Uncommitted edits are not in the index. The compiler is left out: what it
+    # emits is in the key already, and on CI the build cache puts the C of the
+    # current sources in compiler/bootstrap, which changed every key.
+    let edits: ptr<ProcStrs> = sl_of3("git", "diff", "HEAD")
+    sl_extend(edits, s_words("-- . :!compiler/bootstrap :!compiler/src"))
+    if gl_run_file(edits, work + "/edits", GL_ERR_NULL, 0) != 0 or s_empty(tracked) {
         return ""
     }
     let mut text: string = tracked + gl_sha256_text(read_text(work + "/edits")) + "\n"
