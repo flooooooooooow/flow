@@ -10242,7 +10242,7 @@ function flowc_cgen_emit_adapter_call(w: ptr<CgenBuf>, arena: AstArena, src: ptr
     flowc_cgen_puts(w, "); }\n")
 }
 
-# Add `&name\0adapter\0`: the adapter a later module of the bundle writes to
+# Add `$name\0adapter\0`: the adapter a later module of the bundle writes to
 # use this function as a value. Half the table stays for other records.
 function flowc_cgen_sig_put_adapter(arena: AstArena, src: ptr<u8>, buf: ptr<u8>, cap: i32, len: i32, fn: i32) -> i32 {
     let ns: i32 = arena.nodes[fn].name_start
@@ -10253,7 +10253,7 @@ function flowc_cgen_sig_put_adapter(arena: AstArena, src: ptr<u8>, buf: ptr<u8>,
     if flowc_cgen_count_overloads(arena, src, ns, ne) != 1 {
         return len
     }
-    buf[len] = 38
+    buf[len] = 36
     let mut i: i32 = ns
     let mut n: i32 = len + 1
     while i < ne {
@@ -10296,7 +10296,7 @@ function flowc_cgen_sig_adapter(w: ptr<CgenBuf>, src: ptr<u8>, ns: i32, ne: i32)
         if v >= blen {
             return 0 - 1
         }
-        if buf[p] == 38 and k == ne - ns + 1 and flowc_cgen_span_eq_buf(src, ns, ne, buf, p + 1, p + k) == 1 {
+        if buf[p] == 36 and k == ne - ns + 1 and flowc_cgen_span_eq_buf(src, ns, ne, buf, p + 1, p + k) == 1 {
             return v
         }
         while v < blen and buf[v] != 0 {
