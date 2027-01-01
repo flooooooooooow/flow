@@ -10831,8 +10831,18 @@ function mlg_emit_fat_call(m: ptr<Mlg>, e: i32, l: i32, want_value: i32) -> i32 
     let mut an: i32 = args
     let mut pt: i32 = ptys
     let mut i: i32 = 0
+    # The body behind a function value is not known here. When the result can
+    # carry a pointer, a const array it is given gets a copy in static storage,
+    # so the result does not point into this frame (#2722).
+    let back: i32 = m[0].arena.nodes[ft].b
+    let back_points: i32 = if mlg_ft_is_pointer(m, back) == 1 or mlg_ft_is_span(m, back) == 1 or mlg_ft_to_mt(m, back, e) >= MT_STRUCT { 1 } else { 0 }
     while i < nargs and m[0].err == 0 {
+        let hold: i32 = m[0].hold
+        if back_points == 1 and mlg_tree_names_const(m, an) == 1 {
+            m[0].hold = PTR_KEPT
+        }
         let mut v: i32 = mlg_emit_expr(m, an)
+        m[0].hold = hold
         let actual: i32 = mlg_val_mt(m, v, an)
         let mut expected: i32 = actual
         if i < npt {
