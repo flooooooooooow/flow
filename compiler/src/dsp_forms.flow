@@ -68,6 +68,8 @@ function dsp_reset(g: ptr<FirGen>) {
     g.block = 0
     g.memory = 0
     g.unrolled = 0
+    g.target = 0
+    g.narrow = 0
 }
 
 # The items after `@name(`. Returns the offset past `)`, or -1.

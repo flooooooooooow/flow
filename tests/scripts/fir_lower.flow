@@ -47,6 +47,25 @@ function refused(name: string, source: string, message: string) -> i32 {
     return T_PASS
 }
 
+# The choice follows the constants of the cost model: with FLOW_FIR_COSTS set
+# to `costs`, the C has `wanted` or does not, as `has` says.
+function choice(name: string, attr: string, costs: string, wanted: string, has: bool) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    env_set("FLOW_FIR_COSTS", costs)
+    let rc: i32 = compile_program(name, program(attr, ""))
+    env_set("FLOW_FIR_COSTS", "")
+    let found: bool = rc == 0 and a_file_contains("build/fir_lower_probe_" + name + ".c", wanted)
+    forget(name)
+    if rc != 0 or found != has {
+        outln(name + ": compile " + s_itoa(rc) + ", " + wanted + (if found { " found" } else { " not found" }))
+        return T_FAIL
+    }
+    return T_PASS
+}
+
 # The representation reaches the C the production compiler writes: the block
 # form has two vectors of sums, and split has no wrap test.
 function emitted(name: string, attr: string, wanted: string) -> i32 {
@@ -160,7 +179,7 @@ function main() -> i32 {
     t_end("mirror_buffer", emitted("mirror", "@fir(0.25, 0.5, 0.25, form=mirror)", "__fb["))
     t_end("body_not_empty", refused("body", program("@fir(0.5)", " return "), "the body is empty"))
     t_end("not_a_float", refused("literal", program("@fir(half)", ""), "a tap is a float literal"))
-    t_end("unknown_form", refused("form", program("@fir(0.5, form=warp)", ""), "form= is plain, ring, split, mirror, block, fft, transposed or ola"))
+    t_end("unknown_form", refused("form", program("@fir(0.5, form=warp)", ""), "form= is plain, ring, split, mirror, block, fft, transposed, ola or mask"))
     t_end("count_missing", refused("count", program("@fir(taps=x)", ""), "taps= with count="))
     t_end("wrong_signature", refused("signature", "@fir(0.5)\nfunction f(x: ptr<f32>, n: i32) {}\n\nfunction main() -> i32 {\n    return 0\n}\n", "the parameters end with the state, input, output and count"))
     t_end("fft_needs_relaxed", refused("fft", program("@fir(0.5, 0.5, form=fft)", ""), "it needs relaxed"))
@@ -173,6 +192,10 @@ function main() -> i32 {
     t_end("transposed_needs_relaxed", refused("transposed", program("@fir(0.5, 0.5, form=transposed)", ""), "it needs relaxed"))
     t_end("unstable_biquad", refused("unstable", program("@biquad(1.0, 0.0, 0.0, 0.0, 1.5)", ""), "write `unstable`"))
     t_end("sanitized_forms", sanitized("test_dsp_forms"))
+    t_end("cost_takes_the_constant", choice("wide", "@fir(taps=x, count=256)", "wide_taps=512,narrow_call=0", "__fir_a3", false))
+    t_end("cost_default_is_wide", choice("wide_default", "@fir(taps=x, count=256)", "", "__fir_a3", true))
+    t_end("cost_narrow_call", choice("narrow", "@fir(taps=x, count=64)", "narrow_call=77", "< 77", true))
+    t_end("cost_fft_taps", choice("fft_taps", "@fir(taps=x, count=512, relaxed)", "fft_taps=512", "__fir_fft_f", true))
     t_end("long_strict_is_direct", emitted("direct_c", "@fir(taps=x, count=256)", "__fir_blk_f"))
     t_end("block_pointers_restrict", emitted("restrict_c", "@fir(0.5, 0.5)", "restrict"))
     t_end("block_vectorizes", vectorizes())
