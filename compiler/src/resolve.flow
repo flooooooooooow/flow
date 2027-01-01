@@ -43,6 +43,7 @@ import .finite { flowc_finite_expand_in_place }
 import .old_paths { flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place, flowc_task_blocks_reset }
 import .cap_state { flowc_cap_state_expand_in_place }
+import .bytebuf { bb_has_text }
 import .sugar { flowc_interp_expand_in_place, flowc_tuple_expand_in_place }
 import .fails { flowc_fails_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads, flowc_cgen_is_libc_symbol }
@@ -334,6 +335,11 @@ function flowc_resolve_abspath(path: ptr<u8>) -> ptr<u8> {
     return out
 }
 
+# Whether src[0, n) has an annotation that one of the filter passes lowers.
+function flowc_has_filter_mark(src: ptr<u8>, n: i32) -> bool {
+    return bb_has_text(src, n, "@fir") or bb_has_text(src, n, "@biquad") or bb_has_text(src, n, "@oscillator") or bb_has_text(src, n, "@chain")
+}
+
 # The source expansions flowc runs before parse, in the Python host's
 # order: a fill-shader (FSL) module becomes its host stub, then the Field
 # DSL, then the dynamics DSL (module_resolver.py), then `flow` blocks
@@ -355,14 +361,14 @@ export function flowc_expand_stages_in_place(src: ptr<u8>, n: i32, cap: i32, sta
         m = flowc_flow_blocks_expand_in_place(src, m, cap)
     }
     # `@fir` and `@biquad` functions become the loops of their chosen representation.
-    if m >= 0 and (stages & 4) != 0 {
+    if m >= 0 and (stages & 4) != 0 and flowc_has_filter_mark(src, m) {
         m = flowc_fir_expand_in_place(src, m, cap)
-    }
-    if m >= 0 and (stages & 4) != 0 {
-        m = flowc_biquad_expand_in_place(src, m, cap)
-    }
-    if m >= 0 and (stages & 4) != 0 {
-        m = flowc_dsp_forms_expand_in_place(src, m, cap)
+        if m >= 0 {
+            m = flowc_biquad_expand_in_place(src, m, cap)
+        }
+        if m >= 0 {
+            m = flowc_dsp_forms_expand_in_place(src, m, cap)
+        }
     }
     return m
 }

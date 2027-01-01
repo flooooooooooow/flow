@@ -24,6 +24,7 @@
 # refused. The names are read from this file, so a function that `fails`
 # cannot be exported yet.
 
+import .bytebuf { bb_has_text }
 import .sugar {
     Sg, sg_lex, sg_free, sg_commit, sg_put, sg_puts, sg_span, sg_int, sg_is, sg_kw, sg_word, sg_opens, sg_closes,
     sg_match, sg_gap, sg_newlines, sg_newline_before, sg_continues, sg_expr_end
@@ -842,6 +843,9 @@ function fl_used(s: ptr<Sg>) -> bool {
 # Rewrite the typed failures of src[0, n) in place. Returns the new length,
 # or -1 after printing why.
 export function flowc_fails_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    if not bb_has_text(src, n, "fails") and not bb_has_text(src, n, "catch") {
+        return n
+    }
     let mut s: Sg = sg_lex(src, n, cap)
     if not fl_used(&s) {
         sg_free(&s)

@@ -436,10 +436,10 @@ function main() -> i32 {
     hdrs(hdr, "parser fileio cgen typecheck")
     # String interpolation and tuples, which resolve calls. It parses the
     # text of a `${...}`.
-    compile_module(host, "sugar", "token ast lexer parser")
+    compile_module(host, "sugar", "token ast lexer parser bytebuf")
     hdrs(hdr, "sugar")
     # Typed failures, on the same tokens.
-    compile_module(host, "fails", "token ast lexer parser sugar")
+    compile_module(host, "fails", "token ast lexer parser sugar bytebuf")
     hdrs(hdr, "fails")
     # derive runs `derive function`s through derive_fn, which parses them:
     # both come after the parser.
@@ -474,7 +474,10 @@ function main() -> i32 {
     # Opt-in phase timers (#735): resolve records import/parse/codegen spans.
     compile_module(host, "profile", "fileio")
     hdrs(hdr, "profile")
-    compile_module(host, "resolve", "token ast lexer parser fileio denotation version field_dsl enum_payload derive refine array_size embed finite old_paths cap_state task_blocks sugar fails bytebuf forms_lower dynamics_dsl flow_blocks fir_lower biquad_lower dsp_forms shader_dsl effects proof_lower sort_plans cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile")
+    # How many jobs a build may run at once.
+    compile_module(host, "jobs", "")
+    hdrs(hdr, "jobs")
+    compile_module(host, "resolve", "token ast ast_index lexer parser fileio denotation version field_dsl enum_payload derive refine array_size embed finite old_paths cap_state task_blocks sugar fails bytebuf forms_lower dynamics_dsl flow_blocks fir_lower biquad_lower dsp_forms shader_dsl effects proof_lower sort_plans cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile jobs")
     let rs: ptr<ProcStrs> = sl_of3("flowc_bundle_emit", "flowc_bundle_typecheck", "flowc_resolve_sibling_path")
     sl_push(rs, "flowc_resolve_dirname")
     module_needs("resolve", rs)

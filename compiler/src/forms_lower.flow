@@ -9,7 +9,7 @@
 # None of the four was accepted before, so a program that built keeps its
 # meaning. Every newline stays where it was.
 
-import .bytebuf { ByteBuf, bb_new, bb_free, bb_putc, bb_puts, bb_put_i32, bb_put_span }
+import .bytebuf { ByteBuf, bb_has_text, bb_new, bb_free, bb_putc, bb_puts, bb_put_i32, bb_put_span }
 
 extern {
     function puts(s: string) -> i32
@@ -1100,11 +1100,11 @@ export function flowc_forms_expand_in_place(src: ptr<u8>, n0: i32, cap: i32) -> 
         return n0
     }
     fl_literals(src, n0)
-    let n1: i32 = fl_aliases(src, n0, cap)
+    let n1: i32 = if bb_has_text(src, n0, "type") { fl_aliases(src, n0, cap) } else { n0 }
     if n1 < 0 {
         return n1
     }
-    let n: i32 = fl_dyn(src, n1, cap)
+    let n: i32 = if bb_has_text(src, n1, "dyn") { fl_dyn(src, n1, cap) } else { n1 }
     if n < 0 {
         return n
     }
