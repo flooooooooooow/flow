@@ -1,0 +1,21 @@
+import .lib { helper, spare }
+
+function forgotten() -> i32 {
+    return 1
+}
+
+function early(x: i32) -> i32 {
+    return x
+    let after: i32 = x
+    return after
+}
+
+function main() -> i32 {
+    let unread: i32 = 3
+    let quiet: i32 = 4  # lint: allow
+    let _meant: i32 = 5
+    let mut fixed: i32 = helper(1)
+    let mut counted: i32 = 0
+    counted = counted + early(fixed)
+    return counted - 2
+}

@@ -1106,6 +1106,11 @@ export function cmd_lsp(args: ptr<ProcStrs>) -> i32 {
         outln(bin)
         return 0
     }
+    # The compiler whose findings the server shows. Stdout is its channel, so
+    # nothing said while building the compiler may reach it.
+    sink_push(SINK_NULL, SINK_FD)
+    env_set("FLOW_LSP_FLOWC", flow_resolve_flowc())
+    let _said: string = sink_pop()
     return exec_tool(bin, args, true)
 }
 

@@ -35,6 +35,7 @@ import .token {
     TOK_BAR, TOK_CARET, TOK_SHL, TOK_SHR, TOK_IN, KW_DBG, KW_EXPECT
 }
 import .parser { Parser, flowc_parser_new, flowc_parse_expr }
+import .sem_lint { sem_lint_on, sem_lint_program }
 import .sem_cheader { sem_header_names }
 import .sem_util {
     SemIntVec, SemStrVec, SemStrMap, SemPtrVec,
@@ -8569,6 +8570,7 @@ export function sem_check_program(c: ptr<Sem>) {
     if c.flight_profile {
         sem_verify_flight_profile(c)
     }
+    sem_lint_program(c)
 }
 
 function sem_verify_flight_profile(c: ptr<Sem>) {
@@ -8661,6 +8663,10 @@ function sem_warning_shown(c: ptr<Sem>, i: i32) -> bool {
     let m: i32 = sem_iv_get(c.warn_mod, i)
     if m < 0 {
         return true
+    }
+    # `flow lint` reads one file at a time, so it shows only that file's.
+    if sem_lint_on() {
+        return m == c.root_mod
     }
     let v: string = getenv("FLOWC_WARNINGS")
     if v as ptr<u8> != null and sem_s_eq(v, "all") {

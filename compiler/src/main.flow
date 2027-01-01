@@ -18,7 +18,7 @@ import .ast {
     flowc_ast_count_kind, flowc_ast_chain_len
 }
 import .parser { flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser }
-import .fileio { flowc_env_replace, flowc_stderr_write, flowc_read_file, flowc_write_file, flowc_io_file_size, flowc_src_cap, flowc_ast_cap }
+import .fileio { flowc_env_replace, flowc_stderr_write, flowc_read_file, flowc_write_file, flowc_io_file_size, flowc_src_cap, flowc_source_file, flowc_ast_cap }
 import .pipeline_fusion { flowc_fuse_pipelines }
 import .proof_doc { flowc_proof_doc_mode }
 import .cgen { flowc_cgen_emit }
@@ -484,7 +484,7 @@ function flowc_emit_body() -> i32 {
             zi = zi + 1
         }
         let t_read: i64 = flowc_prof_span_begin()
-        let mut nsrc: i32 = flowc_read_file(in_path, src, src_cap - 1)
+        let mut nsrc: i32 = flowc_read_file(flowc_source_file(in_path), src, src_cap - 1)
         flowc_prof_span_end(FLOWC_PROF_SOURCE_READ, t_read)
         # An empty file is an empty program, as on the Python host.
         if nsrc < 0 {
