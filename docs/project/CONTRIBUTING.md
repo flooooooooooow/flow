@@ -18,10 +18,11 @@ cd flow
 git remote add upstream https://github.com/flooooooooooow/flow.git
 git fetch upstream main
 git switch -c fix/issue-number upstream/main
-./flow test-lang tests/lang/test_parse_float.flow
+export PATH="$PWD:$PATH"
+flow test-lang tests/lang/test_parse_float.flow
 ```
 
-The first invocation builds the compiler from checked-in C. The float parsing test should pass. If it fails, keep the complete output and check [compiler setup](../DEVELOPMENT.md) before changing any source.
+The PATH setting selects this checkout for the current terminal session. The first invocation builds the compiler from checked-in C. The float parsing test should pass. If it fails, keep the complete output and check [compiler setup](../DEVELOPMENT.md) before changing any source.
 
 ## Reproduce the problem
 

@@ -1,7 +1,7 @@
 # Appendix C. Command reference
 
-Commands are shown from the repository root, with `flow` on your PATH. A
-source checkout puts it there with `./flow install --path`.
+Commands are shown from the repository root, with `flow` on your PATH. See
+[Install and run Flow](../getting-started.md#put-flow-on-your-path).
 
 ## Compile and run
 

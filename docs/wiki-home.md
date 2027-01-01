@@ -40,7 +40,7 @@ function main() -> i32 {
 
 ## Engineering examples
 
-Run these programs from a Flow checkout. Each one checks its result.
+With [Flow installed](getting-started.md), run these programs from the repository root. Each program checks its result.
 
 <div class="case-study">
 <div>
@@ -61,7 +61,7 @@ Run these programs from a Flow checkout. Each one checks its result.
 </div>
 
 ```sh
-./flow run apps/cartpole/main.flow
+flow run apps/cartpole/main.flow
 ```
 
 ### Contain a faulty audio signal
@@ -69,7 +69,7 @@ Run these programs from a Flow checkout. Each one checks its result.
 A single NaN can propagate through a signal chain. The [audio safety test](../tests/stdlib/audio/test_safety.flow) injects invalid samples and overdrives the limiter. It checks muting, fades and the final clamp against the [output requirements](library/audio-safety.md).
 
 ```sh
-./flow run tests/stdlib/audio/test_safety.flow
+flow run tests/stdlib/audio/test_safety.flow
 ```
 
 ### Check a response cache offline
@@ -77,7 +77,7 @@ A single NaN can propagate through a signal chain. The [audio safety test](../te
 The [HTTP cache](../apps/http_json_cache/src/main.flow) uses fixed response bodies to isolate cache behavior from the network. It checks the first miss and subsequent hit, then reads nested fields with the [JSON package](../registry/packages/json/src/lib.flow).
 
 ```sh
-./flow run apps/http_json_cache/src/main.flow
+flow run apps/http_json_cache/src/main.flow
 ```
 
 [Explore the ecosystem](ecosystem.md) · [Changelog](project/CHANGELOG.md) · [Browse all examples](demos/overview.md) · [Try interactive tutorials](tutorials/README.md)
@@ -97,11 +97,11 @@ GPU and MLIR paths are Experimental. Check the stability guide when choosing a b
 
 ## Run a first program
 
+[Install Flow](getting-started.md) and save the example above as `pendulum.flow`. Run these commands in the same directory.
+
 ```bash
-git clone https://github.com/flooooooooooow/flow.git
-cd flow
-./flow install --path
-flow run examples/basics/hello_world.flow
+flow version
+flow run pendulum.flow
 ```
 
 [Installation guide](getting-started.md) · [Command reference](book/appendix-c-command-reference.md) · [Release history](project/CHANGELOG.md)

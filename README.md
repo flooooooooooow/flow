@@ -82,10 +82,11 @@ You need Git and a C11 compiler such as Clang or GCC.
 ```bash
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow install --path
+export PATH="$PWD:$PATH"
+flow install --path
 ```
 
-The first run of `./flow` builds the compiler from checked-in C, so it takes longer than later ones. `install --path` links `flow` and `flow-lsp` into `~/.local/bin`. The MLIR backend also needs `mlir-opt` and `mlir-translate` from LLVM.
+The first run of `flow` builds the compiler from checked-in C, so it takes longer than later ones. `install --path` links `flow` and `flow-lsp` into `~/.local/bin`. The MLIR backend also needs `mlir-opt` and `mlir-translate` from LLVM.
 
 ## Quickstart
 
