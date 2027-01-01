@@ -149,3 +149,21 @@ x86-64 and AArch64.
 | CI | done: `.github/workflows/dsp.yml` |
 | Obsolete prototypes | kept, each marked as not run by the compiler |
 | Capability matrix | done, this page |
+
+## The definition of done
+
+| Line of #1993 | Standing |
+| --- | --- |
+| A normal Flow program can express a mathematical FIR without specifying physical storage | met: `@fir` states taps. The program still allocates `T-1` elements of state |
+| The compiler chooses a legal representation and emits machine code | met: `fir_choose` in `compiler/src/fir_lower.flow`, both backends |
+| A workload shows less hot loop address arithmetic and a measured benefit over the generic lowering, with no correctness or real time regression | met: `plain` against `auto` in `docs/project/dsp-lowering-benchmarks.md`. Real time means no allocation and no locks, not a deadline |
+| Selection is inspectable and deterministic, both backends tested or limits documented | met: `FLOW_FIR_REMARKS`, `.github/workflows/dsp.yml` |
+| Every checked item links to implementation, tests and evidence | partial: this page names the files. The issue's own checklist is not edited |
+| No feature is complete on a design, prototype or library kernel alone | met: each row marked done names compiler code and a test |
+
+Still open in the plan: typed notions of sample rate and channel, domain
+operations carried in the production IR, reversed coefficients and power of
+two masks, half band plans, a lookup table oscillator, single loop fusion and
+dead channel removal, an instruction or cache cost model and choices by target,
+alignment metadata, proofs or translation validation, latency, code size and
+counter measurements, and regression thresholds.

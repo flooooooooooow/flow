@@ -117,8 +117,31 @@ One run on shared machines: compare within a table.
 | 8 | 7.40 | 7.60 | 15.96 |
 | 16 | 18.81 | 17.25 | 31.70 |
 
+## Against the generic lowering, 1024 samples a call
+
+`plain` is the loop the definition describes, lowered as written: the state
+shifts for every sample and the products are added one by one. `ring` adds a
+wrap test for every tap. `auto` moves no state and computes no wrapped index:
+its tap loop reads `x` at fixed offsets from the output index.
+
+A second run at `6f8642be9`, 2027-01-01T06:51Z, on an AMD EPYC 7763 and a Neoverse-N2,
+https://github.com/flooooooooooow/flow/actions/runs/53102594114.
+
+| taps | x86-64 plain | x86-64 ring | x86-64 auto | AArch64 plain | AArch64 ring | AArch64 auto |
+| --- | --- | --- | --- | --- | --- | --- |
+| 8 | 9.64 | 3.21 | 0.60 | 2.85 | 2.81 | 0.43 |
+| 16 | 10.92 | 6.65 | 1.25 | 5.25 | 5.26 | 0.97 |
+| 31 | 38.27 | 25.99 | 2.31 | 14.17 | 17.26 | 2.07 |
+| 64 | 71.18 | 55.18 | 4.70 | 29.13 | 40.15 | 4.35 |
+| 128 | 132.50 | 114.98 | 9.70 | 70.51 | 79.81 | 9.24 |
+| 256 | 257.01 | 232.57 | 19.39 | 160.48 | 151.98 | 17.89 |
+| 512 | 505.48 | 475.99 | 38.91 | 327.85 | 302.90 | 35.99 |
+| 1024 | 1002.08 | 954.22 | 77.02 | 658.11 | 610.38 | 72.09 |
+
 ## What the runs show
 
+- `auto` took less than a quarter of the time of `plain` from 64 taps on both
+  machines, at 1024 samples a call.
 - Strict `@fir` was well under the scalar C from 128 taps on both machines.
 - At 64 samples a call the C was faster with 8 to 64 taps on AArch64, and with
   16 and 64 taps on x86-64.
