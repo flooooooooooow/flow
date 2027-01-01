@@ -1,0 +1,101 @@
+# ACTIONS-INTENDED: lands listed documentation files on this public repository's main.
+name: Direct push
+
+# `./flow tool direct_push send` starts this with one commit. The workflow
+# file, the check and the list of files all come from main. The key sits in
+# the `direct-push` environment, which only runs from main can read, and is
+# loaded by the last step alone. See docs/project/direct-push.md.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full SHA of a commit whose parent is on main
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: direct-push
+  cancel-in-progress: false
+
+env:
+  COMMIT: ${{ inputs.commit }}
+
+jobs:
+  check:
+    name: Files are on the list
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/flow-bin-cache
+      - name: Check the commit
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full SHA"; exit 1; }
+          git fetch --no-tags origin "$COMMIT"
+          ./flow tool direct_push check "$COMMIT"
+
+  gates:
+    name: ${{ matrix.gate }}
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        gate:
+          - sync_version --check
+          - doc_links
+          - wiki_nav
+          - doc_examples --check-ledger
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/flow-bin-cache
+      - name: Run the gate on main with the commit applied
+        run: |
+          git fetch --no-tags origin "$COMMIT"
+          git cherry-pick --no-commit "$COMMIT"
+          ./flow tool ${{ matrix.gate }}
+
+  land:
+    name: Land on main
+    needs: [check, gates]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: direct-push
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Apply the commit to the newest main and check it again
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --no-tags origin main "$COMMIT"
+          git checkout --detach origin/main
+          git cherry-pick "$COMMIT"
+          ./flow tool direct_push check HEAD
+      - name: Push
+        env:
+          DIRECT_PUSH_KEY: ${{ secrets.DIRECT_PUSH_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/key"
+          printf '%s\n' "$DIRECT_PUSH_KEY" > "$RUNNER_TEMP/key"
+          trap 'rm -f "$RUNNER_TEMP/key"' EXIT
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/hosts"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/hosts"
+          git push "git@github.com:${GITHUB_REPOSITORY}.git" HEAD:refs/heads/main
+          echo "Landed $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
