@@ -3426,7 +3426,11 @@ function mlg_cast(m: ptr<Mlg>, v: i32, from_in: i32, dst: i32) -> i32 {
         return c2
     }
     if dst == MT_PTR and mlg_is_memref_mt(from) == 1 {
-        # A memref decays to its aligned base pointer.
+        # A memref decays to its aligned base pointer. A local array kept in
+        # LLVM storage is that pointer already.
+        if mlg_vllarr(m, v) != 0 {
+            return v
+        }
         mlg_type_prepare(m, from)
         return mlg_pointer_from_memref(m, v, from)
     }
