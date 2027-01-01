@@ -1,0 +1,135 @@
+# Opaque emitted names and release stripping (#1980). The two names below are
+# HMAC-SHA-256 under a key of 32 `k` bytes, computed with openssl:
+#   printf 'flow-symbol-v1\nfn\nNAME' | openssl dgst -sha256 -hmac kkkk...
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, proc_env }
+
+const ADD_NAME: string = "fz_74f31c88d50476269dd91326d9000ec6"
+const PICK_NAME: string = "fz_2f4bd0317dc1c718c43099de52fadb30"
+
+const HELPER: string = "export function opaque_sentinel_other(a: i32) -> i32 {\n    return a * 3\n}\n"
+
+const PROGRAM: string = "import .helper { opaque_sentinel_other }\n\nfunction opaque_sentinel_add(a: i32, b: i32) -> i32 {\n    return a + b\n}\n\nfunction opaque_sentinel_pick(a: i32) -> i32 {\n    return a\n}\n\nfunction opaque_sentinel_pick(a: bool) -> i32 {\n    return if a { 1 } else { 0 }\n}\n\nfunction opaque_sentinel_down(n: i32) -> i32 {\n    if n == 0 {\n        return 0\n    }\n    return opaque_sentinel_down(n - 1)\n}\n\nfunction opaque_sentinel_call(f: cfn(i32, i32) -> i32) -> i32 {\n    return f(20, 2)\n}\n\nfunction shared_word(a: i32) -> i32 {\n    return a\n}\n\nfunction main() -> i32 {\n    let shared_word: i32 = shared_word(4)\n    println(opaque_sentinel_call(opaque_sentinel_add) + opaque_sentinel_pick(shared_word))\n    println(opaque_sentinel_pick(true) + opaque_sentinel_down(3) + opaque_sentinel_other(5))\n    return 0\n}\n"
+
+function source() -> string {
+    return t_work() + "/secret.flow"
+}
+
+function key() -> string {
+    return t_work() + "/key"
+}
+
+function setup() -> bool {
+    return write_text(source(), PROGRAM) and write_text(t_work() + "/helper.flow", HELPER) and
+        write_text(key(), "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk")
+}
+
+# `flow compile ARGS secret.flow` into build directory `dir`.
+function compile(dir: string, a: string, b: string) -> i32 {
+    let argv: ptr<ProcStrs> = sl_of2(t_root() + "/flow", "compile")
+    if s_len(a) > 0 {
+        sl_push(argv, a)
+    }
+    if s_len(b) > 0 {
+        sl_push(argv, b)
+    }
+    sl_push(argv, source())
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    proc_env(c, "FLOW_BUILD_ROOT", t_work() + "/" + dir)
+    return t_run(c)
+}
+
+function c_of(dir: string) -> string {
+    return read_text(t_work() + "/" + dir + "/secret.c")
+}
+
+function output(dir: string) -> string {
+    return capture(cmd(sl_of1(t_work() + "/" + dir + "/secret")))
+}
+
+function check_names() -> i32 {
+    if not a_true("setup", setup()) { return T_FAIL }
+    if not a_eq_int(compile("plain", "", ""), 0, "plain build") { t_cat(t_err()) return T_FAIL }
+    if not a_eq_int(compile("one", "--symbol-key", key()), 0, "keyed build") { t_cat(t_out()) t_cat(t_err()) return T_FAIL }
+    if not a_eq_int(compile("two", "--symbol-key", key()), 0, "keyed rebuild") { return T_FAIL }
+    if not a_eq(output("one"), output("plain"), "same output") { return T_FAIL }
+    if not a_true("deterministic", s_eq(c_of("one"), c_of("two"))) { return T_FAIL }
+    if not a_contains(c_of("plain"), "opaque_sentinel_add") { return T_FAIL }
+    if not a_not_contains(c_of("one"), "opaque_sentinel") { return T_FAIL }
+    if not a_contains(c_of("one"), ADD_NAME) { return T_FAIL }
+    if not a_contains(c_of("one"), PICK_NAME) { return T_FAIL }
+    let map: string = read_text(t_work() + "/one/secret.c.symbols.map")
+    if not a_contains(map, "renamed " + ADD_NAME + " fn opaque_sentinel_add opaque_sentinel_add") { return T_FAIL }
+    if not a_contains(map, "preserved main entry") { return T_FAIL }
+    if not a_contains(map, "preserved shared_word spelling-shared") { return T_FAIL }
+    if not a_not_contains(map, "kkkkkkkk") { return T_FAIL }
+    return T_PASS
+}
+
+function check_keep_and_refusals() -> i32 {
+    if not a_true("setup", setup()) { return T_FAIL }
+    let argv: ptr<ProcStrs> = sl_of2(t_root() + "/flow", "compile")
+    sl_push2(argv, "--symbol-key", key())
+    sl_push2(argv, "--keep-symbol", "opaque_sentinel_add")
+    sl_push(argv, source())
+    let c: ptr<ProcCmd> = t_cmd(argv)
+    proc_env(c, "FLOW_BUILD_ROOT", t_work() + "/keep")
+    if not a_eq_int(t_run(c), 0, "keep build") { return T_FAIL }
+    if not a_contains(c_of("keep"), "opaque_sentinel_add") { return T_FAIL }
+    if not a_true("short key", write_text(t_work() + "/short", "abc")) { return T_FAIL }
+    if not a_true("short key refused", compile("bad", "--symbol-key", t_work() + "/short") != 0) { return T_FAIL }
+    if not a_true("missing key refused", compile("bad", "--symbol-key", t_work() + "/nokey") != 0) { return T_FAIL }
+    return T_PASS
+}
+
+# The MLIR text takes the same names as the C.
+function check_mlir() -> i32 {
+    if not a_true("setup", setup()) { return T_FAIL }
+    let mut bin: string = env("FLOWC_BIN")
+    if s_len(bin) == 0 {
+        let a: ptr<ProcStrs> = sl_of3(t_root() + "/flow", "tool", "compiler/scripts/ensure_flowc.flow")
+        bin = capture(cmd(a))
+    }
+    if not is_abs(bin) {
+        bin = t_root() + "/" + bin
+    }
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(bin))
+    proc_env(c, "FLOWC_EMIT", "mlir")
+    proc_env(c, "FLOWC_BUNDLE", "1")
+    proc_env(c, "FLOWC_DIR", t_root())
+    proc_env(c, "FLOWC_IN", source())
+    proc_env(c, "FLOWC_OUT", t_work() + "/secret.mlir")
+    proc_env(c, "FLOWC_SYMBOL_KEY", key())
+    if not a_eq_int(t_run(c), 0, "mlir emit") { t_cat(t_out()) t_cat(t_err()) return T_FAIL }
+    let text: string = read_text(t_work() + "/secret.mlir")
+    if not a_contains(text, "@" + ADD_NAME) { return T_FAIL }
+    if not a_contains(text, "@" + PICK_NAME) { return T_FAIL }
+    if not a_not_contains(text, "@opaque_sentinel") { return T_FAIL }
+    return T_PASS
+}
+
+function check_strip() -> i32 {
+    if t_need("nm strip") != 0 { return T_SKIP }
+    if not a_true("setup", setup()) { return T_FAIL }
+    if not a_eq_int(compile("strip", "--strip", ""), 0, "stripped build") { t_cat(t_err()) return T_FAIL }
+    let exe: string = t_work() + "/strip/secret"
+    if not a_contains(capture(cmd(sl_of2("nm", exe + ".unstripped"))), "opaque_sentinel") { return T_SKIP }
+    if not a_not_contains(capture(cmd(sl_of2("nm", exe))), "opaque_sentinel") { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("symbol_opaque")
+    t_start()
+    t_end("names", check_names())
+    t_start()
+    t_end("keep_and_refusals", check_keep_and_refusals())
+    t_start()
+    t_end("mlir", check_mlir())
+    t_start()
+    t_end("strip", check_strip())
+    t_done()
+    return 0
+}

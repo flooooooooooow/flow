@@ -136,6 +136,19 @@ function check_profile_guided() -> i32 {
     return T_PASS
 }
 
+# The MLIR builds are candidates where the MLIR tools are (#2502).
+function check_mlir_candidate() -> i32 {
+    if not a_true("source written", write_text(source(), PROGRAM)) { return T_FAIL }
+    if not a_eq_int(compile(true, "O2=100,mlir=50", "", "", ""), 0, "tune") { return T_FAIL }
+    if said("mlir: skipped") {
+        return t_skip("no MLIR tools here")
+    }
+    if not a_true("mlir wins", said("Tuned: mlir")) { return T_FAIL }
+    if not a_eq_int(compile(false, "", "", "", ""), 0, "mlir compile") { return T_FAIL }
+    if not a_true("record followed", said("Tuned build: mlir")) { return T_FAIL }
+    return T_PASS
+}
+
 function main() -> i32 {
     t_begin("compile_tune")
     t_start()
@@ -152,6 +165,8 @@ function main() -> i32 {
     t_end("default_kept_unless_clearly_ahead", check_default_kept_unless_clearly_ahead())
     t_start()
     t_end("profile_guided", check_profile_guided())
+    t_start()
+    t_end("mlir_candidate", check_mlir_candidate())
     t_done()
     return 0
 }

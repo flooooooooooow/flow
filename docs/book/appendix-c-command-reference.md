@@ -27,15 +27,19 @@ applicable.
 flow compile --tune program.flow -- input.txt
 ```
 
-This builds the program four ways, runs each with the arguments after `--`,
-and remembers the fastest. The candidates are `-O2` (the default), `-O3`,
-`-O3` for the native processor, and a `-O2` build guided by a profile of one
-run. The profile-guided build needs clang and `llvm-profdata`. The MLIR
-transform schedules are not tried, and `--tune` works with the C backend only.
+This builds the program up to six ways, runs each with the arguments after
+`--`, and remembers the fastest. The candidates are `-O2` (the default), `-O3`,
+`-O3` for the native processor, a `-O2` build guided by a profile of one run,
+and the MLIR backend without and with loop tiling (`mlir`, `mlir-tile`, tile
+size 32). The profile-guided build needs clang and `llvm-profdata`, and the
+MLIR builds need the MLIR tools. A candidate that does not build is skipped.
+`--tune` starts from the C backend.
 
 A candidate whose stdout or exit status differs from the default build's is
 refused. The candidates run in turn over five rounds. The default stays unless
-another is at least 3% and 3 ms faster by median and faster in four rounds.
+another is at least 3% faster by median and faster in four rounds, by at least
+3 ms or a million cycles. Cycles are counted with `/usr/bin/time -l` on macOS
+and `perf stat` on Linux; a host with neither is timed in milliseconds.
 The program runs many times, so it must be safe to run again.
 
 The choice is written to `build/tune`, keyed by the generated C and by the

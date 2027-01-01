@@ -1,0 +1,810 @@
+# @module flowc.emitted_names
+# @means  Opaque emitted names (#1980), off unless FLOWC_SYMBOL_KEY names a
+#         key file. One table, built from the declarations of the program's
+#         sources, renames the function symbols of the finished C or MLIR
+#         text. Design and limits: docs/design/symbol-obfuscation.md.
+#
+# An emitted name is `fz_` and 128 bits of HMAC-SHA-256(key, identity), where
+# identity is the module prefix, the function name and, for an overload, its
+# parameter types. C and MLIR spell some overloads differently and share the
+# identity, so they share the name.
+#
+# A declaration keeps its name when C or a person may need it (extern, main,
+# @flow_api, flow_ and __ names, C library names, FLOWC_SYMBOL_KEEP), when it
+# is generic, or when the same spelling also names something else (a local, a
+# field, a type). The map says which and why.
+
+import .ast { AstArena, AST_NONE, AST_FN, AST_CALL, AST_IDENT, AST_TYPE, AST_EXPORT }
+import .parser { flowc_parser_new, flowc_parser_free, flowc_parse_program, Parser }
+import .fileio { flowc_read_file, flowc_write_file, flowc_src_cap, flowc_ast_cap }
+import .resolve { flowc_resolve_gather, flowc_resolve_project_root, flowc_resolve_dirname, flowc_expand_all_in_place }
+import .cgen { flowc_cgen_is_libc_symbol, flowc_cgen_is_flow_api }
+
+extern {
+    function getenv(name: string) -> string
+    function puts(s: string) -> i32
+    function printf(fmt: string, ...) -> i32
+    function malloc(size: i64) -> ptr<void>
+    function free(p: ptr<void>)
+    function strlen(s: string) -> i64
+    function memcpy(dst: ptr<u8>, src: ptr<u8>, n: i64) -> ptr<u8>
+}
+
+const EN_POOL: i32 = 4194304
+const EN_MAX: i32 = 65536
+const EN_SLOTS: i32 = 131072
+const EN_PATHS: i32 = 128
+const EN_PATH: i32 = 256
+const EN_TEXT: i32 = 4096
+const EN_MAP: i32 = 4194304
+
+const EN_EXTERN: i32 = 1
+const EN_MAIN: i32 = 2
+const EN_FLOW_API: i32 = 3
+const EN_RUNTIME: i32 = 4
+const EN_LIBC: i32 = 5
+const EN_GENERIC: i32 = 6
+const EN_KEPT: i32 = 7
+const EN_SHARED: i32 = 8
+
+# A string set with one i32 value per key. Keys live in a shared pool.
+struct EnSet {
+    slots: ptr<i32>,
+    off: ptr<i32>,
+    size: ptr<i32>,
+    val: ptr<i32>,
+    n: i32
+}
+
+struct EnState {
+    pool: ptr<u8>,
+    used: i32,
+    err: i32,
+    # spelling -> why it keeps its name
+    keep: EnSet,
+    # function name -> definitions seen, less one
+    defs: EnSet,
+    # emitted spelling (unprefixed) -> pool offset of its identity
+    syms: EnSet,
+    # emitted token -> pool offset of its opaque name
+    done: EnSet,
+    # fz_ tokens of the input and names handed out
+    taken: EnSet,
+    key: ptr<u8>,
+    key_len: i32,
+    map: ptr<u8>,
+    map_len: i32,
+    # definitions, as pool offsets: name, C spelling, MLIR spelling
+    dn: ptr<i32>,
+    dc: ptr<i32>,
+    dm: ptr<i32>,
+    ndef: i32
+}
+
+# ---------------------------------------------------------------------------
+# SHA-256 and HMAC (FIPS 180-4, RFC 2104). The runtime's copy in
+# lib/runtime/crypto.flow links a random source the compiler has no use for.
+# ---------------------------------------------------------------------------
+
+function en_rotr(x: u32, n: u32) -> u32 {
+    return (x >> n) | (x << (32 - n))
+}
+
+function en_block(state: ptr<u32>, block: ptr<u8>) {
+    let k: array<u32, 64> = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ]
+    let kp: ptr<u32> = k
+    let m: ptr<u32> = malloc(256) as ptr<u32>
+    let mut i: i32 = 0
+    while i < 16 {
+        let j: i32 = i * 4
+        m[i] = ((block[j] as u32) << 24) | ((block[j + 1] as u32) << 16)
+              | ((block[j + 2] as u32) << 8) | (block[j + 3] as u32)
+        i = i + 1
+    }
+    while i < 64 {
+        let s0: u32 = en_rotr(m[i - 15], 7) ^ en_rotr(m[i - 15], 18) ^ (m[i - 15] >> 3)
+        let s1: u32 = en_rotr(m[i - 2], 17) ^ en_rotr(m[i - 2], 19) ^ (m[i - 2] >> 10)
+        m[i] = s1 + m[i - 7] + s0 + m[i - 16]
+        i = i + 1
+    }
+    let mut a: u32 = state[0]
+    let mut b: u32 = state[1]
+    let mut c: u32 = state[2]
+    let mut d: u32 = state[3]
+    let mut e: u32 = state[4]
+    let mut f: u32 = state[5]
+    let mut g: u32 = state[6]
+    let mut h: u32 = state[7]
+    i = 0
+    while i < 64 {
+        let big1: u32 = en_rotr(e, 6) ^ en_rotr(e, 11) ^ en_rotr(e, 25)
+        let ch: u32 = (e & f) ^ ((e ^ 0xffffffff) & g)
+        let t1: u32 = h + big1 + ch + kp[i] + m[i]
+        let big0: u32 = en_rotr(a, 2) ^ en_rotr(a, 13) ^ en_rotr(a, 22)
+        let maj: u32 = (a & b) ^ (a & c) ^ (b & c)
+        let t2: u32 = big0 + maj
+        h = g
+        g = f
+        f = e
+        e = d + t1
+        d = c
+        c = b
+        b = a
+        a = t1 + t2
+        i = i + 1
+    }
+    state[0] = state[0] + a
+    state[1] = state[1] + b
+    state[2] = state[2] + c
+    state[3] = state[3] + d
+    state[4] = state[4] + e
+    state[5] = state[5] + f
+    state[6] = state[6] + g
+    state[7] = state[7] + h
+    free(m as ptr<void>)
+}
+
+function en_sha256(data: ptr<u8>, len: i32, out: ptr<u8>) {
+    let h0: array<u32, 8> = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    ]
+    let state: ptr<u32> = h0
+    let mut at: i32 = 0
+    while len - at >= 64 {
+        en_block(state, data + at)
+        at = at + 64
+    }
+    let tail: ptr<u8> = malloc(128)
+    let mut i: i32 = 0
+    while i < 128 {
+        tail[i] = 0
+        i = i + 1
+    }
+    let rest: i32 = len - at
+    i = 0
+    while i < rest {
+        tail[i] = data[at + i]
+        i = i + 1
+    }
+    tail[rest] = 128
+    let total: i32 = if rest >= 56 { 128 } else { 64 }
+    let bits: i64 = (len as i64) * 8
+    i = 0
+    while i < 8 {
+        tail[total - 1 - i] = ((bits >> (8 * i)) & 255) as u8
+        i = i + 1
+    }
+    en_block(state, tail)
+    if total == 128 {
+        en_block(state, tail + 64)
+    }
+    i = 0
+    while i < 32 {
+        out[i] = ((state[i / 4] >> ((24 - 8 * (i % 4)) as u32)) & 255) as u8
+        i = i + 1
+    }
+    free(tail as ptr<void>)
+}
+
+# HMAC-SHA-256 of `data` under `key`, 32 bytes into `out`.
+function en_hmac(key: ptr<u8>, key_len: i32, data: ptr<u8>, len: i32, out: ptr<u8>) {
+    let k: ptr<u8> = malloc(64)
+    let inner: ptr<u8> = malloc((64 + len) as i64)
+    let outer: ptr<u8> = malloc(96)
+    let mut i: i32 = 0
+    while i < 64 {
+        k[i] = 0
+        i = i + 1
+    }
+    if key_len > 64 {
+        en_sha256(key, key_len, k)
+    } else {
+        i = 0
+        while i < key_len {
+            k[i] = key[i]
+            i = i + 1
+        }
+    }
+    i = 0
+    while i < 64 {
+        inner[i] = k[i] ^ 54
+        outer[i] = k[i] ^ 92
+        i = i + 1
+    }
+    i = 0
+    while i < len {
+        inner[64 + i] = data[i]
+        i = i + 1
+    }
+    en_sha256(inner, 64 + len, outer + 64)
+    en_sha256(outer, 96, out)
+    free(k as ptr<void>)
+    free(inner as ptr<void>)
+    free(outer as ptr<void>)
+}
+
+# ---------------------------------------------------------------------------
+# Sets
+# ---------------------------------------------------------------------------
+
+function en_ints(n: i32, fill: i32) -> ptr<i32> {
+    let p: ptr<i32> = malloc((n * 4) as i64) as ptr<i32>
+    let mut i: i32 = 0
+    while i < n {
+        p[i] = fill
+        i = i + 1
+    }
+    return p
+}
+
+function en_set() -> EnSet {
+    return EnSet { slots: en_ints(EN_SLOTS, -1), off: en_ints(EN_MAX, 0), size: en_ints(EN_MAX, 0), val: en_ints(EN_MAX, 0), n: 0 }
+}
+
+# Copy s[0..n) and a NUL into the pool; its offset.
+function en_store(st: ptr<EnState>, s: ptr<u8>, n: i32) -> i32 {
+    if st[0].used + n + 1 >= EN_POOL {
+        st[0].err = 1
+        return 0
+    }
+    let at: i32 = st[0].used
+    let mut i: i32 = 0
+    while i < n {
+        st[0].pool[at + i] = s[i]
+        i = i + 1
+    }
+    st[0].pool[at + n] = 0
+    st[0].used = at + n + 1
+    return at
+}
+
+function en_len(st: ptr<EnState>, at: i32) -> i32 {
+    return strlen((st[0].pool + at) as string) as i32
+}
+
+# The entry of s[0..n) in `set`; -1 when absent and `add` is 0.
+function en_find(st: ptr<EnState>, set: ptr<EnSet>, s: ptr<u8>, n: i32, add: i32) -> i32 {
+    let mut h: u32 = 2166136261
+    let mut i: i32 = 0
+    while i < n {
+        h = (h ^ (s[i] as u32)) * 16777619
+        i = i + 1
+    }
+    let mut slot: i32 = (h % (EN_SLOTS as u32)) as i32
+    while set[0].slots[slot] >= 0 {
+        let e: i32 = set[0].slots[slot]
+        if set[0].size[e] == n {
+            let mut same: bool = true
+            i = 0
+            while same and i < n {
+                same = st[0].pool[set[0].off[e] + i] == s[i]
+                i = i + 1
+            }
+            if same {
+                return e
+            }
+        }
+        slot = (slot + 1) % EN_SLOTS
+    }
+    if add == 0 {
+        return -1
+    }
+    if set[0].n >= EN_MAX {
+        st[0].err = 1
+        return -1
+    }
+    let e: i32 = set[0].n
+    set[0].n = e + 1
+    set[0].off[e] = en_store(st, s, n)
+    set[0].size[e] = n
+    set[0].val[e] = -1
+    set[0].slots[slot] = e
+    return e
+}
+
+# ---------------------------------------------------------------------------
+# The declarations
+# ---------------------------------------------------------------------------
+
+function en_mark(st: ptr<EnState>, s: ptr<u8>, n: i32, why: i32) {
+    let e: i32 = en_find(st, &st[0].keep, s, n, 1)
+    if e >= 0 and (st[0].keep.val[e] < 0 or why < st[0].keep.val[e]) {
+        st[0].keep.val[e] = why
+    }
+}
+
+function en_ident_char(c: u8) -> bool {
+    return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95
+}
+
+function en_starts(s: ptr<u8>, n: i32, prefix: string) -> bool {
+    let m: i32 = strlen(prefix) as i32
+    if n < m {
+        return false
+    }
+    let p: ptr<u8> = prefix as ptr<u8>
+    let mut i: i32 = 0
+    while i < m {
+        if s[i] != p[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+# The pool offset of function `f`'s spelling. `mlir` takes each parameter's
+# whole type text with other bytes as `_`, as mlg_put_fn_sym does; else the
+# type's name span, as flowc_cgen_put_mangled_fn does.
+function en_mangled(st: ptr<EnState>, arena: AstArena, src: ptr<u8>, f: i32, mlir: bool) -> i32 {
+    let buf: ptr<u8> = malloc(EN_TEXT as i64)
+    let mut n: i32 = 0
+    let mut i: i32 = arena.nodes[f].name_start
+    while i < arena.nodes[f].name_end and n < EN_TEXT - 2 {
+        buf[n] = src[i]
+        n = n + 1
+        i = i + 1
+    }
+    let mut p: i32 = arena.nodes[f].a
+    while p != AST_NONE {
+        let t: i32 = arena.nodes[p].a
+        if t != AST_NONE and n < EN_TEXT - 2 {
+            buf[n] = 95
+            n = n + 1
+            i = if mlir { arena.nodes[t].start } else { arena.nodes[t].name_start }
+            let end: i32 = if mlir { arena.nodes[t].end } else { arena.nodes[t].name_end }
+            while i < end and n < EN_TEXT - 2 {
+                let c: u8 = src[i]
+                if not mlir or en_ident_char(c) {
+                    buf[n] = c
+                    n = n + 1
+                } elif c != 32 {
+                    buf[n] = 95
+                    n = n + 1
+                }
+                i = i + 1
+            }
+        }
+        p = arena.nodes[p].next
+    }
+    let at: i32 = en_store(st, buf, n)
+    free(buf as ptr<void>)
+    return at
+}
+
+function en_module(st: ptr<EnState>, path: string) -> i32 {
+    let cap: i32 = flowc_src_cap(path, 1048576)
+    let src: ptr<u8> = malloc(cap as i64)
+    let mut n: i32 = flowc_read_file(path, src, cap - 1)
+    if n < 0 {
+        free(src as ptr<void>)
+        return 1
+    }
+    src[n] = 0
+    n = flowc_expand_all_in_place(src, n, cap)
+    if n < 0 {
+        free(src as ptr<void>)
+        return 1
+    }
+    let mut p: Parser = flowc_parser_new(src, n, flowc_ast_cap(n, 262144))
+    let root: i32 = flowc_parse_program(&p)
+    if root < 0 or p.err != 0 {
+        flowc_parser_free(p)
+        free(src as ptr<void>)
+        return 1
+    }
+    let arena: AstArena = p.arena
+    let mut id: i32 = 0
+    while id < arena.len {
+        let kind: i32 = arena.nodes[id].kind
+        let ns: i32 = arena.nodes[id].name_start
+        let ne: i32 = arena.nodes[id].name_end
+        if ns >= 0 and ne > ns and ne <= n {
+            let name: ptr<u8> = src + ns
+            let len: i32 = ne - ns
+            if kind == AST_FN {
+                let e: i32 = en_find(st, &st[0].defs, name, len, 1)
+                if arena.nodes[id].c == AST_NONE {
+                    en_mark(st, name, len, EN_EXTERN)
+                } elif len == 4 and en_starts(name, len, "main") {
+                    en_mark(st, name, len, EN_MAIN)
+                } elif flowc_cgen_is_flow_api(arena, src, id) == 1 {
+                    en_mark(st, name, len, EN_FLOW_API)
+                } elif en_starts(name, len, "flow_") or en_starts(name, len, "__") {
+                    en_mark(st, name, len, EN_RUNTIME)
+                } elif flowc_cgen_is_libc_symbol(src, ns, ne) == 1 {
+                    en_mark(st, name, len, EN_LIBC)
+                } elif arena.nodes[id].ival != 0 {
+                    en_mark(st, name, len, EN_GENERIC)
+                } elif e >= 0 and st[0].ndef < EN_MAX {
+                    st[0].defs.val[e] = st[0].defs.val[e] + 1
+                    let d: i32 = st[0].ndef
+                    st[0].dn[d] = st[0].defs.off[e]
+                    st[0].dc[d] = en_mangled(st, arena, src, id, false)
+                    st[0].dm[d] = en_mangled(st, arena, src, id, true)
+                    st[0].ndef = d + 1
+                }
+            } elif kind != AST_CALL and kind != AST_IDENT and kind != AST_EXPORT {
+                en_mark(st, name, len, EN_SHARED)
+            }
+        }
+        id = id + 1
+    }
+    flowc_parser_free(p)
+    free(src as ptr<void>)
+    return 0
+}
+
+# The names every module defines, then the spellings each one is emitted as.
+function en_collect(st: ptr<EnState>, in_path: string) -> i32 {
+    let mut dir: string = getenv("FLOWC_DIR")
+    if dir as ptr<u8> == null or strlen(dir) == 0 {
+        dir = getenv("FLOWC_ROOT")
+    }
+    let dir_buf: ptr<u8> = malloc(EN_PATH as i64)
+    if dir as ptr<u8> == null or strlen(dir) == 0 {
+        dir = if flowc_resolve_dirname(in_path, dir_buf, EN_PATH) > 0 { dir_buf as string } else { "." }
+    }
+    let project: ptr<u8> = malloc(EN_PATH as i64)
+    let _pl: i32 = flowc_resolve_project_root(in_path, project, EN_PATH)
+    let paths: ptr<u8> = malloc((EN_PATHS * EN_PATH) as i64)
+    let mut i: i32 = 0
+    while i < EN_PATHS * EN_PATH {
+        paths[i] = 0
+        i = i + 1
+    }
+    let n: i32 = flowc_resolve_gather(in_path, dir, project as string, paths)
+    if n <= 0 {
+        return 1
+    }
+    i = 0
+    while i < n {
+        if en_module(st, (paths + i * EN_PATH) as string) != 0 {
+            printf("flowc symbols: cannot read %s\n", (paths + i * EN_PATH) as string)
+            return 1
+        }
+        i = i + 1
+    }
+    # The bare name first, so a function wins over another's overload spelling.
+    i = 0
+    while i < st[0].ndef {
+        let name: i32 = st[0].dn[i]
+        let e: i32 = en_find(st, &st[0].syms, st[0].pool + name, en_len(st, name), 1)
+        if e >= 0 {
+            st[0].syms.val[e] = name
+        }
+        i = i + 1
+    }
+    i = 0
+    while i < st[0].ndef {
+        let name: i32 = st[0].dn[i]
+        let d: i32 = en_find(st, &st[0].defs, st[0].pool + name, en_len(st, name), 0)
+        if d >= 0 and st[0].defs.val[d] >= 1 {
+            let spell: array<i32, 2> = [st[0].dc[i], st[0].dm[i]]
+            for k in 0..2 {
+                let s: i32 = spell[k]
+                let e: i32 = en_find(st, &st[0].syms, st[0].pool + s, en_len(st, s), 1)
+                if e >= 0 and st[0].syms.val[e] < 0 {
+                    # Both spellings carry the MLIR one as identity.
+                    st[0].syms.val[e] = st[0].dm[i]
+                }
+            }
+        }
+        i = i + 1
+    }
+    return st[0].err
+}
+
+function en_keep_list(st: ptr<EnState>, list: string) {
+    let p: ptr<u8> = list as ptr<u8>
+    if p == null {
+        return
+    }
+    let mut i: i32 = 0
+    let mut from: i32 = 0
+    while i <= strlen(list) as i32 {
+        if p[i] == 44 or p[i] == 0 {
+            if i > from {
+                en_mark(st, p + from, i - from, EN_KEPT)
+            }
+            from = i + 1
+        }
+        i = i + 1
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Renaming
+# ---------------------------------------------------------------------------
+
+# The bytes of `__flowc_m<i>_`, `__flowc_fnadapt_` or `__flowc_na_` before
+# the function's own spelling in s[0..n).
+function en_prefix(s: ptr<u8>, n: i32) -> i32 {
+    if en_starts(s, n, "__flowc_fnadapt_") {
+        return 16
+    }
+    if en_starts(s, n, "__flowc_na_") {
+        return 11
+    }
+    if en_starts(s, n, "__flowc_m") {
+        let mut i: i32 = 9
+        while i < n and s[i] >= 48 and s[i] <= 57 {
+            i = i + 1
+        }
+        if i > 9 and i < n and s[i] == 95 {
+            return i + 1
+        }
+    }
+    return 0
+}
+
+function en_put(st: ptr<EnState>, text: string) {
+    let n: i32 = strlen(text) as i32
+    if st[0].map_len + n >= EN_MAP {
+        st[0].err = 1
+        return
+    }
+    let _m: ptr<u8> = memcpy(st[0].map + st[0].map_len, text as ptr<u8>, n as i64)
+    st[0].map_len = st[0].map_len + n
+}
+
+# The pool offset of the opaque name for the token s[0..n), or -1 to keep it.
+function en_rename(st: ptr<EnState>, s: ptr<u8>, n: i32) -> i32 {
+    let seen: i32 = en_find(st, &st[0].done, s, n, 0)
+    if seen >= 0 {
+        return st[0].done.val[seen]
+    }
+    let cut: i32 = en_prefix(s, n)
+    let core: ptr<u8> = s + cut
+    let e: i32 = en_find(st, &st[0].syms, core, n - cut, 0)
+    if e < 0 {
+        return -1
+    }
+    let ident: i32 = st[0].syms.val[e]
+    # The function name the identity starts with decides whether it is kept.
+    let mut i: i32 = 0
+    while i < st[0].ndef and st[0].dm[i] != ident and st[0].dn[i] != ident {
+        i = i + 1
+    }
+    let name: i32 = if i < st[0].ndef { st[0].dn[i] } else { ident }
+    let k: i32 = en_find(st, &st[0].keep, st[0].pool + name, en_len(st, name), 0)
+    if k >= 0 {
+        return -1
+    }
+    let msg: ptr<u8> = malloc((EN_TEXT * 2) as i64)
+    let head: string = "flow-symbol-v1\nfn\n"
+    let mut len: i32 = strlen(head) as i32
+    let _a: ptr<u8> = memcpy(msg, head as ptr<u8>, len as i64)
+    let _b: ptr<u8> = memcpy(msg + len, s, cut as i64)
+    len = len + cut
+    let il: i32 = en_len(st, ident)
+    let _c: ptr<u8> = memcpy(msg + len, st[0].pool + ident, il as i64)
+    len = len + il
+    let mac: ptr<u8> = malloc(32)
+    en_hmac(st[0].key, st[0].key_len, msg, len, mac)
+    let out: ptr<u8> = malloc(40)
+    let hex: ptr<u8> = "0123456789abcdef" as ptr<u8>
+    out[0] = 102
+    out[1] = 122
+    out[2] = 95
+    i = 0
+    while i < 16 {
+        out[3 + i * 2] = hex[(mac[i] / 16) as i32]
+        out[4 + i * 2] = hex[(mac[i] % 16) as i32]
+        i = i + 1
+    }
+    out[35] = 0
+    let t: i32 = en_find(st, &st[0].taken, out, 35, 1)
+    if t >= 0 and st[0].taken.val[t] >= 0 {
+        printf("flowc symbols: name collision on %s\n", out as string)
+        st[0].err = 1
+    }
+    if t >= 0 {
+        st[0].taken.val[t] = 1
+    }
+    let d: i32 = en_find(st, &st[0].done, s, n, 1)
+    let mut at: i32 = -1
+    if d >= 0 and t >= 0 {
+        at = st[0].taken.off[t]
+        st[0].done.val[d] = at
+        en_put(st, "renamed ")
+        en_put(st, out as string)
+        en_put(st, " fn ")
+        en_put(st, (st[0].pool + st[0].done.off[d]) as string)
+        en_put(st, " ")
+        en_put(st, (st[0].pool + ident) as string)
+        en_put(st, "\n")
+    }
+    free(msg as ptr<void>)
+    free(mac as ptr<void>)
+    free(out as ptr<void>)
+    return at
+}
+
+# Copy the emitted text src[0..n) into dst, renaming. With `dst` null it only
+# records the input's fz_ tokens. Strings and comments are copied as they
+# are. MLIR renames `@symbol` references; C renames identifiers that are not
+# member names and not in an #include line. Returns the length, or -1.
+function en_scan(st: ptr<EnState>, src: ptr<u8>, n: i32, dst: ptr<u8>, cap: i32, mlir: bool) -> i32 {
+    let mut i: i32 = 0
+    let mut o: i32 = 0
+    # The last two bytes of code before the current token.
+    let mut prev: u8 = 0
+    let mut before: u8 = 0
+    while i < n {
+        let c: u8 = src[i]
+        let next: u8 = if i + 1 < n { src[i + 1] } else { 0 }
+        let mut end: i32 = i + 1
+        let mut token: bool = false
+        if c == 34 or (c == 39 and not mlir) {
+            while end < n and src[end] != c {
+                end = end + (if src[end] == 92 { 2 } else { 1 })
+            }
+            end = end + 1
+        } elif c == 47 and next == 47 {
+            while end < n and src[end] != 10 {
+                end = end + 1
+            }
+        } elif c == 47 and next == 42 and not mlir {
+            end = i + 2
+            while end + 1 < n and not (src[end] == 42 and src[end + 1] == 47) {
+                end = end + 1
+            }
+            end = end + 2
+        } elif c == 35 and not mlir and en_starts(src + i, n - i, "#include") {
+            while end < n and src[end] != 10 {
+                end = end + 1
+            }
+        } elif en_ident_char(c) {
+            while end < n and en_ident_char(src[end]) {
+                end = end + 1
+            }
+            token = c < 48 or c > 57
+        }
+        if end > n {
+            end = n
+        }
+        let len: i32 = end - i
+        let mut put: ptr<u8> = src + i
+        let mut put_len: i32 = len
+        if token {
+            if dst == null {
+                if len == 35 and en_starts(src + i, len, "fz_") {
+                    let _t: i32 = en_find(st, &st[0].taken, src + i, len, 1)
+                    if _t >= 0 {
+                        st[0].taken.val[_t] = 1
+                    }
+                }
+            } else {
+                let member: bool = prev == 46 or (prev == 62 and before == 45)
+                let wanted: bool = if mlir { prev == 64 } else { not member }
+                if wanted {
+                    let at: i32 = en_rename(st, src + i, len)
+                    if at >= 0 {
+                        put = st[0].pool + at
+                        put_len = 35
+                    }
+                }
+            }
+        }
+        if dst != null {
+            if o + put_len >= cap {
+                return -1
+            }
+            let _m: ptr<u8> = memcpy(dst + o, put, put_len as i64)
+        }
+        o = o + put_len
+        if c != 32 and c != 10 and c != 9 {
+            before = if token or len > 1 { 0 } else { prev }
+            prev = if token { 97 } else { c }
+        }
+        i = end
+    }
+    return o
+}
+
+function en_reason(why: i32) -> string {
+    if why == EN_MAIN {
+        return " entry\n"
+    }
+    if why == EN_FLOW_API {
+        return " flow_api\n"
+    }
+    if why == EN_RUNTIME {
+        return " runtime-prefix\n"
+    }
+    if why == EN_LIBC {
+        return " c-library-name\n"
+    }
+    if why == EN_GENERIC {
+        return " generic\n"
+    }
+    return " requested\n"
+}
+
+# 1 when the caller asked for opaque names.
+export function flowc_opaque_wanted() -> i32 {
+    let v: string = getenv("FLOWC_SYMBOL_KEY")
+    if v as ptr<u8> == null or strlen(v) == 0 {
+        return 0
+    }
+    return 1
+}
+
+# The emitted program text[0..n) of `in_path` with opaque names, in a new
+# buffer whose length goes to len[0]. Writes the private map to
+# FLOWC_SYMBOL_MAP, or beside `out_path`. Null, after saying why, on any
+# failure: a build that asked for opaque names never falls back.
+export function flowc_opaque_apply(in_path: string, out_path: string, text: ptr<u8>, n: i32, mlir: i32, len: ptr<i32>) -> ptr<u8> {
+    len[0] = 0
+    let key: ptr<u8> = malloc(4097)
+    let key_len: i32 = flowc_read_file(getenv("FLOWC_SYMBOL_KEY"), key, 4096)
+    if key_len < 32 {
+        puts("flowc symbols: FLOWC_SYMBOL_KEY must name a readable key file of at least 32 bytes")
+        return null
+    }
+    let mut map_path: string = getenv("FLOWC_SYMBOL_MAP")
+    let path_buf: ptr<u8> = malloc(EN_TEXT as i64)
+    if map_path as ptr<u8> == null or strlen(map_path) == 0 {
+        if out_path as ptr<u8> == null or strlen(out_path) + 16 >= EN_TEXT as i64 {
+            puts("flowc symbols: set FLOWC_OUT or FLOWC_SYMBOL_MAP so the name map has a place")
+            return null
+        }
+        let m: i32 = strlen(out_path) as i32
+        let _a: ptr<u8> = memcpy(path_buf, out_path as ptr<u8>, m as i64)
+        let _b: ptr<u8> = memcpy(path_buf + m, ".symbols.map" as ptr<u8>, 13)
+        map_path = path_buf as string
+    }
+    let mut st: EnState = EnState {
+        pool: malloc(EN_POOL as i64), used: 0, err: 0,
+        keep: en_set(), defs: en_set(), syms: en_set(), done: en_set(), taken: en_set(),
+        key: key, key_len: key_len, map: malloc(EN_MAP as i64), map_len: 0,
+        dn: en_ints(EN_MAX, 0), dc: en_ints(EN_MAX, 0), dm: en_ints(EN_MAX, 0), ndef: 0
+    }
+    let s: ptr<EnState> = &st
+    en_keep_list(s, getenv("FLOWC_SYMBOL_KEEP"))
+    let mut i: i32 = 0
+    if en_collect(s, in_path) != 0 {
+        puts("flowc symbols: cannot list the program's declarations")
+        return null
+    }
+    let cap: i32 = n * 4 + 65536
+    let out: ptr<u8> = malloc(cap as i64)
+    en_put(s, "flow-symbol-map 1\n")
+    let _seen: i32 = en_scan(s, text, n, null, 0, mlir == 1)
+    let m: i32 = en_scan(s, text, n, out, cap, mlir == 1)
+    i = 0
+    while i < st.keep.n {
+        let at: i32 = st.keep.off[i]
+        let why: i32 = st.keep.val[i]
+        if why != EN_SHARED and why != EN_EXTERN and en_find(s, &st.defs, st.pool + at, st.keep.size[i], 0) >= 0 {
+            en_put(s, "preserved ")
+            en_put(s, (st.pool + at) as string)
+            en_put(s, en_reason(why))
+        } elif why == EN_SHARED and en_find(s, &st.syms, st.pool + at, st.keep.size[i], 0) >= 0 {
+            en_put(s, "preserved ")
+            en_put(s, (st.pool + at) as string)
+            en_put(s, " spelling-shared\n")
+        }
+        i = i + 1
+    }
+    if m < 0 or st.err != 0 {
+        puts("flowc symbols: renaming failed (collision or a program too large)")
+        return null
+    }
+    if flowc_write_file(map_path, st.map, st.map_len) != 0 {
+        puts("flowc symbols: cannot write the name map")
+        return null
+    }
+    len[0] = m
+    return out
+}

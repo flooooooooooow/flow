@@ -2,11 +2,14 @@
 # @means  `flow compile --tune PROGRAM -- ARGS`: build the program a few ways,
 #         run each with ARGS, and remember the fastest for later builds.
 #
-# The candidates are -O2 (the default), -O3, -O3 for the native processor and
-# a profile-guided -O2. The MLIR transform schedules are not among them. A
-# candidate whose stdout or exit status differs from the default's is refused.
+# The candidates are -O2 (the default), -O3, -O3 for the native processor, a
+# profile-guided -O2, and the MLIR backend without and with loop tiling. A
+# candidate that does not build is skipped, and one whose stdout or exit status differs from the default's is refused.
 # The candidates run in turn over several rounds, and the default stays
 # unless another one is clearly ahead.
+#
+# Cycles are counted with `/usr/bin/time -l` on macOS and `perf stat` on
+# Linux. A host without either is timed in milliseconds.
 #
 # The record is build/tune/<C>-<machine>.tune, named by the checksum of the
 # generated C (which holds every Flow source) and of the machine and C
@@ -22,15 +25,19 @@
 import "tools/flow_cli/sys.flow"
 import "tools/flow_cli/toolchain.flow"
 import "tools/flow_cli/flowc_build.flow"
-import std.process { ProcCmd, ProcStrs, proc_now_ms }
+import "tools/flow_cli/mlir_tools.flow"
+import std.process { ProcCmd, ProcStrs, proc_arg, proc_now_ms }
 
 extern {
     function malloc(size: i64) -> ptr<void>
 }
 
 const TUNE_ROUNDS: i32 = 5
-const TUNE_CANDIDATES: i32 = 4
+const TUNE_CANDIDATES: i32 = 6
 const TUNE_PGO: i32 = 3
+const TUNE_MLIR: i32 = 4
+const TUNE_MLIR_TILE: i32 = 5
+const TUNE_TILE: string = "32"
 
 function tune_name(k: i32) -> string {
     if k == 1 {
@@ -41,6 +48,12 @@ function tune_name(k: i32) -> string {
     }
     if k == TUNE_PGO {
         return "pgo"
+    }
+    if k == TUNE_MLIR {
+        return "mlir"
+    }
+    if k == TUNE_MLIR_TILE {
+        return "mlir-tile"
     }
     return "O2"
 }
@@ -72,6 +85,11 @@ function tune_env(opt: string, base: string, extra: string) {
     env_set("FLOW_CFLAGS", flags)
 }
 
+# What an MLIR record was measured with, in the place of a profile.
+function tune_mlir_key() -> string {
+    return cksum_text(capture(cmd(sl_of2("mlir-opt", "--version"))))
+}
+
 # ---------------------------------------------------------------------------
 # The key of a record
 # ---------------------------------------------------------------------------
@@ -95,7 +113,7 @@ function tune_machine() -> string {
 
 function tune_flags_key() -> string {
     let mut all: string = cc_bin()
-    let names: ptr<ProcStrs> = s_words("FLOW_CFLAGS FLOW_LDFLAGS FLOW_SANITIZE FLOW_UBSAN FLOW_ASAN FLOW_TSAN FLOW_PROFILE FLOWC_NO_RUNTIME")
+    let names: ptr<ProcStrs> = s_words("FLOW_CFLAGS FLOW_LDFLAGS FLOW_SANITIZE FLOW_UBSAN FLOW_ASAN FLOW_TSAN FLOW_PROFILE FLOWC_NO_RUNTIME FLOWC_MLIR_TILE FLOWC_MLIR_AFFINE")
     let mut i: i32 = 0
     while i < sl_len(names) {
         all = all + "\n" + env(sl_get(names, i))
@@ -151,7 +169,10 @@ function tune_lookup(program: string, stem: string) -> i32 {
     }
     let mut k: i32 = 0
     while k < TUNE_CANDIDATES {
-        let used: string = if k == TUNE_PGO { profile } else { "-" }
+        let mut used: string = if k == TUNE_PGO { profile } else { "-" }
+        if k >= TUNE_MLIR {
+            used = tune_mlir_key()
+        }
         if s_eq(text, tune_record(program, tune_name(k), used)) {
             return k
         }
@@ -177,6 +198,12 @@ export function compile_tuned(program: string) -> i32 {
             warning("Ignoring the tune record " + stem + ".tune: it does not match this build")
         } else {
             info("Tuned build: " + tune_name(k) + " (FLOW_TUNE=0 ignores the record)")
+            if k >= TUNE_MLIR {
+                if k == TUNE_MLIR_TILE {
+                    env_set("FLOWC_MLIR_TILE", TUNE_TILE)
+                }
+                return compile_program_mlir(program)
+            }
             tune_env(tune_opt(k), env("FLOW_CFLAGS"), tune_cflags(k, stem + ".profdata"))
         }
     }
@@ -189,14 +216,76 @@ export function compile_tuned(program: string) -> i32 {
 
 struct TuneRun {
     status: i32
-    ms: i64
+    cost: i64
 }
 
-# Run `exe ARGS` with its stdout in `out_file`. A captured string would end at
+# The cycle counter of this host: "time", "perf" or "" for none.
+function tune_counter(work: string) -> string {
+    if s_len(env("FLOW_TUNE_TIMES")) > 0 {
+        return ""
+    }
+    let out: string = work + "/counter"
+    let kind: string = if s_eq(uname_s(), "Darwin") { "time" } else { "perf" }
+    let argv: ptr<ProcStrs> = tune_count_argv(kind, out)
+    sl_push(argv, "true")
+    let c: ptr<ProcCmd> = cmd(argv)
+    cmd_quiet_err(c)
+    if run(c) != 0 or tune_cycles(kind, out) <= 0 {
+        return ""
+    }
+    return kind
+}
+
+function tune_count_argv(kind: string, out: string) -> ptr<ProcStrs> {
+    if s_eq(kind, "time") {
+        let a: ptr<ProcStrs> = sl_of3("/usr/bin/time", "-l", "-o")
+        sl_push(a, out)
+        return a
+    }
+    if s_eq(kind, "perf") {
+        let a: ptr<ProcStrs> = sl_of3("perf", "stat", "-x,")
+        sl_push2(a, "-e", "cycles")
+        sl_push2(a, "-o", out)
+        return a
+    }
+    return sl_new()
+}
+
+# The count in the counter's report: the number that starts the line naming
+# cycles, or 0.
+function tune_cycles(kind: string, out: string) -> i64 {
+    let lines: ptr<ProcStrs> = s_split(read_text(out), 10)
+    let mark: string = if s_eq(kind, "time") { "cycles elapsed" } else { ",cycles" }
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let line: string = sl_get(lines, i)
+        i = i + 1
+        if not s_contains(line, mark) {
+            continue
+        }
+        let p: ptr<u8> = line as ptr<u8>
+        let mut j: i32 = 0
+        while p[j] == 32 or p[j] == 9 {
+            j = j + 1
+        }
+        let mut v: i64 = 0
+        while p[j] >= 48 and p[j] <= 57 {
+            v = v * 10 + (p[j] - 48) as i64
+            j = j + 1
+        }
+        return v
+    }
+    return 0
+}
+
+# Run `exe ARGS`, counting with `counter`, with its stdout in `out_file`. A captured string would end at
 # the first zero byte, so sh redirects the output and then execs.
-function tune_run(exe: string, args: ptr<ProcStrs>, name: string, out_file: string) -> TuneRun {
+function tune_run(exe: string, args: ptr<ProcStrs>, name: string, out_file: string, counter: string) -> TuneRun {
     let argv: ptr<ProcStrs> = sl_of3("sh", "-c", "exec \"$@\" > \"$0\"")
-    sl_push2(argv, out_file, exe)
+    sl_push(argv, out_file)
+    let report: string = out_file + ".count"
+    sl_extend(argv, tune_count_argv(counter, report))
+    sl_push(argv, exe)
     sl_extend(argv, args)
     let c: ptr<ProcCmd> = cmd(argv)
     cmd_env(c, "FLOW_TUNE_CANDIDATE", name)
@@ -204,7 +293,11 @@ function tune_run(exe: string, args: ptr<ProcStrs>, name: string, out_file: stri
     cmd_quiet_err(c)
     let start: i64 = proc_now_ms()
     let status: i32 = run(c)
-    return TuneRun { status: status, ms: proc_now_ms() - start }
+    let mut cost: i64 = proc_now_ms() - start
+    if s_len(counter) > 0 {
+        cost = tune_cycles(counter, report)
+    }
+    return TuneRun { status: status, cost: cost }
 }
 
 # The time FLOW_TUNE_TIMES gives `name`, or `measured`. A candidate the list
@@ -278,7 +371,7 @@ function tune_train(program: string, c_file: string, work: string, base: string,
         return false
     }
     env_set("LLVM_PROFILE_FILE", raw)
-    let _r: TuneRun = tune_run(exe, args, "train", work + "/train.out")
+    let _r: TuneRun = tune_run(exe, args, "train", work + "/train.out", "")
     env_unset("LLVM_PROFILE_FILE")
     let merge: ptr<ProcStrs> = sl_of3(tool, "merge", "-o")
     sl_push2(merge, profile, raw)
@@ -287,6 +380,24 @@ function tune_train(program: string, c_file: string, work: string, base: string,
         return false
     }
     return true
+}
+
+# Build the program with the MLIR backend under `work`; the executable, or
+# "" when it did not build.
+function tune_mlir_build(program: string, work: string, k: i32) -> string {
+    let dir: string = work + "/" + tune_name(k)
+    let c: ptr<ProcCmd> = cmd(sl_of3(root() + "/flow", "compile", "--backend=mlir"))
+    proc_arg(c, program)
+    cmd_env(c, "FLOW_BUILD_ROOT", dir)
+    if k == TUNE_MLIR_TILE {
+        cmd_env(c, "FLOWC_MLIR_TILE", TUNE_TILE)
+    }
+    cmd_quiet(c)
+    let exe: string = dir + "/" + path_stem(program, ".flow")
+    if run(c) != 0 or not is_exec(exe) {
+        return ""
+    }
+    return exe
 }
 
 # `flow compile --tune`.
@@ -321,6 +432,10 @@ export function tune_program(program: string, args: ptr<ProcStrs>) -> i32 {
     let ok: ptr<i32> = malloc((TUNE_CANDIDATES * 4) as i64) as ptr<i32>
     let times: ptr<i64> = malloc((TUNE_CANDIDATES * TUNE_ROUNDS * 8) as i64) as ptr<i64>
 
+    let exes: ptr<ProcStrs> = sl_new()
+    let counter: string = tune_counter(work)
+    info(if s_len(counter) > 0 { "Counting cycles with " + counter } else { "Timing in milliseconds" })
+
     # Build each candidate, run it once and hold its output to the default's.
     let want: string = work + "/want.out"
     let got: string = work + "/got.out"
@@ -330,11 +445,23 @@ export function tune_program(program: string, args: ptr<ProcStrs>) -> i32 {
         ok[k] = 0
         let c: i32 = k
         k = k + 1
+        sl_push(exes, work + "/" + tune_name(c))
         if c == TUNE_PGO and not tune_train(program, c_file, work, base, args, stem + ".profdata") {
             continue
         }
         tune_env(tune_opt(c), base, tune_cflags(c, stem + ".profdata"))
-        if flowc_link_c(c_file, work + "/" + tune_name(c), program) != 0 {
+        let mut built: bool = true
+        if c >= TUNE_MLIR {
+            tune_env(tune_opt(c), base, "")
+            let exe: string = tune_mlir_build(program, work, c)
+            built = s_len(exe) > 0
+            if built {
+                exes.items[c] = exe
+            }
+        } else {
+            built = flowc_link_c(c_file, sl_get(exes, c), program) == 0
+        }
+        if not built {
             if c == 0 {
                 return 1
             }
@@ -345,7 +472,7 @@ export function tune_program(program: string, args: ptr<ProcStrs>) -> i32 {
         if c == 0 {
             out_file = want
         }
-        let r: TuneRun = tune_run(work + "/" + tune_name(c), args, tune_name(c), out_file)
+        let r: TuneRun = tune_run(sl_get(exes, c), args, tune_name(c), out_file, counter)
         if c == 0 {
             if r.status >= 128 {
                 error("The program was stopped by a signal (status " + s_itoa(r.status) + "): nothing to tune")
@@ -375,7 +502,7 @@ export function tune_program(program: string, args: ptr<ProcStrs>) -> i32 {
             if ok[c] == 0 {
                 continue
             }
-            let r: TuneRun = tune_run(work + "/" + tune_name(c), args, tune_name(c), got)
+            let r: TuneRun = tune_run(sl_get(exes, c), args, tune_name(c), got, counter)
             if r.status != want_status or not same_bytes(got, want) {
                 if c == 0 {
                     error("The program's output changes from run to run: it cannot be tuned")
@@ -385,13 +512,14 @@ export function tune_program(program: string, args: ptr<ProcStrs>) -> i32 {
                 ok[c] = 0
                 continue
             }
-            times[c * TUNE_ROUNDS + round] = tune_time(tune_name(c), r.ms)
+            times[c * TUNE_ROUNDS + round] = tune_time(tune_name(c), r.cost)
         }
         round = round + 1
     }
 
-    # A winner is 3% and 3 ms ahead of the default by median, and ahead in
+    # A winner is 3% and 3 ms (or a million cycles) ahead by median, and in
     # all rounds but one.
+    let floor: i64 = if s_len(counter) > 0 { 1000000 } else { 3 }
     let def: i64 = tune_median(times, 0)
     let mut winner: i32 = 0
     let mut best: i64 = def
@@ -403,7 +531,11 @@ export function tune_program(program: string, args: ptr<ProcStrs>) -> i32 {
             continue
         }
         let m: i64 = tune_median(times, c)
-        info("  " + tune_name(c) + ": " + s_itoa(m as i32) + " ms")
+        if s_len(counter) > 0 {
+            info("  " + tune_name(c) + ": " + s_itoa((m / 1000) as i32) + " thousand cycles")
+        } else {
+            info("  " + tune_name(c) + ": " + s_itoa(m as i32) + " ms")
+        }
         let mut wins: i32 = 0
         let mut n: i32 = 0
         while n < TUNE_ROUNDS {
@@ -412,14 +544,17 @@ export function tune_program(program: string, args: ptr<ProcStrs>) -> i32 {
             }
             n = n + 1
         }
-        if m < best and def - m >= 3 and (def - m) * 100 >= def * 3 and wins >= TUNE_ROUNDS - 1 {
+        if m < best and def - m >= floor and (def - m) * 100 >= def * 3 and wins >= TUNE_ROUNDS - 1 {
             winner = c
             best = m
         }
     }
 
     let mut profile: string = "-"
-    if winner == TUNE_PGO {
+    if winner >= TUNE_MLIR {
+        profile = tune_mlir_key()
+        rm_f(stem + ".profdata")
+    } elif winner == TUNE_PGO {
         profile = cksum_key(sl_of1(stem + ".profdata"))
     } else {
         rm_f(stem + ".profdata")

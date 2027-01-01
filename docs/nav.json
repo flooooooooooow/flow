@@ -1129,6 +1129,7 @@
     "project/python-in-flow.md": "Maintainer material linked from project/README.md.",
     "design/mlir-in-flow.md": "Maintainer material linked from project/README.md.",
     "design/denotational-mlir.md": "Maintainer material linked from project/README.md.",
+    "design/symbol-obfuscation.md": "Maintainer material linked from project/README.md.",
     "design/gpu-cute-layout.md": "Maintainer material linked from project/README.md.",
     "design/representation-aware.md": "Maintainer material linked from project/README.md.",
     "project/tests-in-flow.md": "Maintainer material linked from project/README.md.",
