@@ -7,6 +7,8 @@
 extern {
     function clock() -> i64
     function printf(fmt: string, val: f64) -> i32
+    function malloc(bytes: i64) -> ptr<void>
+    function free(p: ptr<void>)
 }
 
 const CLOCKS_PER_SEC: i64 = 1000000
@@ -153,44 +155,11 @@ function main() -> i32 {
         println(N)
         println("====================================================")
         
-        # Allocate matrices
-        let A: array<f64, 262144> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-        let B: array<f64, 262144> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-        let C_naive: array<f64, 262144> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-        let C_tiled: array<f64, 262144> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-        
-        let A_ptr: ptr<f64> = A
-        let B_ptr: ptr<f64> = B
-        let C_naive_ptr: ptr<f64> = C_naive
-        let C_tiled_ptr: ptr<f64> = C_tiled
+        # Allocate matrices. Four of 512 by 512 do not fit on an 8 MiB stack.
+        let A: ptr<f64> = malloc(size as i64 * 8)
+        let B: ptr<f64> = malloc(size as i64 * 8)
+        let C_naive: ptr<f64> = malloc(size as i64 * 8)
+        let C_tiled: ptr<f64> = malloc(size as i64 * 8)
         
         # Initialize with some values
         for i in 0 to size {
@@ -200,9 +169,9 @@ function main() -> i32 {
         
         # Benchmark naive
         let start_naive: i64 = clock()
-        matmul_naive(A_ptr, B_ptr, C_naive_ptr, N, N, N)
+        matmul_naive(A, B, C_naive, N, N, N)
         let end_naive: i64 = clock()
-        let time_naive: f64 = (end_naive - start_naive) / CLOCKS_PER_SEC
+        let time_naive: f64 = (end_naive - start_naive) as f64 / CLOCKS_PER_SEC as f64
         let gflops_naive: f64 = calculate_gflops(N, N, N, time_naive)
         
         print("  Naive:    ")
@@ -213,9 +182,9 @@ function main() -> i32 {
         
         # Benchmark tiled
         let start_tiled: i64 = clock()
-        matmul_tiled(A_ptr, B_ptr, C_tiled_ptr, N, N, N, 32)
+        matmul_tiled(A, B, C_tiled, N, N, N, 32)
         let end_tiled: i64 = clock()
-        let time_tiled: f64 = (end_tiled - start_tiled) / CLOCKS_PER_SEC
+        let time_tiled: f64 = (end_tiled - start_tiled) as f64 / CLOCKS_PER_SEC as f64
         let gflops_tiled: f64 = calculate_gflops(N, N, N, time_tiled)
         
         print("  Tiled:    ")
@@ -225,12 +194,16 @@ function main() -> i32 {
         println(" GFLOPS")
         
         # Verify results match
-        let valid: i32 = verify_result(C_naive_ptr, C_tiled_ptr, size)
+        let valid: i32 = verify_result(C_naive, C_tiled, size)
         if valid == 1 {
             println("  ✓ Results verified")
         } else {
             println("  ✗ Results mismatch!")
         }
+        free(A)
+        free(B)
+        free(C_naive)
+        free(C_tiled)
         
         println("")
     }
