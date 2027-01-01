@@ -713,11 +713,17 @@ jobs:
   # job. Gated on the `goldens` filter, which `./flow tool ci_gating` holds
   # to everything these goldens read.
   flowc-goldens:
-    name: flowc goldens and MLIR (no Python)
+    name: flowc goldens (${{ matrix.part }}, no Python)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     needs: changes
     if: github.event_name != 'merge_group' && needs.changes.outputs.goldens == 'true'
+    # Two halves of about five minutes. In a row they were the longest job
+    # of a pull request that touches the compiler.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [commands, mlir]
     env:
       FLOW_GATE_JOBS: '4'
     steps:
@@ -725,39 +731,51 @@ jobs:
       - uses: ./.github/actions/flow-bin-cache
 
       - name: C output goldens (tests/cgen)
+        if: matrix.part == 'commands'
         run: ./flow tool tests/cgen/run.flow
 
       - name: flow check goldens (tests/check)
+        if: matrix.part == 'commands'
         run: ./flow tool tests/check/run.flow
 
       - name: flow python generator goldens (tests/pywheel)
+        if: matrix.part == 'commands'
         run: ./flow tool tests/pywheel/run.flow
 
       - name: Project test runner parity (flow test)
+        if: matrix.part == 'commands'
         run: ./flow tool compiler/scripts/parity_project_test.flow
 
       - name: Debug adapter parity (flow dap)
+        if: matrix.part == 'commands'
         run: ./flow tool compiler/scripts/parity_dap.flow
 
       - name: FIR-G goldens (flow fir-g)
+        if: matrix.part == 'commands'
         run: ./flow tool tests/fir/run.flow
 
       - name: flow run --json goldens (tools/run)
+        if: matrix.part == 'commands'
         run: ./flow tool tests/flow_run/run.flow
 
       - name: Package command goldens (init, publish, build, clean)
+        if: matrix.part == 'commands'
         run: ./flow tool scripts/check_pkg_commands.flow
 
       - name: Package dependency goldens (install, sync, add, search, info)
+        if: matrix.part == 'commands'
         run: ./flow tool scripts/check_pkg_parity.flow
 
       - name: GPU shader goldens (flow gpu)
+        if: matrix.part == 'commands'
         run: ./flow tool tests/gpu/run.flow
 
       - name: GPU and shader crossing pages
+        if: matrix.part == 'commands'
         run: ./flow tool tests/gpu/crossing.flow
 
       - uses: ./.github/actions/install-toolchain
+        if: matrix.part == 'mlir'
         with:
           mlir: 'true'
 
@@ -766,6 +784,7 @@ jobs:
       # fixtures must emit the same MLIR and, lowered with mlir-opt, print
       # the same output; recorded corpus programs must not regress.
       - name: MLIR emitter parity against goldens (no Python)
+        if: matrix.part == 'mlir'
         run: |
           mkdir -p /tmp/nopy-mlir
           printf '#!/bin/sh\necho "python invoked: $0 $*" >&2\nexit 127\n' > /tmp/nopy-mlir/python3
@@ -781,10 +800,12 @@ jobs:
       # compile-audio --mlir against the goldens recorded from the Python
       # MLIR stack; the runner stubs python itself.
       - name: MLIR command goldens (no Python)
+        if: matrix.part == 'mlir'
         run: timeout 20m ./flow tool tests/mlir_commands/run.flow
 
       # One-Shot Bufferization and destination-passing checks with mlir-opt.
       - name: MLIR bufferization boundary checks
+        if: matrix.part == 'mlir'
         run: ./flow tool tests/scripts/mlir_bufferize_boundary.flow
 
       # flow gpu-lower: the gpu dialect to SPIR-V, PTX and an AMDGPU code
@@ -792,6 +813,7 @@ jobs:
       # and skip here; tests/gpu_lower/cases.txt has the results on Apple
       # silicon.
       - name: GPU lowering pipeline (flow gpu-lower)
+        if: matrix.part == 'mlir'
         run: ./flow tool tests/gpu_lower/run.flow --require ptx,hsaco
 
   # The MLIR backend against the C backend, program by program. One shard job
@@ -918,7 +940,7 @@ jobs:
       - name: Flow tests (tests/scripts)
         run: |
           chmod +x ./flow compiler/scripts/*.sh
-          FLOW_BIO_JOBS=4 ./flow test-scripts --shards 4 --shard ${{ matrix.shard }}
+          FLOW_BIO_JOBS=4 ./flow test-scripts --jobs 2 --shards 4 --shard ${{ matrix.shard }}
 
   # Non-regression gates for the Flow ports. Each runs in golden mode against
   # outputs recorded from the Python reference, so it needs only a C
