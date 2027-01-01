@@ -1,4 +1,6 @@
 # Check one closed theorem declaration over explicitly typed bool parameters.
+# The body is `therefore C`, or `if A { therefore C }` where A is the
+# assumption. An assumption that admits no assignment is refuted.
 # Compare the compiler-extracted and independently reparsed obligations
 # before checking the canonical tree and evaluating it.
 import std.process { proc_argc, proc_argv }
@@ -29,7 +31,11 @@ function report_witness(source: ptr<u8>, names: ptr<BoolParamName>, count: i32, 
     return 1
 }
 
-function report_result(table: ptr<BoolTruthTable>, source: ptr<u8>, names: ptr<BoolParamName>, param_count: i32) -> i32 {
+function report_result(table: ptr<BoolTruthTable>, source: ptr<u8>, names: ptr<BoolParamName>, param_count: i32, guarded: bool) -> i32 {
+    if table.admitted == 0 {
+        let _vacuous: i32 = printf("refuted: vacuous assumption\n")
+        return 1
+    }
     let mut bits: i32 = 0
     while bits < table.assignment_count {
         if (table.words[bits / 64] & ((1 as u64) << (bits % 64))) == 0 {
@@ -37,7 +43,11 @@ function report_result(table: ptr<BoolTruthTable>, source: ptr<u8>, names: ptr<B
         }
         bits = bits + 1
     }
-    let _printed: i32 = printf("bounded: %d assignments\n", table.assignment_count)
+    if guarded {
+        let _guarded: i32 = printf("bounded: %d assignments, %d admitted\n", table.assignment_count, table.admitted)
+    } else {
+        let _printed: i32 = printf("bounded: %d assignments\n", table.assignment_count)
+    }
     return 0
 }
 
@@ -71,5 +81,5 @@ function main() -> i32 {
         !check_bool_obligation(&obligation, &table) {
         return unsupported()
     }
-    return report_result(&table, bytes.data, &names[0], obligation.param_count)
+    return report_result(&table, bytes.data, &names[0], obligation.param_count, obligation.guard_count > 0)
 }

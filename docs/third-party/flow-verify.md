@@ -150,12 +150,26 @@ first refuting assignment, with parameters in
 declaration order and the first parameter changing fastest. Exit 2 means
 unsupported input or disagreement between the two source readings.
 
+A theorem may state an assumption as an `if` around the claim. The command
+then checks the claim on every assignment that satisfies the assumption.
+
+```flow
+theorem modus_ponens(a: bool, b: bool) {
+    if a and (not a or b) { therefore b }
+}
+```
+
+Success reports both counts, here `bounded: 4 assignments, 1 admitted`. An
+assumption that no assignment satisfies exits 1 with
+`refuted: vacuous assumption`. The `if` takes no `else`, and the claim is its
+only statement.
+
 The fragment covers literals, parameters, grouping, negation, conjunction,
 disjunction, equality and inequality. Files may contain up to 12 parameters,
 4,096 bytes and 255 tokens. The theorem name can be an identifier, a claim
 path or a three-part guillemet coordinate. Empty modules may follow the
-theorem. The expression supports parameter references. Assumptions, imports,
-proof methods and additional statements are unsupported.
+theorem. The expression supports parameter references. Named `assume` claims,
+imports, proof methods and additional statements are unsupported.
 
 The bounded result relies on the compiler lexer, parser and extractor, the
 separate source parser, the comparison and canonical checker, and the

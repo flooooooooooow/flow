@@ -3,22 +3,33 @@ import "tools/vs_bool_theorem/model.flow"
 
 export struct BoolTruthTable {
     assignment_count: i32,
-    # Bit k of word w is the conclusion for assignment 64*w + k.
+    # Assignments that satisfy the assumption. All of them without one.
+    admitted: i32,
+    # Bit k of word w says that assignment 64*w + k satisfies the conclusion
+    # or falls outside the assumption.
     words: [u64; 64],
 }
 
 function canonical_bool_tree(obligation: ptr<BoolObligation>) -> bool {
     let params: i32 = obligation.param_count
     let count: i32 = obligation.instruction_count
-    if params < 0 || params > MAX_BOOL_PARAMS || count < 1 || count > MAX_BOOL_INSTRUCTIONS {
+    let guard: i32 = obligation.guard_count
+    if params < 0 || params > MAX_BOOL_PARAMS || count < 1 || count > MAX_BOOL_INSTRUCTIONS ||
+        guard < 0 || guard >= count {
         return false
     }
 
     # Each stack entry is the root index of a complete, unused subtree.
     let mut roots: [i32; 256]
     let mut depth: i32 = 0
+    # The finished assumption root, which the conclusion cannot consume.
+    let mut floor: i32 = 0
     let mut pc: i32 = 0
     while pc < count {
+        if guard > 0 && pc == guard {
+            if depth != 1 { return false }
+            floor = 1
+        }
         let inst: BoolInstruction = obligation.instructions[pc]
         let tag: i32 = inst.op.tag
         if tag != BoolOp.If && inst.otherwise != -1 { return false }
@@ -27,15 +38,15 @@ function canonical_bool_tree(obligation: ptr<BoolObligation>) -> bool {
         } elif tag == BoolOp.Param {
             if inst.left < 0 || inst.left >= params || inst.right != -1 { return false }
         } elif tag == BoolOp.Not {
-            if depth < 1 || inst.right != -1 { return false }
+            if depth < floor + 1 || inst.right != -1 { return false }
             if inst.left != roots[depth - 1] { return false }
             depth = depth - 1
         } elif tag == BoolOp.And || tag == BoolOp.Or || tag == BoolOp.Eq || tag == BoolOp.Ne {
-            if depth < 2 { return false }
+            if depth < floor + 2 { return false }
             if inst.left != roots[depth - 2] || inst.right != roots[depth - 1] { return false }
             depth = depth - 2
         } elif tag == BoolOp.If {
-            if depth < 3 { return false }
+            if depth < floor + 3 { return false }
             if inst.left != roots[depth - 3] || inst.right != roots[depth - 2] || inst.otherwise != roots[depth - 1] { return false }
             depth = depth - 3
         } else {
@@ -46,7 +57,7 @@ function canonical_bool_tree(obligation: ptr<BoolObligation>) -> bool {
         depth = depth + 1
         pc = pc + 1
     }
-    return depth == 1
+    return depth == floor + 1
 }
 
 function param_word(first: i32, lanes: i32, slot: i32) -> u64 {
@@ -63,7 +74,7 @@ function param_word(first: i32, lanes: i32, slot: i32) -> u64 {
 }
 
 # The checker validates all instruction references before evaluating any word.
-function evaluate_bool_word(obligation: ptr<BoolObligation>, first: i32, lanes: i32) -> u64 {
+function evaluate_bool_word(obligation: ptr<BoolObligation>, first: i32, lanes: i32, admitted: ptr<u64>) -> u64 {
     let mask: u64 = ~(0 as u64) >> (64 - lanes)
     let mut params: [u64; 12]
     let mut slot: i32 = 0
@@ -91,17 +102,25 @@ function evaluate_bool_word(obligation: ptr<BoolObligation>, first: i32, lanes: 
         }
         pc = pc + 1
     }
-    return values[obligation.instruction_count - 1]
+    *admitted = if obligation.guard_count == 0 { mask } else { values[obligation.guard_count - 1] }
+    return values[obligation.instruction_count - 1] | (~*admitted & mask)
 }
 
 export function check_bool_obligation(obligation: ptr<BoolObligation>, table: ptr<BoolTruthTable>) -> bool {
     if !canonical_bool_tree(obligation) { return false }
     let count: i32 = 1 << obligation.param_count
     let mut first: i32 = 0
+    table.admitted = 0
     while first < count {
         let remaining: i32 = count - first
         let lanes: i32 = if remaining < 64 { remaining } else { 64 }
-        table.words[first / 64] = evaluate_bool_word(obligation, first, lanes)
+        let mut admitted: u64 = 0
+        table.words[first / 64] = evaluate_bool_word(obligation, first, lanes, &admitted)
+        for lane in 0..lanes {
+            if (admitted & ((1 as u64) << lane)) != 0 {
+                table.admitted = table.admitted + 1
+            }
+        }
         first = first + lanes
     }
     table.assignment_count = count

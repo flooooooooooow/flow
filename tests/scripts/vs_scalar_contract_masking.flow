@@ -1,6 +1,8 @@
 # An undefined operand, an ill-typed clause and an excluded output are each
 # reported by vs_scalar_contract, and a checker that loses one is caught. So is
 # one that rounds a quotient up or saturates a product in a composition.
+# So are a late second output, a late missing output, an unwrapped
+# difference and a late exclusion on a row only the candidate admits.
 # Every group runs the tool and one mutant of it: a copy whose source has a
 # single edit. The mutant must change the target and no control.
 import "tools/flow_cli/sys.flow"
@@ -194,12 +196,80 @@ function composed_arithmetic() {
     caught("product_mutant_reversed", saturate, saturated, 0, ONE_PAIR, wrap_zero, 0, ONE_PAIR)
 }
 
+function late_nonunique() {
+    # A second output is reported even when it is the last one (#2652).
+    let two: string = "x1 0 == x1 255 == or"
+    let target: ptr<ProcStrs> = adequacy(two)
+    check("late_nonunique", target, 1, "refuted: nonunique output x0=255 x1=0 alternate=255")
+    check("output_zero_only", adequacy("x1 0 =="), 0, ONE_PAIR)
+    check("composed_two_outputs", clauses("compose", "x0 255 ==", two, "true", ""), 0,
+        "bounded: 1 admitted inputs, 2 permitted pairs")
+    caught("late_nonunique_mutant", mutant("last_unchecked", TOOL, "} elif first >= 0 {\n",
+        "} elif first >= 0 && output != 255 {\n"),
+        target, 0, "bounded: 1 admitted inputs, 2 permitted pairs", adequacy("x1 255 == 0 255 x1 - / 1 == or"), 1, LATE)
+}
+
+function late_missing_output() {
+    # An input with no output is reported after an earlier input had one (#2654).
+    let two: string = "x0 0 == x0 255 == or"
+    let partial: string = "x0 0 == x1 0 == and"
+    let target: ptr<ProcStrs> = clauses("adequacy", two, partial, "", "")
+    let total: ptr<ProcStrs> = clauses("adequacy", two, "x1 0 ==", "", "")
+    let both: string = "bounded: 2 admitted inputs, 2 permitted pairs"
+    check("late_missing_output", target, 1, "refuted: no output x0=255")
+    check("total_on_both_inputs", total, 0, both)
+    check("partial_on_first_input", clauses("adequacy", "x0 0 ==", partial, "", ""), 0, ONE_PAIR)
+    caught("late_missing_output_mutant", mutant("global_permitted", TOOL, "            if first < 0 {\n",
+        "            if first < 0 && (mode != \"adequacy\" || permitted == 0) {\n"),
+        target, 0, "bounded: 2 admitted inputs, 1 permitted pairs", total, 0, both)
+}
+
+function wrapped_difference() {
+    # A difference wraps before NEXT_PRE reads it (#2659).
+    let wrapped: ptr<ProcStrs> = clauses("compose", "x0 255 ==", "x1 1 ==", "x0 2 - 255 ==", "")
+    let clamped: ptr<ProcStrs> = clauses("compose", "x0 255 ==", "x1 1 ==", "x0 2 - 0 ==", "")
+    let literal: ptr<ProcStrs> = clauses("compose", "x0 255 ==", "x1 1 ==", "x0 1 ==", "")
+    let refuted: string = "refuted: NEXT_PRE false x0=255 x1=1"
+    check("difference_wraps", wrapped, 0, ONE_PAIR)
+    check("difference_not_clamped", clamped, 1, refuted)
+    check("difference_literal", literal, 0, ONE_PAIR)
+    let clamp: string = mutant("clamp", CORE, "    if op == SUB { return (left + BYTE - right) % BYTE }\n",
+        "    if op == SUB && left == 1 && right == 2 { return 0 }\n    if op == SUB { return (left + BYTE - right) % BYTE }\n")
+    caught("difference_mutant", clamp, wrapped, 1, refuted, literal, 0, ONE_PAIR)
+    caught("difference_mutant_reversed", clamp, clamped, 0, ONE_PAIR, literal, 0, ONE_PAIR)
+}
+
+function candidate_only_rows() {
+    # A row outside the reference PRE keeps every candidate output, and the
+    # reference POST excludes none of them (#2665).
+    let two: string = "x0 0 == x0 255 == or"
+    let zero: string = "x1 0 =="
+    let more: string = "x1 0 == x0 255 == x1 255 == and or"
+    let excluded: string = "refuted: candidate permits an excluded output x0=255 x1=255"
+    let target: ptr<ProcStrs> = clauses("refines", "x0 0 ==", zero, two, more)
+    let single: ptr<ProcStrs> = clauses("refines", "x0 0 ==", zero, two, zero)
+    let widened: ptr<ProcStrs> = clauses("refines", two, zero, two, more)
+    let pairs: string = "bounded: 2 admitted inputs, 2 permitted pairs"
+    check("candidate_only_two_outputs", target, 0, "bounded: 2 admitted inputs, 3 permitted pairs")
+    check("candidate_only_one_output", single, 0, pairs)
+    check("widened_reference_excludes", widened, 1, excluded)
+    let late: string = mutant("late_exclusion", TOOL,
+        "                    if accepts == 1 && candidate == 1 && allows == 0 {\n",
+        "                    if candidate == 1 && ((accepts == 1 && allows == 0) || (accepts == 0 && first >= 0)) {\n")
+    caught("late_exclusion_mutant", late, target, 1, excluded, single, 0, pairs)
+    caught("late_exclusion_mutant_widened", late, target, 1, excluded, widened, 1, excluded)
+}
+
 function main() -> i32 {
     t_begin("vs_scalar_contract_masking")
     masked_operands()
     excluded_outputs()
     clause_types()
     composed_arithmetic()
+    late_nonunique()
+    late_missing_output()
+    wrapped_difference()
+    candidate_only_rows()
     t_done()
     return 0
 }
