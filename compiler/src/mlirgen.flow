@@ -5207,6 +5207,7 @@ function mlg_effect_receiver(m: ptr<Mlg>, r: i32, ok: ptr<i32>) -> i32 {
 # `handle`, else the dispatch function), or `op(recv, args)`. AST_NONE when
 # e is not a method call.
 function mlg_method_call_node0(m: ptr<Mlg>, e: i32) -> i32
+function mlg_rebind_impl_method(m: ptr<Mlg>, t: i32, e: i32)
 
 # 1 when call e is the plain call a method call was rewritten to.
 function mlg_is_method_rewrite(m: ptr<Mlg>, e: i32) -> i32 {
@@ -5224,7 +5225,13 @@ function mlg_method_call_node(m: ptr<Mlg>, e: i32) -> i32 {
     let mut i: i32 = 0
     while i < m[0].nmc {
         if m[0].mc_e[i] == e {
-            return m[0].mc_t[i]
+            let found: i32 = m[0].mc_t[i]
+            # Specializations of one generic share its body, and `x.m()`
+            # names the method of this one's type (#2517).
+            if found != AST_NONE and found != e {
+                mlg_rebind_impl_method(m, found, e)
+            }
+            return found
         }
         i = i + 1
     }
@@ -5327,6 +5334,17 @@ function mlg_bind_impl_method(m: ptr<Mlg>, t: i32, recv: i32) {
         m[0].arena.nodes[t].name_start = mlg_ns(m, found)
         m[0].arena.nodes[t].name_end = mlg_ne(m, found)
     }
+}
+
+function mlg_rebind_impl_method(m: ptr<Mlg>, t: i32, e: i32) {
+    let recv: i32 = m[0].arena.nodes[t].a
+    if recv == AST_NONE or mlg_ft_struct(m, mlg_ft_pointee(m, mlg_expr_ft(m, recv))) < 0 {
+        return
+    }
+    m[0].arena.nodes[t].start = mlg_ns(m, e)
+    m[0].arena.nodes[t].name_start = mlg_ns(m, e)
+    m[0].arena.nodes[t].name_end = mlg_ne(m, e)
+    mlg_bind_impl_method(m, t, recv)
 }
 
 function mlg_method_call_node0(m: ptr<Mlg>, e: i32) -> i32 {

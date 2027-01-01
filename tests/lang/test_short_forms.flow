@@ -40,6 +40,9 @@ function main() -> i32 {
 
     let xs: array<i32, 4> = [1, 2, 3, 4]
     if sum(xs[..2]) != 3 or sum(xs[2..]) != 7 or sum(xs[..]) != 10 { return 9 }
+    let mut head_sum: i32 = 0
+    for v in xs[..2] { head_sum = head_sum + v }
+    if head_sum != 3 { return 13 }
     let mut seen: i32 = 0
     for x in xs {
         if x == 2 { continue }

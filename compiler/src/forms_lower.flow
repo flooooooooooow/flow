@@ -221,6 +221,131 @@ function fl_literals(src: ptr<u8>, n: i32) {
     }
 }
 
+const FL_MAX_ALIASES: i32 = 32
+
+# The type of `type Name = ...` on the line at i, when it is an `array<...>`
+# or a function type with no `where`: its name and text, as four offsets.
+function fl_alias_at(src: ptr<u8>, i: i32, n: i32, at: ptr<i32>) -> bool {
+    if fl_word_is(src, i, n, "type") == false {
+        return false
+    }
+    let ns: i32 = fl_skip(src, i + 4, n)
+    let ne: i32 = fl_ident_end(src, ns, n)
+    let eq: i32 = fl_skip(src, ne, n)
+    if ne == ns or eq >= n or src[eq] != 61 {
+        return false
+    }
+    let ts: i32 = fl_skip(src, eq + 1, n)
+    let mut te: i32 = ts
+    let mut arrow: bool = false
+    while te < n and src[te] != 10 and src[te] != 35 {
+        if src[te] == 45 and te + 1 < n and src[te + 1] == 62 {
+            arrow = true
+        }
+        if fl_word_is(src, te, n, "where") {
+            return false
+        }
+        te = te + 1
+    }
+    while te > ts and fl_space(src[te - 1] as i32) {
+        te = te - 1
+    }
+    if te == ts or (fl_word_is(src, ts, n, "array") == false and (src[ts] != 40 or arrow == false)) {
+        return false
+    }
+    at[0] = ns
+    at[1] = ne
+    at[2] = ts
+    at[3] = te
+    return true
+}
+
+# A module's own array and function type aliases are written out where they
+# are used (#2517). An exported alias is left alone. Returns the new length,
+# n when there is none, or -1 when src has no room.
+function fl_aliases(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut found: array<i32, 128> = []
+    let mut lines: array<i32, 32> = []
+    let mut count: i32 = 0
+    let mut i: i32 = 0
+    while i < n and count < FL_MAX_ALIASES {
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if (i == 0 or src[i - 1] == 10) and fl_alias_at(src, i, n, &found[count * 4]) {
+            lines[count] = i
+            count = count + 1
+            i = found[(count - 1) * 4 + 3]
+            continue
+        }
+        i = if fl_ident(src[i] as i32) { fl_ident_end(src, i, n) } else { i + 1 }
+    }
+    if count == 0 {
+        return n
+    }
+    let out: ptr<ByteBuf> = bb_new(n + 4096)
+    let mut done: i32 = 0
+    i = 0
+    while i < n {
+        let mut a: i32 = 0
+        while a < count and lines[a] != i {
+            a = a + 1
+        }
+        # The declaration line is left blank.
+        if a < count {
+            bb_put_span(out, src, done, i)
+            done = found[a * 4 + 3]
+            i = done
+            continue
+        }
+        let past: i32 = fl_opaque_end(src, i, n)
+        if past > i {
+            i = past
+            continue
+        }
+        if fl_ident(src[i] as i32) == false {
+            i = i + 1
+            continue
+        }
+        let e: i32 = fl_ident_end(src, i, n)
+        a = 0
+        while a < count {
+            let ns: i32 = found[a * 4]
+            let mut same: bool = found[a * 4 + 1] - ns == e - i
+            let mut k: i32 = 0
+            while same and k < e - i {
+                same = src[ns + k] == src[i + k]
+                k = k + 1
+            }
+            if same and (i == 0 or src[i - 1] != 46) {
+                bb_put_span(out, src, done, i)
+                bb_put_span(out, src, found[a * 4 + 2], found[a * 4 + 3])
+                done = e
+                a = count
+            }
+            a = a + 1
+        }
+        i = e
+    }
+    bb_put_span(out, src, done, n)
+    let len: i32 = out.len
+    if len + 1 > cap {
+        puts("flowc: type alias expansion overflowed the source buffer")
+        bb_free(out)
+        return 0 - 1
+    }
+    i = 0
+    while i < len {
+        src[i] = out.p[i]
+        i = i + 1
+    }
+    src[len] = 0
+    bb_free(out)
+    return len
+}
+
 # The parts of `for x in xs {` or `for i, x in xs {`.
 struct ForHead {
     index_s: i32,
@@ -370,11 +495,15 @@ function fl_value_start(src: ptr<u8>, i: i32, n: i32) -> i32 {
 
 # Rewrite src[0..n]. Returns the new length, or -1 after a message when src
 # has no room.
-export function flowc_forms_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
-    if n <= 0 {
+export function flowc_forms_expand_in_place(src: ptr<u8>, n0: i32, cap: i32) -> i32 {
+    if n0 <= 0 {
+        return n0
+    }
+    fl_literals(src, n0)
+    let n: i32 = fl_aliases(src, n0, cap)
+    if n < 0 {
         return n
     }
-    fl_literals(src, n)
     let mut h: ForHead = ForHead { index_s: 0, index_e: 0, name_s: 0, name_e: 0, s: 0, e: 0, body: 0, place: false }
     let mut ms: array<i32, 1> = [0]
     let mut me: array<i32, 1> = [0]
@@ -439,7 +568,7 @@ export function flowc_forms_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i
             bb_puts(out, "let __each_s")
             bb_put_i32(out, count)
             bb_puts(out, " = ")
-            bb_put_span(out, src, h.s, h.e)
+            fl_put_expr(out, src, h.s, h.e)
             bb_putc(out, 32)
         }
         bb_puts(out, "for ")
@@ -474,6 +603,18 @@ export function flowc_forms_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i
     src[len] = 0
     bb_free(out)
     return len
+}
+
+# src[s..e) with `[..` written `[0..`.
+function fl_put_expr(out: ptr<ByteBuf>, src: ptr<u8>, s: i32, e: i32) {
+    let mut k: i32 = s
+    while k < e {
+        bb_putc(out, src[k])
+        if src[k] == 91 and k + 2 < e and src[k + 1] == 46 and src[k + 2] == 46 {
+            bb_putc(out, 48)
+        }
+        k = k + 1
+    }
 }
 
 function fl_index(out: ptr<ByteBuf>, src: ptr<u8>, h: ptr<ForHead>, count: i32) {
