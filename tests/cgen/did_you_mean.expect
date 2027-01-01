@@ -1,0 +1,5 @@
+reject Undefined variable 'countre': did you mean 'counter'?
+reject Undefined function 'comptue': did you mean 'compute'?
+reject Field 'widht' not found on type Point: did you mean 'width'?
+reject Undefined variable 'counterr': did you mean 'counter'?
+reject Variable 'z' is annotated with unknown type 'Pont', which is not declared in this scope: did you mean 'Point'?

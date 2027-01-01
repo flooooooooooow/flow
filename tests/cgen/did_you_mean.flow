@@ -1,0 +1,13 @@
+# A name with a letter or two wrong: the error says which name is near.
+struct Point { width: i32, height: i32 }
+function compute(x: i32) -> i32 { return x }
+function main() -> i32 {
+    let counter = 1
+    let p = Point { width: 2, height: 3 }
+    println(countre)
+    println(comptue(3))
+    println(p.widht)
+    counterr = 3
+    let z: Pont = p
+    return 0
+}

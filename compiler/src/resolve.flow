@@ -39,9 +39,10 @@ import .cap_state { flowc_cap_state_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads, flowc_cgen_is_libc_symbol }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
-import .sem_model { Sem, sem_new, sem_add_module }
-import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count }
+import .sem_model { Sem, sem_new, sem_add_module, sem_set_mod, sem_err }
+import .sem_check { sem_build_module, sem_check_program, sem_report, sem_error_count, sem_fatal_count, sem_source_declares, sem_name_is_claim }
 import .sem_util {
+    sem_s_span,
     sem_ru_build_set, sem_ru_open, sem_ru_mode_get, sem_ru_count, sem_ru_out_buf, sem_ru_out_n,
     SEM_RU_HIT, SEM_RU_MISS, SEM_RU_UNSAFE, SEM_RU_BAD
 }
@@ -5457,14 +5458,46 @@ function flowc_bundle_semcheck(
     }
     let norder: i32 = flowc_semcheck_visit(0, deps, ndeps, max_deps, state, order, 0)
     let c: ptr<Sem> = sem_new(flowc_resolve_strict())
+    let modix: ptr<i32> = malloc((all_n * 4) as i64) as ptr<i32>
     i = 0
     while i < norder {
         let k: i32 = order[i]
         let mpath2: string = (all_store + (k * FLOWC_RESOLVE_PATH_CAP)) as string
         let m: i32 = sem_add_module(c, arenas[k], roots[k], srcs[k], flowc_strdup(mpath2))
         sem_build_module(c, m, k == 0)
+        modix[k] = m
         i = i + 1
     }
+    # `import M { a }`: some loaded module declares `a`. A claim name, with
+    # its `-`, belongs to the claim resolver.
+    let mut oi: i32 = 0
+    while oi < norder {
+        let k3: i32 = order[oi]
+        let mut ni: i32 = 0
+        while ni < arenas[k3].len {
+            if arenas[k3].nodes[ni].kind == AST_IMPORT and arenas[k3].nodes[ni].a != AST_NONE {
+                let mut nm: i32 = arenas[k3].nodes[ni].a
+                while nm != AST_NONE {
+                    let want: string = sem_s_span(srcs[k3], arenas[k3].nodes[nm].name_start, arenas[k3].nodes[nm].name_end)
+                    let mut found: bool = sem_name_is_claim(want)
+                    let mut q: i32 = 0
+                    while q < all_n and found == false {
+                        found = sem_source_declares(srcs[q], strlen(srcs[q] as string) as i32, want)
+                        q = q + 1
+                    }
+                    if found == false {
+                        sem_set_mod(c, modix[k3])
+                        c.pos = arenas[k3].nodes[nm].name_start
+                        sem_err(c, "'" + want + "' is not declared in " + sem_s_span(srcs[k3], arenas[k3].nodes[ni].name_start, arenas[k3].nodes[ni].name_end))
+                    }
+                    nm = arenas[k3].nodes[nm].next
+                }
+            }
+            ni = ni + 1
+        }
+        oi = oi + 1
+    }
+    free(modix)
     let reuse: ptr<u8> = flowc_sem_reuse_open(all_store as string)
     sem_check_program(c)
     let stale: i32 = flowc_sem_reuse_close(reuse)

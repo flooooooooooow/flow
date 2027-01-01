@@ -329,6 +329,63 @@ function sem_extern_is_variadic(c: ptr<Sem>, fnode: i32) -> bool {
 }
 
 # A FunctionDecl from an AST_FN of the current module.
+export function sem_name_is_claim(name: string) -> bool {
+    return sem_s_contains(name, "-")
+}
+
+# Whether `src` spells `name` where a declaration or a re-export can: after a
+# declaring word, or in a `{ a, b }` list. It errs towards yes.
+export function sem_source_declares(src: ptr<u8>, n: i32, name: string) -> bool {
+    let mut lx: Lexer = flowc_lexer_new(src, n)
+    let mut tk: Token = flowc_lexer_next(&lx)
+    let mut prev: string = ""
+    # The names an `import` asks for declare nothing.
+    let mut importing: bool = false
+    while tk.kind != TOK_EOF {
+        let text: string = sem_s_span(src, tk.start, tk.end)
+        if sem_s_eq(text, "import") {
+            importing = true
+        } elif sem_s_eq(text, "}") or sem_s_eq(text, "function") or sem_s_eq(text, "struct") or sem_s_eq(text, "enum") or sem_s_eq(text, "const") or sem_s_eq(text, "let") or sem_s_eq(text, "export") or sem_s_eq(text, "extern") {
+            importing = false
+        }
+        if sem_s_eq(text, name) and importing == false {
+            if sem_s_eq(prev, "function") or sem_s_eq(prev, "struct") or sem_s_eq(prev, "enum") or sem_s_eq(prev, "const") or sem_s_eq(prev, "let") or sem_s_eq(prev, "mut") or sem_s_eq(prev, "type") {
+                return true
+            }
+            if sem_s_eq(prev, "effect") or sem_s_eq(prev, "trait") or sem_s_eq(prev, "capability") or sem_s_eq(prev, "unit") or sem_s_eq(prev, "{") or sem_s_eq(prev, ",") or sem_s_eq(prev, "|") {
+                return true
+            }
+        }
+        prev = text
+        tk = flowc_lexer_next(&lx)
+    }
+    return false
+}
+
+# `&T` parses as `T`: say so, and name what to write. `&[T]` is a span and
+# its type starts at the `&`.
+function sem_check_no_reference(c: ptr<Sem>, tnode: i32) {
+    if tnode == AST_NONE {
+        return
+    }
+    let mut i: i32 = sem_nstart(c, tnode) - 1
+    while i > 0 and sem_s_is_space(c.src[i] as i32) {
+        i = i - 1
+    }
+    if i > 3 and sem_s_span_is(c.src, i - 2, i + 1, "mut") {
+        i = i - 3
+        while i > 0 and sem_s_is_space(c.src[i] as i32) {
+            i = i - 1
+        }
+    }
+    if i > 0 and c.src[i] as i32 == 38 and c.src[i - 1] as i32 != 38 {
+        let saved: i32 = c.pos
+        c.pos = sem_nstart(c, tnode)
+        sem_err(c, "`&T` is no type: write `ptr<T>` for a pointer, or `&[T]` for a span")
+        c.pos = saved
+    }
+}
+
 function sem_build_function(c: ptr<Sem>, fnode: i32, name: string, attr_start: i32, attr_n: i32, is_extern: bool) -> i32 {
     let fi: i32 = sem_fi_new(c, name, c.cm, fnode)
     sem_iv_set(c.fi_astart, fi, attr_start)
@@ -337,6 +394,7 @@ function sem_build_function(c: ptr<Sem>, fnode: i32, name: string, attr_start: i
     let mut p: i32 = sem_na(c, fnode)
     while p != AST_NONE {
         let pn: string = sem_nname(c, p)
+        sem_check_no_reference(c, sem_na(c, p))
         sem_fi_add_param(c, fi, pn, sem_pt_of_ast(c, sem_na(c, p)))
         p = sem_nnext(c, p)
     }
@@ -3180,7 +3238,7 @@ function sem_check_variable(c: ptr<Sem>, e: i32) -> i32 {
         } elif sem_cimport_knows(c, name) {
             return 0 - 1
         } elif c.strict {
-            sem_err(c, "Undefined variable '" + name + "'")
+            sem_err(c, "Undefined variable '" + name + "'" + sem_near_variable(c, name))
         }
         return sem_tmk(c, TK_I32)
     }
@@ -3860,6 +3918,7 @@ function sem_borrow_source_mutable(c: ptr<Sem>, e: i32) -> i32 {
 # The type of `e` where `expected` is wanted: null is the empty span, so it
 # takes the type of a span with no static extent.
 function sem_null_as(c: ptr<Sem>, e: i32, actual: i32, expected: i32) -> i32 {
+    sem_literal_fits(c, e, expected)
     if sem_is_span(c, expected) and sem_tsize(c, expected) == NO_SIZE and sem_nk(c, e) == AST_IDENT and sem_nname_is(c, e, "null") {
         return expected
     }
@@ -4066,7 +4125,7 @@ function sem_check_function_call(c: ptr<Sem>, name: string, args: ptr<SemIntVec>
             }
             return 0 - 1
         } elif c.strict {
-            sem_err(c, "Undefined function '" + name + "'")
+            sem_err(c, "Undefined function '" + name + "'" + sem_near_function(c, name))
         }
         return sem_tmk(c, TK_VOID)
     }
@@ -4824,7 +4883,7 @@ function sem_check_field_access(c: ptr<Sem>, e: i32) -> i32 {
         }
     }
     if c.strict {
-        sem_err(c, "Field '" + field + "' not found on type " + sem_tstr(c, ot))
+        sem_err(c, "Field '" + field + "' not found on type " + sem_tstr(c, ot) + sem_near_field(c, sem_tname(c, ot), field))
     }
     return sem_tmk(c, TK_UNKNOWN)
 }
@@ -5704,7 +5763,7 @@ function sem_check_var_decl(c: ptr<Sem>, s: i32) -> i32 {
             sem_can_coerce(c, sem_null_as(c, init, et, expected2), expected2) == false {
             let und: string = sem_undeclared_type_name(c, expected2, et)
             if sem_s_len(und) > 0 {
-                sem_err(c, "Variable '" + name + "' is annotated with unknown type '" + und + "', which is not declared in this scope")
+                sem_err(c, "Variable '" + name + "' is annotated with unknown type '" + und + "', which is not declared in this scope" + sem_near_type(c, und))
             } else {
                 sem_err(c, "Variable '" + name + "' initialized with " + sem_tstr(c, et) + " but annotated as " + sem_tstr(c, expected2))
             }
@@ -6035,7 +6094,7 @@ function sem_check_assignment(c: ptr<Sem>, s: i32) -> i32 {
     let target: string = sem_nname(c, lhs)
     let sym: i32 = sem_lookup(c, target)
     if sym < 0 {
-        sem_err(c, "Undefined variable '" + target + "'")
+        sem_err(c, "Undefined variable '" + target + "'" + sem_near_variable(c, target))
         return sem_tmk(c, TK_VOID)
     }
     if sem_iv_get(c.sy_mut, sym) == 0 {
@@ -6953,6 +7012,12 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     i = 0
     while i < sem_fi_nparams(c, fi) {
         let pt: i32 = sem_parse_type(c, sem_fi_param_type(c, fi, i))
+        if c.has_cimport == false and tps.len == 0 {
+            let und_p: string = sem_unknown_in(c, pt, tps, 0)
+            if sem_s_len(und_p) > 0 {
+                sem_err(c, "Parameter '" + sem_fi_param_name(c, fi, i) + "' of function '" + fname + "' has unknown type '" + und_p + "', which is not declared in this scope" + sem_near_type(c, und_p))
+            }
+        }
         sem_define_var(c, sem_fi_param_name(c, fi, i), pt, false)
         i = i + 1
     }
@@ -6988,6 +7053,10 @@ function sem_check_function(c: ptr<Sem>, fi: i32) {
     c.return_sink = prev_sink
     let expected: i32 = sem_parse_type(c, sem_iv_get(c.fi_ret, fi))
     sem_set_pos(c, sem_iv_get(c.fi_node, fi))
+    let body: i32 = sem_iv_get(c.fi_body, fi)
+    if body != AST_NONE and expected >= 0 and sem_tkind(c, expected) != TK_VOID and sem_s_eq(fname, "main") == false and sem_block_ends(c, body) == false {
+        sem_err(c, "Function '" + fname + "' can end without a `return`: it gives " + sem_tstr(c, expected))
+    }
     i = 0
     while i < returns.len {
         let rt: i32 = returns.data[i]
@@ -7658,6 +7727,380 @@ function sem_check_field_defaults(c: ptr<Sem>, name: string, node: i32) {
     }
 }
 
+# ---------------------------------------------------------------------------
+# Unknown types, literal ranges, missing returns and near names (#2517)
+# ---------------------------------------------------------------------------
+
+# A name a C header declares without flowc seeing it: FILE, size_t and kin.
+function sem_is_c_type_name(n: string) -> bool {
+    if sem_s_eq(n, "FILE") or sem_s_eq(n, "DIR") or sem_s_eq(n, "va_list") or sem_s_eq(n, "tm") {
+        return true
+    }
+    if sem_s_eq(n, "timespec") or sem_s_eq(n, "timeval") or sem_s_eq(n, "sockaddr") or sem_s_eq(n, "sockaddr_in") {
+        return true
+    }
+    if sem_s_eq(n, "jmp_buf") or sem_s_eq(n, "fd_set") or sem_s_eq(n, "char") or sem_s_eq(n, "int") {
+        return true
+    }
+    let len: i32 = sem_s_len(n)
+    return len > 2 and sem_s_eq(sem_s_from(n, len - 2), "_t")
+}
+
+# The first name in the checked type `t` that nothing declares, or "".
+function sem_unknown_in(c: ptr<Sem>, t: i32, tparams: ptr<SemStrVec>, depth: i32) -> string {
+    let tys: ptr<SemTys> = c.t
+    if t < 0 or depth > 8 {
+        return ""
+    }
+    let k: i32 = tys.kind[t]
+    if k == TK_ARRAY or k == TK_SPAN or k == TK_POINTER {
+        return sem_unknown_in(c, tys.elem[t], tparams, depth + 1)
+    }
+    if k != TK_UNKNOWN {
+        return ""
+    }
+    let n: string = tys.name[t]
+    if sem_s_len(n) == 0 or sem_s_eq(n, "auto") or sem_s_eq(n, "Self") or sem_is_c_type_name(n) {
+        return ""
+    }
+    # A name made of other names (a function, vector or generic type).
+    if sem_s_contains(n, "_") or sem_s_starts(n, "vec") or sem_s_starts(n, "mat") or sem_s_starts(n, "tensor") or sem_s_starts(n, "dyn") {
+        return ""
+    }
+    if sem_sv_has(tparams, n) or sem_sm_has(c.opaque_c_types, n) or sem_cimport_knows(c, n) {
+        return ""
+    }
+    if sem_sm_has(c.struct_types, n) or sem_sm_has(c.generic_struct_types, n) {
+        return ""
+    }
+    if sem_sm_has(c.effect_types, n) or sem_sm_has(c.capability_types, n) or sem_sm_has(c.trait_types, n) {
+        return ""
+    }
+    return n
+}
+
+function sem_check_field_types(c: ptr<Sem>, name: string, node: i32) {
+    if c.has_cimport {
+        return
+    }
+    let tps: ptr<SemStrVec> = sem_sv_new()
+    let mut tp: i32 = sem_nb(c, node)
+    while tp != AST_NONE {
+        sem_sv_add(tps, sem_nname(c, tp))
+        tp = sem_nnext(c, tp)
+    }
+    # A generic struct's fields are checked where it is used.
+    if tps.len > 0 {
+        return
+    }
+    let se: i32 = sem_struct_entry(c, name)
+    if se < 0 or sem_iv_get(c.se_kind, se) != SE_STRUCT {
+        return
+    }
+    let mut i: i32 = 0
+    while i < sem_se_nfields(c, se) {
+        let ft: i32 = sem_parse_type(c, sem_se_field_type(c, se, i))
+        let und: string = sem_unknown_in(c, ft, tps, 0)
+        if sem_s_len(und) > 0 {
+            sem_set_pos(c, node)
+            sem_err(c, "Field '" + sem_se_field_name(c, se, i) + "' of struct '" + name + "' has unknown type '" + und + "', which is not declared in this scope" + sem_near_type(c, und))
+        }
+        i = i + 1
+    }
+}
+
+# Whether `s` can be left by falling off its end: false when every path
+# returns, loops forever or stops the program.
+function sem_stmt_ends(c: ptr<Sem>, s: i32) -> bool {
+    let k: i32 = sem_nk(c, s)
+    if k == AST_RETURN {
+        return true
+    }
+    if k == AST_BLOCK {
+        return sem_block_ends(c, s)
+    }
+    if k == AST_IF {
+        let els: i32 = sem_ncc(c, s)
+        return els != AST_NONE and sem_block_ends(c, sem_nb(c, s)) and sem_block_ends(c, els)
+    }
+    if k == AST_WHILE {
+        let cond: i32 = sem_na(c, s)
+        return sem_nk(c, cond) == AST_BOOL and sem_nival(c, cond) == 1 and sem_has_break(c, sem_nb(c, s)) == false
+    }
+    if k == AST_MATCH {
+        let mut arm: i32 = sem_nb(c, s)
+        while arm != AST_NONE {
+            if sem_block_ends(c, sem_arm_body(c, arm)) == false {
+                return false
+            }
+            arm = sem_nnext(c, arm)
+        }
+        return true
+    }
+    if k == AST_HANDLE {
+        return sem_block_ends(c, sem_na(c, s))
+    }
+    if k == AST_EXPR_STMT {
+        let e: i32 = sem_na(c, s)
+        if e != AST_NONE and sem_is_function_call(c, e) {
+            let n: string = sem_call_name(c, e)
+            if n as ptr<u8> != null {
+                return sem_s_eq(n, "exit") or sem_s_eq(n, "abort") or sem_s_eq(n, "panic") or sem_s_eq(n, "_exit") or sem_s_eq(n, "unreachable") or sem_s_eq(n, "flow_panic")
+            }
+        }
+        return false
+    }
+    # Anything the walk does not know is taken to end the function.
+    return k != AST_LET and k != AST_ASSIGN and k != AST_FOR and k != AST_BREAK and k != AST_CONTINUE
+}
+
+function sem_block_ends(c: ptr<Sem>, b: i32) -> bool {
+    if b == AST_NONE {
+        return false
+    }
+    if sem_nk(c, b) != AST_BLOCK {
+        return sem_stmt_ends(c, b)
+    }
+    let mut s: i32 = sem_na(c, b)
+    while s != AST_NONE {
+        if sem_stmt_ends(c, s) {
+            return true
+        }
+        s = sem_nnext(c, s)
+    }
+    return false
+}
+
+# A `break` that leaves the loop whose body is `b`.
+function sem_has_break(c: ptr<Sem>, b: i32) -> bool {
+    if b == AST_NONE {
+        return false
+    }
+    let k: i32 = sem_nk(c, b)
+    if k == AST_BREAK {
+        return true
+    }
+    if k == AST_BLOCK {
+        let mut s: i32 = sem_na(c, b)
+        while s != AST_NONE {
+            if sem_has_break(c, s) {
+                return true
+            }
+            s = sem_nnext(c, s)
+        }
+        return false
+    }
+    if k == AST_IF {
+        let els: i32 = sem_ncc(c, b)
+        return sem_has_break(c, sem_nb(c, b)) or (els != AST_NONE and sem_has_break(c, els))
+    }
+    if k == AST_MATCH {
+        let mut arm: i32 = sem_nb(c, b)
+        while arm != AST_NONE {
+            if sem_has_break(c, sem_arm_body(c, arm)) {
+                return true
+            }
+            arm = sem_nnext(c, arm)
+        }
+        return false
+    }
+    if k == AST_HANDLE {
+        return sem_has_break(c, sem_na(c, b))
+    }
+    return false
+}
+
+# A number that its type cannot hold. Hexadecimal and binary ones, and a
+# negative one in an unsigned type of its width, are bits.
+function sem_literal_fits(c: ptr<Sem>, e: i32, expected: i32) {
+    if e < 0 or expected < 0 {
+        return
+    }
+    let mut lit: i32 = e
+    let mut neg: bool = false
+    if sem_is_unary_op(c, lit, TOK_MINUS) {
+        lit = sem_na(c, lit)
+        neg = true
+    }
+    if lit < 0 or sem_nk(c, lit) != AST_INT {
+        return
+    }
+    let mut k: i32 = sem_tkind(c, expected)
+    if k == TK_TYPE_ALIAS and c.t.base[expected] >= 0 {
+        k = sem_tkind(c, c.t.base[expected])
+    }
+    let mut bits: i64 = 0
+    let mut signed: bool = false
+    if k == TK_I8 { bits = 8  signed = true }
+    if k == TK_I16 { bits = 16  signed = true }
+    if k == TK_I32 { bits = 32  signed = true }
+    if k == TK_U8 { bits = 8 }
+    if k == TK_U16 { bits = 16 }
+    if k == TK_U32 { bits = 32 }
+    if bits == 0 {
+        return
+    }
+    let txt: string = sem_s_span(c.src, c.ar.nodes[lit].name_start, c.ar.nodes[lit].name_end)
+    if sem_s_starts(txt, "0x") or sem_s_starts(txt, "0X") or sem_s_starts(txt, "0b") or sem_s_starts(txt, "0B") {
+        return
+    }
+    let ok: array<i32, 1> = [0]
+    let v: i64 = sem_literal_int(c, lit, false, &ok[0] as ptr<i32>)
+    if ok[0] != 1 {
+        return
+    }
+    let one: i64 = 1
+    let half: i64 = one << (bits - 1)
+    let mut max: i64 = half + half - 1
+    if signed {
+        max = half - 1
+    }
+    let mut fits: bool = v <= max
+    if neg {
+        fits = v <= half
+    }
+    if fits == false {
+        let mut shown: string = txt
+        if sem_s_len(shown) == 0 {
+            shown = sem_s_itoa(v)
+        }
+        if neg {
+            shown = "-" + shown
+        }
+        let saved: i32 = c.pos
+        sem_set_pos(c, e)
+        sem_err_once(c, "The number " + shown + " does not fit in " + sem_tstr(c, expected))
+        c.pos = saved
+    }
+}
+
+# Edits (a swap of two neighbours counts as one) from `a` to `b`, up to 3.
+function sem_edits(a: string, b: string) -> i32 {
+    let n: i32 = sem_s_len(a)
+    let m: i32 = sem_s_len(b)
+    if n > 40 or m > 40 or n - m > 2 or m - n > 2 {
+        return 3
+    }
+    let mut two: array<i32, 41> = [0; 41]
+    let mut one: array<i32, 41> = [0; 41]
+    let mut row: array<i32, 41> = [0; 41]
+    let mut j: i32 = 0
+    while j <= m {
+        one[j] = j
+        j = j + 1
+    }
+    let mut i: i32 = 1
+    while i <= n {
+        row[0] = i
+        j = 1
+        while j <= m {
+            let x: i32 = sem_s_byte(a, i - 1)
+            let y: i32 = sem_s_byte(b, j - 1)
+            let mut best: i32 = one[j - 1]
+            if x != y {
+                best = best + 1
+            }
+            if one[j] + 1 < best {
+                best = one[j] + 1
+            }
+            if row[j - 1] + 1 < best {
+                best = row[j - 1] + 1
+            }
+            if i > 1 and j > 1 and x == sem_s_byte(b, j - 2) and y == sem_s_byte(a, i - 2) and two[j - 2] + 1 < best {
+                best = two[j - 2] + 1
+            }
+            row[j] = best
+            j = j + 1
+        }
+        j = 0
+        while j <= m {
+            two[j] = one[j]
+            one[j] = row[j]
+            j = j + 1
+        }
+        i = i + 1
+    }
+    return one[m]
+}
+
+# ": did you mean 'x'?" for the nearest of `names` to `name`, or "".
+function sem_near(name: string, names: ptr<SemStrVec>) -> string {
+    let len: i32 = sem_s_len(name)
+    if len < 3 {
+        return ""
+    }
+    let mut best: i32 = 3
+    if len <= 4 {
+        best = 2
+    }
+    let mut found: string = ""
+    let mut i: i32 = 0
+    while i < sem_sv_len(names) {
+        let cand: string = sem_sv_get(names, i)
+        if sem_s_len(cand) >= 3 and sem_s_eq(cand, name) == false {
+            let d: i32 = sem_edits(name, cand)
+            if d < best {
+                best = d
+                found = cand
+            }
+        }
+        i = i + 1
+    }
+    if sem_s_len(found) == 0 {
+        return ""
+    }
+    return ": did you mean '" + found + "'?"
+}
+
+# The declared names whose kind is `k1` or `k2`.
+function sem_decl_names(c: ptr<Sem>, k1: i32, k2: i32) -> ptr<SemStrVec> {
+    let out: ptr<SemStrVec> = sem_sv_new()
+    let mut i: i32 = 0
+    while i < sem_iv_len(c.d_kind) {
+        let k: i32 = sem_decl_kind(c, i)
+        if k == k1 or k == k2 {
+            sem_sv_push(out, sem_decl_name(c, i))
+        }
+        i = i + 1
+    }
+    return out
+}
+
+function sem_near_type(c: ptr<Sem>, name: string) -> string {
+    return sem_near(name, sem_decl_names(c, DK_STRUCT, DK_ENUM))
+}
+
+function sem_near_variable(c: ptr<Sem>, name: string) -> string {
+    let names: ptr<SemStrVec> = sem_decl_names(c, DK_CONST, DK_STATIC)
+    let mut i: i32 = 0
+    while i < sem_sv_len(c.ls_name) {
+        sem_sv_push(names, sem_sv_get(c.ls_name, i))
+        i = i + 1
+    }
+    return sem_near(name, names)
+}
+
+function sem_near_function(c: ptr<Sem>, name: string) -> string {
+    let names: ptr<SemStrVec> = sem_decl_names(c, DK_FUNC, DK_FUNC)
+    sem_sv_push(names, "println")
+    sem_sv_push(names, "print")
+    return sem_near(name, names)
+}
+
+function sem_near_field(c: ptr<Sem>, sname: string, field: string) -> string {
+    let se: i32 = sem_struct_entry(c, sname)
+    if se < 0 {
+        return ""
+    }
+    let names: ptr<SemStrVec> = sem_sv_new()
+    let mut i: i32 = 0
+    while i < sem_se_nfields(c, se) {
+        sem_sv_push(names, sem_se_field_name(c, se, i))
+        i = i + 1
+    }
+    return sem_near(field, names)
+}
+
 function sem_check_declarations(c: ptr<Sem>) {
     # Check reuse is off for a program with an @cImport: a walk there also
     # depends on the header's text.
@@ -7682,6 +8125,7 @@ function sem_check_declarations(c: ptr<Sem>) {
         } elif k == DK_STRUCT {
             sem_check_struct_layout(c, sem_decl_name(c, i), sem_decl_node(c, i))
             sem_check_field_defaults(c, sem_decl_name(c, i), sem_decl_node(c, i))
+            sem_check_field_types(c, sem_decl_name(c, i), sem_decl_node(c, i))
         } elif k == DK_CONST {
             sem_check_const(c, i)
         } elif k == DK_STATIC {
