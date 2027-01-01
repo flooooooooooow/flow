@@ -1,0 +1,60 @@
+# The errors of a `match` used as a value: a case with no arm, an arm with no
+# value, a let with no type, a loop over an unnamed slice and `x.m()` on a
+# method of an `impl Type` in another module.
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function compile_program(name: string, source: string) -> i32 {
+    let stem: string = "short_forms_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, source) {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    return rc
+}
+
+function refused(name: string, source: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_program(name, source) == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function far_method() -> i32 {
+    if not write_text(t_tmp() + "/short_forms_far.flow", "export struct C { n: i32 }\n\nimpl C {\n    function get(self) -> i32 { return self.n }\n}\n") {
+        return T_FAIL
+    }
+    return refused("far", "import .short_forms_far { C }\n\nfunction main() -> i32 {\n    let c: C = C { n: 0 }\n    return c.get()\n}\n", "in the module that declares the impl")
+}
+
+function main() -> i32 {
+    t_begin("short_forms_refused")
+    t_end("integer_gap", refused("gap", "function f(k: i32) -> i32 {\n    return match k { 0 => 1, 1 => 2 }\n}\n\nfunction main() -> i32 {\n    return f(0)\n}\n", "Non-exhaustive match"))
+    t_end("enum_gap", refused("enum", "enum Door { Open, Shut }\n\nfunction main() -> i32 {\n    let d: Door = Door.Open\n    let v: i32 = match d { Door.Open => 0 }\n    return v\n}\n", "Non-exhaustive match"))
+    t_end("no_value", refused("novalue", "function main() -> i32 {\n    let v: i32 = match 1 { 1 => { let a: i32 = 2 } _ => 0 }\n    return v\n}\n", "does not end in a value"))
+    t_end("no_type", refused("notype", "function main() -> i32 {\n    let v = match 1 { 1 => 0, _ => 1 }\n    return v\n}\n", "needs its type"))
+    t_end("slice_loop", refused("slice", "function main() -> i32 {\n    let xs: array<i32, 3> = [1, 2, 3]\n    for v in xs[..2] {\n        println(v)\n    }\n    return 0\n}\n", "needs the slice named"))
+    t_end("far_method", far_method())
+    t_done()
+    return 0
+}

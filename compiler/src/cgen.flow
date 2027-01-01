@@ -3984,9 +3984,9 @@ function flowc_cgen_is_dot_call(arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     return 1
 }
 
-# The next `#mpl Trait for Type {` marker at or after `from`. span gets the
-# trait name in [0, 1] and the type name in [2, 3]. Returns where to look
-# next, or -1.
+# The next `#mpl Trait for Type {` or `#mpl Type {` marker at or after `from`.
+# span gets the trait name in [0, 1], empty for the second form, and the type
+# name in [2, 3]. Returns where to look next, or -1.
 function flowc_cgen_next_impl_marker(src: ptr<u8>, from: i32, span: ptr<i32>) -> i32 {
     let mut i: i32 = from
     while src[i] != 0 {
@@ -4013,6 +4013,12 @@ function flowc_cgen_next_impl_marker(src: ptr<u8>, from: i32, span: ptr<i32>) ->
                     k = k + 1
                 }
                 span[3] = k
+                return k
+            }
+            if src[k] == 123 and span[1] > span[0] {
+                span[2] = span[0]
+                span[3] = span[1]
+                span[1] = span[0]
                 return k
             }
         }
@@ -4110,9 +4116,13 @@ function flowc_cgen_method_names(arena: AstArena, src: ptr<u8>, marks: ptr<i32>,
             while k < nmarks * 4 {
                 n = flowc_cgen_copy_span(out, n, src, marks[k + 2], marks[k + 3])
                 out[n] = 95
-                n = flowc_cgen_copy_span(out, n + 1, src, marks[k], marks[k + 1])
-                out[n] = 95
-                n = flowc_cgen_copy_span(out, n + 1, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+                n = n + 1
+                if marks[k + 1] > marks[k] {
+                    n = flowc_cgen_copy_span(out, n, src, marks[k], marks[k + 1])
+                    out[n] = 95
+                    n = n + 1
+                }
+                n = flowc_cgen_copy_span(out, n, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
                 out[n] = 10
                 n = n + 1
                 k = k + 4
@@ -4182,7 +4192,11 @@ function flowc_cgen_bind_methods(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
                 }
                 let ne: i32 = cursor
                 cursor = cursor + 1
-                if known == 1 and flowc_cgen_span_eq(src, st[0], st[1], marks[k + 2], marks[k + 3]) == 1 and
+                # A method of `impl Type` gives way to a function of its name.
+                let shadowed: bool = marks[k + 1] == marks[k] and
+                    (flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end) != AST_NONE or
+                     flowc_cgen_wsig_find(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end) >= 0)
+                if shadowed == false and known == 1 and flowc_cgen_span_eq(src, st[0], st[1], marks[k + 2], marks[k + 3]) == 1 and
                    (flowc_cgen_find_fn(arena, src, ns, ne) != AST_NONE or flowc_cgen_wsig_find(w, src, ns, ne) >= 0) {
                     # Two traits with this method leave the call ambiguous.
                     if found == 0 {
@@ -8497,7 +8511,17 @@ function flowc_cgen_binding_is_span(arena: AstArena, src: ptr<u8>, i: i32) -> i3
 function flowc_cgen_is_span_var(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
     if decl != AST_NONE {
-        return flowc_cgen_type_is_span(arena, src, flowc_cgen_var_decl_ty(arena, decl))
+        let mut ty: i32 = flowc_cgen_var_decl_ty(arena, decl)
+        # `let s = f()` has the type `f` returns.
+        if ty == AST_NONE and arena.nodes[decl].kind == AST_LET {
+            ty = flowc_cgen_infer_type_node(w, arena, src, arena.nodes[decl].b)
+            # `let s = xs[a..b]` is a span.
+            let init: i32 = arena.nodes[decl].b
+            if ty == AST_NONE and init != AST_NONE and arena.nodes[init].kind == AST_INDEX and arena.nodes[init].ival == 1 {
+                return 1
+            }
+        }
+        return flowc_cgen_type_is_span(arena, src, ty)
     }
     let ns: i32 = arena.nodes[id].name_start
     let ne: i32 = arena.nodes[id].name_end
@@ -23005,6 +23029,87 @@ function flowc_cgen_generic_struct(arena: AstArena, src: ptr<u8>, ns: i32, ne: i
     return AST_NONE
 }
 
+# Inside a specialization, name each `recv.m(a)` whose receiver is a type
+# parameter after `Type_Trait_m` of the concrete type (#2517). Returns what
+# flowc_cgen_unbind_bounded puts back: a count, then node, start and end.
+function flowc_cgen_bind_bounded(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, fn_id: i32) -> ptr<i32> {
+    let mut nmarks: i32 = 0
+    let marks: ptr<i32> = flowc_cgen_impl_markers(src, &nmarks)
+    if nmarks == 0 {
+        return null
+    }
+    let saved: ptr<i32> = malloc(((1 + 64 * 3) as i64) * 4) as ptr<i32>
+    saved[0] = 0
+    let cur: i32 = w[0].cur_fn
+    w[0].cur_fn = fn_id
+    let mut id: i32 = 0
+    while id < arena.len and saved[0] < 64 {
+        if arena.nodes[id].kind == AST_CALL and arena.nodes[id].start >= arena.nodes[fn_id].start and
+           arena.nodes[id].start < arena.nodes[fn_id].end and flowc_cgen_is_dot_call(arena, src, id) == 1 {
+            let mut st: array<i32, 2> = [0, 0]
+            let mut k: i32 = 0 - 1
+            if flowc_cgen_recv_struct(w, arena, src, arena.nodes[id].a, &st[0]) == 1 {
+                k = flowc_cgen_find_tp(src, st[0], st[1], w[0].mono_tp_starts, w[0].mono_tp_ends, w[0].mono_ntp)
+            }
+            if k >= 0 {
+                let conc: i32 = w[0].mono_tp_concrete[k]
+                let cs: i32 = arena.nodes[conc].name_start
+                let yl: i32 = arena.nodes[conc].name_end - cs
+                let ms: i32 = arena.nodes[id].name_start
+                let ml: i32 = arena.nodes[id].name_end - ms
+                let mut f: i32 = 0
+                while f < arena.len {
+                    if arena.nodes[f].kind == AST_FN {
+                        let fs: i32 = arena.nodes[f].name_start
+                        let fl: i32 = arena.nodes[f].name_end - fs
+                        let mut j: i32 = 0
+                        let mut hit: bool = false
+                        while j < nmarks * 4 and hit == false {
+                            let tl: i32 = marks[j + 1] - marks[j]
+                            if tl > 0 and fl == yl + tl + ml + 2 and
+                               flowc_cgen_span_eq(src, marks[j + 2], marks[j + 3], cs, cs + yl) == 1 and
+                               flowc_cgen_span_eq(src, fs, fs + yl, cs, cs + yl) == 1 and src[fs + yl] == 95 and
+                               flowc_cgen_span_eq(src, fs + yl + 1, fs + yl + 1 + tl, marks[j], marks[j + 1]) == 1 and
+                               src[fs + yl + tl + 1] == 95 and flowc_cgen_span_eq(src, fs + fl - ml, fs + fl, ms, ms + ml) == 1 {
+                                hit = true
+                            }
+                            j = j + 4
+                        }
+                        if hit {
+                            let at: i32 = 1 + saved[0] * 3
+                            saved[at] = id
+                            saved[at + 1] = ms
+                            saved[at + 2] = ms + ml
+                            saved[0] = saved[0] + 1
+                            arena.nodes[id].name_start = fs
+                            arena.nodes[id].name_end = fs + fl
+                            f = arena.len
+                        }
+                    }
+                    f = f + 1
+                }
+            }
+        }
+        id = id + 1
+    }
+    w[0].cur_fn = cur
+    return saved
+}
+
+function flowc_cgen_unbind_bounded(arena: AstArena, saved: ptr<i32>) {
+    if saved == null {
+        return
+    }
+    let mut i: i32 = 0
+    while i < saved[0] {
+        let at: i32 = 1 + i * 3
+        arena.nodes[saved[at]].name_start = saved[at + 1]
+        arena.nodes[saved[at]].name_end = saved[at + 2]
+        i = i + 1
+    }
+    free(saved)
+}
+
 # Instantiate the generic function named [ns, ne) at the concrete types
 # conc[0..nconc) (type nodes), once per bundle (hash table `hashes`, and the
 # #ifndef guard across modules). Generic calls inside its body whose type
@@ -23113,8 +23218,11 @@ function flowc_cgen_mono_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ns: 
     w[0].mono_ntp = ntp_names
     flowc_cgen_mono_spans(w, arena, src, fn_id)
     flowc_cgen_mono_guard_types(w, arena, src, "fn", ns, ne, conc, nconc)
+    # `x.m()` with x a type parameter calls the method of this instance.
+    let bound_at: ptr<i32> = flowc_cgen_bind_bounded(w, arena, src, fn_id)
     flowc_cgen_emit_fn_proto(w, arena, src, fn_id)
     flowc_cgen_emit_fn(w, arena, src, fn_id)
+    flowc_cgen_unbind_bounded(arena, bound_at)
     flowc_cgen_puts(w, "#endif\n")
     w[0].mono_ntp = save_ntp
     w[0].mono_tp_starts = save_s

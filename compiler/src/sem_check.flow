@@ -2746,7 +2746,11 @@ function sem_gc_note_call(c: ptr<Sem>, name: string, node: i32, arg_types: ptr<S
         let mut t: i32 = sem_nb(c, node)
         let mut k: i32 = 0
         while t != AST_NONE and k < sem_fi_ntparams(c, fi) {
-            sem_gc_note_type(c, callee, k, sem_parse_type(c, sem_pt_of_ast(c, t)))
+            let given: i32 = sem_parse_type(c, sem_pt_of_ast(c, t))
+            if sem_tkind(c, given) == TK_STRUCT and sem_s_len(sem_fi_tbound(c, fi, k)) > 0 {
+                sem_gc_given_add(callee, sem_s_itoa(k as i64), sem_tname(c, given))
+            }
+            sem_gc_note_type(c, callee, k, given)
             t = sem_nnext(c, t)
             k = k + 1
         }
@@ -4345,6 +4349,53 @@ function sem_effect_name_for_receiver(c: ptr<Sem>, recv: i32) -> string {
     return null as string
 }
 
+function sem_module_has_line(src: ptr<u8>, head: string) -> bool {
+    let h: ptr<u8> = head as ptr<u8>
+    let mut i: i32 = 0
+    while src[i] != 0 {
+        let mut k: i32 = 0
+        while h[k] != 0 and src[i + k] == h[k] {
+            k = k + 1
+        }
+        if h[k] == 0 {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# `Type_method` when the receiver is a `Type` or points to one, a module has
+# `impl Type`, and that function is declared.
+function sem_own_method(c: ptr<Sem>, recv_type: i32, method: string) -> string {
+    let mut st: i32 = recv_type
+    if sem_tkind(c, st) == TK_POINTER and sem_telem(c, st) >= 0 {
+        st = sem_telem(c, st)
+    }
+    if sem_tkind(c, st) != TK_STRUCT {
+        return null as string
+    }
+    let sname: string = sem_tname(c, st)
+    let full: string = sname + "_" + method
+    if sem_lookup(c, full) < 0 {
+        return null as string
+    }
+    let head: string = "#mpl " + sname + " {"
+    if sem_module_has_line(c.m_src[c.cm], head) {
+        return full
+    }
+    let mut m: i32 = 0
+    while m < c.nm {
+        if sem_module_has_line(c.m_src[m], head) {
+            # The C emitter names methods from the markers of its own module.
+            sem_err(c, "method '" + method + "' of 'impl " + sname + "' can only be called as " + sname + "." + method + " or in the module that declares the impl; call " + full + "(...) here")
+            return full
+        }
+        m = m + 1
+    }
+    return null as string
+}
+
 # _impl_method_for_receiver
 function sem_impl_method_for_receiver(c: ptr<Sem>, recv_type: i32, method: string) -> string {
     let mut sname: string = null as string
@@ -4370,6 +4421,105 @@ function sem_impl_method_for_receiver(c: ptr<Sem>, recv_type: i32, method: strin
         sem_err(c, "Ambiguous method '" + method + "' for type '" + sname + "' (" + sem_sv_join(lst, ", ") + ")")
     }
     return null as string
+}
+
+# `x.m(a)` where x is a type parameter `T: B` of this generic function and
+# some `impl B for S` has `m` (#2517). The result has the type that impl
+# gives, with S read as T. -1 when this is no such call.
+function sem_bounded_method(c: ptr<Sem>, recv_type: i32, method: string, rest: ptr<SemIntVec>) -> i32 {
+    if sem_is_type_param(c, recv_type) == false {
+        return 0 - 1
+    }
+    let k: i32 = sem_gc_param_index(c, sem_tname(c, recv_type))
+    if k < 0 {
+        return 0 - 1
+    }
+    let gf: i32 = sem_sm_get(c.generic_function_decls, c.current_function_name)
+    let bound: string = sem_fi_tbound(c, gf, k)
+    if sem_s_len(bound) == 0 {
+        return 0 - 1
+    }
+    let tail: string = "_" + bound + "_" + method
+    let mut i: i32 = 0
+    while i < sem_sv_len(c.fi_name) {
+        # An impl method is recorded under its bare name; the mangled one
+        # is `Type_Trait_m`.
+        let name: string = sem_sv_get(c.fi_mangled, i)
+        let head: i32 = sem_s_len(name) - sem_s_len(tail)
+        if head > 0 and sem_s_eq(sem_s_from(name, head), tail) and sem_fi_nparams(c, i) > 0 {
+            let owner: string = sem_s_span(name as ptr<u8>, 0, head)
+            if sem_sm_has(c.struct_types, owner) {
+                let mut a: i32 = 0
+                while a < rest.len {
+                    let _at: i32 = sem_check_expression(c, rest.data[a])
+                    a = a + 1
+                }
+                if sem_fi_nparams(c, i) != rest.len + 1 {
+                    sem_err(c, "method '" + method + "' of trait '" + bound + "' takes " + sem_s_itoa((sem_fi_nparams(c, i) - 1) as i64) + " argument(s), got " + sem_s_itoa(rest.len as i64))
+                }
+                sem_gc_bounded_add(c.current_function_name, sem_s_itoa(k as i64), bound, method)
+                let ret: i32 = sem_parse_type(c, sem_iv_get(c.fi_ret, i))
+                if sem_tkind(c, ret) == TK_STRUCT and sem_s_eq(sem_tname(c, ret), owner) {
+                    return recv_type
+                }
+                return ret
+            }
+        }
+        i = i + 1
+    }
+    sem_err(c, "no 'impl " + bound + " for ...' has a method '" + method + "'")
+    return sem_parse_type(c, sem_pt_mk(c.t, "void"))
+}
+
+# The method calls generic functions make on their bounded parameters, and
+# the struct types their callers give them: four words and two.
+let mut sem_gc_bounded: ptr<SemStrVec> = null
+let mut sem_gc_given: ptr<SemStrVec> = null
+
+function sem_gc_bounded_add(callee: string, k: string, bound: string, method: string) {
+    if sem_gc_bounded == null {
+        sem_gc_bounded = sem_sv_new()
+    }
+    sem_sv_push(sem_gc_bounded, callee)
+    sem_sv_push(sem_gc_bounded, k)
+    sem_sv_push(sem_gc_bounded, bound)
+    sem_sv_push(sem_gc_bounded, method)
+}
+
+function sem_gc_given_add(callee: string, k: string, type_name: string) {
+    if sem_gc_given == null {
+        sem_gc_given = sem_sv_new()
+    }
+    sem_sv_push(sem_gc_given, callee)
+    sem_sv_push(sem_gc_given, k)
+    sem_sv_push(sem_gc_given, type_name)
+}
+
+# A struct given to `T: B` has the methods of B that are called on it.
+function sem_verify_bounded_methods(c: ptr<Sem>) {
+    if sem_gc_bounded == null or sem_gc_given == null {
+        return
+    }
+    let mut g: i32 = 0
+    while g < sem_sv_len(sem_gc_given) {
+        let callee: string = sem_sv_get(sem_gc_given, g)
+        let k: string = sem_sv_get(sem_gc_given, g + 1)
+        let tn: string = sem_sv_get(sem_gc_given, g + 2)
+        let mut b: i32 = 0
+        while b < sem_sv_len(sem_gc_bounded) {
+            if sem_s_eq(sem_sv_get(sem_gc_bounded, b), callee) and sem_s_eq(sem_sv_get(sem_gc_bounded, b + 1), k) {
+                let bound: string = sem_sv_get(sem_gc_bounded, b + 2)
+                let method: string = sem_sv_get(sem_gc_bounded, b + 3)
+                if sem_sm_has(c.struct_types, tn) and sem_sv_has(c.fi_mangled, tn + "_" + bound + "_" + method) == false {
+                    sem_err_once(c, "type '" + tn + "' has no method '" + method + "' from trait '" + bound + "', which '" + callee + "' calls")
+                }
+            }
+            b = b + 4
+        }
+        g = g + 3
+    }
+    sem_gc_bounded = null
+    sem_gc_given = null
 }
 
 function sem_call_args(c: ptr<Sem>, first: i32) -> ptr<SemIntVec> {
@@ -4448,10 +4598,23 @@ function sem_check_method_call(c: ptr<Sem>, e: i32, stmt: i32) -> i32 {
     }
     let recv_type: i32 = sem_check_expression(c, recv)
     let all: ptr<SemIntVec> = sem_call_args(c, recv)
+    let bounded: i32 = sem_bounded_method(c, recv_type, method, rest)
+    if bounded >= 0 {
+        return bounded
+    }
     let im: string = sem_impl_method_for_receiver(c, recv_type, method)
     if im as ptr<u8> != null {
         sem_resolved_calls_add(c, im)
         return sem_check_function_call(c, im, all, e, stmt)
+    }
+    # A method of `impl Type` (#2517). A function of the method's name wins,
+    # as it did before.
+    if sem_lookup(c, method) < 0 {
+        let own: string = sem_own_method(c, recv_type, method)
+        if own as ptr<u8> != null {
+            sem_resolved_calls_add(c, own)
+            return sem_check_function_call(c, own, all, e, stmt)
+        }
     }
     let mut ok_dynamic: bool = false
     let method_ty: i32 = sem_lookup(c, method)
@@ -6967,7 +7130,7 @@ function sem_warn_enum_exhaustiveness(c: ptr<Sem>, s: i32, enum_name: string) {
     }
     sem_sv_sort(missing)
     if missing.len > 0 {
-        sem_warn(c, "Non-exhaustive match: enum '" + enum_name + "' patterns do not cover variant(s) " + sem_sv_join(missing, ", ") + " (add the missing variant(s) or `_`/`default`)")
+        sem_match_gap(c, s, "Non-exhaustive match: enum '" + enum_name + "' patterns do not cover variant(s) " + sem_sv_join(missing, ", ") + " (add the missing variant(s) or `_`/`default`)")
     }
 }
 
@@ -7021,7 +7184,7 @@ function sem_warn_match_exhaustiveness(c: ptr<Sem>, s: i32, value_type: i32) {
     }
     if all_bool and saw_bool {
         if (sem_iv_has(cov_bools, 0) and sem_iv_has(cov_bools, 1)) == false {
-            sem_warn(c, "Non-exhaustive match: bool patterns do not cover both `true` and `false` (add the missing value or `_`/`default`)")
+            sem_match_gap(c, s, "Non-exhaustive match: bool patterns do not cover both `true` and `false` (add the missing value or `_`/`default`)")
         }
         return
     }
@@ -7035,7 +7198,7 @@ function sem_warn_match_exhaustiveness(c: ptr<Sem>, s: i32, value_type: i32) {
             i = i + 1
         }
         if uniq.len == 0 {
-            sem_warn(c, "Non-exhaustive match: integer patterns are all guarded or empty; add `_` or `default` for the remaining values")
+            sem_match_gap(c, s, "Non-exhaustive match: integer patterns are all guarded or empty; add `_` or `default` for the remaining values")
             return
         }
         let mut lo: i32 = uniq.data[0]
@@ -7057,11 +7220,21 @@ function sem_warn_match_exhaustiveness(c: ptr<Sem>, s: i32, value_type: i32) {
         } else {
             msg = msg + "; contiguous cover [" + sem_s_itoa(lo as i64) + ", " + sem_s_itoa(hi as i64) + "]"
         }
-        sem_warn(c, msg + "; values outside that span also uncovered (add `_` or `default`)")
+        sem_match_gap(c, s, msg + "; values outside that span also uncovered (add `_` or `default`)")
     }
 }
 
 # _check_match_stmt
+
+function sem_match_gap(c: ptr<Sem>, s: i32, msg: string) {
+    # A match that gives a value has to have an arm for every case (#2517).
+    if sem_nival(c, s) == 1 {
+        sem_err(c, msg)
+    } else {
+        sem_warn(c, msg)
+    }
+}
+
 function sem_check_match_stmt(c: ptr<Sem>, s: i32) -> i32 {
     let vt: i32 = sem_check_expression(c, sem_na(c, s))
     let mut result: i32 = sem_tmk(c, TK_VOID)
@@ -9266,6 +9439,7 @@ export function sem_check_program(c: ptr<Sem>) {
     sem_gc_reset()
     sem_check_declarations(c)
     sem_verify_generic_compares(c)
+    sem_verify_bounded_methods(c)
     sem_compute_parameter_escapes(c)
     sem_verify_parameter_escapes(c)
     sem_verify_returned_borrows(c)
