@@ -1,6 +1,6 @@
 $ flow build
 [91mEntry file not found: src/main.flow[0m
-[exit 0]
+[exit 1]
 == files
 F ./flow.toml
   | [package]

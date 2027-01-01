@@ -1,5 +1,5 @@
 $ flow_pkg info nope
-[exit 0]
+[exit 1]
 == stdout
 [91mUnknown package: nope[0m
 == flow.toml

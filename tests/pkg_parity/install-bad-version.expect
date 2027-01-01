@@ -1,5 +1,5 @@
 $ flow_pkg install
-[exit 0]
+[exit 1]
 == stdout
 [94mInstalling dependencies...[0m
 [91mUnknown dependency 'json'. Not in registry, path, git, or stdlib. Try: flow search json[0m

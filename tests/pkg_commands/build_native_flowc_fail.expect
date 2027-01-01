@@ -2,7 +2,7 @@ $ flow build-native
 [94mBuilding flowcfail with native support...[0m
 [91mFlow compilation failed:[0m
 
-[exit 0]
+[exit 1]
 == files
 D ./build
 F ./flow.toml

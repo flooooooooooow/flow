@@ -2,7 +2,7 @@ $ flow build
 [94mBuilding broken...[0m
 [91mBuild failed:[0m
 
-[exit 0]
+[exit 1]
 == files
 D ./build
 F ./flow.toml

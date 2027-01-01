@@ -5,9 +5,9 @@
 # Built by the flow command (tools/flow_cli) with the Stage-A compiler and run with FLOW_REPO_ROOT
 # set to the repository root (registry/index.json, lib/stdlib and the fetch
 # shim live there). Arguments follow the argparse interface the Python
-# package manager had, and so do the exit codes: install, add, search, info
-# and the project commands exit 0, sync exits 1 when an install failed,
-# usage errors exit 2.
+# package manager had, and so does the exit code of a usage error, 2. A
+# command that reports an error exits 1: add, install, sync, info and the
+# project commands. search exits 0.
 
 import .fileio { flowc_stderr_write }
 import .pkg {
