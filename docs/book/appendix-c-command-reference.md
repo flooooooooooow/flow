@@ -244,6 +244,6 @@ flow wasm FILE \
 | `FLOW_SPLIT_GROUPS=N` | groups of a split build, 32 by default |
 | `FLOW_SPLIT_JOBS=N` | groups compiled at a time, 8 by default |
 | `FLOW_RUNTIME_JOBS=N` | jobs that build the runtime archive, 4 by default, at most 32 |
-| `FLOWC_EMIT_JOBS=N` | modules whose C is written at a time, 1 by default (Linux and macOS) |
+| `FLOWC_EMIT_JOBS=N` | modules whose C is written at a time, up to 8 by default, never more than the cores or one per 256 MB free; 1 turns it off (Linux and macOS) |
 | `FLOWC_EMIT_REUSE=0` | write the C of every module again; `verify` compares the stored C with fresh C |
 | `FLOWC_CHECK_REUSE=0` | check every function again; `verify` runs both |

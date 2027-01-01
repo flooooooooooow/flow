@@ -1,0 +1,95 @@
+# Proof for #2593: a setting the emitted C depends on must be in the key of the
+# stored C, or a later compile is served stale C. Every FLOWC_ and FLOW_ name
+# that compiler/src writes as a string of its own has to be read by
+# flowc_eru_key, turn reuse off in flowc_eru_mode, or stand in `allowed` with
+# the reason it cannot change the stored C. A new name fails here until it is
+# put in one of the three.
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function allowed() -> ptr<ProcStrs> {
+    return s_words(
+        # Names of macros and variables in the emitted C, not settings of flowc.
+        "FLOW_CHECKED_DIV FLOW_CHECKED_MOD FLOW_CHECKED_SHL FLOW_CHECKED_SHR FLOW_MEM_NSITE FLOW_MEM_PROFILE FLOW_MEM_SRC " +
+        # Where sources and output are. The key holds the path and the text.
+        "FLOWC_DIR FLOWC_ROOT FLOWC_OUT FLOWC_CGEN_FILE FLOWC_SHADER FLOWC_SHADER_NAME " +
+        # Change the text before the emitter sees it, or only the checker.
+        "FLOWC_NO_TYPECHECK FLOWC_TYPECHECK FLOWC_WARNINGS FLOWC_WERROR FLOWC_REGION_CHECK FLOWC_EXPLAIN_SOURCE " +
+        # Other commands, which write no bundled C.
+        "FLOWC_CHECK_ONLY FLOWC_PARSE_ONLY FLOWC_EXPAND_ONLY FLOWC_CEMBED_OUT FLOWC_PROOF_DOC FLOWC_TEST_TYPED_OBLIGATIONS_OUT " +
+        "FLOWC_KERNEL_OUT FLOWC_KERNEL_PARAMS FLOWC_KERNEL_PLOT FLOWC_KNOW FLOWC_KNOW_LINT FLOWC_PROOF_BOOK FLOWC_PROOF_KERNEL " +
+        "FLOWC_PROOF_LIST FLOWC_PROOF_MANIFEST FLOWC_PROOF_MIRROR FLOWC_PROOF_NO_REFRESH FLOWC_PROOF_OUT FLOWC_PROOF_QUIET " +
+        "FLOWC_PROOF_ROOT FLOWC_PROOF_TREE FLOW_HOME FLOW_REGISTRY_PATH FLOW_REGISTRY_URL " +
+        # The MLIR emitter.
+        "FLOWC_MLIR_AFFINE FLOWC_MLIR_AOSOA_AUTO_PAD FLOWC_MLIR_AOSOA_BANK_COUNT FLOWC_MLIR_AOSOA_PAD FLOWC_MLIR_AOSOA_SWIZZLE " +
+        "FLOWC_MLIR_GPU FLOWC_MLIR_REGISTER_TILE_INTRINSICS FLOWC_MLIR_REGISTER_TILE_MAX_LANES FLOWC_MLIR_REGISTER_TILE_TARGET " +
+        "FLOWC_MLIR_REGISTER_TILES FLOWC_MLIR_SIZE_T FLOWC_MLIR_TILE FLOWC_MLIR_TILE_L2 " +
+        # Read by a deploy block only, and a module with one is never stored.
+        "FLOW_REPO_ROOT FLOW_TARGETS_DIR " +
+        # Rename the finished C, after the stored modules are put together.
+        "FLOWC_SYMBOL_KEEP FLOWC_SYMBOL_KEY FLOWC_SYMBOL_MAP " +
+        # About reuse and timing themselves. FLOW_CACHE_SALT is in the salt the
+        # key starts from.
+        "FLOW_CACHE_SALT FLOWC_DEPS FLOWC_CHECK_REUSE FLOWC_CHECK_REUSE_STATS FLOWC_EMIT_REUSE_STATS FLOWC_EMIT_JOBS FLOWC_EMIT_JOBS_STATS")
+}
+
+# The FLOWC_ and FLOW_ names that `text` holds as whole strings.
+function names_in(text: string, into: ptr<ProcStrs>) {
+    let mut at: i32 = s_find(text, "\"FLOW", 0)
+    while at >= 0 {
+        let mut end: i32 = at + 1
+        let mut c: i32 = s_byte(text, end)
+        while (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95 {
+            end = end + 1
+            c = s_byte(text, end)
+        }
+        let name: string = s_slice(text, at + 1, end)
+        if c == 34 and s_contains(name, "_") and not sl_has(into, name) {
+            sl_push(into, name)
+        }
+        at = s_find(text, "\"FLOW", end)
+    }
+}
+
+function body(text: string, head: string) -> string {
+    let from: i32 = s_find(text, head, 0)
+    if from < 0 {
+        return ""
+    }
+    return s_slice(text, from, s_find(text, "\n}\n", from))
+}
+
+function settings_are_keyed() -> i32 {
+    let resolve: string = read_text("compiler/src/resolve.flow")
+    let known: ptr<ProcStrs> = allowed()
+    names_in(body(resolve, "function flowc_eru_key("), known)
+    names_in(body(resolve, "function flowc_eru_mode("), known)
+    if not sl_has(known, "FLOWC_CHECKS") { return T_FAIL }
+    let used: ptr<ProcStrs> = sl_new()
+    let files: ptr<ProcStrs> = glob_suffix("compiler/src", ".flow")
+    if sl_len(files) < 50 { return T_FAIL }
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        names_in(read_text(sl_get(files, i)), used)
+        i = i + 1
+    }
+    let mut result: i32 = T_PASS
+    i = 0
+    while i < sl_len(used) {
+        if not sl_has(known, sl_get(used, i)) {
+            outln(sl_get(used, i) + " is not in flowc_eru_key, flowc_eru_mode or the allowed list")
+            result = T_FAIL
+        }
+        i = i + 1
+    }
+    return result
+}
+
+function main() -> i32 {
+    t_begin("emit_settings")
+    t_start()
+    t_end("every_setting_is_keyed", settings_are_keyed())
+    t_done()
+    return 0
+}

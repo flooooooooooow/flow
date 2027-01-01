@@ -260,7 +260,7 @@ export function split_compile(lp: string, cache: string, cflags: ptr<ProcStrs>, 
         return null
     }
     let groups: i32 = sb_number(env("FLOW_SPLIT_GROUPS"), 32)
-    let jobs: i32 = sb_number(env("FLOW_SPLIT_JOBS"), 8)
+    let jobs: i32 = job_budget(sb_number(env("FLOW_SPLIT_JOBS"), 8))
 
     let front: ptr<ProcStrs> = sl_of1(clang)
     sl_extend(front, cflags)

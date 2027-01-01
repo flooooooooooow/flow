@@ -5109,7 +5109,7 @@ function flowc_eru_mode() -> i32 {
     if id as ptr<u8> == null or (id as ptr<u8>)[0] == 0 {
         return 0
     }
-    if getenv("FLOWC_EXPLAIN") as ptr<u8> != null or getenv("FLOWC_EXPLAIN_SITES") as ptr<u8> != null or getenv("FLOWC_PERF_REPORT") as ptr<u8> != null {
+    if getenv("FLOWC_EXPLAIN") as ptr<u8> != null or getenv("FLOWC_EXPLAIN_SITES") as ptr<u8> != null or getenv("FLOWC_PERF_REPORT") as ptr<u8> != null or getenv("FLOW_FIR_REMARKS") as ptr<u8> != null or getenv("FLOWC_REGION_REPORT") as ptr<u8> != null {
         return 0
     }
     if v as ptr<u8> == null {
@@ -5151,6 +5151,7 @@ function flowc_eru_key(path: string, flags: i32, src: ptr<u8>, nsrc: i32, own: i
     h = sem_ru_hash_s(h, getenv("FLOWC_BACKEND"))
     h = sem_ru_hash_s(h, getenv("FLOWC_MODE"))
     h = sem_ru_hash_s(h, getenv("FLOWC_IN"))
+    h = sem_ru_hash_s(h, getenv("FLOWC_LENIENT"))
     return h
 }
 
@@ -5299,14 +5300,24 @@ function flowc_eru_close() -> i32 {
 # it through the templates, structs and signature table, and the parent
 # works those out in source order without the C. It forks a child for each
 # module, the child emits into shared memory, and the parent puts the pieces
-# in source order. Each child has its own copy of the arena and buffers. The
-# default is one job, and Windows has only that.
+# in source order. Each child has its own copy of the arena and buffers, and
+# what it prints is replayed in source order.
+#
+# The default is up to FLOWC_PAR_DEFAULT jobs. FLOWC_EMIT_JOBS=1 keeps one.
+# There are never more jobs than cores, and one for each 256 MB that is free.
+# Windows and other hosts have one job.
 @cEmbed("#include <stdint.h>
 #include <stdio.h>
-#if !defined(_WIN32)
+#include <stdlib.h>
+#include <string.h>
+#if defined(__linux__) || defined(__APPLE__)
 #include <sys/mman.h>
 extern int fork(void);
 extern int waitpid(int, int *, int);
+extern int dup2(int, int);
+#ifdef __APPLE__
+extern int sysctlbyname(const char *, void *, size_t *, void *, size_t);
+#endif
 #ifndef MAP_NORESERVE
 #define MAP_NORESERVE 0
 #endif
@@ -5315,28 +5326,109 @@ uint8_t *flowc_par_map(int64_t n) {
   return p == MAP_FAILED ? 0 : (uint8_t *)p;
 }
 void flowc_par_unmap(uint8_t *p, int64_t n) { munmap(p, (size_t)n); }
-int32_t flowc_par_fork(void) { fflush(0); return fork(); }
-int32_t flowc_par_wait(int32_t pid) {
+/* What child k prints is held here and replayed in source order. */
+static FILE *flowc_par_said[2][4096];
+int32_t flowc_par_fork(int32_t k) {
+  if (k >= 4096) { return -1; }
+  FILE *o = tmpfile();
+  FILE *e = tmpfile();
+  int pid = -1;
+  fflush(0);
+  if (o && e) { pid = fork(); }
+  if (pid == 0) { dup2(fileno(o), 1); dup2(fileno(e), 2); return 0; }
+  if (pid < 0) { if (o) { fclose(o); } if (e) { fclose(e); } return -1; }
+  flowc_par_said[0][k] = o;
+  flowc_par_said[1][k] = e;
+  return pid;
+}
+static void flowc_par_replay(FILE *from, FILE *to) {
+  char buf[4096];
+  size_t n;
+  rewind(from);
+  while ((n = fread(buf, 1, sizeof buf, from)) > 0) { fwrite(buf, 1, n, to); }
+  fflush(to);
+}
+int32_t flowc_par_wait(int32_t pid, int32_t k, int32_t replay) {
   int st = 0;
-  if (waitpid(pid, &st, 0) != pid) { return 1; }
-  return (st & 0x7f) == 0 ? (st >> 8) & 0xff : 1;
+  int32_t code = 1;
+  if (waitpid(pid, &st, 0) == pid && (st & 0x7f) == 0) { code = (st >> 8) & 0xff; }
+  if (replay) {
+    flowc_par_replay(flowc_par_said[0][k], stdout);
+    flowc_par_replay(flowc_par_said[1][k], stderr);
+  }
+  fclose(flowc_par_said[0][k]);
+  fclose(flowc_par_said[1][k]);
+  return code;
 }
 void flowc_par_exit(int32_t code) { fflush(0); _Exit(code); }
+/* The cores the process may use. A cgroup CPU quota is not read. */
+int32_t flowc_par_cores(void) {
+#ifdef __APPLE__
+  int n = 0;
+  size_t len = sizeof n;
+  return sysctlbyname(\"hw.ncpu\", &n, &len, 0, 0) == 0 ? n : 1;
+#else
+  char line[512];
+  int32_t n = 0;
+  FILE *f = fopen(\"/proc/self/status\", \"r\");
+  if (!f) { return 1; }
+  while (fgets(line, sizeof line, f)) {
+    if (strncmp(line, \"Cpus_allowed_list:\", 18) != 0) { continue; }
+    char *p = line + 18;
+    while (*p) {
+      char *q;
+      long a = strtol(p, &q, 10);
+      if (q == p) { break; }
+      long b = a;
+      if (*q == '-') { b = strtol(q + 1, &q, 10); }
+      n += (int32_t)(b - a + 1);
+      p = *q == ',' ? q + 1 : q;
+    }
+  }
+  fclose(f);
+  return n > 0 ? n : 1;
+#endif
+}
+/* Megabytes free for new processes, or -1 when unknown. */
+int64_t flowc_par_free_mb(void) {
+#ifdef __APPLE__
+  int64_t total = 0;
+  int level = 0;
+  size_t a = sizeof total, b = sizeof level;
+  if (sysctlbyname(\"hw.memsize\", &total, &a, 0, 0) != 0) { return -1; }
+  if (sysctlbyname(\"kern.memorystatus_level\", &level, &b, 0, 0) != 0) { return -1; }
+  return total / 1048576 / 100 * level;
+#else
+  char line[256];
+  long long kb = -1;
+  FILE *f = fopen(\"/proc/meminfo\", \"r\");
+  if (!f) { return -1; }
+  while (fgets(line, sizeof line, f)) {
+    if (sscanf(line, \"MemAvailable: %lld\", &kb) == 1) { break; }
+  }
+  fclose(f);
+  return kb < 0 ? -1 : kb / 1024;
+#endif
+}
 #else
 uint8_t *flowc_par_map(int64_t n) { (void)n; return 0; }
 void flowc_par_unmap(uint8_t *p, int64_t n) { (void)p; (void)n; }
-int32_t flowc_par_fork(void) { return -1; }
-int32_t flowc_par_wait(int32_t pid) { (void)pid; return 1; }
+int32_t flowc_par_fork(int32_t k) { (void)k; return -1; }
+int32_t flowc_par_wait(int32_t pid, int32_t k, int32_t replay) { (void)pid; (void)k; (void)replay; return 1; }
 void flowc_par_exit(int32_t code) { (void)code; }
+int32_t flowc_par_cores(void) { return 1; }
+int64_t flowc_par_free_mb(void) { return -1; }
 #endif
 ")
 
 extern {
     function flowc_par_map(n: i64) -> ptr<u8>
     function flowc_par_unmap(p: ptr<u8>, n: i64)
-    function flowc_par_fork() -> i32
-    function flowc_par_wait(pid: i32) -> i32
+    function flowc_par_fork(k: i32) -> i32
+    function flowc_par_wait(pid: i32, k: i32, replay: i32) -> i32
     function flowc_par_exit(code: i32)
+    function flowc_par_cores() -> i32
+    function flowc_par_free_mb() -> i64
 }
 
 # The pieces of the running bundle: one for each module a child emits.
@@ -5346,6 +5438,8 @@ struct FlowcPiece {
     size: i64,
     mem: ptr<u8>
 }
+
+const FLOWC_PAR_DEFAULT: i32 = 8
 
 let mut flowc_par_jobs_n: i32 = 1
 let mut flowc_par_pieces: ptr<FlowcPiece> = null
@@ -5363,21 +5457,35 @@ function flowc_par_open(out: ptr<u8>, nmods: i32) {
     flowc_par_failed = 0
     flowc_par_base = out
     let v: string = getenv("FLOWC_EMIT_JOBS")
-    if v as ptr<u8> == null or getenv("FLOWC_EXPLAIN") as ptr<u8> != null or getenv("FLOWC_EXPLAIN_SITES") as ptr<u8> != null or getenv("FLOWC_PERF_REPORT") as ptr<u8> != null or flowc_eru_mode() == 2 {
+    if nmods < 2 or getenv("FLOWC_EXPLAIN") as ptr<u8> != null or getenv("FLOWC_EXPLAIN_SITES") as ptr<u8> != null or getenv("FLOWC_PERF_REPORT") as ptr<u8> != null or getenv("FLOW_FIR_REMARKS") as ptr<u8> != null or getenv("FLOWC_REGION_REPORT") as ptr<u8> != null or flowc_eru_mode() == 2 {
         return
     }
-    let p: ptr<u8> = v as ptr<u8>
-    let mut n: i32 = 0
-    let mut i: i32 = 0
-    while p[i] >= 48 and p[i] <= 57 and n < 100 {
-        n = n * 10 + ((p[i] as i32) - 48)
-        i = i + 1
-    }
-    if p[i] != 0 or n < 2 {
-        return
+    let mut n: i32 = FLOWC_PAR_DEFAULT
+    if v as ptr<u8> != null {
+        let p: ptr<u8> = v as ptr<u8>
+        let mut i: i32 = 0
+        n = 0
+        while p[i] >= 48 and p[i] <= 57 and n < 100 {
+            n = n * 10 + ((p[i] as i32) - 48)
+            i = i + 1
+        }
+        if p[i] != 0 {
+            return
+        }
     }
     if n > 32 {
         n = 32
+    }
+    let cores: i32 = flowc_par_cores()
+    if n > cores {
+        n = cores
+    }
+    let free_mb: i64 = flowc_par_free_mb()
+    if free_mb >= 0 and (n as i64) > free_mb / 256 {
+        n = (free_mb / 256) as i32
+    }
+    if n < 2 {
+        return
     }
     flowc_par_pieces = calloc(nmods as i64, 32) as ptr<FlowcPiece>
     if flowc_par_pieces != null {
@@ -5386,7 +5494,12 @@ function flowc_par_open(out: ptr<u8>, nmods: i32) {
 }
 
 function flowc_par_reap() {
-    if flowc_par_wait(flowc_par_pieces[flowc_par_done].pid) != 0 {
+    # Nothing is printed after the first module that failed.
+    let mut replay: i32 = 1
+    if flowc_par_failed != 0 {
+        replay = 0
+    }
+    if flowc_par_wait(flowc_par_pieces[flowc_par_done].pid, flowc_par_done, replay) != 0 {
         flowc_par_failed = 1
     }
     flowc_par_done = flowc_par_done + 1
@@ -5431,7 +5544,7 @@ function flowc_par_emit(path: string, arena: AstArena, root: i32, src: ptr<u8>, 
     if mem == null {
         return flowc_eru_emit(path, arena, root, src, nsrc, own, out, out_cap, flags, sigs, siglen)
     }
-    let pid: i32 = flowc_par_fork()
+    let pid: i32 = flowc_par_fork(flowc_par_n)
     if pid == 0 {
         let n: i32 = flowc_eru_emit(path, arena, root, src, nsrc, own, mem + 4, size as i32, flags, sigs, siglen)
         let len_at: ptr<i32> = mem as ptr<i32>
