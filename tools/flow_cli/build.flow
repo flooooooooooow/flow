@@ -4,6 +4,7 @@
 
 import "tools/flow_cli/sys.flow"
 import "tools/flow_cli/toolchain.flow"
+import "tools/flow_cli/flowc_build.flow"
 import "tools/flow_cli/tool.flow"
 import "tools/flow_cli/mlir_tools.flow"
 import "tools/flow_cli/jit.flow"
@@ -356,9 +357,13 @@ export function compile_program_cli(args: ptr<ProcStrs>) -> i32 {
             return 1
         }
         env_set("FLOWC_SYMBOL_KEY", abs_file(key))
-        if s_len(map) > 0 {
-            env_set("FLOWC_SYMBOL_MAP", abs_file(map))
+        # The map stays in the build directory; the MLIR route emits in a
+        # temporary one.
+        if s_len(map) == 0 {
+            mkdir_p_or_exit(build_root())
+            map = build_root() + "/" + path_stem(p.program, ".flow") + ".symbols.map"
         }
+        env_set("FLOWC_SYMBOL_MAP", abs_file(map))
         env_set("FLOWC_SYMBOL_KEEP", keep)
     } elif s_len(map) > 0 or s_len(keep) > 0 {
         error("--symbol-map and --keep-symbol need --symbol-key")
@@ -368,10 +373,25 @@ export function compile_program_cli(args: ptr<ProcStrs>) -> i32 {
         return tune_program(p.program, p.program_args)
     }
     let rc: i32 = if mlir { compile_program_mlir(p.program) } else { compile_tuned(p.program) }
-    if rc != 0 or not strip or s_eq(env("FLOW_EMIT_ONLY"), "1") {
+    if rc != 0 or s_eq(env("FLOW_EMIT_ONLY"), "1") {
         return rc
     }
-    return strip_release(build_root() + "/" + path_stem(p.program, ".flow"))
+    let exe: string = build_root() + "/" + path_stem(p.program, ".flow")
+    if strip and strip_release(exe) != 0 {
+        return 1
+    }
+    # The build ids `flow tool symbolicate` checks a binary against.
+    if s_len(key) > 0 {
+        let mut ids: string = "build " + cksum_key(sl_of1(exe)) + "\n"
+        if strip {
+            ids = ids + "build " + cksum_key(sl_of1(exe + ".unstripped")) + "\n"
+        }
+        if not write_text(map, read_text(map) + ids) {
+            error("--symbol-key: cannot record the build id in " + map)
+            return 1
+        }
+    }
+    return 0
 }
 
 # Release stripping (#1980): the unstripped executable stays beside the

@@ -33,9 +33,10 @@ import .refine { flowc_refine_expand_with_in_place, flowc_refine_exports, flowc_
 import .array_size { flowc_array_size_any, flowc_array_size_exports, flowc_array_size_expand_in_place }
 import .embed { flowc_embed_expand_in_place }
 import .finite { flowc_finite_expand_in_place }
-import .old_paths { flowc_old_paths_enabled, flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
+import .old_paths { flowc_old_paths_scan, flowc_old_paths_report, flowc_old_paths_reset }
 import .task_blocks { flowc_task_blocks_expand_in_place, flowc_task_blocks_reset }
 import .cap_state { flowc_cap_state_expand_in_place }
+import .sugar { flowc_interp_expand_in_place, flowc_tuple_expand_in_place }
 import .cgen { flowc_cgen_emit_sigs, flowc_cgen_collect_sigs, flowc_cgen_export_missing, flowc_cgen_type_is_struct, flowc_cgen_count_overloads, flowc_cgen_is_libc_symbol }
 import .effects { flowc_eff_collect }
 import .strutil { flowc_strdup }
@@ -441,6 +442,15 @@ function flowc_expand_all_at(path: string, src: ptr<u8>, n: i32, cap: i32) -> i3
     }
     if templates != null {
         free(templates)
+    }
+    if m3 < 0 {
+        return m3
+    }
+    # `"a ${x}"` becomes a chain of `+`, and tuples become `std.tuple`. Both
+    # run before the enum expansion, which rewrites code and leaves strings.
+    m3 = flowc_interp_expand_in_place(src, m3, cap)
+    if m3 >= 0 {
+        m3 = flowc_tuple_expand_in_place(src, m3, cap)
     }
     if m3 < 0 {
         return m3
@@ -5404,9 +5414,7 @@ function flowc_bundle_semcheck(
         let mpath: string = (all_store + (i * FLOWC_RESOLVE_PATH_CAP)) as string
         # The old path spellings are read from the text on disk: the
         # expansions and the parser write the new spelling as the old one.
-        if flowc_old_paths_enabled() == 1 {
-            flowc_old_paths_scan(mpath, tmp, flowc_read_file(mpath, tmp, flowc_resolve_src_cap - 1))
-        }
+        flowc_old_paths_scan(mpath, tmp, flowc_read_file(mpath, tmp, flowc_resolve_src_cap - 1))
         let mut zi: i32 = 0
         while zi < flowc_resolve_src_cap {
             tmp[zi] = 0

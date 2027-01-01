@@ -21,6 +21,8 @@ env:
   BLOOD_SHA256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
   BLOOD_COMMIT: c3b7430d145ebedb7248e0b92a86780d14c8c211
   BENCH_COMMIT: 063b003
+  # The image driver of BENCH_COMMIT does not build with this Blood.
+  IMAGE_BENCH_COMMIT: 3834e197aa3d716287d1f4e27a5f9e0a0bc3dbf5
   BLOOD_CPU: x86-64-v3
   CFLAGS: -O2 -march=x86-64-v3
 
@@ -34,6 +36,8 @@ jobs:
       - uses: ./.github/actions/install-toolchain
         with:
           mlir: "true"
+      - name: Install the instruction counter
+        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind imagemagick
       - name: Record the machine
         run: |
           mkdir -p "$RUNNER_TEMP/b/out"
@@ -73,6 +77,29 @@ jobs:
           printf 'Package {\n    name: "jsonbench"\n    src: "."\n}\n' > ws/jsonbench/package.blood
           printf 'Workspace {\n    members: ["std", "jsonbench", "bench_json"]\n}\n' > ws/workspace.blood
           (cd ws && blood --db ../db2 load . && blood --db ../db2 build bench_json.main --release -o ../blood_json)
+      - name: Build the compression and image drivers
+        run: |
+          cd "$RUNNER_TEMP/b"
+          export BLOOD_CPU
+          for k in zlib image; do
+            mkdir -p "$k/bench" "$k/pkg"
+            cp -a src/std "$k/std"
+            from=$BENCH_COMMIT
+            members='"std", "bench"'
+            target=zdriver.main
+            if [ "$k" = image ]; then
+              from=$IMAGE_BENCH_COMMIT
+              for d in image color abi verify; do
+                if [ -d "src/pkg/$d" ]; then cp -a "src/pkg/$d" image/pkg/; fi
+              done
+              members='"std", "pkg/**", "bench"'
+              target=imgbench.main
+            fi
+            git -C bench show "$from:benches/$k/blood/main.blood" > "$k/bench/main.blood"
+            git -C bench show "$from:benches/$k/blood/package.blood" > "$k/bench/package.blood"
+            printf 'Workspace {\n    members: [%s]\n}\n' "$members" > "$k/workspace.blood"
+            (cd "$k" && blood --db "../db-$k" load --stage-only . && blood --db "../db-$k" build --release "$target" -o "../b-$k")
+          done
       - name: Make the inputs
         run: |
           cd "$RUNNER_TEMP/b"
@@ -88,13 +115,16 @@ jobs:
           72f1ef4898d88049da856c2ab8f4ec3e2c968ce209b2bbfd16cef842eb2e185f  gsoc-2018.json
           EOF
           )
+          convert -size 3840x2160 -seed 7 plasma:fractal -quality 85 -sampling-factor 4:2:0 data/photo.jpg
+          tar c -C "$GITHUB_WORKSPACE" lib compiler docs tests examples | head -c 50000000 > data/tree.bin
+          sha256sum data/photo.jpg data/tree.bin | tee -a out/machine.txt
       - name: Build Flow's programs with this commit's compiler
         run: |
           flowc=$(./flow tool compiler/scripts/flowc_host.flow | tail -1)
           # Each program through both backends: the C with this machine's cc,
           # and MLIR with LLVM 22.
           mkdir -p build/by-c build/by-mlir
-          for p in grep_log_dfa jq_filter float_parse json_walk; do
+          for p in grep_log_dfa jq_filter float_parse json_walk zdriver imgbench; do
             FLOWC_BIN=$flowc ./flow compile benchmarks/blood/$p.flow
             mv build/$p build/by-c/$p
             FLOWC_BIN=$flowc ./flow compile benchmarks/blood/$p.flow --backend=mlir
@@ -103,6 +133,8 @@ jobs:
           ./flow tool --path tools/blood_compare/pair.flow
       - name: Time them in pairs
         run: |
+          export PAIR_FLOW="$(git rev-parse HEAD)"
+          export PAIR_BLOOD="$BLOOD_VERSION, source $BLOOD_COMMIT, benchmarks $BENCH_COMMIT"
           b="$RUNNER_TEMP/b"; d="$b/data"
           pair() {
             name=$1; shift
@@ -122,6 +154,11 @@ jobs:
             # of the time, so this row compares the parsers.
             pair floats-20-$by $f/float_parse "$b/float_bench" "$d/floats.txt" --iters 20
             pair json-walk-$by $f/json_walk "$b/blood_json" "$d/gsoc-2018.json" --json-walk
+            mkdir -p "$d/dump"
+            "$b/b-zlib" rc 1 6 "$d/dump" "$d/tree.bin" && cp "$d/dump/b0.def" "$d/dump/in0.def"
+            pair deflate-$by $f/zdriver "$b/b-zlib" "$d/tree.bin" rc 1 6 -
+            pair inflate-$by $f/zdriver "$b/b-zlib" "$d/tree.bin" rd 1 6 "$d/dump"
+            pair jpeg-$by $f/imgbench "$b/b-image" "$d/photo.jpg" dec_lossy 10 -
           done
           { cat "$b/out/machine.txt"; for f in "$b"/out/*.csv; do echo "$(basename "$f" .csv) $(tail -1 "$f")"; done; } >> "$GITHUB_STEP_SUMMARY"
           if grep -l FAILED "$b"/out/*.csv; then exit 1; fi
@@ -130,3 +167,91 @@ jobs:
         with:
           name: blood-comparison
           path: ${{ runner.temp }}/b/out
+
+  wasm:
+    name: WebAssembly rows
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/install-toolchain
+        with:
+          mlir: "true"
+      - name: Fetch Blood and check it
+        run: |
+          mkdir -p "$RUNNER_TEMP/w/out" && cd "$RUNNER_TEMP/w"
+          name=blood-$BLOOD_VERSION-linux-x86_64.tar.gz
+          curl -fsSL -o "$name" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$name"
+          echo "$BLOOD_SHA256  $name" | sha256sum -c
+          mkdir x && tar xzf "$name" -C x
+          git clone -q --filter=blob:none https://github.com/anomalyco/blood.git src
+          git -C src checkout -q "$BLOOD_COMMIT"
+          dirname "$(find "$PWD/x" -maxdepth 2 -name blood -type f | head -1)" >> "$GITHUB_PATH"
+      - name: Build Blood's module with Flow's kernels
+        run: |
+          cd "$RUNNER_TEMP/w"
+          mkdir -p ws/pkg ws/bench/wasm
+          cp -R src/std ws/std
+          cp -R src/pkg/csv src/pkg/regex ws/pkg/
+          cp -R src/bench/wasm/blood ws/bench/wasm/blood
+          members='"std", "pkg/csv", "pkg/regex", "bench/wasm/blood"'
+          if [ -d src/pkg/verify ]; then cp -R src/pkg/verify ws/pkg/; members="$members, \"pkg/verify\""; fi
+          printf 'Workspace {\n    members: [%s]\n}\n' "$members" > ws/workspace.blood
+          # Drop the exports Flow has no kernel for, so the sizes compare.
+          sed -i -E '/b_bench_regex_teddy/d' ws/bench/wasm/blood/bench.blood
+          cd ws
+          blood --db ../db load --stage-only .
+          blood --db ../db build bench.wasm.root --cdylib --target wasm32-unknown-unknown -o ../blood.wasm
+      - name: Build Flow's module with this commit's compiler
+        run: |
+          export FLOWC_BIN="$(./flow tool compiler/scripts/flowc_host.flow | tail -1)"
+          ./flow flow-to-llvm --wasm32 benchmarks/blood/wasm_duel.flow "$RUNNER_TEMP/w/flow.ll"
+          # The prelude and std.bits name functions from C. Blood's harness
+          # refuses a module with any import, so they are defined here.
+          cat > "$RUNNER_TEMP/w/stubs.c" <<'EOF'
+          #include <stdint.h>
+          #include <stddef.h>
+          int32_t flow_bits_ctz64(uint64_t x) { return x ? __builtin_ctzll(x) : 64; }
+          int32_t flow_bits_clz64(uint64_t x) { return x ? __builtin_clzll(x) : 64; }
+          int32_t flow_bits_clz32(uint32_t x) { return x ? __builtin_clz(x) : 32; }
+          _Noreturn void abort(void) { __builtin_trap(); }
+          int atexit(void (*f)(void)) { (void)f; return 0; }
+          char *getenv(const char *name) { (void)name; return 0; }
+          int puts(const char *s) { (void)s; return 0; }
+          int printf(const char *f, ...) { (void)f; return 0; }
+          long write(int fd, const void *p, size_t n) { (void)fd; (void)p; return (long)n; }
+          size_t strlen(const char *s) { size_t n = 0; while (s[n]) n++; return n; }
+          EOF
+          clang --target=wasm32-unknown-unknown -O3 -nostdlib -ffreestanding -fno-builtin -c "$RUNNER_TEMP/w/stubs.c" -o "$RUNNER_TEMP/w/stubs.o"
+          clang --target=wasm32-unknown-unknown -O3 -msimd128 -mbulk-memory -nostdlib -x ir "$RUNNER_TEMP/w/flow.ll" -x none "$RUNNER_TEMP/w/stubs.o" \
+            -Wl,--no-entry -Wl,--export=flow_kit -Wl,--export=b_bench_sha256 -Wl,--export=b_bench_json_ndjson \
+            -Wl,--export=b_bench_csv_parse -Wl,--export=b_bench_csv_count -Wl,--export=b_bench_blake3 \
+            -Wl,--export-memory -Wl,--strip-all -Wl,--stack-first -Wl,-z,stack-size=1048576 \
+            -o "$RUNNER_TEMP/w/flow.wasm"
+      - name: Check and time both with Blood's harness
+        run: |
+          w="$RUNNER_TEMP/w"
+          cp "$w/src/bench/wasm/run.mjs" "$w/run.mjs"
+          cp "$w/src/bench/wasm/expected.tsv" "$w/expected.tsv"
+          mkdir -p "$w/fixtures"
+          cp "$w/src/bench/wasm/fixtures/SHA256SUMS" "$w/fixtures/"
+          # Five workloads, Flow in the place of Rust, and memory from memory.grow.
+          sed -i -E "/^  \{ id: 'regex_teddy'/,/ecosystem row/d" "$w/run.mjs"
+          sed -i "s/'rust'/'flow'/g; s/args\.rust/args.flow/g; s/\brust: join(HERE, 'out', 'rust_bench.wasm')/flow: join(HERE, 'out', 'flow.wasm')/; s/out\.rust = /out.flow = /; s/--rust/--flow/g" "$w/run.mjs"
+          sed -i 's/const alloc = typeof ex.bench_alloc/const alloc = ex.flow_kit ? { alloc: (n) => ex.memory.grow(Math.ceil(n \/ 65536)) * 65536, free: () => {}, abi: "memory.grow" } : typeof ex.bench_alloc/' "$w/run.mjs"
+          {
+            echo "flow $(git rev-parse HEAD)"
+            echo "blood $BLOOD_VERSION, source $BLOOD_COMMIT"
+            date -u '+%Y-%m-%d %H:%M:%S UTC'
+            lscpu | grep -E 'Model name|^CPU\(s\)'
+            clang --version | head -1
+            node --version
+          } | tee "$w/out/machine.txt"
+          node "$w/run.mjs" --blood "$w/blood.wasm" --flow "$w/flow.wasm" --fixtures "$w/fixtures" \
+            --expected "$w/expected.tsv" --json "$w/out/wasm.json" | tee "$w/out/report.md"
+          cat "$w/out/machine.txt" "$w/out/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: blood-wasm
+          path: ${{ runner.temp }}/w/out

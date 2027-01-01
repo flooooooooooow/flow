@@ -1,0 +1,39 @@
+# `let (a, b) = value` takes as many names as the tuple has values (#2199).
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function refused(name: string, body: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    let stem: string = "tuple_arity_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    let head: string = "import std.tuple\n\nfunction three() -> (i32, i32, i32) {\n    return (1, 2, 3)\n}\n\n"
+    if not write_text(path, head + "function main() -> i32 {\n" + body + "    return 0\n}\n") {
+        return T_FAIL
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    if rc == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("tuple_arity")
+    t_end("fewer_names", refused("fewer", "    let (a, b) = three()\n"))
+    t_end("more_names", refused("more", "    let (a, b, c, d) = three()\n"))
+    t_end("written_out", refused("written", "    let (a, b) = (1, 2, 3)\n"))
+    t_done()
+    return 0
+}

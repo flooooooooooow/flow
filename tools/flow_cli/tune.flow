@@ -434,7 +434,14 @@ export function tune_program(program: string, args: ptr<ProcStrs>) -> i32 {
 
     let exes: ptr<ProcStrs> = sl_new()
     let counter: string = tune_counter(work)
-    info(if s_len(counter) > 0 { "Counting cycles with " + counter } else { "Timing in milliseconds" })
+    if s_len(counter) > 0 {
+        info("Counting cycles with " + counter)
+    } else {
+        if s_eq(uname_s(), "Linux") and s_len(which("perf")) > 0 and s_len(env("FLOW_TUNE_TIMES")) == 0 {
+            info("perf is refused or cannot count cycles here")
+        }
+        info("Timing in milliseconds")
+    }
 
     # Build each candidate, run it once and hold its output to the default's.
     let want: string = work + "/want.out"

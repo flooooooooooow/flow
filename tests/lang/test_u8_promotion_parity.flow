@@ -1,3 +1,6 @@
+# u8 arithmetic stays u8 and wraps (#2541), over all 256 values, with the same
+# answers through C and MLIR. A cast operand computes in the wider type.
+
 function comparison(x: u8) -> u8 {
     return ((x - 100) < 10) as u8
 }
@@ -22,7 +25,7 @@ function shifted_inline(x: u8) -> u8 {
 }
 
 function shifted_wide(x: u8) -> u8 {
-    let y: i32 = x + 255
+    let y: i32 = (x as i32) + 255
     return (y >> 3) as u8
 }
 
@@ -166,25 +169,25 @@ function main() -> i32 {
     for i in 0 to 256 step 1 {
         let x: u8 = i as u8
         let mut expected: u8 = 0
-        if i < 110 { expected = 1 }
+        if i >= 100 and i < 110 { expected = 1 }
         if comparison(x) != expected { return 1 }
         let shifted: u8 = (((i + 255) & 255) >> 3) as u8
         if shifted_local(x) != shifted { return 2 }
         if shifted_left_literal(x) != shifted { return 3 }
         if shifted_two_bytes(x, 255 as u8) != shifted { return 7 }
         let wide: u8 = ((i + 255) >> 3) as u8
-        if shifted_inline(x) != wide { return 4 }
+        if shifted_inline(x) != shifted { return 4 }
         if shifted_wide(x) != wide { return 5 }
-        if shifted_if(x) != wide { return 8 }
-        if unary_negative(x) != 0 - i { return 10 }
-        if unary_sign(x) != (i != 0) { return 11 }
-        if unary_complement(x) != (0 - i - 1) as i64 { return 12 }
-        if unary_shift(x) != ((0 - i) >> 1) { return 14 }
-        if division_compare(x, 1 as u8) != (i < 100) { return 39 }
+        if shifted_if(x) != shifted { return 8 }
+        if unary_negative(x) != ((256 - i) & 255) { return 10 }
+        if unary_sign(x) { return 11 }
+        if unary_complement(x) != (255 - i) as i64 { return 12 }
+        if unary_shift(x) != (((256 - i) & 255) >> 1) { return 14 }
+        if division_compare(x, 1 as u8) { return 39 }
         if mutable_byte(x) != ((i + 255) & 255) { return 13 }
         if if_result(x, true) != ((i + 255) & 255) { return 16 }
         if if_result_mixed(x, false) != 300 { return 17 }
-        if if_result_expression(x, false) != i + i + i { return 18 }
+        if if_result_expression(x, false) != ((i + i + i) & 255) { return 18 }
         if if_result_negative(x, false) != -1 as i64 { return 19 }
         if if_result_wide(x, false) != -1 as i64 { return 20 }
         if if_result_wide(x, true) != (((i + 255) & 255) as i64) { return 23 }
@@ -200,12 +203,12 @@ function main() -> i32 {
         if if_result_i128(x, false) != 300 { return 37 }
         if if_result_u128(x, false) != 300 { return 38 }
         if if_result_float(x, false) != 300.5 { return 30 }
-        if conditional_local_add(x, true) != i + 255 { return 32 }
+        if conditional_local_add(x, true) != ((i + 255) & 255) { return 32 }
     }
     if not wide_unsigned(0xFFFFFFFF as u32) { return 6 }
-    if shifted_negative(0 as u8) != -50 { return 9 }
-    if division_signed(0 as u8, 2 as u8) != -50 { return 40 }
+    if shifted_negative(0 as u8) != 78 { return 9 }
+    if division_signed(0 as u8, 2 as u8) != 78 { return 40 }
     if division_mixed(-5 as i8, 2 as u8) != -2 { return 41 }
-    if not shifted_difference_negative(0 as u8, 2 as u8) { return 28 }
+    if shifted_difference_negative(0 as u8, 2 as u8) { return 28 }
     return 0
 }
