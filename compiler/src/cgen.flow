@@ -23134,6 +23134,18 @@ function flowc_cgen_unbind_bounded(arena: AstArena, saved: ptr<i32>) {
     free(saved)
 }
 
+# 1 when the body of `fn_id` has a call with type arguments.
+function flowc_cgen_calls_typed(arena: AstArena, fn_id: i32) -> i32 {
+    let mut k: i32 = 0
+    while k < arena.len {
+        if arena.nodes[k].kind == AST_CALL and arena.nodes[k].b != AST_NONE and arena.nodes[k].start >= arena.nodes[fn_id].start and arena.nodes[k].start < arena.nodes[fn_id].end {
+            return 1
+        }
+        k = k + 1
+    }
+    return 0
+}
+
 # Instantiate the generic function named [ns, ne) at the concrete types
 # conc[0..nconc) (type nodes), once per bundle (hash table `hashes`, and the
 # #ifndef guard across modules). Generic calls inside its body whose type
@@ -23191,6 +23203,25 @@ function flowc_cgen_mono_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ns: 
     while ci < nconc {
         tp_concrete[ci] = conc[ci]
         ci = ci + 1
+    }
+    # The body of an instance may call back into this one, so a function
+    # that calls generics is declared before they are written.
+    if flowc_cgen_calls_typed(arena, fn_id) == 1 {
+        let n0: i32 = w[0].mono_ntp
+        let s0: ptr<i32> = w[0].mono_tp_starts
+        let e0: ptr<i32> = w[0].mono_tp_ends
+        let c0: ptr<i32> = w[0].mono_tp_concrete
+        flowc_cgen_mono_fn_structs(w, arena, src, fn_id, &tp_starts[0], &tp_ends[0], &tp_concrete[0], ntp_names, hashes, count)
+        w[0].mono_tp_starts = &tp_starts[0]
+        w[0].mono_tp_ends = &tp_ends[0]
+        w[0].mono_tp_concrete = &tp_concrete[0]
+        w[0].mono_ntp = ntp_names
+        flowc_cgen_mono_spans(w, arena, src, fn_id)
+        flowc_cgen_emit_fn_proto(w, arena, src, fn_id)
+        w[0].mono_ntp = n0
+        w[0].mono_tp_starts = s0
+        w[0].mono_tp_ends = e0
+        w[0].mono_tp_concrete = c0
     }
     # Generic calls in the body at this instantiation's types.
     let mut k: i32 = 0

@@ -1,0 +1,9 @@
+# Imported by test_generic_calls_generic: an exported generic that calls a
+# private generic of this module.
+function plus_self<T>(x: T) -> T { return x + x }
+export function four_of<T>(x: T) -> T { return plus_self(plus_self(x)) }
+
+function main() -> i32 {
+    if four_of(1) != 4 { return 1 }
+    return 0
+}

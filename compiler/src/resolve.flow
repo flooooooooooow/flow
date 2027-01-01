@@ -2035,6 +2035,23 @@ function mli_expr_type(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, pool: ptr
     if k == AST_BOOL {
         return mli_pool_str(pool, len, "bool")
     }
+    if k == AST_BINOP {
+        let op: i32 = arena.nodes[e].ival
+        if op == TOK_PLUS or op == TOK_MINUS or op == TOK_STAR or op == TOK_SLASH or op == TOK_PERCENT {
+            # The side that is not a literal names the type.
+            let mut first: i32 = arena.nodes[e].a
+            let mut second: i32 = arena.nodes[e].b
+            if first != AST_NONE and (arena.nodes[first].kind == AST_INT or arena.nodes[first].kind == AST_FLOAT) {
+                first = arena.nodes[e].b
+                second = arena.nodes[e].a
+            }
+            let got: i32 = mli_expr_type(arena, src, fn, first, pool, len, depth + 1)
+            if got >= 0 {
+                return got
+            }
+            return mli_expr_type(arena, src, fn, second, pool, len, depth + 1)
+        }
+    }
     if k == AST_UNARY and arena.nodes[e].ival == TOK_MINUS {
         return mli_expr_type(arena, src, fn, arena.nodes[e].a, pool, len, depth + 1)
     }
@@ -2579,34 +2596,6 @@ function mli_bind(arena: AstArena, src: ptr<u8>, pt: i32, at: i32, ts: i32, te: 
     return AST_NONE
 }
 
-# 1 if pool[s, e) spells a type parameter of function `fn`.
-function mli_names_tparam(arena: AstArena, src: ptr<u8>, fn: i32, pool: ptr<u8>, s: i32, e: i32) -> i32 {
-    if fn == AST_NONE or arena.nodes[fn].ival <= 0 {
-        return 0
-    }
-    let mut starts: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
-    let mut ends: array<i32, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
-    let count: i32 = mli_fn_tparams(arena, src, fn, &starts[0], &ends[0])
-    let mut k: i32 = 0
-    while k < count {
-        if ends[k] - starts[k] == e - s {
-            let mut same: i32 = 1
-            let mut i: i32 = 0
-            while i < e - s {
-                if pool[s + i] != src[starts[k] + i] {
-                    same = 0
-                }
-                i = i + 1
-            }
-            if same == 1 {
-                return 1
-            }
-        }
-        k = k + 1
-    }
-    return 0
-}
-
 # The argument `arg` is a call of a generic function, as in
 # `is_some(to_option(r))`. Match the parameter type `pt` against that
 # function's return type, here `Option<T>` against `Option<T>`, and append
@@ -2718,7 +2707,12 @@ function mli_infer_call_args(arena: AstArena, src: ptr<u8>, gf: i32, call: i32, 
                 let text: i32 = o3
                 if mli_plain_type(arena, pty) == 1 {
                     if mli_span_eq(src, arena.nodes[pty].name_start, arena.nodes[pty].name_end, starts[k], ends[k]) == 1 {
-                        o3 = mli_expr_type(arena, src, fn, arg, pool, o3, 0)
+                        let from: i32 = o3
+                        o3 = mli_expr_type(arena, src, fn, arg, pool, from, 0)
+                        if o3 < 0 {
+                            # `twice(twice(x))`: the inner call says it.
+                            o3 = mli_bind_generic_call(arena, src, pty, arg, starts[k], ends[k], pool, from)
+                        }
                     } else {
                         o3 = 0 - 1
                     }
@@ -2732,9 +2726,6 @@ function mli_infer_call_args(arena: AstArena, src: ptr<u8>, gf: i32, call: i32, 
                     }
                 }
                 if o3 >= 0 {
-                    if mli_names_tparam(arena, src, fn, pool, text, o3) == 1 {
-                        return 0 - 1
-                    }
                     o = o3
                     got = 1
                 }
@@ -2752,9 +2743,8 @@ function mli_infer_call_args(arena: AstArena, src: ptr<u8>, gf: i32, call: i32, 
                 if k > 0 {
                     o4 = mli_pool_str(pool, o4, ", ")
                 }
-                let text4: i32 = o4
                 o4 = mli_pool_span(pool, o4, src, arena.nodes[bound].start, arena.nodes[bound].end)
-                if o4 >= 0 and mli_names_tparam(arena, src, fn, pool, text4, o4) == 0 {
+                if o4 >= 0 {
                     o = o4
                     got = 1
                 }
