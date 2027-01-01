@@ -811,7 +811,7 @@ export function run_audio_program(program: string, backend: string) -> i32 {
     require_flow_file(program)
     check(flow_sync_program(program))
     let basename: string = path_stem(program, ".flow")
-    let executable: string = root() + "/build/" + basename
+    let executable: string = build_root() + "/" + basename
     check(compile_audio_program(program, backend))
     info("Running " + basename + " (audio)...")
     outln("----------------------------------------")

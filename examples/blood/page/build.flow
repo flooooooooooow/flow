@@ -426,7 +426,7 @@ function main() -> i32 {
     cards = fill(cards, "code race_ok", code("mirrors", 52, 59))
     cards = fill(cards, "code scope", code("mirrors", 61, 0))
     run_or_stop(s_words("./flow compile examples/blood/page/outages.flow"))
-    cards = fill(cards, "outages", s_chomp_all(proc_output(proc_cmd("build/outages"))))
+    cards = fill(cards, "outages", s_chomp_all(proc_output(proc_cmd(env_or("FLOW_BUILD_ROOT", "build") + "/outages"))))
     cards = fill(cards, "edits", edits_html())
     cards = fill(cards, "claims", claims_table())
     cards = fill(cards, "x86", x86_table())

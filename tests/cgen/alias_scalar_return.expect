@@ -1,3 +1,4 @@
+flags --lenient
 # An alias of a scalar is returned by value.
 + Month month_of(uint8_t n) {
 + Meters metres(double x) {

@@ -1,0 +1,41 @@
+# A range with 64-bit bounds has a 64-bit counter on both backends (#2667).
+
+function last_of(lo: i64, hi: i64) -> i64 {
+    let mut last: i64 = 0
+    for i in lo to hi {
+        last = i
+    }
+    return last
+}
+
+function main() -> i32 {
+    let n: i64 = 5000000003
+    if last_of(5000000000, n) != 5000000002 {
+        return 1
+    }
+    let mut seen: i64 = 0
+    for i in 5000000000 to n {
+        seen = seen + i
+    }
+    if seen != 15000000003 {
+        return 2
+    }
+    let mut stepped: i64 = 0
+    for i in 5000000000 to n step 2 {
+        stepped = i
+    }
+    if stepped != 5000000002 {
+        return 3
+    }
+    let mut down: i64 = 0
+    for i in n to 5000000000 {
+        down = i
+    }
+    if down != 5000000001 {
+        return 4
+    }
+    for i in 5000000000 to 5000000001 {
+        println(i)
+    }
+    return 0
+}

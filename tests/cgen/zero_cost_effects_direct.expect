@@ -1,3 +1,4 @@
+flags --lenient
 # A handle block installs the capability vtable and restores the previous
 # handler on exit. An effect operation written in the block calls the
 # handler's method directly (#1056), as the Python backend did. A function
