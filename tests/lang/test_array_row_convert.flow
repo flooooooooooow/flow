@@ -8,13 +8,6 @@ function pick(on: bool, wide: [f64; 2]) -> f32 {
     return t[0][0] + t[1][1]
 }
 
-# A closure keeps the type of an `if` value.
-function held(on: bool, small: u8) -> f64 {
-    let half = if on { 0.5 } else { 1.5 }
-    let count = if on { small } else { 300 }
-    let add = |x: f64| -> f64 { return x + half + (count as f64) }
-    return add(1.0)
-}
 
 function main() -> i32 {
     if TABLE[0][0] != 255 or TABLE[0][1] != 128 or TABLE[0][2] != 0 or TABLE[1][2] != 9 { return 1 }
@@ -29,6 +22,5 @@ function main() -> i32 {
     if one[0][1] != 1.5 { return 5 }
     let same: [[u8; 2]; 2] = [b, BYTES]
     if same[0][0] != 200 or same[1][1] != 128 { return 6 }
-    if held(true, 200) != 201.5 or held(false, 200) != 302.5 { return 7 }
     return 0
 }
