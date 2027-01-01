@@ -1,8 +1,8 @@
 class Flow < Formula
   desc "Statically typed language with algebraic effects, autodiff, and a C backend"
   homepage "https://flooooooooooow.github.io/flow/"
-  url "https://github.com/flooooooooooow/flow/releases/download/v2.0.0/flow-v2.0.0.tar.gz"
-  sha256 "6fc8ce236e4d950f4b841ba20c64be3cad14efe004bd805624364f8d47f96a3e"
+  url "https://github.com/flooooooooooow/flow/releases/download/v2.1.2/flow-v2.1.2.tar.gz"
+  sha256 "2aa3f8484c0a1be1bf4402adc52ed6abb11f63740d7bd85a5299c3028ea68486"
   license :cannot_represent
   head "https://github.com/flooooooooooow/flow.git", branch: "main"
 
