@@ -1,0 +1,61 @@
+# A filter needs no alignment beyond that of its element (#1993). Every
+# buffer starts 1 to 3 elements into an allocation, and each form gives the
+# bits the definition does.
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+}
+
+@fir(taps=h, count=33)
+function by_block(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=33, form=mirror)
+function by_mirror(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=33, form=split)
+function by_split(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+@fir(taps=h, count=33, form=plain)
+function by_plain(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {}
+
+function run(form: i32, h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
+    if form == 0 { by_block(h, z, x, y, n) }
+    if form == 1 { by_mirror(h, z, x, y, n) }
+    if form == 2 { by_split(h, z, x, y, n) }
+    if form == 3 { by_plain(h, z, x, y, n) }
+}
+
+function main() -> i32 {
+    let h: ptr<f32> = malloc(1024) as ptr<f32>
+    let z: ptr<f32> = malloc(1024) as ptr<f32>
+    let x: ptr<f32> = malloc(2048) as ptr<f32>
+    let y: ptr<f32> = malloc(2048) as ptr<f32>
+    for off in 1 to 4 {
+        for i in 0 to 33 {
+            h[off + i] = ((i % 7) as f32) - 3.0
+        }
+        for i in 0 to 300 {
+            x[off + i] = ((i * 37 % 101) as f32) - 50.0
+        }
+        for form in 0 to 4 {
+            for i in 0 to 32 {
+                z[off + i] = 0.0
+            }
+            # Two calls, so the state carries over as well.
+            run(form, &h[off], &z[off], &x[off], &y[off], 137)
+            run(form, &h[off], &z[off], &x[off + 137], &y[off + 137], 163)
+            for i in 0 to 300 {
+                let mut want: f32 = 0.0
+                for k in 0 to 33 {
+                    if i - k >= 0 {
+                        want = want + h[off + k] * x[off + i - k]
+                    }
+                }
+                if y[off + i] != want {
+                    return form + 1
+                }
+            }
+        }
+    }
+    return 0
+}
