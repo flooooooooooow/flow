@@ -478,8 +478,7 @@ function ref12(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
         let s: f32 = x[i]   # newest sample
         let mut acc: f32 = h[0] * s
         for k in 1 to 12 {
-            let pm9 = h[k] * z[k - 1]
-            acc = acc + pm9
+            acc = acc + h[k] * z[k - 1]
         }
         let mut j: i32 = 10
         while j > 0 {
@@ -497,8 +496,7 @@ function ref2(h: ptr<f32>, z: ptr<f32>, x: ptr<f32>, y: ptr<f32>, n: i32) {
         let s: f32 = x[i]   # newest sample
         let mut acc: f32 = h[0] * s
         for k in 1 to 2 {
-            let pm10 = h[k] * z[k - 1]
-            acc = acc + pm10
+            acc = acc + h[k] * z[k - 1]
         }
         let mut j: i32 = 0
         while j > 0 {

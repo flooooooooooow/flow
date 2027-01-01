@@ -27,7 +27,7 @@
 import .fir_lower {
     FirGen, fir_put, fir_puts, fir_span, fir_int, fir_num, fir_param, fir_x, fir_y, fir_z, fir_n,
     fir_elem, fir_skip, fir_word_end, fir_word_is, fir_is_literal, fir_number, fir_param_named,
-    fir_ptr_elem, fir_header, fir_run, fir_newlines, fir_fail, fir_remarks_on, fir_note, fir_note_name, fir_tpl
+    fir_ptr_elem, fir_header, fir_run, fir_newlines, fir_fail, fir_remarks_on, fir_note, fir_note_name, fir_tpl, fir_span_guard, fir_dsp_note
 }
 
 extern {
@@ -132,6 +132,14 @@ function bq_item(g: ptr<FirGen>, s: i32, e: i32) -> string {
             return "sections= is an integer literal from 1 to 64"
         }
         g.taps = v
+        return ""
+    }
+    if fir_word_is(g, s, ke, "hz") == 1 {
+        let v: i32 = fir_number(g, vs, e, 100000000)
+        if v < 1 {
+            return "hz= is the sample rate, an integer literal"
+        }
+        g.hz = v
         return ""
     }
     if fir_word_is(g, s, ke, "channels") == 1 {
@@ -550,6 +558,7 @@ function bq_expand(g: ptr<FirGen>, at: i32, bank: i32) -> i32 {
     g.channels = 0
     g.unstable = 0
     g.lanes = 1
+    g.hz = 0
     g.taps = 0
     g.np = 0
     g.form = BQ_DF2T
@@ -611,6 +620,9 @@ function bq_expand(g: ptr<FirGen>, at: i32, bank: i32) -> i32 {
     fir_puts(g, " if ")
     fir_n(g)
     fir_puts(g, " > 0 {")
+    let width: i32 = if bank == 1 { g.channels } else { 1 }
+    fir_span_guard(g, g.taps * bq_cells(g) * width, width, width)
+    fir_dsp_note(g, bank)
     if bank == 0 {
         bq_coeffs(g)
     }

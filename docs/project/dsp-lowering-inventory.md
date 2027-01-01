@@ -152,18 +152,41 @@ x86-64 and AArch64.
 
 ## The definition of done
 
-| Line of #1993 | Standing |
-| --- | --- |
-| A normal Flow program can express a mathematical FIR without specifying physical storage | met: `@fir` states taps. The program still allocates `T-1` elements of state |
-| The compiler chooses a legal representation and emits machine code | met: `fir_choose` in `compiler/src/fir_lower.flow`, both backends |
-| A workload shows less hot loop address arithmetic and a measured benefit over the generic lowering, with no correctness or real time regression | met: `plain` against `auto` in `docs/project/dsp-lowering-benchmarks.md`. Real time means no allocation and no locks, not a deadline |
-| Selection is inspectable and deterministic, both backends tested or limits documented | met: `FLOW_FIR_REMARKS`, `.github/workflows/dsp.yml` |
-| Every checked item links to implementation, tests and evidence | partial: this page names the files. The issue's own checklist is not edited |
-| No feature is complete on a design, prototype or library kernel alone | met: each row marked done names compiler code and a test |
+| Line of #1993 | Standing | Evidence |
+| --- | --- | --- |
+| A normal Flow program can express a mathematical FIR without specifying physical storage | met. The program still allocates `T-1` elements of state | `@fir`, `tests/lang/test_fir_lower.flow` |
+| The compiler chooses a legal representation and emits machine code | met | `fir_choose` in `compiler/src/fir_lower.flow`, `block_vectorizes` in `tests/scripts/fir_lower.flow` |
+| A workload shows less hot loop address arithmetic and a measured benefit over the generic lowering, with no correctness or real time regression | met. Real time means no allocation and no locks, with no deadline claimed | `plain` against `auto` in `docs/project/dsp-lowering-benchmarks.md` |
+| Selection is inspectable and deterministic, both backends tested or limits documented | met | `FLOW_FIR_REMARKS`, `.github/workflows/dsp.yml` |
+| Every checked item links to implementation, tests and evidence | met on this page. The issue's own list is not edited | this table and the next |
+| No feature is complete on a design, prototype or library kernel alone | met | each line marked met names compiler code and a test |
 
-Still open in the plan: typed notions of sample rate and channel, domain
-operations carried in the production IR, reversed coefficients and power of
-two masks, half band plans, a lookup table oscillator, single loop fusion and
-dead channel removal, an instruction or cache cost model and choices by target,
-alignment metadata, proofs or translation validation, latency, code size and
-counter measurements, and regression thresholds.
+## The plan, line by line
+
+| Line | Standing | Evidence or gap |
+| --- | --- | --- |
+| 0 audit, baselines, harness | met | this page, `tools/fir_bench/main.flow` |
+| 1 contracts for streams, state, blocks, rounding | met | `docs/language/fir.md` |
+| 1 typed sample rates and channels | not met | `hz=` and `channels=` are integers on a declaration. `hz=` is checked only by `@chain`. No type carries either |
+| 1 domain operations in production IR | not met | filters are expanded to source before parse. No AST or IR node says convolution, so no later pass can see, fuse or verify one |
+| 1 fixed point and error budgets | met for FIR | `@fir_fixed`, `test_dsp_forms.flow` |
+| 2 direct, ring, split, mirror, block, mask | met | `test_fir_property.flow`, `tools/dsp_validate/main.flow` |
+| 2 reversed coefficients | not met | the kernels add taps upward, and a reversed table would be read downward |
+| 2 symmetric, zero and half band taps | partial | relaxed literal taps fold and drop up to 64. No half band plan of its own |
+| 2 SIMD across lanes and channels, transposed, FFT forms | met | `test_dsp_forms.flow`, `test_fir_rates.flow` |
+| 2 IIR forms, cascades, stability | met | `test_biquad.flow`, `unstable_biquad` |
+| 2 polyphase | met | `test_fir_rates.flow` |
+| 2 oscillators and lookup | met | `@oscillator`, `test_dsp_checked.flow` |
+| 2 fusion, dead channels, format conversions | not met | `@chain` runs two loops through a 256 sample buffer. No dead channel removal, which needs to see every use of an output |
+| 3 deterministic choice, remarks, opt out | met | `FLOW_FIR_REMARKS`, `form=` |
+| 3 per target constants, block size, memory | met | `fir_cost`, the `cost_*` checks in `tests/scripts/fir_lower.flow` |
+| 3 instruction, register and cache model | not met | the constants are measured thresholds |
+| 4 both backends, vector loops, alias facts | met | `.github/workflows/dsp.yml` |
+| 4 bounds checks once a call | met | span signatures, `short_span_traps` |
+| 4 alignment metadata | not met | Flow source cannot state an alignment, so neither backend is told one |
+| 5 reference, random, sanitizer and translation validation tests | met | `tools/dsp_validate/main.flow`, `sanitized_*` checks |
+| 5 proofs | not met | validation is by test |
+| 6 both architectures, regret, latency, code size, thresholds | met | `tools/fir_bench/main.flow`, `FIR_BENCH_CHECK` in `dsp.yml` |
+| 6 memory and hardware counters | not met | remarks give state and stack bytes. No counters are read |
+| 7 documentation, how to add an operation, CI, prototypes | met | `docs/project/adding-a-dsp-operation.md`, headers of the FIR-G files |
+

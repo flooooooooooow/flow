@@ -7,7 +7,8 @@ on:
       - 'compiler/src/**'
       - 'tests/lang/test_fir_*.flow'
       - 'tests/lang/test_biquad.flow'
-      - 'tests/lang/test_dsp_forms.flow'
+      - 'tests/lang/test_dsp_*.flow'
+      - 'tools/dsp_validate/**'
       - 'tests/scripts/fir_lower.flow'
       - 'tools/fir_bench/**'
       - '.github/workflows/dsp.yml'
@@ -42,16 +43,20 @@ jobs:
           FLOWC_BIN="$(./flow tool compiler/scripts/flowc_host.flow | tail -1)"
           echo "FLOWC_BIN=$FLOWC_BIN" >> "$GITHUB_ENV"
           export FLOWC_BIN
-          for t in test_fir_lower test_fir_property test_fir_rates test_biquad test_dsp_forms; do
+          for t in test_fir_lower test_fir_property test_fir_rates test_biquad test_dsp_forms test_dsp_checked; do
             ./flow test-lang "tests/lang/$t.flow"
           done
       - name: Filter tests on the MLIR backend
         run: |
-          for t in test_fir_lower test_fir_property test_fir_rates test_biquad test_dsp_forms; do
+          for t in test_fir_lower test_fir_property test_fir_rates test_biquad test_dsp_forms test_dsp_checked; do
             ./flow run --backend=mlir "tests/lang/$t.flow"
           done
       - name: Emitted C, refusals and sanitizers
         run: ./flow tool tests/scripts/fir_lower.flow
+      - name: Translation validation
+        run: ./flow tool dsp_validate
+      - name: Speed against scalar C
+        run: FIR_BENCH_CHECK=1 ./flow tool fir_bench
       - name: Benchmark
         if: github.event_name == 'workflow_dispatch' && inputs.benchmark
         run: |
