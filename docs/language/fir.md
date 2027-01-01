@@ -183,6 +183,10 @@ distinct type Mono24 = span<f32>
 function halve(z: span<f32>, x: Mono48, y: Mono24, n: i32) {}
 ```
 
+Banks and chains take these types too, and plain spans. A chain over spans
+checks the length of `x` and `y`, and each filter checks its state. A chain of
+two filters for different types does not type check.
+
 A `Mono24` buffer passed as `x` does not type check. A filter that keeps the
 rate takes one type for input and output. Cast a plain span at the place where
 its rate is known, with `s as Mono48`.

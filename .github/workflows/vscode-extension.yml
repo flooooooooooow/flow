@@ -1,0 +1,40 @@
+# ACTIONS-INTENDED: public repository; packages the editor extension on a free runner.
+name: VS Code extension
+
+# The steps publish-open-vsx.yml runs before it publishes. Nothing ran them on
+# a pull request, so a dependency update could stop the extension from being
+# packaged and nobody saw it until a release.
+on:
+  pull_request:
+    paths:
+      - 'third_party/integrations/vscode/flow-language/**'
+      - '.github/workflows/vscode-extension.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vscode-extension-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package the extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: third_party/integrations/vscode/flow-language
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: third_party/integrations/vscode/flow-language/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run compile
+      - run: npx --no-install vsce package --no-dependencies

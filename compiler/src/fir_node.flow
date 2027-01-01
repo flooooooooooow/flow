@@ -1,0 +1,61 @@
+# One `@fir` declaration as the compiler holds it before it writes any loop
+# (#2767): what the attribute and the signature said, and the form chosen.
+# The verifier checks the node, and `FLOW_DSP_DUMP=node` prints it.
+
+export struct FirNode {
+    taps: i32,
+    # FIR_AUTO is 0; the chosen form is 1 to 9.
+    form: i32,
+    # 1, or the factor of a decimating (rkind 1) or interpolating (2) filter.
+    rate: i32,
+    rkind: i32,
+    channels: i32,
+    # 15 or 31 for fixed point, 0 for floating point.
+    q: i32,
+    element_bits: i32,
+    # 1 when the signals are spans.
+    spans: i32,
+    # The declared sample rate, 0 when not given.
+    hz: i32,
+    relaxed: i32,
+    recognized: i32,
+    # Elements of state a call reads and writes.
+    state_cells: i32
+}
+
+# What is wrong with the node, or "" when nothing is.
+export function fir_node_verify(n: ptr<FirNode>) -> string {
+    if n.taps < 1 {
+        return "a filter has at least one tap"
+    }
+    if n.form < 1 or n.form > 9 {
+        return "no form was chosen"
+    }
+    if n.element_bits != 32 and n.element_bits != 64 {
+        return "the elements are 32 or 64 bits"
+    }
+    if n.rkind < 0 or n.rkind > 2 or n.rate < 1 {
+        return "the rate is not a factor of decimation or interpolation"
+    }
+    if n.rkind == 0 and n.rate != 1 {
+        return "a filter that keeps the rate has a factor of 1"
+    }
+    if n.rkind == 2 and n.taps < n.rate {
+        return "interpolation needs at least one tap a phase"
+    }
+    if n.q != 0 or n.channels != 0 {
+        return "@fir is floating point and has one channel"
+    }
+    if n.state_cells < 0 {
+        return "the state has a negative size"
+    }
+    return ""
+}
+
+extern {
+    function printf(format: string, ...) -> i32
+}
+
+export function fir_node_print(n: ptr<FirNode>, name: string) {
+    printf("flowc: dsp node fir %s taps=%d form=%d rate=%d rkind=%d f%d spans=%d hz=%d relaxed=%d recognized=%d state=%d\n", name, n.taps, n.form, n.rate, n.rkind, n.element_bits, n.spans, n.hz, n.relaxed, n.recognized, n.state_cells)
+}
