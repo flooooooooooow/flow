@@ -43,6 +43,10 @@ function main() -> i32 {
     let mut head_sum: i32 = 0
     for v in xs[..2] { head_sum = head_sum + v }
     if head_sum != 3 { return 13 }
+    let fs: array<f64, 3> = [0.5, 1.5, 2.5]
+    let mut halves: f64 = 0.0
+    for v in fs[1..] { halves = halves + v }
+    if halves != 4.0 { return 14 }
     let mut seen: i32 = 0
     for x in xs {
         if x == 2 { continue }

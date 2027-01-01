@@ -8383,6 +8383,11 @@ function flowc_cgen_is_span_var(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
         # `let s = f()` has the type `f` returns.
         if ty == AST_NONE and arena.nodes[decl].kind == AST_LET {
             ty = flowc_cgen_infer_type_node(w, arena, src, arena.nodes[decl].b)
+            # `let s = xs[a..b]` is a span.
+            let init: i32 = arena.nodes[decl].b
+            if ty == AST_NONE and init != AST_NONE and arena.nodes[init].kind == AST_INDEX and arena.nodes[init].ival == 1 {
+                return 1
+            }
         }
         return flowc_cgen_type_is_span(arena, src, ty)
     }
