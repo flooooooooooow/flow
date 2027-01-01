@@ -329,8 +329,9 @@ function flowc_emit_body() -> i32 {
     if flowc_opaque_wanted() == 1 {
         if flowc_env_set("FLOWC_SHADER") == 1 or flowc_env_eq("FLOWC_BACKEND", "wasm") == 1 or
            flowc_env_eq("FLOWC_BACKEND", "bpf") == 1 or flowc_env_eq("FLOWC_BACKEND", "js") == 1 or
-           flowc_env_eq("FLOWC_LIBRARY", "1") == 1 or flowc_want_rust_ffi() == 1 or flowc_want_c_header() == 1 {
-            puts("flowc symbols: opaque names work with C programs and CPU MLIR only")
+           flowc_env_eq("FLOWC_MLIR_GPU", "1") == 1 or flowc_env_eq("FLOWC_MLIR_SIZE_T", "32") == 1 or
+           flowc_want_rust_ffi() == 1 or flowc_want_c_header() == 1 {
+            puts("flowc symbols: opaque names work with native C and CPU MLIR only, not wasm or GPU")
             return 1
         }
     }

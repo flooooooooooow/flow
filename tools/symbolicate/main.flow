@@ -1,0 +1,48 @@
+# @module tools.symbolicate
+# @means  Put Flow names back into a crash report of an opaque build (#1980).
+#
+#   ./flow tool symbolicate MAP EXE REPORT
+#
+# MAP is the private name map of the build, EXE the executable that produced
+# REPORT. The map records the build ids of its own executables and is refused
+# for any other.
+
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/flowc_build.flow"
+import std.process { ProcStrs, proc_args }
+
+# The report with every opaque name of the map replaced by its Flow name.
+function named(map: string, report: string) -> string {
+    let lines: ptr<ProcStrs> = s_split(map, 10)
+    let mut out: string = report
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let words: ptr<ProcStrs> = s_words(sl_get(lines, i))
+        i = i + 1
+        if sl_len(words) >= 4 and s_eq(sl_get(words, 0), "renamed") {
+            # `renamed NEW fn|var EMITTED IDENTITY`
+            out = s_replace(out, sl_get(words, 1), sl_get(words, 3))
+        }
+    }
+    return out
+}
+
+function main() -> i32 {
+    let args: ptr<ProcStrs> = proc_args()
+    if sl_len(args) != 3 {
+        errln("usage: ./flow tool symbolicate MAP EXE REPORT")
+        return 2
+    }
+    let map: string = read_text(sl_get(args, 0))
+    let id: string = cksum_key(sl_of1(sl_get(args, 1)))
+    if s_len(id) == 0 or not s_contains(map, "\nbuild " + id + "\n") {
+        errln("symbolicate: this map is from another build of " + sl_get(args, 1))
+        return 1
+    }
+    if not is_file(sl_get(args, 2)) {
+        errln("symbolicate: no such report: " + sl_get(args, 2))
+        return 1
+    }
+    outln(named(map, read_text(sl_get(args, 2))))
+    return 0
+}

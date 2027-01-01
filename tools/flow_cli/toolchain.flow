@@ -256,6 +256,8 @@ export function flow_build_flow_tool(name: string, entry: string, deps: ptr<Proc
     cmd_env(fc, "FLOWC_BUNDLE", "1")
     cmd_env(fc, "FLOWC_DIR", TC_ROOT)
     cmd_env(fc, "FLOWC_TYPECHECK", "1")
+    # A cached tool is never built with a program's opaque-name key.
+    cmd_env(fc, "FLOWC_SYMBOL_KEY", "")
     cmd_env(fc, "FLOWC_IN", src)
     cmd_env(fc, "FLOWC_OUT", tmp + ".c")
     cmd_quiet(fc)
@@ -816,10 +818,17 @@ function find_openmp() {
 export function concurrency_flags() {
     let rt: string = TC_ROOT + "/runtime/"
     if s_eq(uname_s(), "Windows") {
-        # Only verified native modules enter the Windows runtime archive.
-        CONC_SOURCES = sl_of1(rt + "flow_rt_support.c")
+        # The thread, fiber, netpoll and socket kernels, with the Win64
+        # context switch. TLS is not ported.
+        CONC_SOURCES = sl_new()
+        let ports: ptr<ProcStrs> = s_words("flow_concurrency.c flow_fiber.c flow_fctx_init.c flow_fctx_x86_64.S flow_netpoll.c flow_netpoll_fiber.c flow_http_bench.c flow_tcp.c flow_race.c flow_cont.c flow_rt_support.c flow_rt_task_store.c flow_rt_fiber_async.c flow_rt_parallel.c flow_rt_cchan.c")
+        let mut w: i32 = 0
+        while w < sl_len(ports) {
+            sl_push(CONC_SOURCES, rt + sl_get(ports, w))
+            w = w + 1
+        }
         CONC_CFLAGS = sl_of1("-I" + TC_ROOT + "/runtime")
-        CONC_LDFLAGS = sl_of1("-pthread")
+        CONC_LDFLAGS = sl_of2("-pthread", "-lws2_32")
         return
     }
     CONC_SOURCES = sl_new()
@@ -928,6 +937,11 @@ function u32_str(v: u64) -> string {
     return s
 }
 
+# The Flow runtime modules in the Windows archive.
+function windows_runtime_module(base: string) -> bool {
+    return s_contains(" time threads tcp http_routed http_bench concurrency_async concurrency_parallel concurrency_benches fiber_async fiber_benches fiber_netpoll netpoll_bench race cont sysinfo_probes sysinfo_print ", " " + base + " ")
+}
+
 export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
     concurrency_flags()
     gpu_link_flags()
@@ -944,7 +958,7 @@ export function flowc_runtime_archive(driver: string, cc_bin: string) -> bool {
         let f: string = sl_get(all, i)
         let base: string = path_stem(f, ".flow")
         let mut skip: bool = false
-        if windows and not s_eq(base, "time") { skip = true }
+        if windows and not windows_runtime_module(base) { skip = true }
         if s_eq(base, "gpu_memory_stub") and darwin {
             skip = true
         }

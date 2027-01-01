@@ -1,0 +1,55 @@
+# Socket readiness, timeout and error, off a fiber and on one (#2181).
+
+import "stdlib/concurrent.flow"
+
+extern {
+    function flow_rt_tcp_listen(port: i32) -> i32
+    function flow_rt_tcp_connect(host: i32, port: i32) -> i32
+    function flow_rt_tcp_accept(fd: i32) -> i32
+    function flow_rt_tcp_send(fd: i32, buf: ptr<void>, len: i32) -> i32
+    function flow_rt_tcp_close(fd: i32) -> i32
+    function flow_netpoll_poll_read(fd: i32, timeout_ms: i32) -> i32
+    function flow_netpoll_poll_write(fd: i32, timeout_ms: i32) -> i32
+    function flow_netpoll_fiber_poll_read(fd: i32, timeout_ms: i32) -> i32
+    function flow_fiber_set_maxprocs(n: i32) -> void
+    function flow_fiber_init() -> void
+    function flow_fiber_spawn(fn: ptr<void>, arg: ptr<void>) -> i32
+    function flow_fiber_run_until(id: i32) -> void
+}
+
+let mut fiber_saw: i32 = -2
+
+function waits(arg: ptr<void>) -> void {
+    fiber_saw = flow_netpoll_fiber_poll_read((arg as i64) as i32, 2000)
+}
+
+function main() -> i32 {
+    let port: i32 = 18791
+    let listener: i32 = flow_rt_tcp_listen(port)
+    if listener < 0 { return 1 }
+    let client: i32 = flow_rt_tcp_connect(0, port)
+    if client < 0 { return 2 }
+    let server: i32 = flow_rt_tcp_accept(listener)
+    if server < 0 { return 3 }
+    if flow_netpoll_poll_read(server, 30) != 0 { return 4 }
+    if flow_netpoll_poll_write(client, 1000) != 1 { return 5 }
+    let text: string = "ping"
+    if flow_rt_tcp_send(client, text as ptr<void>, 4) != 4 { return 6 }
+    if flow_netpoll_poll_read(server, 1000) != 1 { return 7 }
+    flow_fiber_set_maxprocs(1)
+    flow_fiber_init()
+    # The accepted socket on a second connection, so the wait is a fresh one.
+    let other: i32 = flow_rt_tcp_connect(0, port)
+    let peer: i32 = flow_rt_tcp_accept(listener)
+    if other < 0 or peer < 0 { return 8 }
+    if flow_rt_tcp_send(other, text as ptr<void>, 4) != 4 { return 9 }
+    flow_fiber_run_until(flow_fiber_spawn(waits as ptr<void>, (peer as i64) as ptr<void>))
+    if fiber_saw != 1 { return 10 }
+    let _a: i32 = flow_rt_tcp_close(server)
+    if flow_netpoll_poll_read(server, 30) != -1 { return 11 }
+    let _b: i32 = flow_rt_tcp_close(client)
+    let _c: i32 = flow_rt_tcp_close(other)
+    let _d: i32 = flow_rt_tcp_close(peer)
+    let _e: i32 = flow_rt_tcp_close(listener)
+    return 0
+}

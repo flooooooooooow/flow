@@ -25,8 +25,11 @@ function main() -> i32 {
     if flowc_link_c(c, dir + "/missing-c.exe", "") == 0 { cli_exit(8) }
     if flow_link_mlir_ll(ll, dir + "/missing-mlir.exe", "", "") == 0 { cli_exit(9) }
     env_unset("FLOWC_NO_RUNTIME")
-    if not write_text(c, "extern int flow_fiber_maxprocs(void);\nint main(void) { return flow_fiber_maxprocs(); }\n") { cli_exit(10) }
-    if not write_text(ll, "declare i32 @flow_fiber_maxprocs()\ndefine i32 @main() {\nentry:\n  %value = call i32 @flow_fiber_maxprocs()\n  ret i32 %value\n}\n") { cli_exit(11) }
+    # The fiber kernel is in the archive.
+    if not write_text(c, "extern int flow_fiber_maxprocs(void);\nint main(void) { return flow_fiber_maxprocs() < 1; }\n") { cli_exit(14) }
+    if flowc_link_c(c, dir + "/fiber-c.exe", "") != 0 or run_argv(sl_of1(dir + "/fiber-c.exe")) != 0 { cli_exit(15) }
+    if not write_text(c, "extern int flow_gfx_not_on_windows(void);\nint main(void) { return flow_gfx_not_on_windows(); }\n") { cli_exit(10) }
+    if not write_text(ll, "declare i32 @flow_gfx_not_on_windows()\ndefine i32 @main() {\nentry:\n  %value = call i32 @flow_gfx_not_on_windows()\n  ret i32 %value\n}\n") { cli_exit(11) }
     let bad_c: string = dir + "/unsupported-c.exe"
     let bad_ll: string = dir + "/unsupported-mlir.exe"
     if flowc_link_c(c, bad_c, "") == 0 or is_file(bad_c) { cli_exit(12) }
