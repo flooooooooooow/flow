@@ -34,7 +34,7 @@ extern {
 
 const SG_MAX_ARITY: i32 = 6
 
-struct Sg {
+export struct Sg {
     src: ptr<u8>,
     n: i32,
     kind: ptr<i32>,
@@ -54,7 +54,7 @@ struct Sg {
     struct_open: i32
 }
 
-function sg_put(s: ptr<Sg>, c: u8) {
+export function sg_put(s: ptr<Sg>, c: u8) {
     if s.o < 0 or s.o >= s.cap - 1 {
         s.o = 0 - 1
         return
@@ -63,7 +63,7 @@ function sg_put(s: ptr<Sg>, c: u8) {
     s.o = s.o + 1
 }
 
-function sg_puts(s: ptr<Sg>, text: string) {
+export function sg_puts(s: ptr<Sg>, text: string) {
     let p: ptr<u8> = text as ptr<u8>
     let len: i32 = strlen(text) as i32
     for i in 0 to len {
@@ -71,7 +71,7 @@ function sg_puts(s: ptr<Sg>, text: string) {
     }
 }
 
-function sg_span(s: ptr<Sg>, a: i32, b: i32) {
+export function sg_span(s: ptr<Sg>, a: i32, b: i32) {
     let mut i: i32 = a
     while i < b {
         sg_put(s, s.src[i])
@@ -79,7 +79,7 @@ function sg_span(s: ptr<Sg>, a: i32, b: i32) {
     }
 }
 
-function sg_int(s: ptr<Sg>, v: i32) {
+export function sg_int(s: ptr<Sg>, v: i32) {
     if v >= 10 {
         sg_int(s, v / 10)
     }
@@ -268,28 +268,28 @@ export function flowc_interp_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> 
 # Tuples
 # ---------------------------------------------------------------------------
 
-function sg_is(s: ptr<Sg>, k: i32, kind: i32) -> bool {
+export function sg_is(s: ptr<Sg>, k: i32, kind: i32) -> bool {
     return k >= 0 and k < s.count and s.kind[k] == kind
 }
 
-function sg_kw(s: ptr<Sg>, k: i32, kw: i32) -> bool {
+export function sg_kw(s: ptr<Sg>, k: i32, kw: i32) -> bool {
     return k >= 0 and k < s.count and s.kind[k] == TOK_KEYWORD and s.kw[k] == kw
 }
 
-function sg_word(s: ptr<Sg>, k: i32, word: string) -> bool {
+export function sg_word(s: ptr<Sg>, k: i32, word: string) -> bool {
     return k >= 0 and k < s.count and sg_text_is(s.src, s.ts[k], s.te[k], word)
 }
 
-function sg_opens(s: ptr<Sg>, k: i32) -> bool {
+export function sg_opens(s: ptr<Sg>, k: i32) -> bool {
     return sg_is(s, k, TOK_LPAREN) or sg_is(s, k, TOK_LBRACK) or sg_is(s, k, TOK_LBRACE)
 }
 
-function sg_closes(s: ptr<Sg>, k: i32) -> bool {
+export function sg_closes(s: ptr<Sg>, k: i32) -> bool {
     return sg_is(s, k, TOK_RPAREN) or sg_is(s, k, TOK_RBRACK) or sg_is(s, k, TOK_RBRACE)
 }
 
 # The bracket that closes the one at token k, or -1.
-function sg_match(s: ptr<Sg>, k: i32) -> i32 {
+export function sg_match(s: ptr<Sg>, k: i32) -> i32 {
     let mut depth: i32 = 0
     let mut i: i32 = k
     while i < s.count {
@@ -342,7 +342,7 @@ function sg_arity(s: ptr<Sg>, open: i32, close: i32, in_type: bool) -> i32 {
 }
 
 # The text between token k - 1 and token k. A flat copy keeps it on the line.
-function sg_gap(s: ptr<Sg>, k: i32) {
+export function sg_gap(s: ptr<Sg>, k: i32) {
     let a: i32 = if k == 0 { 0 } else { s.te[k - 1] }
     let b: i32 = if k >= s.count { s.n } else { s.ts[k] }
     if s.flat == 0 {
@@ -353,7 +353,7 @@ function sg_gap(s: ptr<Sg>, k: i32) {
 }
 
 # The line ends of the gap before token k, for a token that is not copied.
-function sg_newlines(s: ptr<Sg>, k: i32) {
+export function sg_newlines(s: ptr<Sg>, k: i32) {
     if s.flat != 0 or k <= 0 or k >= s.count {
         return
     }
@@ -366,7 +366,7 @@ function sg_newlines(s: ptr<Sg>, k: i32) {
     }
 }
 
-function sg_newline_before(s: ptr<Sg>, k: i32) -> bool {
+export function sg_newline_before(s: ptr<Sg>, k: i32) -> bool {
     let mut i: i32 = s.te[k - 1]
     while i < s.ts[k] {
         if s.src[i] == 10 {
@@ -477,7 +477,7 @@ function sg_classify(s: ptr<Sg>, k: i32, close: i32, in_type: bool) -> i32 {
 }
 
 # 1 when token k starts a line that carries on the expression before it.
-function sg_continues(s: ptr<Sg>, k: i32) -> bool {
+export function sg_continues(s: ptr<Sg>, k: i32) -> bool {
     let c: u8 = s.src[s.ts[k]]
     let d: u8 = s.src[s.te[k - 1] - 1]
     if c == 46 or c == 43 or c == 45 or c == 42 or c == 47 or c == 124 or c == 38 {
@@ -490,7 +490,7 @@ function sg_continues(s: ptr<Sg>, k: i32) -> bool {
 }
 
 # The token after the expression that starts at `start`.
-function sg_expr_end(s: ptr<Sg>, start: i32) -> i32 {
+export function sg_expr_end(s: ptr<Sg>, start: i32) -> i32 {
     let mut depth: i32 = 0
     let mut i: i32 = start
     while i < s.count {
@@ -698,9 +698,8 @@ function sg_imports_tuple(s: ptr<Sg>) -> bool {
     return false
 }
 
-# Rewrite the tuples of src[0, n) in place, when the file imports std.tuple.
-# Returns the new length, or -1 after printing why.
-export function flowc_tuple_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+# The tokens of src[0, n), for an expander that reads them.
+export function sg_lex(src: ptr<u8>, n: i32, cap: i32) -> Sg {
     let room: i64 = ((n + 1) as i64) * 4
     let kind: ptr<i32> = malloc(room) as ptr<i32>
     let kw: ptr<i32> = malloc(room) as ptr<i32>
@@ -721,30 +720,44 @@ export function flowc_tuple_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i
         te[count] = tok.end
         count = count + 1
     }
-    let mut s: Sg = Sg { src: src, n: n, kind: kind, kw: kw, ts: ts, te: te, count: count, out: null, o: 0, cap: cap, flat: 0, temps: 0, bad: 0, sig: 0, ret_lp: 0 - 1, ann_lp: 0 - 1, struct_open: 0 }
+    return Sg { src: src, n: n, kind: kind, kw: kw, ts: ts, te: te, count: count, out: null, o: 0, cap: cap, flat: 0, temps: 0, bad: 0, sig: 0, ret_lp: 0 - 1, ann_lp: 0 - 1, struct_open: 0 }
+}
+
+export function sg_free(s: ptr<Sg>) {
+    free(s.kind as ptr<u8>)
+    free(s.kw as ptr<u8>)
+    free(s.ts as ptr<u8>)
+    free(s.te as ptr<u8>)
+}
+
+# Put the text written into s.out back over src. Returns its length, or -1.
+export function sg_commit(s: ptr<Sg>, what: string) -> i32 {
+    let mut len: i32 = 0 - 1
+    if s.bad == 0 and s.o < 0 {
+        puts(what)
+    } elif s.bad == 0 {
+        for i in 0 to s.o {
+            s.src[i] = s.out[i]
+        }
+        s.src[s.o] = 0
+        len = s.o
+    }
+    free(s.out)
+    return len
+}
+
+# Rewrite the tuples of src[0, n) in place, when the file imports std.tuple.
+# Returns the new length, or -1 after printing why.
+export function flowc_tuple_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut s: Sg = sg_lex(src, n, cap)
     let mut len: i32 = n
     if sg_imports_tuple(&s) {
         s.out = malloc(cap as i64)
         sg_gap(&s, 0)
-        sg_emit(&s, 0, count, false, 0 - 1)
-        sg_gap(&s, count)
-        if s.bad != 0 {
-            len = 0 - 1
-        } elif s.o < 0 {
-            puts("flowc: tuple expansion overflowed the source buffer")
-            len = 0 - 1
-        } else {
-            for i in 0 to s.o {
-                src[i] = s.out[i]
-            }
-            src[s.o] = 0
-            len = s.o
-        }
-        free(s.out)
+        sg_emit(&s, 0, s.count, false, 0 - 1)
+        sg_gap(&s, s.count)
+        len = sg_commit(&s, "flowc: tuple expansion overflowed the source buffer")
     }
-    free(kind as ptr<u8>)
-    free(kw as ptr<u8>)
-    free(ts as ptr<u8>)
-    free(te as ptr<u8>)
+    sg_free(&s)
     return len
 }

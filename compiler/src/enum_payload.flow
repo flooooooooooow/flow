@@ -949,7 +949,18 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
     let mut pend_lb: i32 = 0
     let mut pend_mk: i32 = 0
     let mut pend_ss: i32 = 0
+    # Where the `.tag` of the right side of `Enum.Variant == x` goes, or -1.
+    let mut tag_at: i32 = 0 - 1
+    let mut tag_plain: i32 = 0
     while i < n and o >= 0 and bad == 0 {
+        if tag_at >= 0 and i >= tag_at {
+            if tag_plain == 1 {
+                o = ep_puts(out, o, cap, ".tag")
+            } else {
+                o = ep_puts(out, o, cap, ".tag.tag")
+            }
+            tag_at = 0 - 1
+        }
         if pend_se >= 0 and i >= pend_se {
             o = ep_puts(out, o, cap, " match ep_m")
             o = ep_put_int(out, o, cap, m_hoist[sp])
@@ -1453,6 +1464,45 @@ export function flowc_ep_expand_in_place(src: ptr<u8>, n: i32, cap: i32, t: ptr<
                 o = ep_put_var_name(t, out, o, cap, v)
                 i = ve
                 continue
+            }
+        }
+        # `Enum.Variant == x`: compare the tag of x, read after it.
+        if nf == 0 and tag_at < 0 {
+            let q: i32 = ep_skip_ws(src, ve, n)
+            if q + 1 < n and (src[q] == 61 or src[q] == 33) and src[q + 1] == 61 {
+                let r: i32 = ep_skip_ws(src, q + 2, n)
+                let re: i32 = ep_ident_end(src, r, n)
+                if re > r and (src[r] < 48 or src[r] > 57) and ep_find_enum(t, src, r, re) < 0 {
+                    # The name and its fields, calls and indexes.
+                    let mut x: i32 = re
+                    let mut going: bool = true
+                    while going and x < n {
+                        if src[x] == 46 and x + 1 < n and ep_is_ident(src[x + 1] as i32) == 1 {
+                            x = ep_ident_end(src, x + 1, n)
+                        } elif src[x] == 40 or src[x] == 91 {
+                            let mut d: i32 = 1
+                            x = x + 1
+                            while x < n and d > 0 and src[x] != 10 {
+                                if src[x] == 40 or src[x] == 91 { d = d + 1 }
+                                if src[x] == 41 or src[x] == 93 { d = d - 1 }
+                                x = x + 1
+                            }
+                        } else {
+                            going = false
+                        }
+                    }
+                    tag_at = x
+                    tag_plain = plain
+                    o = ep_put_enum_name(t, out, o, cap, k)
+                    if plain == 1 {
+                        o = ep_put(out, o, cap, 95)
+                    } else {
+                        o = ep_puts(out, o, cap, "__Tag_")
+                    }
+                    o = ep_put_var_name(t, out, o, cap, v)
+                    i = ve
+                    continue
+                }
             }
         }
         # A plain enum's value is the struct with its tag.
