@@ -42,6 +42,41 @@ Use this index to find a construct. Pipeline examples follow below.
 For practice, use the [exercise map](../tutorials/README.md).
 The [grammar guide](grammar.md) explains the scope of the EBNF grammar.
 
+## Struct field defaults
+
+A field can have a default. A literal may leave that field out.
+
+```flow
+struct P { x: i32 = 3, y: i32 }
+
+function main() -> i32 {
+    let p: P = P { y: 1 }
+    return p.x - 3
+}
+```
+
+A default is a literal, a `const` or an enum variant, and it has the field's
+type. A field without a default is still required. A record update
+(`P { ..base }`) takes a missing field from its base.
+
+## Variant tests
+
+`x is .Variant(_)` is a `bool` that is true when `x` holds that variant.
+
+```flow
+enum Shape { Circle(f64), Empty }
+
+function main() -> i32 {
+    let s: Shape = Shape.Circle(1.0)
+    if s is .Circle(_) { return 0 }
+    return 1
+}
+```
+
+The test binds no names. Write one `_` for each payload, or leave the
+parentheses out. When two enums have a variant of the same name, write
+`x is Enum.Variant(_)`.
+
 ## Pipelines
 
 `|>` is forward composition: the value on the left becomes an argument to the

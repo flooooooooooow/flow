@@ -1,0 +1,49 @@
+# What a struct field default may not be, and that a field without one is
+# still required.
+#
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+function compile_program(name: string, source: string) -> i32 {
+    let stem: string = "struct_field_defaults_probe_" + name
+    let path: string = t_tmp() + "/" + stem + ".flow"
+    if not write_text(path, source) {
+        return 0 - 1
+    }
+    let argv: ptr<ProcStrs> = s_words("./flow compile")
+    sl_push(argv, path)
+    let rc: i32 = t_run_argv(argv)
+    rm_rf("build/" + stem)
+    rm_rf("build/" + stem + ".c")
+    rm_rf("build/" + stem + ".link_trim.err")
+    return rc
+}
+
+function refused(name: string, source: string, message: string) -> i32 {
+    let need: i32 = t_need_cc()
+    if need != T_PASS {
+        return need
+    }
+    if compile_program(name, source) == 0 {
+        outln(name + ": the compiler accepted the program")
+        return T_FAIL
+    }
+    if not a_file_contains(t_out(), message) and not a_file_contains(t_err(), message) {
+        outln(name + ": the output does not say: " + message)
+        t_cat(t_out())
+        t_cat(t_err())
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("struct_field_defaults")
+    t_end("missing_field", refused("missing", "struct P { x: i32 = 3, y: i32 }\n\nfunction main() -> i32 {\n    let p: P = P { x: 1 }\n    return p.y\n}\n", "missing field 'y'"))
+    t_end("wrong_type", refused("wrong_type", "struct P { x: i32 = \"three\" }\n\nfunction main() -> i32 {\n    return 0\n}\n", "the default does not have the field's type"))
+    t_end("not_constant", refused("not_constant", "function f() -> i32 {\n    return 3\n}\n\nstruct P { x: i32 = f() }\n\nfunction main() -> i32 {\n    return 0\n}\n", "a default must be a literal, a constant or an enum variant"))
+    t_done()
+    return 0
+}
