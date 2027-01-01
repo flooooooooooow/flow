@@ -22,7 +22,10 @@
 #define FLOW_NETPOLL_FALLBACK 1
 #endif
 
-#if defined(FLOW_NETPOLL_FALLBACK) && !defined(_WIN32)
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <windows.h>
+#elif defined(FLOW_NETPOLL_FALLBACK)
 #include <poll.h>
 #endif
 
@@ -143,10 +146,15 @@ void flow_netpoll_sleep_ms(int32_t ms) {
  * answer is an error, because readiness is unknown. */
 static int32_t fallback_wait(int32_t fd, int want_write, int32_t timeout_ms) {
 #if defined(_WIN32)
-    (void)fd;
-    (void)want_write;
-    (void)timeout_ms;
-    return -1;
+    /* WSAPoll watches sockets only; any other descriptor is an error. */
+    WSAPOLLFD p;
+    p.fd = (SOCKET)fd;
+    p.events = want_write ? POLLWRNORM : POLLRDNORM;
+    p.revents = 0;
+    int n = WSAPoll(&p, 1, timeout_ms < 0 ? -1 : timeout_ms);
+    if (n < 0) return -1;
+    if (n == 0) return 0;
+    return (p.revents & POLLNVAL) ? -1 : 1;
 #else
     struct pollfd p;
     p.fd = fd;
@@ -168,7 +176,11 @@ int32_t flow_netpoll_poll_write(int32_t fd, int32_t timeout_ms) {
 }
 
 void flow_netpoll_sleep_ms(int32_t ms) {
+#if defined(_WIN32)
+    if (ms > 0) Sleep((DWORD)ms);
+#else
     if (ms > 0) usleep((useconds_t)ms * 1000u);
+#endif
 }
 
 #endif

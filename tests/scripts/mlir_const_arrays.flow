@@ -428,6 +428,11 @@ function check_argument_execution() -> i32 {
         proc_arg(c, t_root() + "/" + names[i])
         cmd_cwd(c, t_root())
         if t_run(c) != 0 { t_cat(t_err()) return T_FAIL }
+        # The C backend gives the same answer (#2642).
+        let d: ptr<ProcCmd> = cmd(sl_of2(t_root() + "/flow", "run"))
+        proc_arg(d, t_root() + "/" + names[i])
+        cmd_cwd(d, t_root())
+        if t_run(d) != 0 { t_cat(t_err()) return T_FAIL }
     }
     return T_PASS
 }

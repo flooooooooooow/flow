@@ -289,6 +289,19 @@ function signal_name(sig: i32) -> string {
     return "signal " + ft_itoa(sig)
 }
 
+# "FLOW_PERMISSIVE_EFFECTS=1 " for an example whose preamble or own text asks
+# for `# effects-mode: permissive`, as `flow run` gives it. Without that, an
+# operation with no handler stops the program.
+function effects_env(env: ptr<Env>, b: ptr<Blk>) -> string {
+    let err: ptr<string> = calloc(1, 8) as ptr<string>
+    err[0] = ""
+    let text: string = or_empty(preamble_text(env, b, err)) + "\n" + b.code
+    if ft_starts(text, "# effects-mode: permissive") or ft_contains(text, "\n# effects-mode: permissive") {
+        return "FLOW_PERMISSIVE_EFFECTS=1 "
+    }
+    return ""
+}
+
 # Build and run every complete program, failing on a crash or a hang.
 # Compiling proves an example is well-formed; running found a `defer` that
 # freed memory before the return value was read (#594) and a fixed-size
@@ -311,7 +324,7 @@ function batch_execute(env: ptr<Env>, results: ptr<ResList>) -> i32 {
             let build: string = "clang -w -O0 -D_DEFAULT_SOURCE " + pr_quote("-I" + env.repo + "/runtime") + " -o " + pr_quote(base) + " " + pr_quote(base + ".c") + " -lm >/dev/null 2>&1"
             if pr_run(build) == 0 {
                 let marker: string = base + ".timeout"
-                let script: string = pr_quote(base) + " >/dev/null 2>&1 </dev/null & pid=$!; ( trap 'kill $s 2>/dev/null; exit 0' TERM; sleep 10 & s=$!; wait $s; kill -9 $pid 2>/dev/null && : > " + pr_quote(marker) + " ) & w=$!; wait $pid; rc=$?; kill $w 2>/dev/null; wait $w 2>/dev/null; exit $rc"
+                let script: string = effects_env(env, r.blk) + pr_quote(base) + " >/dev/null 2>&1 </dev/null & pid=$!; ( trap 'kill $s 2>/dev/null; exit 0' TERM; sleep 10 & s=$!; wait $s; kill -9 $pid 2>/dev/null && : > " + pr_quote(marker) + " ) & w=$!; wait $pid; rc=$?; kill $w 2>/dev/null; wait $w 2>/dev/null; exit $rc"
                 let rc: i32 = pr_run("bash -c " + pr_quote(script) + " 2>/dev/null")
                 if ft_exists(marker) {
                     r.status = "unverified"

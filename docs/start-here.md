@@ -26,8 +26,7 @@ the folder in which subsequent commands run.
 
 ## Choose a working folder
 
-With `flow` on your PATH you can work in any folder. A source checkout puts
-it there with `./flow install --path`, described in
+With `flow` on your PATH you can work in any folder. For setup, see
 [Install and run Flow](getting-started.md#put-flow-on-your-path).
 
 ```bash

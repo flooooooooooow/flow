@@ -4,12 +4,12 @@ A few documentation files may land on `main` without a pull request:
 
 ```bash
 git commit -m "docs: fix a typo in the README" README.md
-./flow tool direct_push send
+flow tool direct_push send
 ```
 
 `send` checks the last commit, pushes it to a `direct/` branch and starts the
 workflow `direct-push.yml`. The change is on `main` when that run passes. Use
-`./flow tool direct_push check` to ask without sending.
+`flow tool direct_push check` to ask without sending.
 
 ## What is accepted
 

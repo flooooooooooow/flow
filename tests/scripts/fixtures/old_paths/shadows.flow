@@ -1,4 +1,11 @@
 # Names the module gives another meaning. None of them is an old spelling.
+extern {
+    function sched_yield() -> i32
+}
+
+# A type whose name starts a C name. `sched_yield` is still a C name.
+struct sched { at: i32 }
+
 enum Lamp { On, Off }
 
 enum Gate { Up, Down }
@@ -11,7 +18,7 @@ function main() -> i32 {
     let Gate: i32 = 2
     let Gate_Up: i32 = Gate + 1
     let lamp: Lamp = Lamp.On
-    if lamp == Lamp.On and pick(1) == 1 and Gate_Up == 3 {
+    if lamp == Lamp.On and pick(1) == 1 and Gate_Up == 3 and sched_yield() == 0 {
         return 0
     }
     return 1

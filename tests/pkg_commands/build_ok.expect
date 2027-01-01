@@ -1,9 +1,11 @@
 $ flow build
 [94mBuilding builds...[0m
-[92m✓ Built builds[0m
+[92m✓ Built build/builds[0m
 [exit 0]
 == files
 D ./build
+F ./build/builds
+F ./build/main.c
 F ./flow.toml
   | [package]
   | name = "builds"

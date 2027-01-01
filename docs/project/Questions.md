@@ -43,6 +43,30 @@ and narrow an inferred `u8` local on assignment. Check both backends over all
 Rules for mixed signedness, wider operands, overflow, and explicit casts
 remain open.
 
+The 2026-12-31 answer below (#2541) replaces the promotion of `u8` to `i32`
+and settles wider unsigned operands and unsigned overflow. Mixed signedness
+remains open.
+
+### 2026-12-31: What happens when a function writes a const array it was given? (#2642)
+
+**Context:** the C backend passed the `static const` array itself, so a write to
+the parameter crashed at `-O0`. The MLIR backend passed a copy.
+
+**Options:**
+1. The callee gets its own copy and the constant is unchanged.
+2. The checker refuses the call.
+
+**Answer (owner, 2026-12-31):** option 1, as the MLIR backend already does, and
+no program that works today may break. The C backend copies only where it finds
+a write. A callee that only reads is given the constant, even when it keeps the
+pointer. A body it cannot follow, such as a function value, is given the
+constant too. A copy the callee writes and keeps is on the heap and is never
+freed.
+
+One result changes for programs that ran before. When a callee has a write that
+does not run, and it returns the pointer, two calls used to return the same
+address. They now return the addresses of two copies.
+
 ### 2026-12-31: Type a call by the function it calls (#2636)
 
 **Context:** the checker typed a call by the first candidate that fitted, from
@@ -56,6 +80,21 @@ result type of the function it calls, so its arithmetic can differ.
 
 Measured after the decision: a bundle build of one file changes in the same
 way. A build without the bundle is unchanged.
+
+**Resolved:** 2026-12-31.
+
+### 2026-12-31: What does `u16 - 1` mean when it wraps? (#2541)
+
+**Context:** with `let z: u16 = 0`, `z - 1` was 65535 through C when stored
+and -1 when compared or printed. MLIR gave other values again.
+
+**Options:**
+1. The result stays in the unsigned type and wraps.
+2. The operation widens to a signed type and gives -1.
+
+**Answer (owner, 2026-12-31):** option 1. Arithmetic on values of an unsigned
+type stays in that type and wraps, for `u8`, `u16`, `u32` and `u64`, and for
+`+`, `-`, `*` and every other operator that can leave the range.
 
 **Resolved:** 2026-12-31.
 
@@ -414,6 +453,17 @@ the finite Boolean theorem checker to these nodes requires a rule for
 resolving the claim, binding arguments, and detecting missing or circular
 proof dependencies. The standalone checker rejects claim references until
 that rule is reviewed. [Issue #2041](https://github.com/flooooooooooow/flow/issues/2041)
+
+**Note (2027-01-01):** #2041's own acceptance is the checker, its vacuity
+check and this rejection; its text is "Check a restricted Boolean theorem
+directly from Flow source... Check assumptions, non-vacuity and conclusions
+exhaustively. Reject unsupported source constructs. No compiler or optimizer
+changes." `tests/scripts/vs_bool_theorem.flow` proves all four: `assumed_true`
+and `assumed_false` check the `if` assumption, `vacuous_assumption` refutes a
+contradictory one, and `assume_parameter_collision`, `assume_claim_with_argument`
+and `named_assumption` reject the claim-reference form this question is
+about. #2041 is complete without resolving this question; it stays open for
+whichever issue first asks the checker to accept a named `assume`.
 
 ### 2026-12-16: Wiring Jester transformations into the live cgen and MLIR path (#1980)
 

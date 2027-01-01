@@ -61,10 +61,6 @@ function main() -> i32 {
     if Shape.scaled(r, 3) != 30 {
         return 4
     }
-    # The old spelling names the same function.
-    if Sq_Shape_area(s) != Shape.area(s) {
-        return 5
-    }
     Shape.grow(&s, 1)
     if Shape.area(s) != 16 {
         return 6

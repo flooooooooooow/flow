@@ -36,7 +36,8 @@ flow version
 
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow install --path
+export PATH="$PWD:$PATH"
+flow install --path
 flow run examples/basics/fibonacci.flow
 flow gfx examples/morphogenesis/gray_scott.flow
 ```
@@ -97,7 +98,8 @@ A quick overview of what Flow is and how it compares to C. I walk through gettin
 ```bash
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow install --path
+export PATH="$PWD:$PATH"
+flow install --path
 flow run examples/dynamics/gramian_demo.flow
 ```
 
@@ -126,7 +128,8 @@ A critical look at the current state of Flow's self-hosted compiler. I detail wh
 ```bash
 git clone https://github.com/flooooooooooow/flow.git
 cd flow
-./flow install --path
+export PATH="$PWD:$PATH"
+flow install --path
 flow run examples/compilers/flow_lexer.flow
 ```
 

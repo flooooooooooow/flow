@@ -179,6 +179,25 @@ emitted C yourself.
 `FLOW_SANITIZE=ub` builds without the flag and reports each signed overflow at
 run time. Test: `tests/scripts/i32_overflow_wraps.flow`.
 
+#### Unsigned arithmetic
+
+Arithmetic on values of an unsigned type stays in that type and wraps. With
+`let z: u16 = 0`, the expression `z - 1` is a `u16` and its value is 65535.
+This holds whether the result is stored, compared, shifted, divided, printed
+or passed on. It holds for `u8`, `u16`, `u32` and `u64`, and for `+`, `-`,
+`*`, `<<`, unary `-` and `~`.
+
+- An integer literal beside an unsigned value takes its type.
+- Two unsigned values of different widths give the wider type.
+- To compute in a wider type, cast an operand first: `(a as i32) + (b as i32)`,
+  or `(hi as u32) << 8` to join two bytes.
+
+What a signed value and an unsigned value give together is still open (#2116).
+Test: `tests/lang/test_unsigned_wrap.flow`.
+
+A pointer and an integer add in either order: `p + n` and `n + p` are the same
+pointer.
+
 #### Float comparison: two relations
 
 `f32` and `f64` have two distinct comparison relations, and which one applies
@@ -634,6 +653,27 @@ spelling: `Door.Open`, `Door.Open => { ... }` and `x == Door.Open`.
 on any other. `value?` yields the value of an `Ok(x)` or `Some(x)` and returns
 any other variant from the function. The limits
 are listed in [chapter 8.7 of the book](book/08-types-and-declarations.md).
+
+`"${price(qty)} USD each"` is the value of `price(qty)` joined to the text. A
+string is read this way when every `${...}` in it is one complete expression,
+so shell text such as `${TMPDIR:-/tmp}` stays as written. `$${` writes a
+literal `${`.
+
+A function can list the types it fails with: `function load(p: string) -> u64
+fails { IoError, Usage }`. In it `return v` succeeds and `fail IoError { }`
+fails. A caller writes `?` at the end of a statement to pass the failure on,
+or puts that statement in `try { } catch { IoError(e) => { } _ => { } }`.
+Dropping the result of such a call is an error. The file has `import std.sum`,
+and the call is an ordinary `Result` to `match`. Such a function cannot yet be
+exported or generic.
+
+A file with `import std.tuple` can write tuples of 2 to 6 values. `(A, B)` is
+a type, `(a, b)` is a value, and `let (a, b) = value` binds each part to a
+name. `_` skips one. The fields are `_0`, `_1` and so on.
+
+A read through a pointer after `free(p)` is an error when straight line code
+in the same block makes it certain. So is a read through a copy or a slice of
+`p` taken before the `free`.
 
 ---
 

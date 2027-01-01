@@ -18,7 +18,7 @@ import .ast {
     flowc_ast_count_kind, flowc_ast_chain_len
 }
 import .parser { flowc_parser_new, flowc_parser_free, flowc_parse_program, flowc_parser_print_error, Parser }
-import .fileio { flowc_env_replace, flowc_stderr_write, flowc_read_file, flowc_write_file, flowc_io_file_size, flowc_src_cap, flowc_ast_cap }
+import .fileio { flowc_env_replace, flowc_stderr_write, flowc_read_file, flowc_write_file, flowc_io_file_size, flowc_src_cap, flowc_source_file, flowc_ast_cap }
 import .pipeline_fusion { flowc_fuse_pipelines }
 import .proof_doc { flowc_proof_doc_mode }
 import .cgen { flowc_cgen_emit }
@@ -329,8 +329,9 @@ function flowc_emit_body() -> i32 {
     if flowc_opaque_wanted() == 1 {
         if flowc_env_set("FLOWC_SHADER") == 1 or flowc_env_eq("FLOWC_BACKEND", "wasm") == 1 or
            flowc_env_eq("FLOWC_BACKEND", "bpf") == 1 or flowc_env_eq("FLOWC_BACKEND", "js") == 1 or
-           flowc_env_eq("FLOWC_LIBRARY", "1") == 1 or flowc_want_rust_ffi() == 1 or flowc_want_c_header() == 1 {
-            puts("flowc symbols: opaque names work with C programs and CPU MLIR only")
+           flowc_env_eq("FLOWC_MLIR_GPU", "1") == 1 or flowc_env_eq("FLOWC_MLIR_SIZE_T", "32") == 1 or
+           flowc_want_rust_ffi() == 1 or flowc_want_c_header() == 1 {
+            puts("flowc symbols: opaque names work with native C and CPU MLIR only, not wasm or GPU")
             return 1
         }
     }
@@ -484,7 +485,7 @@ function flowc_emit_body() -> i32 {
             zi = zi + 1
         }
         let t_read: i64 = flowc_prof_span_begin()
-        let mut nsrc: i32 = flowc_read_file(in_path, src, src_cap - 1)
+        let mut nsrc: i32 = flowc_read_file(flowc_source_file(in_path), src, src_cap - 1)
         flowc_prof_span_end(FLOWC_PROF_SOURCE_READ, t_read)
         # An empty file is an empty program, as on the Python host.
         if nsrc < 0 {

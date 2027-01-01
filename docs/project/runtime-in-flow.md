@@ -76,15 +76,21 @@ links. Generated embedded C, package native inputs, `FLOW_CFLAGS` and
 those implementations or the link fails. This option can qualify standalone
 programs on a new platform before its full runtime is available.
 
-The native Windows C and MLIR links share a runtime archive containing
-`time.flow` and `flow_rt_support.c`. This provides `jit_time` and the support
-helpers through the native MinGW toolchain, including its winpthreads library.
-Fiber, networking, GPU and Python modules are excluded until their Windows
-ports pass runtime tests. `flow_fiber.c`, a Win64 context switch,
-`flow_tcp.c` and `flow_http_bench.c` now cross-compile with MinGW-w64. None
-of them has run on native Windows. Unresolved runtime calls fail at link time.
-Full runtime qualification is tracked in
-[#2181](https://github.com/flooooooooooow/flow/issues/2181).
+The native Windows C and MLIR links share a runtime archive with the thread,
+fiber, continuation, netpoll and socket
+kernels, the Win64 context switch, and the Flow
+modules that sit on them. It builds through the native MinGW toolchain with
+winpthreads and Winsock. Netpoll uses `WSAPoll` and watches sockets only. A
+fiber that waits on a socket polls and yields. TLS, GPU, audio and
+Python modules are excluded. TLS is outside the acceptance list of
+[#2181](https://github.com/flooooooooooow/flow/issues/2181) and is not ported.
+Netpoll does not take pipes on Windows; `fiber_netpoll` uses a loopback
+socket pair there. Unresolved runtime calls fail at link time.
+
+The `Windows compiler qualification` workflow runs the thread, channel, fiber,
+netpoll, socket and archive link tests on a Windows runner, on C and MLIR.
+Read its latest run for what passes natively. Full runtime qualification is
+tracked in [#2181](https://github.com/flooooooooooow/flow/issues/2181).
 
 ## Phase 3: push the boundary (planned)
 

@@ -20,6 +20,18 @@
 # Anchors, backreferences and lookaround are not handled. Matching is on
 # bytes. No class matches a newline, so a match never crosses a line.
 #
+# A set of literal strings is a second matcher, which tells where each match
+# starts, how long it is and which string it was:
+#
+#   let mut set: ByteLits = bd_lits_new()
+#   bd_lits_add(&set, needle)        the number of the string, from 0, or -1
+#   bd_lits_find(&set, text, from)   the leftmost match at or after `from`,
+#                                    the longest one that starts there
+#
+# The set lives in the value, so it needs no allocator. It holds strings of
+# 1023 bytes in all, fewer where they share no start. A test of two bytes in
+# a table of 65536 bits passes over most positions, and a trie does the rest.
+#
 # Three things keep the search off the table for most bytes. When every
 # match starts with the same literal, a block scan finds the next candidate
 # and the table runs from there. A state that stays where it is on every
@@ -1207,4 +1219,118 @@ export function bd_count_lines(d: ptr<ByteDfa>, buf: ptr<u8>, n: i64) -> i64 {
         at = at + (text.len as i64)
     }
     return hits
+}
+
+# ── A set of literal strings ────────────────────────────────────────────────
+
+const BL_NODES: i32 = 1024
+
+export struct ByteLits {
+    # Bit a + 256 b is set when a string starts with the bytes a, b.
+    pairs: [u64; 1024],
+    # The trie. Node 0 is the root, and 0 is also "no node".
+    ch: [u8; 1024],
+    child: [i32; 1024],
+    sib: [i32; 1024],
+    # The number of the string that ends at this node, plus one.
+    ends: [i32; 1024],
+    nodes: i32,
+    count: i32
+}
+
+# The match: at is -1 when there is none.
+export struct ByteMatch {
+    at: i32,
+    len: i32,
+    pattern: i32
+}
+
+export function bd_lits_new() -> ByteLits {
+    let mut s: ByteLits
+    for i in 0 to 1024 {
+        s.pairs[i] = 0
+        s.ch[i] = 0
+        s.child[i] = 0
+        s.sib[i] = 0
+        s.ends[i] = 0
+    }
+    s.nodes = 1
+    s.count = 0
+    return s
+}
+
+function bd_lits_child(s: ptr<ByteLits>, node: i32, c: u8) -> i32 {
+    let mut n: i32 = s.child[node]
+    while n != 0 and s.ch[n] != c {
+        n = s.sib[n]
+    }
+    return n
+}
+
+function bd_lits_pair(s: ptr<ByteLits>, a: u8, b: u8) {
+    let k: i32 = (a as i32) | ((b as i32) << 8)
+    s.pairs[k >> 6] = s.pairs[k >> 6] | ((1 as u64) << ((k & 63) as u64))
+}
+
+# Add a string. Its number, or -1 for an empty one or a full set. A string
+# added twice keeps its first number in matches.
+export function bd_lits_add(s: ptr<ByteLits>, lit: span<u8>) -> i32 {
+    if lit.len == 0 or lit.len > BL_NODES - s.nodes { return 0 - 1 }
+    let mut node: i32 = 0
+    for i in 0 to lit.len {
+        let mut next: i32 = bd_lits_child(s, node, lit[i])
+        if next == 0 {
+            next = s.nodes
+            s.nodes = next + 1
+            s.ch[next] = lit[i]
+            s.sib[next] = s.child[node]
+            s.child[node] = next
+        }
+        node = next
+    }
+    let id: i32 = s.count
+    if s.ends[node] == 0 { s.ends[node] = id + 1 }
+    s.count = id + 1
+    if lit.len == 1 {
+        for b in 0 to 256 { bd_lits_pair(s, lit[0], b as u8) }
+    } else {
+        bd_lits_pair(s, lit[0], lit[1])
+    }
+    return id
+}
+
+# The longest string that starts at text[at].
+function bd_lits_at(s: ptr<ByteLits>, text: span<u8>, at: i32) -> ByteMatch {
+    let mut m: ByteMatch = ByteMatch { at: 0 - 1, len: 0, pattern: 0 - 1 }
+    let mut node: i32 = 0
+    let mut i: i32 = at
+    while i < text.len {
+        node = bd_lits_child(s, node, text[i])
+        if node == 0 { break }
+        i = i + 1
+        if s.ends[node] != 0 {
+            m.at = at
+            m.len = i - at
+            m.pattern = s.ends[node] - 1
+        }
+    }
+    return m
+}
+
+# The leftmost match at or after `from`, the longest that starts there. For
+# matches that do not overlap, search again from at + len.
+export function bd_lits_find(s: ptr<ByteLits>, text: span<u8>, from: i32) -> ByteMatch {
+    let n: i32 = text.len
+    let mut i: i32 = if from < 0 { 0 } else { from }
+    while i < n - 1 {
+        let k: i32 = (text[i] as i32) | ((text[i + 1] as i32) << 8)
+        if (s.pairs[k >> 6] & ((1 as u64) << ((k & 63) as u64))) != 0 {
+            let m: ByteMatch = bd_lits_at(s, text, i)
+            if m.at >= 0 { return m }
+        }
+        i = i + 1
+    }
+    # Only a string of one byte fits in the last position.
+    if i < n { return bd_lits_at(s, text, i) }
+    return ByteMatch { at: 0 - 1, len: 0, pattern: 0 - 1 }
 }

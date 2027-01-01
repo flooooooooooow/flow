@@ -1,0 +1,32 @@
+# The variant may stand on the left of `==` and `!=`, and a name destructured
+# from a function's result fixes a generic call (#2199).
+#
+# Returns 0, or the number of the failing check.
+
+import std.tuple
+
+enum Door { Shut, Open }
+enum Shape { Dot, Box(i32) }
+struct Room { door: Door }
+
+function opened() -> Door { return Door.Open }
+
+function two() -> (i32, i64) { return (1, 2) }
+
+function first<T>(a: T, b: T) -> T { return a }
+
+function main() -> i32 {
+    let d: Door = Door.Open
+    let r: Room = Room { door: Door.Shut }
+    let s: Shape = Shape.Dot
+    if not (Door.Open == d) { return 1 }
+    if Door.Open != d { return 2 }
+    if Door.Open == r.door { return 3 }
+    if Door.Open != opened() { return 4 }
+    if not (Shape.Dot == s) { return 5 }
+    let (a, b) = two()
+    let c = first(a, a)
+    let pair = tuple2(b, b)
+    if c != 1 or first(b, b) != 2 or pair._1 != 2 { return 6 }
+    return 0
+}

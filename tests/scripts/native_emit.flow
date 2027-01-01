@@ -1,0 +1,69 @@
+# Proof for #2593 phase 6: a program written as x86-64 without a C compiler
+# exits as the same program built through C does, and anything outside the
+# subset is refused with status 2.
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+import std.process { ProcCmd, proc_arg }
+
+function program() -> string {
+    let mut s: string = "function fib(n: i32) -> i32 {\n    if n < 2 {\n        return n\n    }\n    return fib(n - 1) + fib(n - 2)\n}\n\n"
+    s = s + "function pick(a: i32, b: i32, c: i32) -> i32 {\n    return a * 100 - b * 10 + c\n}\n\n"
+    s = s + "function main() -> i32 {\n    let mut i: i32 = 0\n    let mut sum: i32 = 0\n    while i <= 10 {\n        let here: i32 = fib(i)\n        if here != 8 {\n            sum += here\n        } else {\n            sum = sum - -1\n        }\n        i += 1\n    }\n"
+    s = s + "    let mut big: i32 = 2000000000\n    big = big + big\n    if big > 0 {\n        return 1\n    }\n    return sum + pick(1, 2, 3)\n}\n"
+    return s
+}
+
+# Status of `./flow tool native_emit` on `src`.
+function emit(src: string, out: string) -> i32 {
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "tool", "native_emit"))
+    proc_arg(c, src)
+    proc_arg(c, out)
+    let _r: i32 = t_run(c)
+    return t_rc()
+}
+
+function run_of(path: string) -> i32 {
+    let c: ptr<ProcCmd> = t_cmd(sl_of1(path))
+    let _r: i32 = t_run(c)
+    return t_rc()
+}
+
+function native() -> i32 {
+    if not s_eq(uname_s(), "Linux") or not s_eq(uname_m(), "x86_64") {
+        return T_SKIP
+    }
+    let src: string = t_tmp() + "/native.flow"
+    if not write_text(src, program()) { return T_FAIL }
+    let direct: string = t_tmp() + "/native.bin"
+    if emit(src, direct) != 0 {
+        outln(read_text(t_out()) + read_text(t_err()))
+        return T_FAIL
+    }
+    let c: ptr<ProcCmd> = t_cmd(sl_of3("./flow", "compile", src))
+    let _r: i32 = t_run(c)
+    if t_rc() != 0 { return T_FAIL }
+    let want: i32 = run_of("build/native")
+    let got: i32 = run_of(direct)
+    if want != got or got == 1 {
+        outln("through C " + s_itoa(want) + ", direct " + s_itoa(got))
+        return T_FAIL
+    }
+    # Outside the subset: refused, and nothing is written.
+    let other: string = t_tmp() + "/other.flow"
+    let none: string = t_tmp() + "/other.bin"
+    if not write_text(other, "function main() -> i32 {\n    println(\"x\")\n    return 0\n}\n") { return T_FAIL }
+    if emit(other, none) != 2 or is_file(none) { return T_FAIL }
+    if not write_text(other, "function main() -> i32 {\n    let x: i32 = 1\n    x = 2\n    return x / 1\n}\n") { return T_FAIL }
+    if emit(other, none) != 2 or is_file(none) { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("native_emit")
+    t_start()
+    t_end("matches_the_c_build_or_refuses", native())
+    t_done()
+    return 0
+}

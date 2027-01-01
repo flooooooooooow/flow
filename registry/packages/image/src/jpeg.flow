@@ -18,7 +18,7 @@
 # Blocks no scan reaches decode as mid grey. The decoder keeps no global
 # state, so decodes can run on separate threads.
 
-import .bytes { img_alloc, img_alloc_raw, img_free, img_fill }
+import .bytes { img_alloc, img_alloc_raw, img_free, img_fill, img_copy }
 
 const IMG_JPG_OK: i32 = 0
 const IMG_JPG_ERR_ARGS: i32 = 1
@@ -166,11 +166,18 @@ function img_jpg_skip(j: ptr<ImgJpeg>, n: i64) -> void {
 # Builds the decoding tables of Huffman table `t` (0 to 3 are DC, 4 to 7 are
 # AC) from the 16 code-length counts.
 function img_jpg_build_huffman(j: ptr<ImgJpeg>, t: i64, count: ptr<i32>) -> bool {
-    let size: ptr<u8> = j[0].hsize + t * 260
-    let codes: ptr<u16> = j[0].hcode + t * 256
-    let maxcode: ptr<u32> = j[0].maxcode + t * 18
-    let delta: ptr<i32> = j[0].delta + t * 18
-    let fast: ptr<u8> = j[0].hfast + t * 512
+    # Each table is a span of its own: a count from the file cannot write
+    # into the next one.
+    let size_at: ptr<u8> = j[0].hsize + t * 260
+    let codes_at: ptr<u16> = j[0].hcode + t * 256
+    let maxcode_at: ptr<u32> = j[0].maxcode + t * 18
+    let delta_at: ptr<i32> = j[0].delta + t * 18
+    let fast_at: ptr<u8> = j[0].hfast + t * 512
+    let size: span<mut u8> = size_at[0..260]
+    let codes: span<mut u16> = codes_at[0..256]
+    let maxcode: span<mut u32> = maxcode_at[0..18]
+    let delta: span<mut i32> = delta_at[0..18]
+    let fast: span<mut u8> = fast_at[0..512]
     let mut k: i64 = 0
     let mut i: i64 = 0
     while i < 16 {
@@ -208,7 +215,7 @@ function img_jpg_build_huffman(j: ptr<ImgJpeg>, t: i64, count: ptr<i32>) -> bool
         len = len + 1
     }
     maxcode[17] = 0xffffffff
-    img_fill(fast, 255, 512)
+    img_fill(fast_at, 255, 512)
     i = 0
     while i < total {
         let s: i32 = size[i] as i32
@@ -238,7 +245,8 @@ function img_jpg_amplitude(prefix: i64, shift: i32, m: i32) -> i32 {
 
 # The DC difference and bit count fit in one entry. This follows Blood's pkg/image (MIT, Anomaly).
 function img_jpg_build_fast_dc(j: ptr<ImgJpeg>, th: i64) -> void {
-    let dc: ptr<u32> = j[0].lut + IMG_JPG_DC_BASE + th * 2048
+    let dc_at: ptr<u32> = j[0].lut + IMG_JPG_DC_BASE + th * 2048
+    let dc: span<mut u32> = dc_at[0..2048]
     let mut i: i64 = 0
     while i < 2048 {
         let f: i64 = j[0].hfast[th * 512 + (i >> 2)] as i64
@@ -263,12 +271,18 @@ function img_jpg_build_fast_dc(j: ptr<ImgJpeg>, th: i64) -> void {
 # Packing amplitudes follows Blood's pkg/image (MIT, Anomaly).
 function img_jpg_build_fast_ac(j: ptr<ImgJpeg>, ha: i64) -> void {
     let t: i64 = 4 + ha
-    let fac: ptr<i16> = j[0].fac + ha * 512
-    let fast: ptr<u8> = j[0].hfast + t * 512
-    let size: ptr<u8> = j[0].hsize + t * 260
-    let values: ptr<u8> = j[0].hval + t * 256
-    let lut: ptr<u32> = j[0].lut + ha * 4096
-    let codes: ptr<u16> = j[0].hcode + t * 256
+    let fac_at: ptr<i16> = j[0].fac + ha * 512
+    let fast_at: ptr<u8> = j[0].hfast + t * 512
+    let size_at: ptr<u8> = j[0].hsize + t * 260
+    let values_at: ptr<u8> = j[0].hval + t * 256
+    let lut_at: ptr<u32> = j[0].lut + ha * 4096
+    let codes_at: ptr<u16> = j[0].hcode + t * 256
+    let fac: span<mut i16> = fac_at[0..512]
+    let fast: span<u8> = fast_at[0..512]
+    let size: span<u8> = size_at[0..260]
+    let values: span<u8> = values_at[0..256]
+    let lut: span<mut u32> = lut_at[0..4096]
+    let codes: span<u16> = codes_at[0..256]
     let mut raw: [u32; 4096]
     let mut q: i64 = 0
     while q < 4096 {
@@ -349,7 +363,9 @@ function img_jpg_grow(j: ptr<ImgJpeg>) -> void {
     # Eight bytes with no 0xFF among them hold no marker and no stuffed
     # zero: every whole byte that fits goes in at once.
     if j[0].nomore == 0 and j[0].pos + 8 <= j[0].len {
-        let s: ptr<u8> = j[0].src + j[0].pos
+        let base: ptr<u8> = j[0].src + j[0].pos
+        let ahead: span<u8> = base[0..8]
+        let s: ptr<u8> = &ahead[0]
         let w: u64 = ((s[0] as u64) << 56) | ((s[1] as u64) << 48) | ((s[2] as u64) << 40) | ((s[3] as u64) << 32) | ((s[4] as u64) << 24) | ((s[5] as u64) << 16) | ((s[6] as u64) << 8) | (s[7] as u64)
         let x: u64 = w ^ 0xFFFFFFFFFFFFFFFF
         if ((x - 0x0101010101010101) & w & 0x8080808080808080) == 0 {
@@ -557,7 +573,10 @@ function img_jpg_block(j: ptr<ImgJpeg>, data: ptr<i16>, hd: i64, ha: i64, b: i64
         if bits < 32 {
             let mut filled: bool = false
             if pos + 8 <= len {
-                let w: u64 = ((src[pos] as u64) << 56) | ((src[pos + 1] as u64) << 48) | ((src[pos + 2] as u64) << 40) | ((src[pos + 3] as u64) << 32) | ((src[pos + 4] as u64) << 24) | ((src[pos + 5] as u64) << 16) | ((src[pos + 6] as u64) << 8) | (src[pos + 7] as u64)
+                let base: ptr<u8> = src + pos
+                let ahead: span<u8> = base[0..8]
+                let q: ptr<u8> = &ahead[0]
+                let w: u64 = ((q[0] as u64) << 56) | ((q[1] as u64) << 48) | ((q[2] as u64) << 40) | ((q[3] as u64) << 32) | ((q[4] as u64) << 24) | ((q[5] as u64) << 16) | ((q[6] as u64) << 8) | (q[7] as u64)
                 if (((w ^ 0xFFFFFFFFFFFFFFFF) - 0x0101010101010101) & w & 0x8080808080808080) == 0 {
                     let take: i32 = (64 - bits) >> 3
                     buf = buf | ((w >> (bits as u64)) & (0xFFFFFFFFFFFFFFFF << ((64 - bits - take * 8) as u64)))
@@ -878,6 +897,56 @@ function img_jpg_clamp(x: i32) -> u8 {
     return x as u8
 }
 
+# The row pass for the four rows held at `v`, written to `px[k * 8 + i]`.
+# The four rows are adjacent words, so a target with no gather load still
+# runs the pass in vectors.
+@always_inline
+function img_jpg_idct_rows(px: ptr<u8>, v: ptr<i32>) -> void {
+    let mut i: i64 = 0
+    while i < 4 {
+        let s0: u32 = v[i] as u32
+        let s1: u32 = v[i + 4] as u32
+        let s2: u32 = v[i + 8] as u32
+        let s3: u32 = v[i + 12] as u32
+        let s4: u32 = v[i + 16] as u32
+        let s5: u32 = v[i + 20] as u32
+        let s6: u32 = v[i + 24] as u32
+        let s7: u32 = v[i + 28] as u32
+        let e1: u32 = (s2 + s6) * 2217
+        let e2: u32 = e1 - s6 * 7567
+        let e3: u32 = e1 + s2 * 3135
+        let e0: u32 = (s0 + s4) * 4096
+        let e4: u32 = (s0 - s4) * 4096
+        # 65536 rounds the 17-bit shift, and 128 << 17 adds the level shift.
+        let x0: u32 = e0 + e3 + 16842752
+        let x3: u32 = e0 - e3 + 16842752
+        let x1: u32 = e4 + e2 + 16842752
+        let x2: u32 = e4 - e2 + 16842752
+        let q3: u32 = s7 + s3
+        let q4: u32 = s5 + s1
+        let q1: u32 = s7 + s1
+        let q2: u32 = s5 + s3
+        let q5: u32 = (q3 + q4) * 4816
+        let p1: u32 = q5 - q1 * 3685
+        let p2: u32 = q5 - q2 * 10497
+        let p3: u32 = q3 * 8034
+        let p4: u32 = q4 * 1597
+        let t3: u32 = s1 * 6149 + p1 - p4
+        let t2: u32 = s3 * 12586 + p2 - p3
+        let t1: u32 = s5 * 8410 + p2 - p4
+        let t0: u32 = s7 * 1223 + p1 - p3
+        px[i] = img_jpg_clamp(((x0 + t3) as i32) >> 17)
+        px[i + 56] = img_jpg_clamp(((x0 - t3) as i32) >> 17)
+        px[i + 8] = img_jpg_clamp(((x1 + t2) as i32) >> 17)
+        px[i + 48] = img_jpg_clamp(((x1 - t2) as i32) >> 17)
+        px[i + 16] = img_jpg_clamp(((x2 + t1) as i32) >> 17)
+        px[i + 40] = img_jpg_clamp(((x2 - t1) as i32) >> 17)
+        px[i + 24] = img_jpg_clamp(((x3 + t0) as i32) >> 17)
+        px[i + 32] = img_jpg_clamp(((x3 - t0) as i32) >> 17)
+        i = i + 1
+    }
+}
+
 # Inverse DCT of the dequantised block `d`, written as 8x8 samples at `out`
 # with `stride` bytes per row. `v` is 64 words of scratch space. This is the
 # integer transform of stb_image (after the IJG "islow" one), with 12 bits of
@@ -932,50 +1001,8 @@ function img_jpg_idct(out: ptr<u8>, stride: i64, d: ptr<i16>, v: ptr<i32>) -> vo
     }
     # Each half holds four rows of all eight columns.
     let mut px: [u8; 64]
-    i = 0
-    while i < 8 {
-        let r: i64 = (i & 3) + ((i & 4) * 8)
-        let s0: u32 = v[r] as u32
-        let s1: u32 = v[r + 4] as u32
-        let s2: u32 = v[r + 8] as u32
-        let s3: u32 = v[r + 12] as u32
-        let s4: u32 = v[r + 16] as u32
-        let s5: u32 = v[r + 20] as u32
-        let s6: u32 = v[r + 24] as u32
-        let s7: u32 = v[r + 28] as u32
-        let e1: u32 = (s2 + s6) * 2217
-        let e2: u32 = e1 - s6 * 7567
-        let e3: u32 = e1 + s2 * 3135
-        let e0: u32 = (s0 + s4) * 4096
-        let e4: u32 = (s0 - s4) * 4096
-        # 65536 rounds the 17-bit shift, and 128 << 17 adds the level shift.
-        let x0: u32 = e0 + e3 + 16842752
-        let x3: u32 = e0 - e3 + 16842752
-        let x1: u32 = e4 + e2 + 16842752
-        let x2: u32 = e4 - e2 + 16842752
-        let q3: u32 = s7 + s3
-        let q4: u32 = s5 + s1
-        let q1: u32 = s7 + s1
-        let q2: u32 = s5 + s3
-        let q5: u32 = (q3 + q4) * 4816
-        let p1: u32 = q5 - q1 * 3685
-        let p2: u32 = q5 - q2 * 10497
-        let p3: u32 = q3 * 8034
-        let p4: u32 = q4 * 1597
-        let t3: u32 = s1 * 6149 + p1 - p4
-        let t2: u32 = s3 * 12586 + p2 - p3
-        let t1: u32 = s5 * 8410 + p2 - p4
-        let t0: u32 = s7 * 1223 + p1 - p3
-        px[i] = img_jpg_clamp(((x0 + t3) as i32) >> 17)
-        px[i + 56] = img_jpg_clamp(((x0 - t3) as i32) >> 17)
-        px[i + 8] = img_jpg_clamp(((x1 + t2) as i32) >> 17)
-        px[i + 48] = img_jpg_clamp(((x1 - t2) as i32) >> 17)
-        px[i + 16] = img_jpg_clamp(((x2 + t1) as i32) >> 17)
-        px[i + 40] = img_jpg_clamp(((x2 - t1) as i32) >> 17)
-        px[i + 24] = img_jpg_clamp(((x3 + t0) as i32) >> 17)
-        px[i + 32] = img_jpg_clamp(((x3 - t0) as i32) >> 17)
-        i = i + 1
-    }
+    img_jpg_idct_rows(&px[0], v)
+    img_jpg_idct_rows(&px[4], v + 32)
     # px[k * 8 + i] is sample k of row i.
     i = 0
     while i < 8 {
@@ -1126,7 +1153,11 @@ function img_jpg_baseline_block(j: ptr<ImgJpeg>, n: i64, bx: i64, by: i64) -> bo
         return false
     }
     let w2: i64 = c[IMG_JPG_C_W2]
-    let out: ptr<u8> = j[0].planes + c[IMG_JPG_C_DATA] + w2 * by * 8 + bx * 8
+    let origin: ptr<u8> = j[0].planes + c[IMG_JPG_C_DATA]
+    let plane: span<mut u8> = origin[0..(w2 * c[IMG_JPG_C_H2]) as i32]
+    let at: i64 = w2 * by * 8 + bx * 8
+    let cells: span<mut u8> = plane[at..at + 7 * w2 + 8]
+    let out: ptr<u8> = &cells[0]
     # Sparse dispatch follows Blood's pkg/image (MIT, Anomaly).
     if next_zig == 1 {
         img_jpg_idct_dc(out, w2, data[0])
@@ -1690,6 +1721,27 @@ export function img_jpg_image_rows(j: ptr<ImgJpeg>, out_cap: i64, on_row: (ptr<v
     return true
 }
 
+# The two output samples between columns `k - 1` and `k`, for `count`
+# columns, the left one in the low byte. Every sum fits 16 bits.
+@always_inline
+function img_jpg_pairs(to: ptr<u16>, near: ptr<u8>, far: ptr<u8>, count: i64) -> void {
+    let mut k: i64 = 0
+    while k < count {
+        let mut t0: u16 = (near[k - 1] as u16) * 3
+        t0 = t0 + (far[k - 1] as u16)
+        let mut t1: u16 = (near[k] as u16) * 3
+        t1 = t1 + (far[k] as u16)
+        let mut a: u16 = t0 * 3 + t1
+        a = a + 8
+        a = a >> 4
+        let mut b: u16 = t1 * 3 + t0
+        b = b + 8
+        b = b >> 4
+        to[k] = a | (b << 8)
+        k = k + 1
+    }
+}
+
 # Chroma upsampling for one output row. `kind` is 0 for none, 1 for 2x
 # vertical, 2 for 2x horizontal, 3 for 2x both ways and 4 for replication by
 # `hs`. Returns the row to read: `near` itself for kind 0, else `out`.
@@ -1735,13 +1787,16 @@ function img_jpg_resample(kind: i64, out: ptr<u8>, near: ptr<u8>, far: ptr<u8>, 
         # Each pass reads its two columns afresh, so no value is carried
         # from one pass to the next and the compiler can run them in
         # vectors.
+        let mut pairs: array<u16, 16> = [0; 16]
         let mut i: i64 = 1
-        while i < w {
-            let t0: i32 = 3 * (near[i - 1] as i32) + (far[i - 1] as i32)
-            let t1: i32 = 3 * (near[i] as i32) + (far[i] as i32)
-            out[i * 2 - 1] = ((3 * t0 + t1 + 8) >> 4) as u8
-            out[i * 2] = ((3 * t1 + t0 + 8) >> 4) as u8
-            i = i + 1
+        while i + 16 <= w {
+            img_jpg_pairs(&pairs[0], near + i, far + i, 16)
+            vec_store(out + i * 2 - 1, vec_load<vec32<u8>>((&pairs[0]) as ptr<u8>))
+            i = i + 16
+        }
+        if i < w {
+            img_jpg_pairs(&pairs[0], near + i, far + i, w - i)
+            img_copy(out + i * 2 - 1, (&pairs[0]) as ptr<u8>, (w - i) * 2)
         }
         out[w * 2 - 1] = ((3 * (near[w - 1] as i32) + (far[w - 1] as i32) + 2) >> 2) as u8
         return out
@@ -1841,9 +1896,10 @@ function img_jpg_green16(to: ptr<u16>, y: ptr<u8>, pcb: ptr<u8>, pcr: ptr<u8>, c
     }
 }
 
-# The three channels, each less what it is too high by and clamped, as RGBA.
+# The three channels, each less what it is too high by and clamped, as RGBA
+# words with red in the low byte.
 @always_inline
-function img_jpg_pack16(out: ptr<u8>, r: ptr<u16>, g: ptr<u16>, b: ptr<u16>, count: i64) -> void {
+function img_jpg_pack16(to: ptr<u32>, r: ptr<u16>, g: ptr<u16>, b: ptr<u16>, count: i64) -> void {
     let mut i: i64 = 0
     while i < count {
         let rv: u16 = r[i]
@@ -1852,10 +1908,10 @@ function img_jpg_pack16(out: ptr<u8>, r: ptr<u16>, g: ptr<u16>, b: ptr<u16>, cou
         let r0: u16 = if rv > 179 { rv - 179 } else { 0 }
         let g0: u16 = if gv > 140 { gv - 140 } else { 0 }
         let b0: u16 = if bv > 227 { bv - 227 } else { 0 }
-        out[i * 4] = if r0 > 255 { 255 } else { r0 as u8 }
-        out[i * 4 + 1] = if g0 > 255 { 255 } else { g0 as u8 }
-        out[i * 4 + 2] = if b0 > 255 { 255 } else { b0 as u8 }
-        out[i * 4 + 3] = 255
+        let r1: u32 = (if r0 > 255 { 255 } else { r0 }) as u32
+        let g1: u32 = (if g0 > 255 { 255 } else { g0 }) as u32
+        let b1: u32 = (if b0 > 255 { 255 } else { b0 }) as u32
+        to[i] = r1 | (g1 << 8) | (b1 << 16) | 0xff000000
         i = i + 1
     }
 }
@@ -1865,12 +1921,14 @@ function img_jpg_ycc_row(out: ptr<u8>, y: ptr<u8>, pcb: ptr<u8>, pcr: ptr<u8>, c
     let mut rr: array<u16, 16> = [0; 16]
     let mut gg: array<u16, 16> = [0; 16]
     let mut bb: array<u16, 16> = [0; 16]
+    let mut px: array<u32, 16> = [0; 16]
     let mut at: i64 = 0
     while at + 16 <= count {
         img_jpg_red16(&rr[0], y + at, pcr + at, 16)
         img_jpg_green16(&gg[0], y + at, pcb + at, pcr + at, 16)
         img_jpg_blue16(&bb[0], y + at, pcb + at, 16)
-        img_jpg_pack16(out + at * 4, &rr[0], &gg[0], &bb[0], 16)
+        img_jpg_pack16(&px[0], &rr[0], &gg[0], &bb[0], 16)
+        vec_store(out + at * 4, vec_load<vec64<u8>>((&px[0]) as ptr<u8>))
         at = at + 16
     }
     if at < count {
@@ -1878,7 +1936,8 @@ function img_jpg_ycc_row(out: ptr<u8>, y: ptr<u8>, pcb: ptr<u8>, pcr: ptr<u8>, c
         img_jpg_red16(&rr[0], y + at, pcr + at, n)
         img_jpg_green16(&gg[0], y + at, pcb + at, pcr + at, n)
         img_jpg_blue16(&bb[0], y + at, pcb + at, n)
-        img_jpg_pack16(out + at * 4, &rr[0], &gg[0], &bb[0], n)
+        img_jpg_pack16(&px[0], &rr[0], &gg[0], &bb[0], n)
+        img_copy(out + at * 4, (&px[0]) as ptr<u8>, n * 4)
     }
 }
 

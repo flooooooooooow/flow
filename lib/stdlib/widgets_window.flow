@@ -1,0 +1,70 @@
+# std.widgets_window: a gfx window for std.widgets. It reads the pointer and
+# the keys of the window and paints the list of a frame.
+#
+#   let g: Gfx = gfx_open(480, 320, "Notes")
+#   let mut keys: WidgetKeys = widgets_keys_new()
+#   while gfx_frame_pump(g) {
+#       widgets_begin(&ui, widgets_window_input(g, &keys))
+#       ...
+#       widgets_end(&ui)
+#       widgets_window_paint(g, &ui)
+#   }
+#
+# gfx reports keys that are held, by code, and no typed text. This module
+# turns the codes of a US keyboard into letters, digits, space, comma, full
+# stop, hyphen and backspace. Other layouts and input methods are not read.
+
+import "stdlib/gfx.flow"
+import "stdlib/widgets.flow"
+
+const WIDGET_KEY_COUNT: i32 = 41
+
+# macOS key codes, which every gfx backend speaks: a to z, 0 to 9, space,
+# hyphen, full stop, comma and backspace.
+const WIDGET_KEY_CODES: [i32; 41] = [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6, 29, 18, 19, 20, 21, 23, 22, 26, 28, 25, 49, 27, 47, 43, 51]
+const WIDGET_KEY_BYTES: [i32; 41] = [97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 32, 45, 46, 44, 8]
+
+# Which keys were down in the last frame.
+export struct WidgetKeys {
+    held: [bool; 41]
+}
+
+export function widgets_keys_new() -> WidgetKeys {
+    let mut k: WidgetKeys
+    for i in 0 to WIDGET_KEY_COUNT {
+        k.held[i] = false
+    }
+    return k
+}
+
+# The input of this frame. One new key a frame. A second one pressed at the
+# same time comes in the next frame.
+export function widgets_window_input(g: Gfx, keys: ptr<WidgetKeys>) -> WidgetInput {
+    let mut key: i32 = 0
+    for i in 0 to WIDGET_KEY_COUNT {
+        let down: bool = gfx_key_down(g, WIDGET_KEY_CODES[i])
+        if not down {
+            keys.held[i] = false
+        } elif not keys.held[i] and key == 0 {
+            keys.held[i] = true
+            key = WIDGET_KEY_BYTES[i]
+        }
+    }
+    # Shift makes a letter a capital.
+    if key >= 97 and key <= 122 and (gfx_key_down(g, 56) or gfx_key_down(g, 60)) { key = key - 32 }
+    let m: Mouse = gfx_mouse(g)
+    return WidgetInput { x: m.x, y: m.y, down: m.left != 0, key: key }
+}
+
+export function widgets_window_paint(g: Gfx, ui: ptr<Widgets>) {
+    gfx_clear(g, 24, 24, 30)
+    for i in 0 to ui.count {
+        let d: WidgetDraw = ui.draws[i]
+        if d.kind == WIDGET_RECT {
+            gfx_fill_rect(g, d.x, d.y, d.w, d.h, (d.color >> 16) & 255, (d.color >> 8) & 255, d.color & 255)
+        } else {
+            let _width: i32 = gfx_text_ex(g, d.x, d.y, d.text, d.h, d.color, TEXT_REGULAR)
+        }
+    }
+    gfx_present(g)
+}

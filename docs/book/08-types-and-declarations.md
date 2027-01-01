@@ -162,7 +162,7 @@ function north_tag() -> i32 {
 
 `Direction.North` is the path to the variant. It works as a value and as a
 `match` pattern, where a path is always a variant and never a binding. Write
-the path without spaces. The older spelling `Direction_North` still compiles.
+the path without spaces. The older spelling `Direction_North` is an error.
 
 A variant can carry values. `Enum.Variant(args)` builds one, and a `match`
 arm binds the values of its variant by position. `_` skips a value.

@@ -20,7 +20,7 @@ struct Orbit {
 function describe(o: Orbit) -> string {
     let noun: string = if o.moons == 1 { "moon" } else { "moons" }
     let state: string = if o.rings { "on" } else { "off" }
-    return "" + o.moons + " " + noun + ", rings " + state
+    return "${o.moons} ${noun}, rings ${state}"
 }
 
 # Exit status: 0 on success, 2 for a usage error.

@@ -1,0 +1,763 @@
+# @module flowc.sugar
+# @means  String interpolation and tuples, as source expansions before parse.
+#
+# Interpolation. `"${price(qty)} USD each"` becomes
+# `("" + (price(qty)) + " USD each")`. A string is read this way only when
+# every `${...}` in it is one complete expression, which is the rule the
+# checker uses. Shell text such as `${TMPDIR:-/tmp}` stays text, and `$${`
+# writes a literal `${` inside a string that interpolates.
+#
+# Tuples, in a file that has `import std.tuple`:
+#
+#     function divmod(a: u64, b: u64) -> (u64, u64) { return (a / b, a % b) }
+#     let (q, r) = divmod(7, 2)
+#
+# `(A, B)` in a type becomes `Tuple2<A, B>`, `(a, b)` as a value becomes the
+# call `tuple2(a, b)`, and `let (q, r) = e` reads `e` into a local and binds
+# each name to a field of it. Both rewrites keep the line count.
+
+import .lexer { flowc_lexer_new, flowc_lexer_next, Lexer }
+import .token {
+    Token, TOK_EOF, TOK_IDENT, TOK_KEYWORD, TOK_STRING, TOK_LPAREN, TOK_RPAREN,
+    TOK_LBRACE, TOK_RBRACE, TOK_LBRACK, TOK_RBRACK, TOK_COLON, TOK_COMMA,
+    TOK_DOT, TOK_ARROW, TOK_EQ, TOK_LT, TOK_GT, TOK_SHR,
+    KW_LET, KW_FUNCTION, KW_RETURN, KW_STRUCT, KW_MUT, KW_IMPORT, KW_TYPE, KW_TEST
+}
+import .parser { flowc_parser_new, flowc_parser_free, flowc_parse_expr, Parser }
+
+extern {
+    function malloc(size: i64) -> ptr<u8>
+    function free(p: ptr<u8>) -> void
+    function puts(s: string) -> i32
+    function strlen(s: string) -> i64
+}
+
+const SG_MAX_ARITY: i32 = 6
+
+export struct Sg {
+    src: ptr<u8>,
+    n: i32,
+    kind: ptr<i32>,
+    kw: ptr<i32>,
+    ts: ptr<i32>,
+    te: ptr<i32>,
+    count: i32,
+    out: ptr<u8>,
+    o: i32,
+    cap: i32,
+    flat: i32,
+    temps: i32,
+    bad: i32,
+    sig: i32,
+    ret_lp: i32,
+    ann_lp: i32,
+    struct_open: i32
+}
+
+export function sg_put(s: ptr<Sg>, c: u8) {
+    if s.o < 0 or s.o >= s.cap - 1 {
+        s.o = 0 - 1
+        return
+    }
+    s.out[s.o] = c
+    s.o = s.o + 1
+}
+
+export function sg_puts(s: ptr<Sg>, text: string) {
+    let p: ptr<u8> = text as ptr<u8>
+    let len: i32 = strlen(text) as i32
+    for i in 0 to len {
+        sg_put(s, p[i])
+    }
+}
+
+export function sg_span(s: ptr<Sg>, a: i32, b: i32) {
+    let mut i: i32 = a
+    while i < b {
+        sg_put(s, s.src[i])
+        i = i + 1
+    }
+}
+
+export function sg_int(s: ptr<Sg>, v: i32) {
+    if v >= 10 {
+        sg_int(s, v / 10)
+    }
+    sg_put(s, (48 + v % 10) as u8)
+}
+
+# ---------------------------------------------------------------------------
+# Interpolation
+# ---------------------------------------------------------------------------
+
+# 1 when src[s, t), the inside of a string, has a `${...}` and every one of
+# them is one complete expression.
+function sg_interp_ok(src: ptr<u8>, s: i32, t: i32) -> i32 {
+    let mut i: i32 = s
+    let mut found: i32 = 0
+    while i < t {
+        if src[i] == 92 {
+            i = i + 2
+            continue
+        }
+        if src[i] == 36 and i + 2 < t and src[i + 1] == 36 and src[i + 2] == 123 {
+            i = i + 3
+            continue
+        }
+        if src[i] == 36 and i + 1 < t and src[i + 1] == 123 {
+            let mut j: i32 = i + 2
+            while j < t and src[j] != 125 {
+                j = j + 1
+            }
+            if j >= t or j == i + 2 {
+                return 0
+            }
+            let text: ptr<u8> = src + (i + 2)
+            let mut p: Parser = flowc_parser_new(text, j - i - 2, 4096)
+            let root: i32 = flowc_parse_expr(&p)
+            let whole: bool = root >= 0 and p.err == 0 and p.cur.kind == TOK_EOF
+            flowc_parser_free(p)
+            if not whole {
+                return 0
+            }
+            found = 1
+            i = j + 1
+        } else {
+            i = i + 1
+        }
+    }
+    return found
+}
+
+# The literal text src[a, b) as a string of its own, with `$${` read as `${`.
+function sg_piece(s: ptr<Sg>, a: i32, b: i32) {
+    sg_put(s, 34)
+    let mut i: i32 = a
+    while i < b {
+        if s.src[i] == 36 and i + 2 < b and s.src[i + 1] == 36 and s.src[i + 2] == 123 {
+            i = i + 1
+        }
+        sg_put(s, s.src[i])
+        i = i + 1
+    }
+    sg_put(s, 34)
+}
+
+# The string src[s, t) without its quotes, written as a chain of `+`.
+function sg_interp(s: ptr<Sg>, a: i32, t: i32) {
+    let src: ptr<u8> = s.src
+    sg_put(s, 40)
+    let mut cursor: i32 = a
+    let mut i: i32 = a
+    let mut first: bool = true
+    while i < t {
+        if src[i] == 92 {
+            i = i + 2
+            continue
+        }
+        if src[i] == 36 and i + 2 < t and src[i + 1] == 36 and src[i + 2] == 123 {
+            i = i + 3
+            continue
+        }
+        if src[i] != 36 or i + 1 >= t or src[i + 1] != 123 {
+            i = i + 1
+            continue
+        }
+        let mut j: i32 = i + 2
+        while j < t and src[j] != 125 {
+            j = j + 1
+        }
+        if i > cursor {
+            if not first { sg_puts(s, " + ") }
+            sg_piece(s, cursor, i)
+            first = false
+        }
+        if first {
+            sg_puts(s, "\"\"")
+            first = false
+        }
+        sg_puts(s, " + (")
+        sg_span(s, i + 2, j)
+        sg_put(s, 41)
+        cursor = j + 1
+        i = j + 1
+    }
+    if cursor < t {
+        sg_puts(s, " + ")
+        sg_piece(s, cursor, t)
+    }
+    sg_put(s, 41)
+}
+
+function sg_has_dollar_brace(src: ptr<u8>, n: i32) -> bool {
+    let mut i: i32 = 0
+    while i + 1 < n {
+        if src[i] == 36 and src[i + 1] == 123 {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+function sg_text_is(src: ptr<u8>, a: i32, b: i32, word: string) -> bool {
+    let p: ptr<u8> = word as ptr<u8>
+    let len: i32 = strlen(word) as i32
+    if b - a != len {
+        return false
+    }
+    for i in 0 to len {
+        if src[a + i] != p[i] {
+            return false
+        }
+    }
+    return true
+}
+
+# Rewrite the interpolated strings of src[0, n) in place. Returns the new
+# length, or -1.
+export function flowc_interp_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    if not sg_has_dollar_brace(src, n) {
+        return n
+    }
+    let out: ptr<u8> = malloc(cap as i64)
+    if out == null {
+        return n
+    }
+    let mut s: Sg = Sg { src: src, n: n, kind: null, kw: null, ts: null, te: null, count: 0, out: out, o: 0, cap: cap, flat: 0, temps: 0, bad: 0, sig: 0, ret_lp: 0 - 1, ann_lp: 0 - 1, struct_open: 0 }
+    let mut lex: Lexer = flowc_lexer_new(src, n)
+    let mut copied: i32 = 0
+    # A test's name and an import's path stay as written.
+    let mut named: bool = false
+    let mut changed: bool = false
+    let mut going: bool = true
+    while going {
+        let tok: Token = flowc_lexer_next(&lex)
+        if tok.kind == TOK_EOF or tok.end <= tok.start {
+            going = false
+            continue
+        }
+        if tok.kind == TOK_STRING and not named and sg_interp_ok(src, tok.start + 1, tok.end - 1) == 1 {
+            sg_span(&s, copied, tok.start)
+            sg_interp(&s, tok.start + 1, tok.end - 1)
+            copied = tok.end
+            changed = true
+        }
+        named = tok.kind == TOK_KEYWORD and (tok.kw == KW_TEST or tok.kw == KW_IMPORT)
+    }
+    if not changed {
+        free(out)
+        return n
+    }
+    sg_span(&s, copied, n)
+    if s.o < 0 {
+        puts("flowc: string interpolation overflowed the source buffer")
+        free(out)
+        return 0 - 1
+    }
+    for i in 0 to s.o {
+        src[i] = out[i]
+    }
+    src[s.o] = 0
+    let len: i32 = s.o
+    free(out)
+    return len
+}
+
+# ---------------------------------------------------------------------------
+# Tuples
+# ---------------------------------------------------------------------------
+
+export function sg_is(s: ptr<Sg>, k: i32, kind: i32) -> bool {
+    return k >= 0 and k < s.count and s.kind[k] == kind
+}
+
+export function sg_kw(s: ptr<Sg>, k: i32, kw: i32) -> bool {
+    return k >= 0 and k < s.count and s.kind[k] == TOK_KEYWORD and s.kw[k] == kw
+}
+
+export function sg_word(s: ptr<Sg>, k: i32, word: string) -> bool {
+    return k >= 0 and k < s.count and sg_text_is(s.src, s.ts[k], s.te[k], word)
+}
+
+export function sg_opens(s: ptr<Sg>, k: i32) -> bool {
+    return sg_is(s, k, TOK_LPAREN) or sg_is(s, k, TOK_LBRACK) or sg_is(s, k, TOK_LBRACE)
+}
+
+export function sg_closes(s: ptr<Sg>, k: i32) -> bool {
+    return sg_is(s, k, TOK_RPAREN) or sg_is(s, k, TOK_RBRACK) or sg_is(s, k, TOK_RBRACE)
+}
+
+# The bracket that closes the one at token k, or -1.
+export function sg_match(s: ptr<Sg>, k: i32) -> i32 {
+    let mut depth: i32 = 0
+    let mut i: i32 = k
+    while i < s.count {
+        if sg_opens(s, i) {
+            depth = depth + 1
+        } elif sg_closes(s, i) {
+            depth = depth - 1
+            if depth == 0 {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+# The first comma after token `from` that is outside every bracket, or
+# `close`. In a type, `<` and `>` are brackets too.
+function sg_element_end(s: ptr<Sg>, lo: i32, close: i32, in_type: bool) -> i32 {
+    let mut depth: i32 = 0
+    let mut i: i32 = lo
+    while i < close {
+        if sg_opens(s, i) {
+            depth = depth + 1
+        } elif sg_closes(s, i) {
+            depth = depth - 1
+        } elif in_type and sg_is(s, i, TOK_LT) {
+            depth = depth + 1
+        } elif in_type and sg_is(s, i, TOK_GT) {
+            depth = depth - 1
+        } elif in_type and sg_is(s, i, TOK_SHR) {
+            depth = depth - 2
+        } elif depth == 0 and sg_is(s, i, TOK_COMMA) {
+            return i
+        }
+        i = i + 1
+    }
+    return close
+}
+
+function sg_arity(s: ptr<Sg>, open: i32, close: i32, in_type: bool) -> i32 {
+    let mut count: i32 = 0
+    let mut at: i32 = open + 1
+    while at < close {
+        let end: i32 = sg_element_end(s, at, close, in_type)
+        count = count + 1
+        at = end + 1
+    }
+    return count
+}
+
+# The text between token k - 1 and token k. A flat copy keeps it on the line.
+export function sg_gap(s: ptr<Sg>, k: i32) {
+    let a: i32 = if k == 0 { 0 } else { s.te[k - 1] }
+    let b: i32 = if k >= s.count { s.n } else { s.ts[k] }
+    if s.flat == 0 {
+        sg_span(s, a, b)
+    } elif b > a {
+        sg_put(s, 32)
+    }
+}
+
+# The line ends of the gap before token k, for a token that is not copied.
+export function sg_newlines(s: ptr<Sg>, k: i32) {
+    if s.flat != 0 or k <= 0 or k >= s.count {
+        return
+    }
+    let mut i: i32 = s.te[k - 1]
+    while i < s.ts[k] {
+        if s.src[i] == 10 {
+            sg_put(s, 10)
+        }
+        i = i + 1
+    }
+}
+
+export function sg_newline_before(s: ptr<Sg>, k: i32) -> bool {
+    let mut i: i32 = s.te[k - 1]
+    while i < s.ts[k] {
+        if s.src[i] == 10 {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+function sg_name(s: ptr<Sg>, base: string, arity: i32) {
+    sg_puts(s, base)
+    sg_int(s, arity)
+}
+
+# The element types of the tuple type at token `lp`, as `<A, B>`.
+function sg_type_args(s: ptr<Sg>, lp: i32) {
+    let close: i32 = sg_match(s, lp)
+    let flat: i32 = s.flat
+    s.flat = 1
+    sg_put(s, 60)
+    let mut at: i32 = lp + 1
+    while at < close {
+        let end: i32 = sg_element_end(s, at, close, true)
+        if at > lp + 1 { sg_puts(s, ", ") }
+        sg_emit(s, at, end, true, 0 - 1)
+        at = end + 1
+    }
+    sg_put(s, 62)
+    s.flat = flat
+}
+
+# The tuple in the parentheses at `open`. `outer_ty` is the type of a value,
+# as the token of its `(`, or -1.
+function sg_tuple(s: ptr<Sg>, open: i32, close: i32, in_type: bool, outer_ty: i32) {
+    let arity: i32 = sg_arity(s, open, close, in_type)
+    if arity > SG_MAX_ARITY {
+        puts("flowc: a tuple holds at most 6 values")
+        s.bad = 1
+        return
+    }
+    let mut typed: i32 = outer_ty
+    if not in_type and typed >= 0 and sg_arity(s, typed, sg_match(s, typed), true) != arity {
+        typed = 0 - 1
+    }
+    sg_gap(s, open)
+    if in_type {
+        sg_name(s, "Tuple", arity)
+        sg_put(s, 60)
+    } else {
+        sg_name(s, "tuple", arity)
+        if typed >= 0 { sg_type_args(s, typed) }
+        sg_put(s, 40)
+    }
+    let mut at: i32 = open + 1
+    let mut want: i32 = typed + 1
+    while at < close {
+        let end: i32 = sg_element_end(s, at, close, in_type)
+        if at > open + 1 {
+            sg_newlines(s, at - 1)
+            sg_puts(s, ", ")
+        }
+        # A tuple writes the gap before itself.
+        if not sg_is(s, at, TOK_LPAREN) {
+            sg_newlines(s, at)
+        }
+        let mut inner: i32 = 0 - 1
+        if typed >= 0 {
+            if sg_is(s, want, TOK_LPAREN) { inner = want }
+            want = sg_element_end(s, want, sg_match(s, typed), true) + 1
+        }
+        sg_emit(s, at, end, in_type, inner)
+        at = end + 1
+    }
+    sg_newlines(s, close)
+    if in_type {
+        sg_put(s, 62)
+    } else {
+        sg_put(s, 41)
+    }
+}
+
+# 1 when the `(` at token k, closed at `close`, writes a tuple: 2 for a type,
+# 1 for a value, 0 for neither.
+function sg_classify(s: ptr<Sg>, k: i32, close: i32, in_type: bool) -> i32 {
+    if k == 0 {
+        return 0
+    }
+    if sg_is(s, close + 1, TOK_ARROW) {
+        return 0
+    }
+    let p: i32 = k - 1
+    let mut typed: bool = in_type or sg_is(s, p, TOK_ARROW) or sg_is(s, p, TOK_LT)
+    if sg_is(s, p, TOK_COLON) {
+        typed = typed or s.sig != 0 or s.struct_open != 0 or sg_kw(s, k - 3, KW_LET) or sg_kw(s, k - 3, KW_MUT)
+    }
+    if sg_is(s, p, TOK_EQ) and sg_kw(s, k - 3, KW_TYPE) {
+        typed = true
+    }
+    let value: bool = sg_kw(s, p, KW_RETURN) or sg_is(s, p, TOK_EQ) or sg_is(s, p, TOK_LPAREN) or sg_is(s, p, TOK_COMMA) or sg_is(s, p, TOK_LBRACK) or sg_is(s, p, TOK_LBRACE) or sg_is(s, p, TOK_COLON)
+    if not typed and not value {
+        return 0
+    }
+    if sg_arity(s, k, close, typed) < 2 {
+        return 0
+    }
+    return if typed { 2 } else { 1 }
+}
+
+# 1 when token k starts a line that carries on the expression before it.
+export function sg_continues(s: ptr<Sg>, k: i32) -> bool {
+    let c: u8 = s.src[s.ts[k]]
+    let d: u8 = s.src[s.te[k - 1] - 1]
+    if c == 46 or c == 43 or c == 45 or c == 42 or c == 47 or c == 124 or c == 38 {
+        return true
+    }
+    if d == 43 or d == 45 or d == 42 or d == 47 or d == 124 or d == 38 {
+        return true
+    }
+    return sg_word(s, k, "and") or sg_word(s, k, "or") or sg_word(s, k - 1, "and") or sg_word(s, k - 1, "or")
+}
+
+# The token after the expression that starts at `start`.
+export function sg_expr_end(s: ptr<Sg>, start: i32) -> i32 {
+    let mut depth: i32 = 0
+    let mut i: i32 = start
+    while i < s.count {
+        if sg_opens(s, i) {
+            depth = depth + 1
+        } elif sg_closes(s, i) {
+            if depth == 0 { return i }
+            depth = depth - 1
+        } elif depth == 0 and i > start {
+            if sg_kw(s, i, KW_LET) or sg_kw(s, i, KW_RETURN) { return i }
+            if sg_newline_before(s, i) and not sg_continues(s, i) { return i }
+        }
+        i = i + 1
+    }
+    return s.count
+}
+
+# `let (a, b) = e` at token k. Returns the token after it, or -1 when the
+# tokens are something else.
+function sg_destructure(s: ptr<Sg>, k: i32) -> i32 {
+    let mut lp: i32 = k + 1
+    let mutable: bool = sg_kw(s, lp, KW_MUT)
+    if mutable { lp = lp + 1 }
+    if not sg_is(s, lp, TOK_LPAREN) {
+        return 0 - 1
+    }
+    let close: i32 = sg_match(s, lp)
+    if close < 0 or not sg_is(s, close + 1, TOK_EQ) or close + 2 >= s.count {
+        return 0 - 1
+    }
+    let arity: i32 = sg_arity(s, lp, close, true)
+    if arity < 2 or arity > SG_MAX_ARITY {
+        puts("flowc: `let (...)` takes from 2 to 6 names")
+        s.bad = 1
+        return s.count
+    }
+    let end: i32 = sg_expr_end(s, close + 2)
+    let id: i32 = s.temps
+    s.temps = s.temps + 1
+    let start: i32 = close + 2
+    let inner_close: i32 = if sg_is(s, start, TOK_LPAREN) { sg_match(s, start) } else { 0 - 1 }
+    # A tuple written out is bound value by value, with no `Tuple` at all.
+    let literal: bool = inner_close > 0 and inner_close + 1 == end and sg_classify(s, start, inner_close, false) == 1
+    if literal and sg_arity(s, start, inner_close, false) != arity {
+        puts("flowc: `let (...)` takes as many names as the tuple has values")
+        s.bad = 1
+        return s.count
+    }
+    sg_gap(s, k)
+    let mut i: i32 = k + 1
+    while i <= close + 1 {
+        sg_newlines(s, i)
+        i = i + 1
+    }
+    if not literal {
+        sg_puts(s, "let tup__")
+        sg_int(s, id)
+        sg_puts(s, " = ")
+        sg_newlines(s, start)
+        sg_span(s, s.ts[start], s.te[start])
+        if start + 1 < end {
+            sg_gap(s, start + 1)
+            sg_emit(s, start + 1, end, false, 0 - 1)
+        }
+        # The count of names is checked: only a Tuple2 has `of_2`.
+        sg_puts(s, " let tup__")
+        sg_int(s, id)
+        sg_puts(s, "_of: bool = tup__")
+        sg_int(s, id)
+        sg_puts(s, ".of_")
+        sg_int(s, arity)
+    }
+    let mut at: i32 = lp + 1
+    let mut value_at: i32 = start + 1
+    let mut field: i32 = 0
+    while at < close {
+        let stop: i32 = sg_element_end(s, at, close, true)
+        if not sg_is(s, at, TOK_IDENT) {
+            puts("flowc: `let (...)` takes names")
+            s.bad = 1
+            return s.count
+        }
+        let typed: bool = sg_is(s, at + 1, TOK_COLON)
+        if literal {
+            let value_end: i32 = sg_element_end(s, value_at, inner_close, false)
+            let flat: i32 = s.flat
+            s.flat = 1
+            sg_puts(s, " let tup__")
+            sg_int(s, id)
+            sg_puts(s, "_")
+            sg_int(s, field)
+            if typed {
+                sg_puts(s, ": ")
+                sg_emit(s, at + 2, stop, true, 0 - 1)
+            }
+            sg_puts(s, " = ")
+            if not sg_is(s, value_at, TOK_LPAREN) {
+                sg_span(s, s.ts[value_at], s.te[value_at])
+                if value_at + 1 < value_end {
+                    sg_gap(s, value_at + 1)
+                    sg_emit(s, value_at + 1, value_end, false, 0 - 1)
+                }
+            } else {
+                sg_emit(s, value_at, value_end, false, 0 - 1)
+            }
+            s.flat = flat
+            value_at = value_end + 1
+        }
+        if not sg_word(s, at, "_") {
+            sg_puts(s, if mutable { " let mut " } else { " let " })
+            sg_span(s, s.ts[at], s.te[at])
+            if typed {
+                sg_puts(s, ": ")
+                let flat: i32 = s.flat
+                s.flat = 1
+                sg_emit(s, at + 2, stop, true, 0 - 1)
+                s.flat = flat
+            }
+            sg_puts(s, " = tup__")
+            sg_int(s, id)
+            sg_puts(s, if literal { "_" } else { "._" })
+            sg_int(s, field)
+        }
+        field = field + 1
+        at = stop + 1
+    }
+    # The lines of a tuple written over several.
+    if literal {
+        let mut c: i32 = s.ts[start]
+        while c < s.te[inner_close] {
+            if s.src[c] == 10 { sg_put(s, 10) }
+            c = c + 1
+        }
+    }
+    return end
+}
+
+# Write tokens [from, to), each after its gap.
+function sg_emit(s: ptr<Sg>, lo: i32, upto: i32, in_type: bool, outer_ty: i32) {
+    let mut k: i32 = lo
+    while k < upto and s.bad == 0 {
+        if sg_kw(s, k, KW_FUNCTION) {
+            s.sig = 1
+            s.ret_lp = 0 - 1
+        } elif sg_kw(s, k, KW_STRUCT) {
+            s.struct_open = 1
+        } elif sg_is(s, k, TOK_LBRACE) {
+            s.sig = 0
+        } elif sg_is(s, k, TOK_RBRACE) {
+            s.struct_open = 0
+        } elif s.sig != 0 and sg_is(s, k, TOK_ARROW) and sg_is(s, k + 1, TOK_LPAREN) {
+            let rc: i32 = sg_match(s, k + 1)
+            if rc > 0 and not sg_is(s, rc + 1, TOK_ARROW) and sg_arity(s, k + 1, rc, true) > 1 {
+                s.ret_lp = k + 1
+            }
+        }
+        if sg_kw(s, k, KW_LET) {
+            s.ann_lp = 0 - 1
+            let after: i32 = sg_destructure(s, k)
+            if after >= 0 {
+                k = after
+                continue
+            }
+            let mut name: i32 = k + 1
+            if sg_kw(s, name, KW_MUT) { name = name + 1 }
+            if sg_is(s, name + 1, TOK_COLON) and sg_is(s, name + 2, TOK_LPAREN) {
+                s.ann_lp = name + 2
+            }
+        }
+        if sg_is(s, k, TOK_LPAREN) {
+            let close: i32 = sg_match(s, k)
+            let what: i32 = if close > 0 and close < upto { sg_classify(s, k, close, in_type) } else { 0 }
+            if what != 0 {
+                let mut want: i32 = outer_ty
+                if want < 0 and what == 1 and sg_kw(s, k - 1, KW_RETURN) { want = s.ret_lp }
+                if want < 0 and what == 1 and sg_is(s, k - 1, TOK_EQ) { want = s.ann_lp }
+                sg_tuple(s, k, close, what == 2, want)
+                k = close + 1
+                continue
+            }
+        }
+        # The gap before the first token of a range belongs to the caller.
+        if k > lo {
+            sg_gap(s, k)
+        }
+        sg_span(s, s.ts[k], s.te[k])
+        k = k + 1
+    }
+}
+
+# 1 when the file imports std.tuple.
+function sg_imports_tuple(s: ptr<Sg>) -> bool {
+    let mut k: i32 = 0
+    while k < s.count {
+        if sg_kw(s, k, KW_IMPORT) {
+            if sg_word(s, k + 1, "std") and sg_is(s, k + 2, TOK_DOT) and sg_word(s, k + 3, "tuple") {
+                return true
+            }
+            if sg_word(s, k + 1, "\"stdlib/tuple.flow\"") or sg_word(s, k + 1, "\"lib/stdlib/tuple.flow\"") {
+                return true
+            }
+        }
+        k = k + 1
+    }
+    return false
+}
+
+# The tokens of src[0, n), for an expander that reads them.
+export function sg_lex(src: ptr<u8>, n: i32, cap: i32) -> Sg {
+    let room: i64 = ((n + 1) as i64) * 4
+    let kind: ptr<i32> = malloc(room) as ptr<i32>
+    let kw: ptr<i32> = malloc(room) as ptr<i32>
+    let ts: ptr<i32> = malloc(room) as ptr<i32>
+    let te: ptr<i32> = malloc(room) as ptr<i32>
+    let mut lex: Lexer = flowc_lexer_new(src, n)
+    let mut count: i32 = 0
+    let mut going: bool = true
+    while going and count < n {
+        let tok: Token = flowc_lexer_next(&lex)
+        if tok.kind == TOK_EOF or tok.end <= tok.start {
+            going = false
+            continue
+        }
+        kind[count] = tok.kind
+        kw[count] = tok.kw
+        ts[count] = tok.start
+        te[count] = tok.end
+        count = count + 1
+    }
+    return Sg { src: src, n: n, kind: kind, kw: kw, ts: ts, te: te, count: count, out: null, o: 0, cap: cap, flat: 0, temps: 0, bad: 0, sig: 0, ret_lp: 0 - 1, ann_lp: 0 - 1, struct_open: 0 }
+}
+
+export function sg_free(s: ptr<Sg>) {
+    free(s.kind as ptr<u8>)
+    free(s.kw as ptr<u8>)
+    free(s.ts as ptr<u8>)
+    free(s.te as ptr<u8>)
+}
+
+# Put the text written into s.out back over src. Returns its length, or -1.
+export function sg_commit(s: ptr<Sg>, what: string) -> i32 {
+    let mut len: i32 = 0 - 1
+    if s.bad == 0 and s.o < 0 {
+        puts(what)
+    } elif s.bad == 0 {
+        for i in 0 to s.o {
+            s.src[i] = s.out[i]
+        }
+        s.src[s.o] = 0
+        len = s.o
+    }
+    free(s.out)
+    return len
+}
+
+# Rewrite the tuples of src[0, n) in place, when the file imports std.tuple.
+# Returns the new length, or -1 after printing why.
+export function flowc_tuple_expand_in_place(src: ptr<u8>, n: i32, cap: i32) -> i32 {
+    let mut s: Sg = sg_lex(src, n, cap)
+    let mut len: i32 = n
+    if sg_imports_tuple(&s) {
+        s.out = malloc(cap as i64)
+        sg_gap(&s, 0)
+        sg_emit(&s, 0, s.count, false, 0 - 1)
+        sg_gap(&s, s.count)
+        len = sg_commit(&s, "flowc: tuple expansion overflowed the source buffer")
+    }
+    sg_free(&s)
+    return len
+}

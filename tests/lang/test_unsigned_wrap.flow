@@ -1,0 +1,136 @@
+# Arithmetic on unsigned values stays in their type and wraps (#2541), with the
+# same answers through C and MLIR. main() returns 0 or the number of the
+# check that failed.
+
+struct Box {
+    v: u16
+}
+
+struct Gen<T> {
+    v: T
+}
+
+function gadd<T>(a: T, b: T) -> bool {
+    return a + b < a
+}
+
+function deref(p: ptr<u16>) -> bool {
+    return *p - 1 == 65535
+}
+
+function wide(x: i32) -> i32 {
+    return x
+}
+
+function sum_is_44(a: u8, b: u8) -> bool {
+    return a + b == 44
+}
+
+function less_one(a: u16) -> i32 {
+    return (a - 1) as i32
+}
+
+function zero16() -> u16 {
+    return 0
+}
+
+function narrow16() -> i32 {
+    let z: u16 = 0
+    let big: u16 = 65535
+    let j = z - 1
+    if j != 65535 { return 1 }
+    if z - 1 != 65535 { return 2 }
+    if z - 1 < 0 { return 3 }
+    if (z - 1) >> 8 != 255 { return 4 }
+    if (z - 1) / 2 != 32767 { return 5 }
+    if (z - 1) % 7 != 1 { return 6 }
+    if (z - 1) as i64 as i32 != 65535 { return 7 }
+    if wide(z - 1) != 65535 { return 8 }
+    if less_one(z) != 65535 { return 9 }
+    if big * big != 1 { return 10 }
+    if big + 1 != 0 { return 11 }
+    if (big << 4) as i32 != 65520 { return 12 }
+    if (-big) as i32 != 1 { return 13 }
+    if ~z != 65535 { return 14 }
+    let s: Box = Box { v: 0 }
+    if s.v - 1 != 65535 { return 15 }
+    let arr: array<u16, 2> = [0, 1]
+    if arr[0] - 1 != 65535 { return 16 }
+    if zero16() - 1 != 65535 { return 17 }
+    if (0 as u16) - 1 != 65535 { return 18 }
+    let mut m: u16 = 0
+    m = m - 1
+    if m != 65535 { return 19 }
+    m += 3
+    if m != 2 { return 20 }
+    return 0
+}
+
+function narrow8() -> i32 {
+    let a: u8 = 200
+    let b: u8 = 100
+    let big: u16 = 65535
+    if a + b != 44 { return 30 }
+    if a + b > 250 { return 31 }
+    if not sum_is_44(a, b) { return 32 }
+    if (b - a) as i32 != 156 { return 33 }
+    if (a * b) as i32 != 32 { return 34 }
+    if (a << 4) as i32 != 128 { return 35 }
+    if (-a) as i32 != 56 { return 36 }
+    if (~a) as i32 != 55 { return 37 }
+    if a + big != 199 { return 38 }
+    if (a + b) * 2 / 3 != 29 { return 39 }
+    let ptr_text: ptr<u8> = "0A" as ptr<u8>
+    if (ptr_text[0] - 65) as i32 != 239 { return 40 }
+    let string_text: string = "0A"
+    if (string_text[0] - 65) as i32 != 239 { return 41 }
+    if not gadd<u8>(a, b) { return 43 }
+    let g: Gen<u8> = Gen<u8> { v: 0 }
+    if g.v - 1 != 255 { return 44 }
+    let mut z: u16 = 0
+    if not deref(&z) { return 45 }
+    let mixed = a + big
+    if mixed - 200 != 65535 { return 46 }
+    if (if a > b { z } else { big }) - 1 != 65535 { return 47 }
+    let xs: array<i32, 3> = [1, 2, 3]
+    let i: u8 = 1
+    if xs[i + 255] != 1 { return 48 }
+    # A cast operand computes in the wider type.
+    if (a as i32) + (b as i32) != 300 { return 49 }
+    if (a as u32) << 8 != 51200 { return 50 }
+    return 0
+}
+
+function wide_types() -> i32 {
+    let w: u32 = 0
+    if w - 1 != 4294967295 { return 60 }
+    if (w - 1) >> 8 != 16777215 { return 61 }
+    if not (~w > 0) { return 62 }
+    if (-(w + 1)) >> 8 != 16777215 { return 63 }
+    if (w - 1) as i64 != 4294967295 { return 64 }
+    let q: u64 = 0
+    if not (q - 1 > 0) { return 65 }
+    if (q - 1) >> 40 != 16777215 { return 66 }
+    if (q - 1) / 1099511627776 != 16777215 { return 67 }
+    return 0
+}
+
+function pointer_sum() -> i32 {
+    let xs: array<i32, 4> = [10, 20, 30, 40]
+    let p: ptr<i32> = &xs[0]
+    let n: i32 = 2
+    let a: ptr<i32> = p + n
+    let b: ptr<i32> = n + p
+    if a[0] != 30 { return 70 }
+    if b[0] != 30 { return 71 }
+    if (1 + p)[0] != 20 { return 72 }
+    return 0
+}
+
+function main() -> i32 {
+    let mut failed: i32 = narrow16()
+    if failed == 0 { failed = narrow8() }
+    if failed == 0 { failed = wide_types() }
+    if failed == 0 { failed = pointer_sum() }
+    return failed
+}
