@@ -411,6 +411,8 @@ export function self_emit_plan() -> ptr<ProcStrs> {
     sl_push(p, "H pipeline_fusion")
     sl_push(p, "E profile fileio")
     sl_push(p, "H profile")
+    sl_push(p, "E sugar token ast lexer parser")
+    sl_push(p, "H sugar")
     sl_push(p, "E resolve token ast lexer parser fileio version denotation field_dsl enum_payload derive refine array_size embed finite old_paths cap_state task_blocks sugar bytebuf dynamics_dsl flow_blocks shader_dsl effects sort_plans cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile")
     return p
 }

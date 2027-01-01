@@ -333,8 +333,6 @@ function main() -> i32 {
     hdrs(hdr, "cap_state")
     compile_module(host, "task_blocks", "")
     hdrs(hdr, "task_blocks")
-    compile_module(host, "sugar", "")
-    hdrs(hdr, "sugar")
     compile_module(host, "shader_dsl", "bytebuf")
     hdrs(hdr, "shader_dsl")
 
@@ -363,6 +361,10 @@ function main() -> i32 {
     # Prototypes for mutual-recursion forward declarations.
     need("compiler/build/parser_flowc.c", "int32_t flowc_parse_expr(Parser* p);", "FAIL compile_module parser: forward-decl prototype missing")
     outln("PASS compile_module parser greps")
+    # String interpolation and tuples, which resolve calls. It parses the
+    # text of a `${...}`.
+    compile_module(host, "sugar", "token ast lexer parser")
+    hdrs(hdr, "sugar")
 
     # Proof-layer erasure (theorem / assume / therefore / claim refs), run by
     # cgen, jsgen and the typecheck before they read the tree (#996).
@@ -458,7 +460,7 @@ function main() -> i32 {
     # Opt-in phase timers (#735): resolve records import/parse/codegen spans.
     compile_module(host, "profile", "fileio")
     hdrs(hdr, "profile")
-    compile_module(host, "resolve", "token ast lexer parser fileio denotation version field_dsl enum_payload derive refine array_size embed finite old_paths cap_state task_blocks bytebuf dynamics_dsl flow_blocks shader_dsl effects sort_plans cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile")
+    compile_module(host, "resolve", "token ast lexer parser fileio denotation version field_dsl enum_payload derive refine array_size embed finite old_paths cap_state task_blocks sugar bytebuf dynamics_dsl flow_blocks shader_dsl effects sort_plans cgen overload_table overload_call typecheck strutil sem_util sem_types sem_model sem_check pipeline_fusion profile")
     let rs: ptr<ProcStrs> = sl_of3("flowc_bundle_emit", "flowc_bundle_typecheck", "flowc_resolve_sibling_path")
     sl_push(rs, "flowc_resolve_dirname")
     module_needs("resolve", rs)
