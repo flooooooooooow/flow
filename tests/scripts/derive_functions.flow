@@ -3,6 +3,8 @@
 # checks pin what the compiler says when a function goes wrong, that a run
 # always ends, that a function reaches nothing outside the type it was
 # given, and which functions a module can reach.
+#
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

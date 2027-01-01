@@ -1,5 +1,7 @@
 # What the compiler refuses when a refinement type comes from another file.
 # The programs that run are in tests/lang/test_refinement_import.flow.
+#
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

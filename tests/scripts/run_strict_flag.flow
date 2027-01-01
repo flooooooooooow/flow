@@ -1,6 +1,8 @@
 # `flow run --strict` and `flow compile --strict` stop at a type error
 # (#2276). Without the option the error is a warning and the build goes on,
 # which is the default this test pins as well.
+#
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

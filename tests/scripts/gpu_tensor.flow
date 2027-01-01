@@ -1,4 +1,6 @@
 # Shared GpuTensor resources, vgpu MNIST/depth numerical path, and shader emit.
+#
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

@@ -1,6 +1,8 @@
 # Proof for #735: FLOWC_PROFILE JSON from a self-hosted flowc (no Python),
 # split monomorphize/lowering, incremental_cache row, and compile_bench
 # Tier-1 matrix / >10% bottleneck follow-ups.
+#
+# @alone: it compares times.
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

@@ -11,6 +11,8 @@
 # The modules are chains of functions with two pointer parameters, each
 # calling the one before, which drives the call-site paths: callee lookup,
 # overload counting, and the noalias specialisation checks.
+#
+# @alone: it compares times.
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

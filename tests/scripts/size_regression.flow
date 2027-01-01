@@ -1,6 +1,8 @@
 # The stripped hello_world binary stays small. It is around 80 KB; the limit
 # is a generous 200 KB, loose enough to avoid flaky failures and tight enough
 # to catch a large regression.
+#
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

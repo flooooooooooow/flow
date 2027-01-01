@@ -1,5 +1,7 @@
 # The embeds the compiler refuses. The program that runs is
 # tests/lang/test_embed_file.flow.
+#
+# @shared-build
 
 import "tools/flow_cli/sys.flow"
 import "tests/scripts/harness.flow"

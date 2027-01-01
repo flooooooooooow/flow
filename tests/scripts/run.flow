@@ -7,23 +7,154 @@
 #
 # python and python3 are stubbed out on PATH: nothing here may need them.
 #
-# Usage: ./flow test-scripts [--list] [--shards N --shard I] [name...]
-#        ./flow tool tests/scripts/run.flow [--list] [--shards N --shard I] [name...]
+# Usage: ./flow test-scripts [--list] [--shards N --shard I] [--jobs N] [name...]
+#        ./flow tool tests/scripts/run.flow [--list] [--shards N --shard I] [--jobs N] [name...]
 #
 # --shards N --shard I runs the files whose position mod N is I (I from 0),
 # so CI can split the directory across jobs.
+#
+# --jobs N runs up to N files at once (1 by default) and prints each file's
+# output when it ends. Each file then has a build folder of its own, through
+# FLOW_BUILD_ROOT, so two of them never write one path. A file that needs
+# something else says so in a comment line of its own:
+#
+#   # @shared-build   it reads or writes build/ by name: it keeps the common
+#                     build folder, and runs beside no other such file
+#   # @alone          nothing runs beside it, because it measures time, fills
+#                     the machine by itself or writes in the checkout
+#
+# A file that names build/ and has neither line fails the run.
 #
 # --list prints the names the run would take, one per line, and runs none.
 # tests/scripts/script_shards.flow checks the shard rule through it.
 
 import "tools/flow_cli/sys.flow"
-import std.process { ProcStrs, proc_args, proc_chdir }
+import std.process { ProcCmd, ProcHandle, ProcResult, ProcStrs, proc_args, proc_chdir, proc_now_ms, proc_spawn, proc_stderr, proc_stdout, proc_wait_any, PROC_CAPTURE, PROC_MERGE }
+
+extern {
+    function malloc(size: i64) -> ptr<void>
+}
+
+const PRIVATE: i32 = 0
+const SHARED_BUILD: i32 = 1
+const ALONE: i32 = 2
 
 function stub(dir: string, name: string) {
     let path: string = dir + "/" + name
     let body: string = "#!/bin/sh\necho \"" + name + " $*\" >> \"" + dir + "/python-calls.log\"\nexit 127\n"
     let _w: bool = write_text(path, body)
     let _m: bool = set_mode(path, 493)
+}
+
+# What a test file says it shares with the others.
+function kind_of(text: string) -> i32 {
+    if s_contains(text, "\n# @alone") {
+        return ALONE
+    }
+    if s_contains(text, "\n# @shared-build") {
+        return SHARED_BUILD
+    }
+    return PRIVATE
+}
+
+# True when a private build folder would hide what the file looks for.
+function names_build(text: string) -> bool {
+    return s_contains(text, "\"build/") or s_contains(text, "\"/build/") and s_contains(text, "t_root() + \"/build/")
+}
+
+# The next file that may start beside `active` running ones, or -1.
+function pick(kinds: ptr<i32>, started: ptr<bool>, n: i32, active: i32, shared_busy: bool) -> i32 {
+    let mut i: i32 = 0
+    while i < n {
+        if not started[i] {
+            if kinds[i] == PRIVATE or kinds[i] == SHARED_BUILD and not shared_busy {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    # Files that run alone go last, once the others have ended.
+    i = 0
+    while i < n and active == 0 {
+        if not started[i] {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+# Run `progs` up to `jobs` at once. The names of those that failed.
+function run_files(progs: ptr<ProcStrs>, jobs: i32, dir: string) -> ptr<ProcStrs> {
+    let failed: ptr<ProcStrs> = sl_new()
+    let n: i32 = sl_len(progs)
+    let kinds: ptr<i32> = malloc(((n + 1) * 4) as i64) as ptr<i32>
+    let started: ptr<bool> = malloc((n + 1) as i64) as ptr<bool>
+    let mut i: i32 = 0
+    while i < n {
+        let text: string = read_text(sl_get(progs, i))
+        kinds[i] = kind_of(text)
+        started[i] = false
+        if kinds[i] == PRIVATE and names_build(text) {
+            outln("FAIL " + sl_get(progs, i) + " names build/: add a line \"# @shared-build\" (see tests/scripts/run.flow)")
+            sl_push(failed, path_stem(sl_get(progs, i), ".flow"))
+            started[i] = true
+        }
+        i = i + 1
+    }
+    let slots: ptr<ptr<ProcHandle>> = malloc(((jobs + 1) * 8) as i64) as ptr<ptr<ProcHandle>>
+    let owner: ptr<i32> = malloc(((jobs + 1) * 4) as i64) as ptr<i32>
+    let begun: ptr<i64> = malloc(((jobs + 1) * 8) as i64) as ptr<i64>
+    let at: ptr<i32> = malloc(4) as ptr<i32>
+    let mut active: i32 = 0
+    let mut shared_busy: bool = false
+    let mut alone_busy: bool = false
+    while true {
+        while active < jobs and not alone_busy {
+            let k: i32 = pick(kinds, started, n, active, shared_busy)
+            if k < 0 {
+                break
+            }
+            let c: ptr<ProcCmd> = cmd(sl_of3("./flow", "tool", sl_get(progs, k)))
+            if kinds[k] == PRIVATE {
+                cmd_env(c, "FLOW_BUILD_ROOT", dir + "/build-" + s_itoa(k))
+            }
+            proc_stdout(c, PROC_CAPTURE)
+            proc_stderr(c, PROC_MERGE)
+            started[k] = true
+            shared_busy = shared_busy or kinds[k] == SHARED_BUILD
+            alone_busy = kinds[k] == ALONE
+            owner[active] = k
+            begun[active] = proc_now_ms()
+            slots[active] = proc_spawn(c)
+            active = active + 1
+        }
+        if active == 0 {
+            break
+        }
+        let r: ptr<ProcResult> = proc_wait_any(slots, active, at)
+        let s: i32 = at[0]
+        let done: i32 = owner[s]
+        let name: string = path_stem(sl_get(progs, done), ".flow")
+        out(r.stdout)
+        outln("time " + name + " " + s_itoa(((proc_now_ms() - begun[s]) / 1000) as i32) + " s")
+        if r.exit_code != 0 or s_len(r.error) > 0 {
+            if s_len(r.error) > 0 {
+                outln(name + ": " + r.error)
+            }
+            sl_push(failed, name)
+        }
+        rm_rf(dir + "/build-" + s_itoa(done))
+        if kinds[done] == SHARED_BUILD {
+            shared_busy = false
+        }
+        alone_busy = false
+        active = active - 1
+        slots[s] = slots[active]
+        owner[s] = owner[active]
+        begun[s] = begun[active]
+    }
+    return failed
 }
 
 function main() -> i32 {
@@ -34,6 +165,7 @@ function main() -> i32 {
     let only: ptr<ProcStrs> = sl_new()
     let mut shards: i32 = 1
     let mut shard: i32 = 0
+    let mut jobs: i32 = 1
     let mut list_only: bool = false
     let mut a: i32 = 0
     while a < sl_len(args) {
@@ -44,12 +176,19 @@ function main() -> i32 {
         } elif s_eq(arg, "--shard") and a + 1 < sl_len(args) {
             a = a + 1
             shard = s_atoi(sl_get(args, a), 0)
+        } elif s_eq(arg, "--jobs") and a + 1 < sl_len(args) {
+            a = a + 1
+            jobs = s_atoi(sl_get(args, a), 0)
         } elif s_eq(arg, "--list") {
             list_only = true
         } else {
             sl_push(only, arg)
         }
         a = a + 1
+    }
+    if jobs < 1 {
+        errln("tests/scripts: --jobs needs a number from 1")
+        return 2
     }
     if shards < 1 or shard < 0 or shard >= shards {
         errln("tests/scripts: --shard I needs 0 <= I < --shards N")
@@ -68,7 +207,8 @@ function main() -> i32 {
     env_set("FLOW_SHARDS", s_itoa(shards))
     env_set("FLOW_SHARD", s_itoa(shard))
 
-    let failed: ptr<ProcStrs> = sl_new()
+    let mut failed: ptr<ProcStrs> = sl_new()
+    let pool: ptr<ProcStrs> = sl_new()
     let tests: ptr<ProcStrs> = glob_suffix("tests/scripts", ".flow")
     let mut i: i32 = 0
     let mut position: i32 = 0
@@ -97,13 +237,19 @@ function main() -> i32 {
             continue
         }
         ran = ran + 1
-        if run_argv(sl_of3("./flow", "tool", prog)) != 0 {
+        if jobs > 1 {
+            sl_push(pool, prog)
+        } elif run_argv(sl_of3("./flow", "tool", prog)) != 0 {
             sl_push(failed, name)
         }
     }
 
     if list_only {
         cli_exit(0)
+    }
+
+    if jobs > 1 {
+        failed = run_files(pool, jobs, dir)
     }
 
     let calls: string = read_text(dir + "/python-calls.log")
