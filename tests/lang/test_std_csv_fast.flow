@@ -1,0 +1,223 @@
+# std.csv scans 16 and 64 bytes at a time. This compares it with a byte by
+# byte reading of the same texts, at every length around 16, 64, 1024 and
+# 4096 bytes, and on generated texts that are often not CSV.
+import "stdlib/csv.flow"
+
+# The plain reading: one byte at a time. It writes each event as
+# (kind, at, len, quoting) and returns the number of events.
+function plain(t: span<u8>, sep: u8, ev: span<mut i32>) -> i32 {
+    let n: i32 = t.len
+    let mut p: i32 = 0
+    let mut state: i32 = 0
+    let mut k: i32 = 0
+    while true {
+        let mut kind: i32 = CSV_FIELD
+        let mut at: i32 = 0
+        let mut len: i32 = 0
+        let mut quoting: i32 = CSV_PLAIN
+        if state == 1 {
+            if p >= n {
+                kind = CSV_ROW
+                state = 0
+            } elif t[p] == sep {
+                p = p + 1
+                state = 2
+                continue
+            } elif t[p] == 10 {
+                p = p + 1
+                kind = CSV_ROW
+                state = 0
+            } elif t[p] == 13 and p + 1 < n and t[p + 1] == 10 {
+                p = p + 2
+                kind = CSV_ROW
+                state = 0
+            } else {
+                kind = CSV_ERROR
+            }
+        } elif state == 0 and p >= n {
+            kind = CSV_END
+        } elif p < n and t[p] == 34 {
+            let mut i: i32 = p + 1
+            quoting = CSV_QUOTED
+            while true {
+                if i >= n {
+                    kind = CSV_ERROR
+                    break
+                }
+                if t[i] == 34 {
+                    if i + 1 < n and t[i + 1] == 34 {
+                        quoting = CSV_ESCAPED
+                        i = i + 2
+                        continue
+                    }
+                    break
+                }
+                i = i + 1
+            }
+            if kind == CSV_FIELD {
+                at = p + 1
+                len = i - p - 1
+                p = i + 1
+                state = 1
+            }
+        } else {
+            let mut i: i32 = p
+            while i < n {
+                if t[i] == sep or t[i] == 10 { break }
+                if t[i] == 13 and i + 1 < n and t[i + 1] == 10 { break }
+                if t[i] == 34 {
+                    kind = CSV_ERROR
+                    break
+                }
+                i = i + 1
+            }
+            if kind == CSV_FIELD {
+                at = p
+                len = i - p
+                p = i
+                state = 1
+            }
+        }
+        if kind != CSV_FIELD {
+            at = 0
+            len = 0
+            quoting = 0
+        }
+        ev[k * 4] = kind
+        ev[k * 4 + 1] = at
+        ev[k * 4 + 2] = len
+        ev[k * 4 + 3] = quoting
+        k = k + 1
+        if kind == CSV_END or kind == CSV_ERROR { break }
+    }
+    return k
+}
+
+# csv_next, csv_count and csv_count_events against the plain reading.
+function agrees(t: span<u8>, sep: u8, ev: span<mut i32>) -> bool {
+    let count: i32 = plain(t, sep, ev)
+    let mut r: CsvReader = csv_reader(t, sep)
+    let mut rows: i64 = 0
+    let mut fields: i64 = 0
+    for k in 0 to count {
+        let kind: i32 = csv_next(&r)
+        if kind != ev[k * 4] { return false }
+        if kind == CSV_FIELD {
+            if r.at != ev[k * 4 + 1] or r.len != ev[k * 4 + 2] or r.quoting != ev[k * 4 + 3] { return false }
+            fields = fields + 1
+        }
+        if kind == CSV_ROW { rows = rows + 1 }
+    }
+    let ok: bool = ev[(count - 1) * 4] == CSV_END
+    let a: CsvCount = csv_count(t, sep)
+    let b: CsvCount = csv_count_events(t, sep)
+    if a.ok != ok or a.rows != rows or a.fields != fields { return false }
+    return b.ok == ok and b.rows == rows and b.fields == fields
+}
+
+let mut seed: u64 = 20270101
+
+function rnd(bound: i32) -> i32 {
+    seed = seed * 1103515245 + 12345
+    return ((seed >> 16) % (bound as u64)) as i32
+}
+
+# Rows of fields that are CSV: plain, quoted and with doubled quotes.
+function make_csv(t: span<mut u8>) {
+    let n: i32 = t.len
+    let mut i: i32 = 0
+    while i < n {
+        let shape: i32 = rnd(4)
+        let len: i32 = rnd(24)
+        if shape == 0 and i + len + 2 <= n {
+            t[i] = 34
+            i = i + 1
+            let mut k: i32 = 0
+            while k < len {
+                let pick: i32 = rnd(8)
+                if pick == 0 and k + 1 < len {
+                    t[i] = 34
+                    t[i + 1] = 34
+                    i = i + 2
+                    k = k + 2
+                } else {
+                    t[i] = if pick == 1 { 44 } elif pick == 2 { 10 } elif pick == 3 { 13 } else { 97 }
+                    i = i + 1
+                    k = k + 1
+                }
+            }
+            t[i] = 34
+            i = i + 1
+        } else {
+            let mut k: i32 = 0
+            while k < len and i < n {
+                t[i] = if rnd(20) == 0 { 13 } else { 98 }
+                i = i + 1
+                k = k + 1
+            }
+        }
+        if i < n {
+            let end: i32 = rnd(5)
+            if end == 0 {
+                t[i] = 10
+            } elif end == 1 and i + 1 < n {
+                t[i] = 13
+                i = i + 1
+                t[i] = 10
+            } else {
+                t[i] = 44
+            }
+            i = i + 1
+        }
+    }
+}
+
+# Bytes drawn from the ones that matter.
+function make_noise(t: span<mut u8>) {
+    for i in 0 to t.len {
+        let pick: i32 = rnd(12)
+        t[i] = if pick == 0 { 34 } elif pick == 1 { 44 } elif pick == 2 { 10 } elif pick == 3 { 13 } else { 99 }
+    }
+}
+
+function main() -> i32 {
+    let mut room: [u8; 4176]
+    let mut events: [i32; 40000]
+    let ev: span<mut i32> = events[0..40000]
+    let edges: [i32; 4] = [16, 64, 1024, 4096]
+    for e in 0 to 4 {
+        for d in 0 to 35 {
+            let n: i32 = edges[e] + d - 17
+            if n < 0 { continue }
+            let t: span<mut u8> = room[0..n]
+            for round in 0 to 4 {
+                make_csv(t)
+                if not agrees(room[0..n], 44, ev) { return 1 + e }
+                # One byte changed, often to break it.
+                if n > 0 {
+                    t[rnd(n)] = 34
+                    if not agrees(room[0..n], 44, ev) { return 11 + e }
+                }
+            }
+            make_noise(t)
+            if not agrees(room[0..n], 44, ev) { return 21 + e }
+            # One long field with its end at the last byte.
+            for i in 0 to n { t[i] = 120 }
+            if n > 1 {
+                t[n - 1] = 44
+                if not agrees(room[0..n], 44, ev) { return 31 + e }
+                t[0] = 34
+                t[n - 1] = 34
+                if not agrees(room[0..n], 44, ev) { return 41 + e }
+            }
+        }
+    }
+    # Short noise, many times.
+    for round in 0 to 20000 {
+        let n: i32 = rnd(140)
+        make_noise(room[0..n])
+        if not agrees(room[0..n], 44, ev) { return 51 }
+        if not agrees(room[0..n], 59, ev) { return 52 }
+    }
+    return 0
+}

@@ -1,0 +1,86 @@
+# std.widgets with no window: rectangles from std.ui_layout, and a scripted
+# pointer and keyboard.
+import "stdlib/widgets.flow"
+
+struct App {
+    clicks: i32,
+    level: f32,
+    selected: i32,
+    typed: [u8; 8]
+}
+
+# One frame of a column of button, slider, field and list in a 208 x 232 window.
+function frame(ui: ptr<Widgets>, app: ptr<App>, x: i32, y: i32, down: bool, key: i32) {
+    let mut layout: UiLayoutState
+    layout.top = 0
+    let items: [string; 3] = ["one", "two", "three"]
+    widgets_begin(ui, WidgetInput { x: x, y: y, down: down, key: key })
+    ui_layout_begin(&layout, 208, 232, 4)
+    ui_column_begin(&layout, 4, 8, 0, UI_JUSTIFY_START)
+    if widgets_button(ui, 1, ui_next_rect(&layout), "go") { app.clicks = app.clicks + 1 }
+    let _moved: bool = widgets_slider(ui, 2, ui_next_rect(&layout), &app.level)
+    let _edited: bool = widgets_field(ui, 3, ui_next_rect(&layout), app.typed[0..8])
+    let _picked: bool = widgets_list(ui, 4, ui_next_rect(&layout), items[0..3], 16, &app.selected)
+    ui_column_end(&layout)
+    ui_layout_end(&layout)
+    widgets_end(ui)
+}
+
+function main() -> i32 {
+    let mut ui: Widgets = widgets_new()
+    let mut app: App
+    app.clicks = 0
+    app.level = 0.0
+    app.selected = 0 - 1
+    for i in 0 to 8 { app.typed[i] = 0 }
+
+    # The column is 200 x 224 at (4, 4): four rows of 50 with gaps of 8.
+    frame(&ui, &app, 0, 0, false, 0)
+    let first: WidgetDraw = ui.draws[0]
+    if first.x != 4 or first.y != 4 or first.w != 200 or first.h != 50 { return 1 }
+
+    # A press and a release on the button is one click.
+    frame(&ui, &app, 10, 10, true, 0)
+    if app.clicks != 0 { return 2 }
+    frame(&ui, &app, 10, 10, false, 0)
+    if app.clicks != 1 { return 3 }
+    # Let go outside: no click. Press outside and let go inside: no click.
+    frame(&ui, &app, 10, 10, true, 0)
+    frame(&ui, &app, 10, 100, false, 0)
+    frame(&ui, &app, 300, 300, true, 0)
+    frame(&ui, &app, 10, 10, false, 0)
+    if app.clicks != 1 { return 4 }
+
+    # The slider is at y 62. A drag past an end stays at the end.
+    frame(&ui, &app, 4, 70, true, 0)
+    if app.level != 0.0 { return 5 }
+    frame(&ui, &app, 500, 200, true, 0)
+    if app.level != 1.0 { return 6 }
+    frame(&ui, &app, 0 - 50, 70, true, 0)
+    if app.level != 0.0 { return 7 }
+    frame(&ui, &app, 0, 70, false, 0)
+    if app.selected != 0 - 1 or app.clicks != 1 { return 8 }
+
+    # Keys go nowhere until the field is pressed. It is at y 120.
+    frame(&ui, &app, 0, 0, false, 97)
+    if app.typed[0] != 0 { return 9 }
+    frame(&ui, &app, 20, 130, true, 0)
+    frame(&ui, &app, 20, 130, false, 104)
+    frame(&ui, &app, 0, 0, false, 105)
+    if app.typed[0] != 104 or app.typed[1] != 105 or app.typed[2] != 0 { return 10 }
+    frame(&ui, &app, 0, 0, false, WIDGET_BACKSPACE)
+    if app.typed[1] != 0 { return 11 }
+    # Seven bytes and the zero fill a buffer of eight.
+    for k in 0 to 10 { frame(&ui, &app, 0, 0, false, 120) }
+    if app.typed[6] != 120 or app.typed[7] != 0 { return 12 }
+
+    # The list is at y 178 with rows of 16. A press elsewhere drops the keys.
+    frame(&ui, &app, 20, 178 + 17, true, 0)
+    if app.selected != 1 { return 13 }
+    frame(&ui, &app, 20, 178 + 17, false, WIDGET_BACKSPACE)
+    if app.typed[6] != 120 { return 14 }
+    # Below the last item selects nothing new.
+    frame(&ui, &app, 20, 178 + 49, true, 0)
+    if app.selected != 1 { return 15 }
+    return 0
+}

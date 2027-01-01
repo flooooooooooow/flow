@@ -1,0 +1,46 @@
+# A window with a label, a text field, an Add button, a slider and a list,
+# from std.widgets. Type a name, press Add, and pick a row.
+#
+#   ./flow run examples/ui/widgets.flow
+
+import "stdlib/widgets_window.flow"
+
+const ROWS: i32 = 8
+
+function main() -> i32 {
+    let g: Gfx = gfx_open(420, 320, "Widgets")
+    let mut ui: Widgets = widgets_new()
+    let mut keys: WidgetKeys = widgets_keys_new()
+    let mut layout: UiLayoutState
+    layout.top = 0
+    let mut typed: [u8; 32] = [0; 32]
+    let mut names: [u8; 256] = [0; 256]
+    let mut items: [string; 8]
+    let mut count: i32 = 0
+    let mut selected: i32 = 0 - 1
+    let mut level: f32 = 0.5
+    while gfx_frame_pump(g) {
+        widgets_begin(&ui, widgets_window_input(g, &keys))
+        ui_layout_begin(&layout, 420, 320, 12)
+        ui_column_begin(&layout, 5, 8, 0, UI_JUSTIFY_START)
+        widgets_label(&ui, ui_next_rect(&layout), "Names")
+        let _edited: bool = widgets_field(&ui, 1, ui_next_rect(&layout), typed[0..32])
+        if widgets_button(&ui, 2, ui_next_rect(&layout), "Add") and count < ROWS and typed[0] != 0 {
+            for i in 0 to 32 {
+                names[count * 32 + i] = typed[i]
+            }
+            items[count] = (&names[count * 32]) as string
+            count = count + 1
+            typed[0] = 0
+        }
+        let _moved: bool = widgets_slider(&ui, 3, ui_next_rect(&layout), &level)
+        let _picked: bool = widgets_list(&ui, 4, ui_next_rect(&layout), items[0..count], 18, &selected)
+        ui_column_end(&layout)
+        ui_layout_end(&layout)
+        widgets_end(&ui)
+        widgets_window_paint(g, &ui)
+        gfx_wait_frame(g, 60)
+    }
+    gfx_close(g)
+    return 0
+}
