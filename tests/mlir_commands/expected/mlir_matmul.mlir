@@ -26,68 +26,73 @@ func.func @matmul_naive(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: !llvm.ptr) ->
 %v5 = arith.index_cast %v3 : i32 to index
 %v6 = arith.index_cast %v4 : i32 to index
 %v7 = arith.constant 1 : index
-%v8 = arith.constant -1 : index
-%v9 = arith.cmpi sle, %v5, %v6 : index
-%v10 = arith.select %v9, %v7, %v8 : index
 cf.br ^b1(%v5 : index)
-^b1(%v11: index):
-%v12 = arith.cmpi slt, %v11, %v6 : index
-%v13 = arith.cmpi sgt, %v11, %v6 : index
-%v14 = arith.select %v9, %v12, %v13 : i1
-cf.cond_br %v14, ^b2(%v11 : index), ^b3(%v11 : index)
-^b2(%v15: index):
-%v16 = arith.constant 0 : i32
-%v17 = arith.constant 2 : i32
-%v18 = arith.index_cast %v16 : i32 to index
-%v19 = arith.index_cast %v17 : i32 to index
-%v20 = arith.constant 1 : index
-%v21 = arith.constant -1 : index
-%v22 = arith.cmpi sle, %v18, %v19 : index
-%v23 = arith.select %v22, %v20, %v21 : index
-cf.br ^b4(%v18 : index)
-^b4(%v24: index):
-%v25 = arith.cmpi slt, %v24, %v19 : index
-%v26 = arith.cmpi sgt, %v24, %v19 : index
-%v27 = arith.select %v22, %v25, %v26 : i1
-cf.cond_br %v27, ^b5(%v24 : index), ^b6(%v24 : index)
-^b5(%v28: index):
-%v29 = arith.constant 0.0 : f64
-%v30 = arith.truncf %v29 : f64 to f32
-llvm.store %v30, %v2 : f32, !llvm.ptr
-%v31 = arith.constant 0 : i32
-%v32 = arith.constant 2 : i32
-%v33 = arith.index_cast %v31 : i32 to index
-%v34 = arith.index_cast %v32 : i32 to index
-%v35 = arith.constant 1 : index
-%v36 = arith.constant -1 : index
-%v37 = arith.cmpi sle, %v33, %v34 : index
-%v38 = arith.select %v37, %v35, %v36 : index
-cf.br ^b7(%v33 : index)
-^b7(%v39: index):
-%v40 = arith.cmpi slt, %v39, %v34 : index
-%v41 = arith.cmpi sgt, %v39, %v34 : index
-%v42 = arith.select %v37, %v40, %v41 : i1
-cf.cond_br %v42, ^b8(%v39 : index), ^b9(%v39 : index)
-^b8(%v43: index):
-%v44 = llvm.load %v2 : !llvm.ptr -> f32
-%v45 = arith.constant 2 : i32
-%v46 = arith.index_cast %v15 : index to i32
-%v47 = arith.muli %v46, %v45 : i32
-%v48 = arith.index_cast %v43 : index to i32
-%v49 = arith.addi %v47, %v48 : i32
-%v50 = arith.constant 4 : i32
-%v51 = arith.cmpi uge, %v49, %v50 : i32
-scf.if %v51 {
-%v52 = llvm.mlir.addressof @str_2 : !llvm.ptr
-func.call @__flow_fault(%v52) : (!llvm.ptr) -> ()
+^b1(%v8: index):
+%v9 = arith.cmpi slt, %v8, %v6 : index
+cf.cond_br %v9, ^b2(%v8 : index), ^b3(%v8 : index)
+^b2(%v10: index):
+%v11 = arith.constant 0 : i32
+%v12 = arith.constant 2 : i32
+%v13 = arith.index_cast %v11 : i32 to index
+%v14 = arith.index_cast %v12 : i32 to index
+%v15 = arith.constant 1 : index
+cf.br ^b4(%v13 : index)
+^b4(%v16: index):
+%v17 = arith.cmpi slt, %v16, %v14 : index
+cf.cond_br %v17, ^b5(%v16 : index), ^b6(%v16 : index)
+^b5(%v18: index):
+%v19 = arith.constant 0.0 : f64
+%v20 = arith.truncf %v19 : f64 to f32
+llvm.store %v20, %v2 : f32, !llvm.ptr
+%v21 = arith.constant 0 : i32
+%v22 = arith.constant 2 : i32
+%v23 = arith.index_cast %v21 : i32 to index
+%v24 = arith.index_cast %v22 : i32 to index
+%v25 = arith.constant 1 : index
+cf.br ^b7(%v23 : index)
+^b7(%v26: index):
+%v27 = arith.cmpi slt, %v26, %v24 : index
+cf.cond_br %v27, ^b8(%v26 : index), ^b9(%v26 : index)
+^b8(%v28: index):
+%v29 = llvm.load %v2 : !llvm.ptr -> f32
+%v30 = arith.constant 2 : i32
+%v31 = arith.index_cast %v10 : index to i32
+%v32 = arith.muli %v31, %v30 : i32
+%v33 = arith.index_cast %v28 : index to i32
+%v34 = arith.addi %v32, %v33 : i32
+%v35 = arith.constant 4 : i32
+%v36 = arith.cmpi uge, %v34, %v35 : i32
+scf.if %v36 {
+%v37 = llvm.mlir.addressof @str_2 : !llvm.ptr
+func.call @__flow_fault(%v37) : (!llvm.ptr) -> ()
 }
-%v53 = arith.extsi %v49 : i32 to i64
-%v54 = llvm.getelementptr %arg1[0, %v53] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<4 x f32>
-%v55 = llvm.load %v54 : !llvm.ptr -> f32
+%v38 = arith.extsi %v34 : i32 to i64
+%v39 = llvm.getelementptr %arg1[0, %v38] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<4 x f32>
+%v40 = llvm.load %v39 : !llvm.ptr -> f32
+%v41 = arith.constant 2 : i32
+%v42 = arith.index_cast %v28 : index to i32
+%v43 = arith.muli %v42, %v41 : i32
+%v44 = arith.index_cast %v18 : index to i32
+%v45 = arith.addi %v43, %v44 : i32
+%v46 = arith.constant 4 : i32
+%v47 = arith.cmpi uge, %v45, %v46 : i32
+scf.if %v47 {
+%v48 = llvm.mlir.addressof @str_2 : !llvm.ptr
+func.call @__flow_fault(%v48) : (!llvm.ptr) -> ()
+}
+%v49 = arith.extsi %v45 : i32 to i64
+%v50 = llvm.getelementptr %arg2[0, %v49] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<4 x f32>
+%v51 = llvm.load %v50 : !llvm.ptr -> f32
+%v52 = llvm.intr.fmuladd(%v40, %v51, %v29) : (f32, f32, f32) -> f32
+llvm.store %v52, %v2 : f32, !llvm.ptr
+%v53 = arith.addi %v28, %v25 : index
+cf.br ^b7(%v53 : index)
+^b9(%v54: index):
+%v55 = llvm.load %v2 : !llvm.ptr -> f32
 %v56 = arith.constant 2 : i32
-%v57 = arith.index_cast %v43 : index to i32
+%v57 = arith.index_cast %v10 : index to i32
 %v58 = arith.muli %v57, %v56 : i32
-%v59 = arith.index_cast %v28 : index to i32
+%v59 = arith.index_cast %v18 : index to i32
 %v60 = arith.addi %v58, %v59 : i32
 %v61 = arith.constant 4 : i32
 %v62 = arith.cmpi uge, %v60, %v61 : i32
@@ -96,39 +101,19 @@ scf.if %v62 {
 func.call @__flow_fault(%v63) : (!llvm.ptr) -> ()
 }
 %v64 = arith.extsi %v60 : i32 to i64
-%v65 = llvm.getelementptr %arg2[0, %v64] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<4 x f32>
-%v66 = llvm.load %v65 : !llvm.ptr -> f32
-%v67 = llvm.intr.fmuladd(%v55, %v66, %v44) : (f32, f32, f32) -> f32
-llvm.store %v67, %v2 : f32, !llvm.ptr
-%v68 = arith.addi %v43, %v38 : index
-cf.br ^b7(%v68 : index)
-^b9(%v69: index):
-%v70 = llvm.load %v2 : !llvm.ptr -> f32
-%v71 = arith.constant 2 : i32
-%v72 = arith.index_cast %v15 : index to i32
-%v73 = arith.muli %v72, %v71 : i32
-%v74 = arith.index_cast %v28 : index to i32
-%v75 = arith.addi %v73, %v74 : i32
-%v76 = arith.constant 4 : i32
-%v77 = arith.cmpi uge, %v75, %v76 : i32
-scf.if %v77 {
-%v78 = llvm.mlir.addressof @str_2 : !llvm.ptr
-func.call @__flow_fault(%v78) : (!llvm.ptr) -> ()
-}
-%v79 = arith.extsi %v75 : i32 to i64
-%v80 = llvm.getelementptr %arg0[0, %v79] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<4 x f32>
-llvm.store %v70, %v80 : f32, !llvm.ptr
-%v81 = arith.addi %v28, %v23 : index
-cf.br ^b4(%v81 : index)
-^b6(%v82: index):
-%v83 = arith.addi %v15, %v10 : index
-cf.br ^b1(%v83 : index)
-^b3(%v84: index):
-%v85 = arith.constant 0 : i32
-func.return %v85 : i32
+%v65 = llvm.getelementptr %arg0[0, %v64] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<4 x f32>
+llvm.store %v55, %v65 : f32, !llvm.ptr
+%v66 = arith.addi %v18, %v15 : index
+cf.br ^b4(%v66 : index)
+^b6(%v67: index):
+%v68 = arith.addi %v10, %v7 : index
+cf.br ^b1(%v68 : index)
+^b3(%v69: index):
+%v70 = arith.constant 0 : i32
+func.return %v70 : i32
 }
 func.func @main() -> i32 {
-%v86 = arith.constant 0 : i32
-func.return %v86 : i32
+%v71 = arith.constant 0 : i32
+func.return %v71 : i32
 }
 }
