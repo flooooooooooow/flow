@@ -88,7 +88,48 @@ hold a compiler and tests that do not match. The queue could not test the
 pieces as one change. A submodule also gives no speed of its own: the same
 programs still have to be checked against the new compiler.
 
-A part can move out when it changes alone and has its own release. The
-packages in `registry/` meet that test: 5 commits, none with the compiler.
-They should be consumed by version, through the package manager. Flow then
-checks a pinned set of them on `main`.
+Separate repositories also add no runners. GitHub sets the number of jobs that
+run at once by plan: 20 on Free and 60 on Team
+([limits](https://docs.github.com/en/actions/reference/limits)). Every
+repository of the organisation draws on the same 20.
+
+## What can move out
+
+A part can move when it rarely changes with the compiler. In 714 commits since
+2026-11-01, up to `main` at `01cb09b92`:
+
+| Part | Commits | With `compiler/src` |
+|---|---|---|
+| `site/`, 1,002 files | 16 | 0 |
+| Biology examples, 81 programs | 12 | 1 |
+| `registry/` | 5 | 0 |
+| `lib/stdlib` | 80 | 16 |
+| `tests/scripts` | 268 | 87 |
+
+The first three can move. The library and the tests stay.
+
+A repository that moved is named in one pinned list: its address and a commit.
+A scheduled job on `main` builds each pinned commit with the newest compiler
+and opens an issue when one breaks. Updating a pin is an ordinary pull request.
+
+A pinned list does the work of a submodule with less for an agent to handle. A
+submodule has to be fetched in every worktree, starts on no branch, and needs
+a second commit here for each change there.
+
+## Many agents at once
+
+Agents lose more time to shared files than to the repository's size. In the
+same 714 commits:
+
+| File | Commits that changed it |
+|---|---|
+| `docs/project/Questions.md` | 77 |
+| `docs/project/CHANGELOG.md` | 73 |
+| `docs/library/stdlib-api.md` | 63 |
+| `docs/nav.json` | 45 |
+| `tests/tools/lsp/completion.expected` | 32 |
+
+Two agents that touch the same lines of one of these conflict, whatever else
+they worked on. The cure is one file per entry, as the MLIR digests already
+have. A tool joins the entries into the page. Generated pages are then written
+after a merge, as the compiler snapshot is, and left out of pull requests.
