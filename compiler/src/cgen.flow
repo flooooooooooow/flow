@@ -6795,9 +6795,11 @@ function flowc_cgen_emit_concat_operand(w: ptr<CgenBuf>, arena: AstArena, src: p
             return
         }
     }
-    # Unknown: keep the historical pass-through (a string-typed value the
-    # classifier could not see, such as a field or an index).
+    # Unknown here: the C compiler picks the formatter. A closure or generic
+    # call passed through as a string was empty or crashed.
+    flowc_cgen_puts(w, "__flowc_str_any(")
     flowc_cgen_emit_expr(w, arena, src, id)
+    flowc_cgen_puts(w, ")")
 }
 
 # Conservative textual use scan for the temporary-string escape proof.
@@ -22557,6 +22559,9 @@ function flowc_cgen_emit_module(
         flowc_cgen_puts(&w, "  char* r = (char*)flow_mem_malloc(64); if (r == 0) { return \"\"; }\n")
         flowc_cgen_puts(&w, "  flow_mem_note_temp(64); snprintf(r, 64, \"%f\", v); return r;\n")
         flowc_cgen_puts(&w, "}\n")
+        flowc_cgen_puts(&w, "static inline const char* __flowc_str_of_bool(int v) { return v ? \"true\" : \"false\"; }\n")
+        flowc_cgen_puts(&w, "static inline const char* __flowc_str_as_is(const void* v) { return (const char*)v; }\n")
+        flowc_cgen_puts(&w, "#define __flowc_str_any(x) _Generic((x), _Bool: __flowc_str_of_bool, char: __flowc_str_of_i64, signed char: __flowc_str_of_i64, unsigned char: __flowc_str_of_i64, short: __flowc_str_of_i64, unsigned short: __flowc_str_of_i64, int: __flowc_str_of_i64, long: __flowc_str_of_i64, long long: __flowc_str_of_i64, unsigned int: __flowc_str_of_u64, unsigned long: __flowc_str_of_u64, unsigned long long: __flowc_str_of_u64, float: __flowc_str_of_f64, double: __flowc_str_of_f64, default: __flowc_str_as_is)(x)\n")
         flowc_cgen_putc(&w, 10)
         # `in` operator helper: linear scan over an array<T,N>.
         flowc_cgen_puts(&w, "#define __flow_in_arr(arr, val) __extension__ ({ \\\n")
