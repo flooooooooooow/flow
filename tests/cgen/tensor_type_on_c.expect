@@ -1,0 +1,2 @@
+# #2517
+reject line 2: type tensor_f32 needs the MLIR backend

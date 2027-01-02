@@ -3329,6 +3329,39 @@ function flowc_cgen_vec_lane_bytes(arena: AstArena, src: ptr<u8>, ty: i32) -> i3
     return 4
 }
 
+# `tensor_f32`: a value the MLIR emitter has and C does not. A struct may
+# still be called that.
+function flowc_cgen_is_tensor_type(arena: AstArena, src: ptr<u8>, ty: i32) -> i32 {
+    let s: i32 = arena.nodes[ty].name_start
+    let e: i32 = arena.nodes[ty].name_end
+    if arena.nodes[ty].a != AST_NONE or e - s <= 7 or flowc_cgen_span_is(src, s, s + 7, "tensor_") == 0 {
+        return 0
+    }
+    let of_floats: bool = flowc_cgen_span_is(src, s + 7, e, "f32") == 1 or flowc_cgen_span_is(src, s + 7, e, "f64") == 1
+    let of_ints: bool = flowc_cgen_span_is(src, s + 7, e, "i32") == 1 or flowc_cgen_span_is(src, s + 7, e, "i64") == 1
+    if not of_floats and not of_ints {
+        return 0
+    }
+    return 1 - flowc_cgen_is_struct_type(arena, src, ty)
+}
+
+# Report the first tensor type and stop the build.
+function flowc_cgen_refuse_tensor(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
+    if w[0].err == 0 {
+        let text: ptr<u8> = malloc(256)
+        let mut msg: CgenBuf = flowc_cgen_side_buf(w, text, 255)
+        flowc_cgen_puts(&msg, "C generation error: line ")
+        flowc_cgen_put_i32(&msg, flowc_cgen_line_of(src, arena.nodes[ty].name_start))
+        flowc_cgen_puts(&msg, ": type ")
+        flowc_cgen_put_span(&msg, src, arena.nodes[ty].name_start, arena.nodes[ty].name_end)
+        flowc_cgen_puts(&msg, " needs the MLIR backend\n")
+        let _n: i64 = flowc_stderr_write(text as string, msg.len as i64)
+        free(text)
+    }
+    w[0].err = 1
+    flowc_cgen_puts(w, "void*")
+}
+
 function flowc_cgen_emit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
     if ty == AST_NONE or arena.nodes[ty].kind != AST_TYPE {
         flowc_cgen_puts(w, "int32_t")
@@ -3352,6 +3385,10 @@ function flowc_cgen_emit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty
     if arena.nodes[ty].a == AST_NONE and ane - ans > 7 and flowc_cgen_span_is(src, ans, ans + 7, "memref_") == 1 {
         flowc_cgen_emit_prim_span(w, src, ans + 7, ane)
         flowc_cgen_putc(w, 42)
+        return
+    }
+    if flowc_cgen_is_tensor_type(arena, src, ty) == 1 {
+        flowc_cgen_refuse_tensor(w, arena, src, ty)
         return
     }
     # Monomorphization substitution: check if type name matches a type param.
