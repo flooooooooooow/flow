@@ -1873,6 +1873,40 @@ export function check_mlir_deps() {
 # Compiling a program
 # ---------------------------------------------------------------------------
 
+# What linking `c_file` depends on besides the C itself, as text. "" when a
+# link reads files this does not name: local headers, native package inputs or
+# a called backend. run_cache reuses an executable only while both match.
+export function link_reuse_description(c_file: string, program: string) -> string {
+    if s_eq(uname_s(), "Windows") or s_eq(env("FLOWC_NO_RUNTIME"), "1") or s_eq(env("FLOW_EMIT_ONLY"), "1") or s_len(env("FLOW_SANITIZE")) > 0 or s_len(env("FLOW_CFLAGS")) > 0 or s_len(env("FLOW_LDFLAGS")) > 0 {
+        return ""
+    }
+    let text: string = read_text(c_file)
+    if s_contains(text, "#include \"") or s_contains(text, "flow_gfx_") or s_contains(text, "flow_audio_metal_") {
+        return ""
+    }
+    collect_cflags()
+    let cc: string = cc_bin()
+    let native: ptr<ProcStrs> = flow_pkg_native_link_args(program, cc)
+    if native == null or sl_len(native) > 0 {
+        return ""
+    }
+    let host: ptr<ProcStrs> = called_backends(text, path_dirname(c_file) + "/reuse", native)
+    if host == null or sl_len(native) > 0 {
+        return ""
+    }
+    let driver: string = flow_resolve_flowc()
+    if s_len(driver) == 0 or not flowc_runtime_archive(driver, cc) {
+        return ""
+    }
+    # The archive's path carries the compiler, its flags and the runtime.
+    let parts: ptr<ProcStrs> = sl_of3(cc, env_or("FLOW_OPT_LEVEL", "2"), TC_RT_ARCHIVE)
+    sl_push(parts, env("SDKROOT"))
+    sl_extend(parts, COLLECTED_LDFLAGS)
+    sl_push(parts, env("FLOW_SPLIT_BUILD"))
+    sl_push(parts, env("FLOW_LINK_TRIM"))
+    return sl_join(parts, "\n") + "\n"
+}
+
 export function compile_program_flowc(program: string) -> i32 {
     if emit_program_c(program) != 0 {
         return 1
