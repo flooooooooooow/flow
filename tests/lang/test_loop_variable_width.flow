@@ -1,0 +1,52 @@
+# A loop over i64 or u32 bounds has a variable that holds every value of the
+# range, and so does arithmetic on it. C and
+# MLIR give the same answers (compiler/scripts/mlir_vs_c.flow).
+function twice(x: i64) -> i64 {
+    return x * 2
+}
+
+function wide(a: i64) {
+    for i in a..a + 2 {
+        println(i + 1)
+        let w = i + 1
+        println(w)
+        let d: i64 = i * 3
+        println(d)
+        println(twice(i))
+    }
+}
+
+function unsigned(a: u32) {
+    for i in a..a + 1 {
+        println(i)
+        let w = i + 1
+        println(w)
+    }
+}
+
+function inner(a: i64) -> i64 {
+    let mut total: i64 = 0
+    for i in a..a + 2 {
+        for j in i..i + 2 step 1 {
+            total = total + j * 2
+        }
+    }
+    return total
+}
+
+function small(xs: array<i32, 3>) -> i32 {
+    let n: i64 = 3
+    let mut total: i32 = 0
+    for i in 0..n {
+        total = total + xs[i] * (i as i32)
+    }
+    return total
+}
+
+function main() -> i32 {
+    wide(5000000000)
+    unsigned(4000000000)
+    println(inner(5000000000))
+    println(small([1, 2, 3]))
+    return 0
+}

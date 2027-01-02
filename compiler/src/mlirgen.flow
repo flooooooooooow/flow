@@ -16022,6 +16022,28 @@ function mlg_emit_idx_cast(m: ptr<Mlg>, v: i32) -> i32 {
     return r
 }
 
+# 1 when a range with the bounds lo and hi can count past 32 bits: one of them
+# is an i64 or a u32. Ask after mlg_mark_index, which notes the unsigned ones.
+function mlg_range_is_wide(m: ptr<Mlg>, lo: i32, hi: i32) -> i32 {
+    for side in 0 to 2 step 1 {
+        let v: i32 = if side == 0 { lo } else { hi }
+        let t: i32 = mlg_vty(m, v)
+        if t == MT_I64 or (t == MT_I32 and mlg_vuns(m, v) == 1) { return 1 }
+    }
+    return 0
+}
+
+# Bind the variable of loop st to iv. An index next to an i32 is read as an
+# i32, so a wide range binds an i64: `i + 1` was cut to 32 bits.
+function mlg_add_loop_name(m: ptr<Mlg>, st: i32, iv: i32, wide: i32) {
+    if wide == 1 {
+        let v: i32 = mlg_from_index(m, iv, MT_I64)
+        mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), MT_I64, FT_NONE, v)
+        return
+    }
+    mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), MT_INDEX, FT_NONE, iv)
+}
+
 function mlg_emit_idx_const(m: ptr<Mlg>, n: i32) -> i32 {
     let r: i32 = mlg_new_val(m, MT_INDEX)
     mlg_line(m)
@@ -16036,7 +16058,7 @@ function mlg_emit_idx_const(m: ptr<Mlg>, n: i32) -> i32 {
 # Python _generate_cf_for.
 # One loop from lb towards ub that leaves through label e. `asc` is V_NONE
 # when `pred` alone says when to go on, or the i1 that picks the direction.
-function mlg_emit_cf_loop(m: ptr<Mlg>, st: i32, lb: i32, ub: i32, step: i32, pred: string, asc: i32, e: i32, locs: ptr<i32>, nc: i32) {
+function mlg_emit_cf_loop(m: ptr<Mlg>, st: i32, lb: i32, ub: i32, step: i32, pred: string, asc: i32, e: i32, locs: ptr<i32>, nc: i32, wide: i32) {
     let h: i32 = mlg_new_label(m)
     let b: i32 = mlg_new_label(m)
     mlg_line(m)
@@ -16092,7 +16114,7 @@ function mlg_emit_cf_loop(m: ptr<Mlg>, st: i32, lb: i32, ub: i32, step: i32, pre
     let biv: i32 = mlg_label_args(m, b, 1, locs, nc)
     m[0].ind = m[0].ind + 1
     # The loop variable stays bound in the enclosing scope, as in Python.
-    mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), MT_INDEX, FT_NONE, biv)
+    mlg_add_loop_name(m, st, biv, wide)
     let k: i32 = mlg_push_loop(m, 1, h, e, biv, step, locs, nc)
     let mark: i32 = m[0].len
     mlg_emit_block(m, m[0].arena.nodes[st].c)
@@ -16152,7 +16174,7 @@ function mlg_range_ascends(m: ptr<Mlg>, st: i32) -> i32 {
 # can vectorize the first. Returns 0 with nothing emitted when the body puts
 # a local of the enclosing scope in memory: the second loop would then name
 # a slot that only the first one makes.
-function mlg_emit_cf_arms(m: ptr<Mlg>, st: i32, lb: i32, ub: i32, asc: i32, e: i32, locs: ptr<i32>, nc: i32) -> i32 {
+function mlg_emit_cf_arms(m: ptr<Mlg>, st: i32, lb: i32, ub: i32, asc: i32, e: i32, locs: ptr<i32>, nc: i32, wide: i32) -> i32 {
     let mark: i32 = m[0].len
     let mark_line: i32 = m[0].last_line
     let n: i32 = m[0].nloc
@@ -16173,7 +16195,7 @@ function mlg_emit_cf_arms(m: ptr<Mlg>, st: i32, lb: i32, ub: i32, asc: i32, e: i
     mlg_label(m, down)
     mlg_nl(m)
     mlg_label_args(m, up, 0, locs, 0)
-    mlg_emit_cf_loop(m, st, lb, ub, mlg_emit_idx_const(m, 1), "slt", V_NONE, e, locs, nc)
+    mlg_emit_cf_loop(m, st, lb, ub, mlg_emit_idx_const(m, 1), "slt", V_NONE, e, locs, nc, wide)
     let mut same: i32 = 1
     for i in 0 to n step 1 {
         if m[0].l_alloca[i] != mem[i] { same = 0 }
@@ -16183,7 +16205,7 @@ function mlg_emit_cf_arms(m: ptr<Mlg>, st: i32, lb: i32, ub: i32, asc: i32, e: i
     m[0].nloc = n
     if same == 1 and m[0].err == 0 {
         mlg_label_args(m, down, 0, locs, 0)
-        mlg_emit_cf_loop(m, st, lb, ub, mlg_emit_idx_const(m, 0 - 1), "sgt", V_NONE, e, locs, nc)
+        mlg_emit_cf_loop(m, st, lb, ub, mlg_emit_idx_const(m, 0 - 1), "sgt", V_NONE, e, locs, nc, wide)
     } elif m[0].err == 0 {
         m[0].len = mark
         m[0].last_line = mark_line
@@ -16200,6 +16222,7 @@ function mlg_emit_cf_for(m: ptr<Mlg>, st: i32, has_step: i32, step_val: i32) {
     let hi: i32 = mlg_emit_expr(m, m[0].arena.nodes[st].b)
     mlg_mark_index(m, m[0].arena.nodes[st].a, lo)
     mlg_mark_index(m, m[0].arena.nodes[st].b, hi)
+    let wide: i32 = mlg_range_is_wide(m, lo, hi)
     let lb: i32 = mlg_emit_idx_cast(m, lo)
     let ub: i32 = mlg_emit_idx_cast(m, hi)
     let step_e: i32 = m[0].arena.nodes[st].ival
@@ -16240,7 +16263,7 @@ function mlg_emit_cf_for(m: ptr<Mlg>, st: i32, has_step: i32, step_val: i32) {
     }
     let e: i32 = mlg_new_label(m)
     if asc != V_NONE and step_e == 0 and mlg_has_loop(m, m[0].arena.nodes[st].c) == 0 {
-        if mlg_emit_cf_arms(m, st, lb, ub, asc, e, locs, nc) == 1 {
+        if mlg_emit_cf_arms(m, st, lb, ub, asc, e, locs, nc, wide) == 1 {
             mlg_label_args(m, e, 1, locs, nc)
             mlg_free_i32(locs)
             return
@@ -16261,7 +16284,7 @@ function mlg_emit_cf_for(m: ptr<Mlg>, st: i32, has_step: i32, step_val: i32) {
         mlg_s(m, " : index")
         mlg_nl(m)
     }
-    mlg_emit_cf_loop(m, st, lb, ub, step, pred, asc, e, locs, nc)
+    mlg_emit_cf_loop(m, st, lb, ub, step, pred, asc, e, locs, nc, wide)
     mlg_label_args(m, e, 1, locs, nc)
     mlg_free_i32(locs)
 }
@@ -16276,6 +16299,7 @@ function mlg_emit_scf_for(m: ptr<Mlg>, st: i32, step_val: i32) {
     let hi: i32 = mlg_emit_expr(m, m[0].arena.nodes[st].b)
     mlg_mark_index(m, m[0].arena.nodes[st].a, lo)
     mlg_mark_index(m, m[0].arena.nodes[st].b, hi)
+    let wide: i32 = mlg_range_is_wide(m, lo, hi)
     let lb: i32 = mlg_emit_idx_cast(m, lo)
     let ub: i32 = mlg_emit_idx_cast(m, hi)
     let step: i32 = mlg_emit_idx_const(m, step_val)
@@ -16330,7 +16354,7 @@ function mlg_emit_scf_for(m: ptr<Mlg>, st: i32, step_val: i32) {
     let saved: i32 = m[0].inside_scf_for
     m[0].inside_scf_for = 1
     mlg_set_vals(m, locs, nc, its)
-    mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), MT_INDEX, FT_NONE, iv)
+    mlg_add_loop_name(m, st, iv, wide)
     let k: i32 = mlg_push_loop(m, 2, 0, 0, V_NONE, V_NONE, locs, 0)
     mlg_emit_block(m, body)
     m[0].nlp = k
@@ -16774,7 +16798,7 @@ function mlg_emit_scf_parallel(m: ptr<Mlg>, st: i32, step_val: i32) {
     mlg_s(m, ") {")
     mlg_nl(m)
     m[0].ind = m[0].ind + 1
-    mlg_add_local(m, mlg_ns(m, st), mlg_ne(m, st), MT_INDEX, FT_NONE, iv)
+    mlg_add_loop_name(m, st, iv, mlg_range_is_wide(m, lo, hi))
     let none: ptr<i32> = mlg_alloc_i32(1)
     let k: i32 = mlg_push_loop(m, 2, 0, 0, V_NONE, V_NONE, none, 0)
     mlg_emit_block(m, m[0].arena.nodes[st].c)
