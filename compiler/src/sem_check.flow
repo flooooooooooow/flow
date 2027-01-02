@@ -1368,6 +1368,28 @@ function sem_is_reference_type(c: ptr<Sem>, ty: i32) -> bool {
     return ty >= 0 and (k == TK_POINTER or k == TK_SPAN or k == TK_ARRAY)
 }
 
+# Whether the field `fname` of struct `name` is a fixed array of numbers or
+# bools. Such a field holds its own copy, so it borrows from nothing.
+function sem_field_copies_value(c: ptr<Sem>, name: string, fname: string) -> bool {
+    let se: i32 = sem_struct_entry(c, name)
+    if se < 0 {
+        return false
+    }
+    let mut i: i32 = 0
+    while i < sem_se_nfields(c, se) {
+        if sem_s_eq(sem_se_field_name(c, se, i), fname) {
+            let ty: i32 = sem_parse_type(c, sem_se_field_type(c, se, i))
+            if ty < 0 or sem_tkind(c, ty) != TK_ARRAY or sem_telem(c, ty) < 0 {
+                return false
+            }
+            let k: i32 = sem_tkind(c, sem_telem(c, ty))
+            return sem_integer_bit_width(c, sem_telem(c, ty)) > 0 or k == TK_F32 or k == TK_F64 or k == TK_BOOL
+        }
+        i = i + 1
+    }
+    return false
+}
+
 # A local reference stored inside a struct or array literal, at any nesting
 # depth. Direct reference shapes still go through sem_domain_borrow_root.
 function sem_composite_domain_root(c: ptr<Sem>, e: i32) -> string {
@@ -1382,7 +1404,10 @@ function sem_composite_domain_root(c: ptr<Sem>, e: i32) -> string {
     if k == AST_STRUCT_LIT {
         let mut f: i32 = sem_na(c, e)
         while f != AST_NONE {
-            let nested: string = sem_composite_domain_root(c, sem_na(c, f))
+            let mut nested: string = null as string
+            if not sem_field_copies_value(c, sem_struct_lit_name(c, e), sem_nname(c, f)) {
+                nested = sem_composite_domain_root(c, sem_na(c, f))
+            }
             if nested as ptr<u8> != null {
                 return nested
             }
