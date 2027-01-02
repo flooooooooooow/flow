@@ -1,1 +1,0 @@
-- `compiler/scripts/roundtrip.flow` compiles `cgen.flow` on its own again: a struct is declared before the one that points at it (#2732).

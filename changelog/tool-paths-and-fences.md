@@ -1,2 +1,0 @@
-- `flow tool PATH` finds the shared helpers of `scripts/tools`.
-- `doc_links` and `wiki_links` read no links inside fenced code.

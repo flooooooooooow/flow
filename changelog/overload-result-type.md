@@ -1,1 +1,0 @@
-- C backend: the result of an overloaded call has the type of the function it calls in a build of one file too (#2842). `println(show(a))` crashed when the first `show` declared returns a `string`.

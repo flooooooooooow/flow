@@ -1,2 +1,0 @@
-- DSP: `@fir_bank`, `@biquad_bank` and `@chain` take span signals, plain or `distinct type` (#2766).
-- DSP: `@biquad` now refuses an input and output of different `distinct type`s, as `@fir` does.

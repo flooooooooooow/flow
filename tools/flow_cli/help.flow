@@ -5,10 +5,10 @@ import "tools/flow_cli/sys.flow"
 
 # `flow version`. ./flow tool sync_version keeps the version strings in this
 # file in step with VERSION.
-export const FLOW_VERSION_LINE: string = "Flow 2.1.2"
+export const FLOW_VERSION_LINE: string = "Flow 2.2.0"
 
 export function show_help() {
-    outln("Flow Programming Language v2.1.2")
+    outln("Flow Programming Language v2.2.0")
     outln("")
     outln("Usage: flow [OPTIONS] <program.flow>")
     outln("")
@@ -124,7 +124,7 @@ export function show_help() {
     outln("  examples run NAME Run a packaged project example from the current root")
     outln("  playground        Start native-local compile API + open playground docs")
     outln("  dap <file>        Debug Adapter (IDE) / opens flow debug on TTY")
-    outln("  version           Print Flow version (2.1.2)")
+    outln("  version           Print Flow version (2.2.0)")
     outln("  help              Show this help")
     outln("")
     outln("Environment:")

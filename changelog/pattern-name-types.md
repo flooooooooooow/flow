@@ -1,2 +1,0 @@
-- A name bound by a struct or list pattern, or by a `match` arm with a guard, uses its own type in `println`, `+`, `${...}` and field reads. A variable of the same name in another function could decide it, and the program then crashed or printed the wrong value.
-- A `match` keeps the type of its value. An `i64`, `f64` or other value, and the parts a struct or list pattern binds, were cut to `i32`, so an arm could match the wrong number. A lambda also keeps the type of a loop variable or pattern name it captures.

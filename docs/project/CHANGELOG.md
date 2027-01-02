@@ -6,6 +6,422 @@ Changes since the last release are also in `changelog/` in the repository, one f
 
 ## Unreleased
 
+## [2.2.0] - 2027-01-02
+
+Flow 2.2.0, with compiler 0.13.0. Read the next section before you upgrade. Some programs that
+built with 2.1 now stop at an error, and some compute or print something else.
+
+### What may need a change in a program
+
+- `flow run`, `flow compile`, `flow build` and project tests stop at a type error. They used to warn
+  and build. `--lenient`, `FLOWC_LENIENT=1` or a `# flow:lenient - reason` line in the first five
+  lines of a file brings the warning back.
+- The underscore spellings of a path are errors (#2184). `Color_Red` is written `Color.Red` and
+  `Point_new(...)` is `Point.new(...)`. `flow tool path_migrate --write --dir DIR` rewrites them.
+- `"${expr}"` in a string is now the value of the expression. Write `$${` for a literal `${`.
+- Unsigned arithmetic wraps in its own type (#2541). With `a: u8 = 200` and `b: u8 = 100`,
+  `a + b > 250` is now false. To join bytes, cast first: `(hi as u32) << 8`.
+- The checker refuses more mistakes: a function that can end without a `return`, a `match` arm that
+  names a variant the enum does not have, a mixed array literal, and a read after `free` in straight
+  line code.
+- A number in a type's arguments is part of the type, so `Stream<f32, 44100>` is not
+  `Stream<f32, 48000>` (#2766).
+- `flow` exits 2 for an unknown command, and package commands exit 1 when they fail.
+
+### What is new
+
+- Language: methods on `impl` types, `dyn Trait`, `x is .Some(_)`, tuples, typed failures with
+  `fails` and `try`, struct field defaults, string interpolation and `match` as a value.
+- Standard library: `std.list`, `std.map`, `std.str`, `std.csv`, `std.blake3`, `std.byte_dfa` and
+  `std.widgets`.
+- Commands: `flow lint`, `flow build` with release options, and `flow compile --tune`.
+- DSP: `@fir` and `@biquad` declarations write streaming filters.
+- Speed: an unchanged program reruns without the C compiler. Modules are emitted in parallel and
+  reused between builds.
+- Windows: the runtime links natively for C and MLIR builds.
+
+### Known problems
+
+- A build of one file on the C backend can still take the first overload that fits when an argument
+  is a conditional, an integer under 32 bits or arithmetic under 64 bits (#2842).
+
+
+- macOS: `flow` no longer runs `cc --version` through Apple's stub on every
+  build, which cost about 25 ms (#2593).
+- Every element of an array literal is type checked. Only the first was, so
+  `[1, "x"]` was accepted as an array of `i32`.
+- C backend: `x in a` looks at every item of an array parameter. It looked at the first two of five `i32`
+  (#2517). `in` on strings compares their text, and takes spans, slices and literal lists.
+- C backend: `for n in [3, 42]`, `let c = s.v` of an array field, `let e = ys` of a span, and an array field
+  read through `let q = &s` compile.
+- DSP: `@fir_bank`, `@biquad_bank` and `@chain` take span signals, plain or `distinct type` (#2766).
+- DSP: `@biquad` now refuses an input and output of different `distinct type`s, as `@fir` does.
+- DSP: `@biquad` and `@biquad_bank` declarations are held as a verified node too, printed by
+  `FLOW_DSP_DUMP=node` (#2767). The emitted code is unchanged.
+- Benchmarks: the Blood pair harness records the commits, the time and the
+  instructions of both sides. The Blood comparison workflow also has CSV, SHA-256, BLAKE3
+  and JSON lines rows for WebAssembly.
+- Verification: `flow tool vs_bool_theorem` checks a claim under an assumption,
+  written `if A { therefore C }`, and refutes an assumption that no
+  assignment satisfies. See `docs/third-party/flow-verify.md`.
+- Programs that import the standard library and open a window run on the documentation pages. The window takes the
+  keyboard and the mouse, and Run becomes Stop while it is open. The browser interpreter also gained the `rk4`
+  solver, variables of the file, the `sinf` family, and strings read as bytes. A program that computes every pixel
+  of a large window still needs the compiler, and the page says so.
+- The build cache sweep now removes old check records (`.check`) too. A new
+  page lists every build cache, its key, its hits and its misses (#2593).
+- `flow audio` and `flow test` look for the program where `FLOW_BUILD_ROOT` put it. Homebrew and Nix
+  installs set that variable, and both commands failed there.
+- `tools/build_trials` times a build on two trees and records commits, machine and every row (#2593).
+- The job counts of the runtime and split builds never exceed the cores, and drop when memory is short (#2593).
+- Standard library: `std.byte_dfa` finds a set of literal strings, 16
+  positions at a time with byte shuffles, and gives
+  the start, length and number of each match (`bd_lits_new`, `bd_lits_add`,
+  `bd_lits_find`).
+- An untyped `let` of `e?` or of an `if` value keeps the wide type.
+- The ends of a `for` range are read once, and calls in operands, arguments,
+  fields and compound targets run once, from left to right.
+- A product or shift of plain numbers is worked out in the wanted 64-bit type.
+- `f32` and `f64` arguments pick the matching math function.
+- `let x = x + 1` reads the outer `x`.
+- A number, bool, string or pointer declared without a value starts at zero.
+- A module static may name constants. A function or constant of the program
+  wins over a builtin or C name of the same spelling.
+- These hold on C. The first six also hold on MLIR.
+- A function named like a C library or POSIX function, such as `send`,
+  `connect` or `write`, builds on both backends and no longer replaces the
+  library's function at link time. It is emitted as `__flowc_libc_<name>`.
+  `@flow_api` functions and `--library` units keep plain names.
+- CLI: the cache of parsed files and emitted C stays under 1 GB, and only the newest
+  compilers built from `compiler/src` are kept.
+- C backend: a struct field can hold a `cfn` function pointer. The C for such a struct did not
+  compile.
+- Project: a visible change adds a file to `changelog/`, and `flow tool prepare_release` moves the
+  files into the changelog at a release. `prepare_release` compiles again; it was refused by the type
+  checker.
+- `std.deflate` and the JPEG decoder build their code tables through spans,
+  so a bad length in a file cannot write outside a table.
+- The fast decode loops of `std.deflate`, its match loops and the baseline
+  block loop of the JPEG decoder test a span once a turn over the bytes
+  they read and write. Table entries stay unchecked.
+- Compiler: `break` or `continue` outside a loop is named with its place, a
+  constant without a type says how to write it, and under the strict default a
+  name on its own line has to exist.
+- `flow compile --tune PROGRAM -- ARGS` times a few C builds of the program
+  and keeps the fastest for later compiles. See
+  `docs/book/appendix-c-command-reference.md`.
+- Standard library: `std.csv` looks for the end of a field 64 bytes at a
+  time, and `csv_count` reads the same blocks. `csv_count_events` is the
+  form that reads one event at a time.
+- Standard library: `std.blake3` hashes four chunks at once when the input
+  is longer than 4096 bytes. `blake3_one_lane` is the form with no lanes.
+- Runtime: SHA-256 writes its rounds out sixteen at a time.
+- Debugging: a generic function of an imported module keeps its file and
+  lines, and `flow debug --break FILE:LINE` breaks there.
+- Compiler: the checker reports a struct with two fields of one name, an enum with
+  two variants of one name, and a struct that holds itself.
+- `std.deflate` levels 6 to 9 file positions under 3 bytes for binary data
+  and 5 for text. Output is smaller. The compressed bytes differ from the
+  last release.
+- Packages: a dependency with a `path` or `git` address installs from there,
+  also when the standard library has a module of the same name.
+- Compiler: a bundle takes up to 256 modules.
+- Language: `dyn Trait` works across files. Declare the trait as `export trait`, and the types that
+  implement it and the code that uses it can be anywhere (#2517).
+- C backend: two files can each implement the same trait, and a trait method with no result can be
+  called from another file. The C for both did not compile.
+- Modules: two files can each have a private function of one name when one of them uses a form that is
+  rewritten before parsing, such as `dyn Trait`. The C had both and did not compile.
+- Language: `dyn Trait` with `&x as dyn Trait`, within one file.
+- A bundle emits its modules in parallel by default, up to 8 jobs, never more than the cores or one per 256 MB free. `FLOWC_EMIT_JOBS=1` keeps one job (#2593).
+- `flow` keeps the C of each module of a program and reads it back while the module, the signatures
+  it sees and the compiler are unchanged. `FLOWC_EMIT_REUSE=0` turns it off, and
+  `FLOWC_EMIT_REUSE=verify` emits every module and compares it with the stored C. A direct `flowc`
+  run without a build id is unchanged. See #2377.
+- Language: `x is .Some(_)` tests which variant an enum value holds.
+  `x is Option.Some(_)` names the enum when two share a variant's name. See
+  `docs/language/syntax.md`.
+- Error columns after a nested generic call or a payload `match` are the
+  columns of the source as written.
+- A function that `fails` and lacks its closing `}` is a parse error. The compiler did not finish.
+- DSP: the signals of `@fir` and `@biquad` can be `distinct type` spans declared in the same file, one
+  per sample rate and channel count (#2766). The checker then refuses a buffer of another rate.
+- DSP: the filter documentation states that buffers need only the alignment of their element type
+  (#1993).
+- DSP: `FLOW_FIR_REMARKS=all` lists every `@fir` form with its multiplies, state, stack and rounding,
+  or why it is refused (#1993).
+- Language: `@fir(...)` and `@biquad(...)` on a function with an empty body
+  write streaming filters, with decimation, interpolation and, under
+  `relaxed`, FFT convolution. `@fir(auto)` lowers a hand written filter loop
+  of one exact shape. The C and MLIR backends compile the same loops. Results
+  are those of the plain loop unless the attribute says `relaxed`. See
+  `docs/language/fir.md`.
+- Language: `@fir_bank`, `@biquad_bank`, `@fir_fixed`, `@oscillator` and
+  `@chain`, the `transposed` and `ola` forms, and the `block=` and `memory=`
+  options. Strict filters round every product, so x86-64 and AArch64 give the
+  same bits. A literal biquad section that is unstable needs `unstable`.
+- Language: `span<f32>` signatures on `@fir` and `@biquad`, `@oscillator(table)`,
+  `hz=`, `target=` and the `mask` form. Short calls stay in vector lanes.
+- DSP: `@fir` declarations are held as a verified node before their loops are written (#2767).
+  `FLOW_DSP_DUMP=node` prints it. The emitted code is unchanged.
+- CLI: `flow build` takes the options of `flow compile` and `--release`, and
+  writes `build/<name>` in the project. `FLOW_BUILD_ROOT` still wins.
+- CLI: `flow lint [FILE | DIR ...]` reports unused locals, imports and
+  functions, a `let mut` that never changes and unreachable statements.
+- `flow test --strict` in a project type checks the tests in strict mode
+  whatever `FLOWC_LENIENT` says. `flow compile --backend=mlir --strict` now
+  stops at a type error too.
+- An imported function can be passed, returned and stored as a value.
+- `let f = s.field` of a function field, and arrays of functions, work.
+- An imported const array keeps its element type.
+- A slice of a pointer plus an offset keeps the pointer's element type.
+- A generic `&[T]` or `&mut [T]` parameter takes a fixed-size array or a span.
+- A generic function may call generic functions, with the type arguments written or
+  inferred, including itself and across modules.
+- Generics: a function type can be a type argument, as in `Box<(i32) -> i32>` and
+  `keep<(i32) -> i32>(twice)` (#2517). It did not parse. A field declared as `(T) -> T` in a generic
+  struct now takes a function by name.
+- Language: `impl<T> Type<T>` methods are called as `x.m()`, and a
+  `T: Trait` parameter calls the trait's method of its type.
+- Checker: a generic function is checked again with the types each call gives it (#2766). A wrong
+  type, such as another `distinct type`, passed through a generic function used to be accepted. Bodies
+  that use a generic struct or enum over the parameter are not covered.
+- C backend: a lambda inside a generic function compiles. Each instance of the function has its own (#2517).
+- A generic call takes its type from `&place`: `at(&arr[0], 1)[0] = 5` works without `at<i32>`.
+- Generic types: a method can be called on the result of a call or on an array element, as in
+  `make().add(2).get()` (#2517). It was reported as an undefined function.
+- A generic may return `Option.Some(x)` or `Result.Ok(x)` of its type parameter on
+  MLIR, and C reads the payload with that type.
+- Compiler: a span of a type parameter and a generic struct that points to
+  itself build on C. Both named a type that C had not seen.
+- Homebrew: `brew uninstall flow` and `brew upgrade flow` delete all of Flow. The formula made one folder
+  read-only, and Homebrew could not empty it.
+- An `if` used as a value takes `elif`.
+- Language: methods of another module's `impl` are called as `x.m()` on C
+  too, also on a value no type is written for.
+- Language: methods of `impl Type` are called as `x.m()`, with `self`, `&self`
+  and `Self`. A function named `m` still wins. An `impl` block may sit on one
+  line.
+- Compiler: an import cycle is reported with the modules in it.
+- C backend: a number from a closure call, a generic call or a `for` variable
+  inside a string is formatted as a number. It printed as empty or crashed.
+- `${...}` in a string may hold braces, as in `${if n > 0 { 2 } else { 1 }}`.
+  Such a string was printed as written.
+- The JPEG decoder converts colour, upsamples and runs the row pass of the
+  inverse transform in forms a baseline x86-64 build can keep in vectors.
+  The pixels are the same.
+- std.json_pull decodes a run of escapes, such as two newlines, without a new scan between them.
+- Compiler: the last generic function of an imported module is emitted on C.
+- A `let` with no annotation keeps the type of its value. Inside a `for` over `i64` bounds or a `match` arm, `let next = i + 1` was stored as an `i32`, and an `f64` became 0.
+- `flow run` checksums the compiler sources once per command. It did so
+  several times, and an unchanged program now reruns in about half the time.
+- Compiler: a fixed array declared inside a loop no longer makes the C backend
+  run without finishing.
+- `println`, `+` and `${...}` of a loop variable or a name bound by a `match` arm use its own type. A variable of the same name in another function could decide it, and a number was then printed as text and crashed.
+- The type checker reads the variable of a `for` over `i64`, `u64` or `u32` bounds as an `i64`.
+- A generic function called with no type arguments takes them from a loop variable or an array element. Both were refused.
+- `same(small + big)` with an `i32` and an `i64` calls `same<i64>`. It called `same<i32>` and cut the value. The same holds for an integer beside a float.
+- C backend: an overloaded function can be called with a loop variable or with arithmetic such as `a + 1`. The C compiler refused the call in a bundle build.
+- MLIR backend: a loop variable over `i32` bounds picks the `i32` overload. It picked the first one declared, a `string` one included.
+- A `for` over `i64` or `u32` bounds has a 64-bit variable on both backends. Through MLIR, `i + 1` was cut to `i32`. Through C, a `u32` bound over 2147483647 counted in negative numbers.
+- Language server: diagnostics are the compiler's own, on the text in the
+  editor (`FLOWC_TEXT`).
+- A `let` directly in a `match` arm may take a name the pattern binds. It was a C error.
+- Language: a `match` can be an operand of a number `let` or an argument of a
+  function of the file. `for x in xs[a..b]` works where the type of `xs` is
+  written.
+- A named array used as a row of a table is converted to the row type, on C
+  and MLIR (#2517).
+- MLIR: a function that only reads a const array is given the constant, so
+  pointers into it are equal from call to call, as in C (#2729).
+- MLIR: a program with imports gets the same semantic check as on C, so an
+  assignment to an imported constant, a missing import name and unknown types
+  are refused there too.
+- Compiler (C backend): `-x` of an `i8` or `i16` value has the type of `x`. `-x` of
+  an `i8` that holds -128 was 128, and is now -128.
+- `./flow tool native_emit program.flow out` writes an x86-64 Linux executable without a C compiler,
+  for a small `i32` subset of the language. It refuses anything else. See #2593.
+- Standard library: `std.widgets` has labels, buttons, sliders, text fields
+  and lists on the rectangles of `std.ui_layout`, and `std.widgets_window`
+  joins them to a gfx window. See `examples/ui/widgets.flow`.
+- Graphics: `gfx_text_input` gives typed and pasted text, following the
+  keyboard layout. Widget text fields take it, and lists scroll with the
+  wheel. Input methods for other scripts are not supported.
+- Runtime: on a host with neither kqueue nor epoll, `poll_read` and
+  `poll_write` no longer report a descriptor as ready after a sleep. They
+  use `poll(2)`, and return an error where there is none.
+- A fiber that waits on a descriptor is no longer woken by the leftover timer
+  or descriptor event of an earlier wait.
+- Types: a number in a program type's arguments, as in `Stream<f32, 48000>`, is now part of the type
+  (#2766). It used to be dropped, so a 44100 stream was accepted where 48000 was asked for. Programs
+  that mixed the two now fail to compile.
+- Compiler: three spellings that still passed are now refused (#2184). A call after `|>` such as
+  `4 |> Dial_new()`, written `4 |> Dial.new()`. A variant of an enum that carries values or has
+  type parameters, `Shape_Disc(3)` and `Shape_Dot`. Build a value with `Shape.Disc(3)` and test it
+  with `match` or `is`, in place of a `Shape { tag: ... }` literal. A spelling in a file that binds a variable
+  under the type's name, where the error asks for the variable to be renamed. `x |> Type.fn()`
+  now compiles, and `flow tool path_migrate --functions` rewrites piped calls.
+- Compiler: a function marked `@flow_api` keeps its C name at every call, so the text a `flow`
+  block expands to compiles again.
+- The browser interpreter reads `Enum.Variant` and `Type.fn(args)`.
+- `flow tool ecosystem propagate` without `--write` reports a package in the old spelling as
+  pending and does not build it.
+- Compiler: an underscore spelling of a path is now an error (#2184). `Color_Red` is written
+  `Color.Red`, `Point_new(...)` is `Point.new(...)`, `first_i32(...)` is `first<i32>(...)` and
+  `Sq_Shape_area(s)` is `Shape.area(s)`. This includes a function declared in `impl Type`.
+  `FLOWC_OLD_PATHS=off` no longer does anything. `flow tool path_migrate --write --dir DIR`
+  and `--functions` change the first two in the files that git tracks. A function declared in
+  `extern` keeps its C name.
+- CLI: `flow compile --symbol-key FILE` gives private functions opaque names
+  in the C and CPU MLIR output, and `--strip` strips the executable. Off by
+  default. This hides names and does not stop reverse engineering. See
+  `docs/design/symbol-obfuscation.md`.
+- A build of one file on the C backend calls the overload whose parameters
+  match the argument types exactly. It took the first that fitted, so an
+  `i64` could be cut to `i32` (#2842).
+- C backend: the result of an overloaded call has the type of the function it calls in a build of one file too (#2842). `println(show(a))` crashed when the first `show` declared returns a `string`.
+- C backend: a program's own `f32` function named like a maths function, such as `exp(x: f32)`,
+  is called for an `f32` argument. The C function ran in its place.
+- `flow add`, `install`, `info` and the project commands exit 1 when they
+  report an error. `run` and `run-native` of a project exit 1 when the program
+  exits nonzero.
+- A name bound by a struct or list pattern, or by a `match` arm with a guard, uses its own type in `println`, `+`, `${...}` and field reads. A variable of the same name in another function could decide it, and the program then crashed or printed the wrong value.
+- A `match` keeps the type of its value. An `i64`, `f64` or other value, and the parts a struct or list pattern binds, were cut to `i32`, so an arm could match the wrong number. A lambda also keeps the type of a loop variable or pattern name it captures.
+- Language: an arm over a payload enum can have a guard, a nested pattern
+  such as `Wrap.One(Shape.Rect(w, h))`, or a literal argument. A match arm
+  can be one statement without braces. On the MLIR backend a guard now runs
+  only when its pattern matched.
+- CLI: a plain build links the window backend, SDL2, GPU audio and BLAS when
+  the program calls them. The Vulkan example packages find their native
+  sources.
+- Two modules may each declare a private `const` or `struct` of one name. An
+  exported name keeps its plain symbol.
+- Queue keeper: the table of decisions is in the job summary of its workflow
+  run. The `--status-issue` flag and the `Loop status` issue are gone. When
+  the token may not enqueue, the output names the `QUEUE_KEEPER_TOKEN` secret
+  the owner has to add.
+- `flow check` accepts a cast from a refinement value to any number its base
+  type casts to, such as `rate as f64`.
+- `flow fir-g` reads programs that use refinement types.
+- `let r: Rate = if c { a } else { b }` is an `if` value. Its `else` was read
+  as the `else` of a checked conversion.
+- `@derive(Json)` accepts a field of a refinement type. Reading a value that
+  does not pass the type's check fails and leaves the field as it was.
+- C backend: `%` of integers stays an integer when a float elsewhere in the file has the same name (#2808).
+- Issues and pull requests can be reserved for the owner, for the owner's agents or for one named agent, or held for
+  a discussion first. CI enforces the labels. `./flow tool issue_access` lists, claims and releases issues.
+- `compiler/scripts/roundtrip.flow` compiles `cgen.flow` on its own again: a struct is declared before the one that points at it (#2732).
+- `flow run`: a program that emits the same C as before runs the executable
+  built last time, without the C compiler (#2593). `FLOW_RUN_CACHE=0` always
+  builds. With MLIR, and for programs with local headers, native packages or
+  graphics and GPU backends, every run still builds.
+- The runtime library is compiled in parallel (`FLOW_RUNTIME_JOBS`, 4 by default), and a change to
+  it emits and compiles only what it reaches. A change to a header of `runtime/` or to the C
+  compiler's binary rebuilds the archive.
+- The caches of emitted C, runtime objects and split build objects each stay under 512 MB.
+- A split build (`FLOW_SPLIT_BUILD=1`) keeps an executable whose inputs did not change.
+- Language: `for x in xs`, `xs[..b]`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `'a'`,
+  `0b1010` and `1_000_000`. A loop over a slice takes it by a
+  name with its type.
+- `flow run`, `flow record` and `flow jit`: two builds at the same time no longer share a half written
+  `gfx_record.c`. It is written beside the old file and renamed.
+- `flow test-scripts --jobs N` runs N test files at once.
+- MLIR builds: `flow run` and `flow build` with `--backend=mlir` run the two vector passes only for a
+  module that has vectors (#2593). On the compiler's driver this took `mlir-opt` from 4.2 s to 3.1 s.
+- MLIR backend: slicing an array that was copied from another builds (#2517). It failed at MLIR
+  lowering.
+- Compiler: a sort after `sort unique` runs. It was skipped, although the array
+  still held stale elements after the survivors.
+- C backend: a span of rows, `&[array<f64, 2>]`, reads and writes the rows. It read them as pointers and
+  crashed (#2517).
+- C backend: `let es = m.items()` of a generic method that returns a span can be indexed, and a slice
+  compiles in a file that names no span type.
+- Compiler: a `span<string>`, or a span of pointers, no longer gives C that
+  does not compile.
+- A fixed array, a whole `const` array and `null` become a `span<T>` in a
+  `let`, a `return`, a struct literal field and an assignment, on both
+  backends, as they already did for a parameter.
+- A span where a `ptr<T>` is expected is a type error that names `&s[0]`.
+- Split build: `FLOW_SPLIT_BUILD=1` links with ThinLTO where the LLVM tools can, so calls between
+  groups are inlined and the program runs close to a whole build (#2593). `FLOW_SPLIT_LTO=0` turns it
+  off.
+- `FLOW_SPLIT_BUILD=1` compiles the generated C in groups, several at a time, and caches each object
+  under `build/flowc_split`. It is for development builds, since calls between groups are not
+  inlined. `FLOW_SPLIT_GROUPS` (32) and `FLOW_SPLIT_JOBS` (8) set the sizes. It needs `clang`,
+  `llvm-split` and `opt`, and builds the file whole when a step fails.
+- Standard library: `std.csv` reads CSV where it lies, and `std.blake3`
+  has the BLAKE3 hash, keyed hash and key derivation.
+- SHA-256 no longer rebuilds its round constants on every round.
+- Library: `std.list` has `List<T>`, and `std.map` has `Map<V>` with string
+  keys. `std.str` has `split`, `lines` and `join`.
+- Library: `std.str` has slices, searches, case, padding, number parsing
+  and a `Text` builder.
+- `flow run`, `flow compile`, `flow build` and project tests stop at a type
+  error. They used to warn and build the program. `--lenient`,
+  `FLOWC_LENIENT=1` or a `# flow:lenient - reason` line in the first five
+  lines of the file brings the warning back.
+- Compiler: the checker reports an unknown field or parameter type, `&T`, a
+  function that can end without a `return`, a number its type cannot hold,
+  a span of a local that leaves in a struct, and an import of a name the
+  module lacks. Undefined names and unknown types suggest a near name.
+- Language: `"${expr}"` in a string is the value of the expression. This
+  changes what such a string prints: before, it printed the text. Write `$${`
+  for a literal `${`. Text that is not an expression, such as
+  `${TMPDIR:-/tmp}`, stays as written.
+- Language: a struct field can have a default, `moons: u64 = 1`, and a
+  literal may leave that field out. A default is a literal, a constant or an
+  enum variant. See `docs/language/syntax.md`.
+- A `tensor_f32` in a program built with the C backend is an error from flowc that names the MLIR backend. It was an error from the C compiler.
+- CLI: `flow test FILE.flow` at the root of the repository tests that file, with `--strict` too. It
+  used to ignore the file and run the compiler's sweep (#2660).
+- `flow tool PATH` finds the shared helpers of `scripts/tools`.
+- `doc_links` and `wiki_links` read no links inside fenced code.
+- `?` works when the operand's success type differs from the function's and the
+  error type is the same. The error is returned in the function's own type.
+- `flow compile --tune` also tries the MLIR backend, with and without loop
+  tiling, and counts processor cycles where the host can.
+- Language: tuples and `let (a, b) = ...`, in a file with
+  `import std.tuple`.
+- Language: a module's own `type` alias of an array or function type is usable.
+- Language: a function can `fails { A, B }`. `fail` raises, `?` passes a
+  failure on, and `try` with `catch` handles it.
+- A command `flow` does not have exits 2.
+- A `match` arm that names a variant the enum does not have is an error. It matched every value.
+- A `match` arm that names a variant the enum does not have is an error when the name of the enum starts with a small letter too. It matched every value. An arm like that before the last one is named, where the message was "catch-all match arm must be last".
+- Compiler (C and MLIR backends): arithmetic on unsigned values stays in the unsigned type and
+  wraps (#2541). With `let z: u16 = 0`, `z - 1` is 65535 wherever it is used. Before, C widened
+  `u8` and `u16` to `int` and MLIR gave other values again.
+- These programs compute something else now (#2541). A `u8` or `u16` result of `+`, `-`, `*`,
+  `<<`, unary `-` or `~` that is compared, shifted right, divided, printed, returned or passed on
+  as a wider type before it is stored: `a + b > 250` with `a: u8 = 200` and `b: u8 = 100` is now
+  false. Joining bytes as `(hi << 8) | lo` on a `u8` now gives `lo`: cast first,
+  `(hi as u32) << 8`. The MLIR backend also changes the same operations on `u32` and `u64`, to
+  match C. In this repository two UTF-8 lines of `compiler/src/proof_doc.flow` relied on the old
+  result and are fixed. Covered by `tests/lang/test_unsigned_wrap.flow`.
+- Compiler (MLIR backend): `n + p`, an integer plus a pointer, compiles. It is `p + n` (#2541).
+- C backend: `let a = [0.5, 1.5]` with no written type keeps the type of its values. `let y = a[1]` gave 1
+  where 1.5 is right. Looping over such an array, copying it and passing it as a span now compile (#2517).
+- C backend: `%` of two floats is `fmod`, as on MLIR. `let q = &b` with no written type is a pointer.
+- Checker: `?` in a `defer` is an error. It crashed the compiler. A generic call whose type parameter
+  appears in no parameter and no result has to write it, and the error says so.
+- Checker: a read through a pointer after `free`, through a copy or a slice
+  of it, or a second `free`, is an error when straight line code makes it
+  certain.
+- Language: `match` gives the value of a `return`, of a `let` with a type and
+  of an assignment to a name. A case with no arm is an error there.
+- Language: `vec_shuffle(table, index)` shuffles the bytes of a `vec16<u8>`.
+  An index of 16 or more gives 0 on every target. `vec_shuffle_fast()` says
+  whether it is one instruction or two. See
+  `docs/language/vectors.md`.
+- CLI: `flow flow-to-llvm --wasm32 --simd128` lets the MLIR backend use
+  `i8x16.swizzle`. Compile the result with `-msimd128`.
+- Editor: the VS Code extension can be packaged again. Its editor types were newer than the oldest
+  version of VS Code it supports.
+- MLIR on Windows: a program with imports compiles from a path such as `D:/dir/file.flow`, and the
+  compiler's questions about C headers run through `sh`, from MSYS2 or Git for Windows (#2181).
+- Runtime: native Windows C and MLIR links get a runtime archive with the
+  thread, fiber, netpoll and socket kernels and a Win64 context switch. The
+  Windows qualification workflow runs them on a Windows runner.
 - MLIR backend: a pointer into a const array that comes back from a function value stays valid (#2722).
   The array was copied to the caller's frame. It is now copied to static storage when the result can
   carry a pointer.

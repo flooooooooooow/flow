@@ -1,1 +1,0 @@
-- Compiler: the last generic function of an imported module is emitted on C.

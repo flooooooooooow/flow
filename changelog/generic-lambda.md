@@ -1,2 +1,0 @@
-- C backend: a lambda inside a generic function compiles. Each instance of the function has its own (#2517).
-- A generic call takes its type from `&place`: `at(&arr[0], 1)[0] = 5` works without `at<i32>`.
