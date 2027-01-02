@@ -739,6 +739,7 @@ int32_t flowc_lex_ident_eq(uint8_t* src, int32_t start, int32_t end, uint8_t* li
 int32_t flowc_lex_classify_keyword(uint8_t* src, int32_t start, int32_t end);
 Token flowc_lexer_next(Lexer* lex);
 int32_t flowc_token_is_kw(Token tok, int32_t kw);
+int32_t flowc_interp_close(uint8_t* src, int32_t from, int32_t t);
 int32_t flowc_lex_is_alpha(int32_t c) {
   if (c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95) {
   return 1;
@@ -1512,6 +1513,22 @@ int32_t flowc_token_is_kw(Token tok, int32_t kw) {
   return 1;
 }
   return 0;
+}
+
+int32_t flowc_interp_close(uint8_t* src, int32_t from, int32_t t) {
+  int32_t j = from;
+  int32_t depth = 0;
+  while (j < t && (src[j] != 125 || depth > 0)) {
+  if (src[j] == 123) {
+  depth = (depth + 1);
+} else {
+  if (src[j] == 125) {
+  depth = (depth - 1);
+}
+}
+  j = (j + 1);
+}
+  return j;
 }
 
 
@@ -73695,10 +73712,7 @@ int32_t sg_interp_ok(uint8_t* src, int32_t s, int32_t t) {
   continue;
 }
   if (src[i] == 36 && (i + 1) < t && src[(i + 1)] == 123) {
-  int32_t j = (i + 2);
-  while (j < t && src[j] != 125) {
-  j = (j + 1);
-}
+  int32_t j = flowc_interp_close(src, (i + 2), t);
   if (j >= t || j == (i + 2)) {
   return 0;
 }
@@ -73751,10 +73765,7 @@ void sg_interp(Sg* s, int32_t a, int32_t t) {
   i = (i + 1);
   continue;
 }
-  int32_t j = (i + 2);
-  while (j < t && src[j] != 125) {
-  j = (j + 1);
-}
+  int32_t j = flowc_interp_close(src, (i + 2), t);
   if (i > cursor) {
   if ((!first)) {
   sg_puts(s, " + ");
@@ -107751,10 +107762,7 @@ int32_t sem_check_interpolation(Sem* c, int32_t e) {
   have = 1;
 }
 }
-  int32_t j = (i + 2);
-  while (j < t && c->src[j] != 125) {
-  j = (j + 1);
-}
+  int32_t j = flowc_interp_close(c->src, (i + 2), t);
   int32_t part = sem_check_embedded_expr(c, (i + 2), j);
   if (have) {
   result = sem_binary_types(c, (0 - 1), "+", result, part);
@@ -107791,10 +107799,7 @@ bool sem_interp_parts_ok(Sem* c, int32_t s, int32_t t) {
   continue;
 }
   if (c->src[i] == 36 && (i + 1) < t && c->src[(i + 1)] == 123) {
-  int32_t j = (i + 2);
-  while (j < t && c->src[j] != 125) {
-  j = (j + 1);
-}
+  int32_t j = flowc_interp_close(c->src, (i + 2), t);
   if (j >= t || j == (i + 2)) {
   return 0;
 }
@@ -109760,13 +109765,13 @@ void sem_check_function(Sem* c, int32_t fi) {
   SemStrMap* prev_pparam = (SemStrMap*)(c->ptr_param);
   SemStrMap* prev_heap = (SemStrMap*)(c->heap_roots);
   int32_t prev_ret = c->current_return_type;
-  { __typeof__(c->local_storage) __flowc_st34846 = sem_sv_new(); c->local_storage = __flowc_st34846; }
-  { __typeof__(c->span_origin) __flowc_st34850 = sem_sm_new(); c->span_origin = __flowc_st34850; }
-  { __typeof__(c->span_init) __flowc_st34854 = sem_sm_new(); c->span_init = __flowc_st34854; }
-  { __typeof__(c->ptr_origin) __flowc_st34858 = sem_sm_new(); c->ptr_origin = __flowc_st34858; }
-  { __typeof__(c->ptr_param) __flowc_st34862 = sem_sm_new(); c->ptr_param = __flowc_st34862; }
-  { __typeof__(c->heap_roots) __flowc_st34866 = sem_sm_new(); c->heap_roots = __flowc_st34866; }
-  { __typeof__(c->current_return_type) __flowc_st34875 = sem_parse_type(c, sem_iv_get(c->fi_ret, fi)); c->current_return_type = __flowc_st34875; }
+  { __typeof__(c->local_storage) __flowc_st34816 = sem_sv_new(); c->local_storage = __flowc_st34816; }
+  { __typeof__(c->span_origin) __flowc_st34820 = sem_sm_new(); c->span_origin = __flowc_st34820; }
+  { __typeof__(c->span_init) __flowc_st34824 = sem_sm_new(); c->span_init = __flowc_st34824; }
+  { __typeof__(c->ptr_origin) __flowc_st34828 = sem_sm_new(); c->ptr_origin = __flowc_st34828; }
+  { __typeof__(c->ptr_param) __flowc_st34832 = sem_sm_new(); c->ptr_param = __flowc_st34832; }
+  { __typeof__(c->heap_roots) __flowc_st34836 = sem_sm_new(); c->heap_roots = __flowc_st34836; }
+  { __typeof__(c->current_return_type) __flowc_st34845 = sem_parse_type(c, sem_iv_get(c->fi_ret, fi)); c->current_return_type = __flowc_st34845; }
   i = 0;
   for (; i < (sem_fi_nparams(c, fi)); i = i + 1) {
   int32_t pt = sem_parse_type(c, sem_fi_param_type(c, fi, i));
@@ -109779,22 +109784,22 @@ void sem_check_function(Sem* c, int32_t fi) {
   sem_define_var(c, sem_fi_param_name(c, fi, i), pt, 0);
 }
   SemIntVec* prev_sink = (SemIntVec*)(c->return_sink);
-  { __typeof__(c->return_sink) __flowc_st34960 = sem_iv_new(); c->return_sink = __flowc_st34960; }
+  { __typeof__(c->return_sink) __flowc_st34930 = sem_iv_new(); c->return_sink = __flowc_st34930; }
   int32_t prev_pstore = c->pstore_base;
-  { __typeof__(c->pstore_base) __flowc_st34970 = sem_sv_len(c->pstore_key); c->pstore_base = __flowc_st34970; }
+  { __typeof__(c->pstore_base) __flowc_st34940 = sem_sv_len(c->pstore_key); c->pstore_base = __flowc_st34940; }
   int32_t prev_scall = c->scall_base;
-  { __typeof__(c->scall_base) __flowc_st34980 = sem_sv_len(c->scall_key); c->scall_base = __flowc_st34980; }
+  { __typeof__(c->scall_base) __flowc_st34950 = sem_sv_len(c->scall_key); c->scall_base = __flowc_st34950; }
   int32_t prev_shold = c->shold_base;
-  { __typeof__(c->shold_base) __flowc_st34990 = sem_sv_len(c->shold_name); c->shold_base = __flowc_st34990; }
+  { __typeof__(c->shold_base) __flowc_st34960 = sem_sv_len(c->shold_name); c->shold_base = __flowc_st34960; }
   int32_t prev_ssum = c->ssum_base;
-  { __typeof__(c->ssum_base) __flowc_st35000 = sem_sv_len(c->ssum_place); c->ssum_base = __flowc_st35000; }
+  { __typeof__(c->ssum_base) __flowc_st34970 = sem_sv_len(c->ssum_place); c->ssum_base = __flowc_st34970; }
   sem_check_block(c, sem_iv_get(c->fi_body, fi));
   int32_t ps = c->pstore_base;
   for (; ps < (sem_sv_len(c->pstore_key)); ps = ps + 1) {
   if (sem_iv_get(c->pstore_live, ps) == 1) {
   sem_iv_set(c->pstore_live, ps, 0);
   int32_t keep_ps = c->pos;
-  { __typeof__(c->pos) __flowc_st35041 = sem_iv_get(c->pstore_pos, ps); c->pos = __flowc_st35041; }
+  { __typeof__(c->pos) __flowc_st35011 = sem_iv_get(c->pstore_pos, ps); c->pos = __flowc_st35011; }
   sem_err(c, sem_sv_get(c->pstore_msg, ps));
   c->pos = keep_ps;
 }
@@ -111018,8 +111023,8 @@ void sem_verify_returned_borrows(Sem* c) {
   int32_t cut = sem_s_index_byte(pk, 1);
   int32_t keep_mod2 = c->cm;
   int32_t keep_pos2 = c->pos;
-  { __typeof__(c->cm) __flowc_st41008 = sem_iv_get(c->pret_mod, p); c->cm = __flowc_st41008; }
-  { __typeof__(c->pos) __flowc_st41015 = sem_iv_get(c->pret_pos, p); c->pos = __flowc_st41015; }
+  { __typeof__(c->cm) __flowc_st40978 = sem_iv_get(c->pret_mod, p); c->cm = __flowc_st40978; }
+  { __typeof__(c->pos) __flowc_st40985 = sem_iv_get(c->pret_pos, p); c->pos = __flowc_st40985; }
   const char* gives = "' returns its argument, and the result is returned";
   if (sem_sm_has(c->dyn_callee, sem_s_slice(pk, 0, cut))) {
   gives = "' is a function value, which may return its argument, and the result is returned";
@@ -111047,8 +111052,8 @@ void sem_verify_returned_borrows(Sem* c) {
   sem_sm_put(c->domain_reported, __flowc_str_concatn(3, ck, "\x01ret\x01", sem_sv_get(c->ref_origin, i)), 1);
   int32_t keep_mod = c->cm;
   int32_t keep_pos = c->pos;
-  { __typeof__(c->cm) __flowc_st41195 = sem_iv_get(c->ret_mod, hit); c->cm = __flowc_st41195; }
-  { __typeof__(c->pos) __flowc_st41202 = sem_iv_get(c->ret_pos, hit); c->pos = __flowc_st41202; }
+  { __typeof__(c->cm) __flowc_st41165 = sem_iv_get(c->ret_mod, hit); c->cm = __flowc_st41165; }
+  { __typeof__(c->pos) __flowc_st41172 = sem_iv_get(c->ret_pos, hit); c->pos = __flowc_st41172; }
   sem_err(c, __flowc_str_concatn(5, "span outlives borrowed storage `", sem_sv_get(c->ref_origin, i), "`: '", sem_callee_shown(sem_sv_get(c->ref_callee, i)), "' returns a span of its argument, and the result is returned"));
   c->cm = keep_mod;
   c->pos = keep_pos;
