@@ -1,0 +1,140 @@
+# A name bound by a struct or list pattern, or by an arm with a guard, takes
+# the type of what it binds. The first function gives the same names other
+# types.
+struct P { x: i32, y: i32 }
+struct Tag { label: string, weight: f64 }
+struct Box { tag: Tag, n: i32 }
+
+function other(a: string, t: string, b: f64, n: string, l: i32, h: i32) -> string {
+    println(b)
+    println(l + h)
+    return a + t + n
+}
+
+function pair(p: P) {
+    match p {
+        P(a, b) => {
+            println(a)
+            println(b)
+            println("sum ${a + b}")
+        }
+    }
+}
+
+function nested(x: Box) {
+    match x {
+        Box(Tag(l, h), n) => {
+            println(l + "!")
+            println(h)
+            println(n)
+        }
+    }
+}
+
+function inner(x: Box) {
+    match x {
+        Box(t, n) => {
+            println(t.label)
+            println(t.weight)
+        }
+    }
+}
+
+function guarded(n: i32) {
+    match n {
+        t if t > 5 => println(t)
+        _ => println("small")
+    }
+}
+
+function list(xs: array<i32, 2>) {
+    match xs {
+        [a, t] => {
+            println(a)
+            println(t)
+        }
+    }
+}
+
+# A `let` in a block of the arm hides the pattern's name, and the pattern hides a `let`
+# before the match.
+function hiding(p: P) {
+    let a = "outer"
+    match p {
+        P(a, b) => {
+            println(a)
+            if a > 0 {
+                let b = "inner"
+                println(b)
+            }
+            println(b)
+        }
+    }
+    println(a)
+}
+
+# A field, an element or a matched value of any type keeps its value. They were
+# all cut to i32.
+struct W { weight: f64, n: i64, tag: Tag, skip: i32 }
+
+function wide(x: W, xs: array<f64, 2>, n: i64, f: f64) {
+    match x {
+        W(w, m, _, _) => {
+            let twice: f64 = w * 2.0
+            println(twice)
+            println(m)
+        }
+    }
+    match xs {
+        [p, q] => println(p + q)
+    }
+    match n {
+        1 => println("one")
+        v => println(v)
+    }
+    match f {
+        v => println(v)
+    }
+}
+
+# A lambda keeps the type of the name it captures.
+function captured(x: W, big: i64, f: f64) {
+    match x {
+        W(w, m, _, _) => {
+            let add = |v: f64| -> f64 { return v + w }
+            println(add(1.0))
+        }
+    }
+    match x {
+        W(w, m, Tag(l, h), _) if m > 0 => {
+            let more = |v: i64| -> i64 { return v + m }
+            println(more(1))
+        }
+        _ => println("none")
+    }
+    match f {
+        v => {
+            let half = |u: f64| -> f64 { return u + v }
+            println(half(1.0))
+        }
+    }
+    for i in big..big + 1 {
+        let next = |v: i64| -> i64 { return v + i }
+        println(next(1))
+    }
+}
+
+function main() -> i32 {
+    captured(W { weight: 2.75, n: 5000000000, tag: Tag { label: "", weight: 0.0 }, skip: 0 }, 6000000000, 0.5)
+    wide(W { weight: 2.75, n: 5000000000, tag: Tag { label: "", weight: 0.0 }, skip: 0 }, [1.5, 2.5], 4294967297, 0.5)
+    println(other("x", "y", 1.5, "z", 1, 2))
+    pair(P { x: 3, y: 4 })
+    let tag: Tag = Tag { label: "hi", weight: 2.5 }
+    nested(Box { tag: tag, n: 7 })
+    inner(Box { tag: tag, n: 7 })
+    guarded(9)
+    guarded(1)
+    list([5, 6])
+    hiding(P { x: 8, y: 9 })
+    return 0
+}

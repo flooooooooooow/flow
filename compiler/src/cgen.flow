@@ -5095,9 +5095,11 @@ function flowc_cgen_captured_decl(arena: AstArena, src: ptr<u8>, ns: i32, ne: i3
     let mut i: i32 = 0
     while i < arena.len {
         let k: i32 = arena.nodes[i].kind
-        if (k == AST_FOR or k == AST_MATCH_ARM) and arena.nodes[i].start <= ns and ns < arena.nodes[i].end {
+        if (k == AST_FOR or k == AST_MATCH_ARM or k == AST_MATCH_ARM_EXT) and arena.nodes[i].start <= ns and ns < arena.nodes[i].end {
             let mut hit: i32 = 0
-            if k == AST_FOR or arena.nodes[i].ival == 2 {
+            if k == AST_MATCH_ARM_EXT {
+                hit = if flowc_cgen_arm_binds(arena, src, i, AST_NONE, ns, ne) == AST_NONE { 0 } else { 1 }
+            } elif k == AST_FOR or arena.nodes[i].ival == 2 {
                 hit = flowc_cgen_span_eq(src, ns, ne, arena.nodes[i].name_start, arena.nodes[i].name_end)
             }
             # A struct or list pattern: its names are a chain of idents.
@@ -5145,7 +5147,8 @@ function flowc_cgen_inner_binder(arena: AstArena, src: ptr<u8>, id: i32, decl: i
             at = flowc_ast_ix_find_next(ix, arena, at)
         }
     }
-    return best
+    let nested: i32 = flowc_cgen_pattern_arm(arena, src, id, after)
+    return if nested == AST_NONE { best } else { nested }
 }
 
 # The value a `name =>` arm binds: the scrutinee of its match.
@@ -5157,6 +5160,136 @@ function flowc_cgen_arm_scrutinee(arena: AstArena, arm: i32) -> i32 {
         }
     }
     return if best == AST_NONE { AST_NONE } else { arena.nodes[best].a }
+}
+
+# What a pattern binds to the name src[ns..ne]. A type node, or one of these:
+# AST_NONE does not bind it, PAT_WHOLE the matched value itself, PAT_UNTYPED a
+# part whose type is not known here. `vt` is the type of the value, if known.
+const PAT_WHOLE: i32 = -2
+const PAT_UNTYPED: i32 = -3
+
+function flowc_cgen_pat_binds(arena: AstArena, src: ptr<u8>, pat: i32, vt: i32, ns: i32, ne: i32, depth: i32) -> i32 {
+    if pat == AST_NONE or depth >= 15 {
+        return AST_NONE
+    }
+    if arena.nodes[pat].kind == AST_IDENT {
+        if flowc_cgen_span_eq(src, ns, ne, arena.nodes[pat].name_start, arena.nodes[pat].name_end) == 0 or flowc_cgen_mp_is_wild(arena, src, pat) == 1 {
+            return AST_NONE
+        }
+        if depth > 0 {
+            return if vt == AST_NONE { PAT_UNTYPED } else { vt }
+        }
+        return if flowc_ast_enum_of_const(arena, src, ns, ne) == AST_NONE { PAT_WHOLE } else { AST_NONE }
+    }
+    let listed: bool = depth == 0 and flowc_cgen_mp_is_list_pat(arena, pat) == 1
+    let mut st: i32 = AST_NONE
+    if not listed {
+        if flowc_cgen_mp_is_struct_pat(arena, pat) == 0 {
+            return AST_NONE
+        }
+        st = flowc_cgen_find_struct(arena, src, arena.nodes[pat].name_start, arena.nodes[pat].name_end)
+        if st == AST_NONE {
+            return AST_NONE
+        }
+    }
+    return flowc_cgen_parts_bind(arena, src, arena.nodes[pat].a, st, vt, ns, ne, depth)
+}
+
+# The same for a chain of parts: the fields of struct `st` in order, or the
+# elements of a list when `st` is AST_NONE.
+function flowc_cgen_parts_bind(arena: AstArena, src: ptr<u8>, parts: i32, st: i32, vt: i32, ns: i32, ne: i32, depth: i32) -> i32 {
+    let listed: bool = st == AST_NONE
+    let mut part: i32 = parts
+    let mut i: i32 = 0
+    while part != AST_NONE {
+        let mut ty: i32 = AST_NONE
+        if listed {
+            ty = if vt == AST_NONE { AST_NONE } else { arena.nodes[vt].a }
+        } else {
+            let f: i32 = flowc_cgen_mp_field(arena, st, i)
+            if f != AST_NONE and arena.nodes[st].b == AST_NONE {
+                ty = arena.nodes[f].a
+            } elif f != AST_NONE and vt != AST_NONE {
+                ty = flowc_cgen_generic_field_type(arena, src, st, vt, arena.nodes[f].a)
+            }
+        }
+        let got: i32 = flowc_cgen_pat_binds(arena, src, part, ty, ns, ne, depth + 1)
+        if got != AST_NONE {
+            return got
+        }
+        i = i + 1
+        part = arena.nodes[part].next
+    }
+    return AST_NONE
+}
+
+# The same for the whole pattern of an arm in the index.
+function flowc_cgen_arm_binds(arena: AstArena, src: ptr<u8>, arm: i32, vt: i32, ns: i32, ne: i32) -> i32 {
+    if arena.nodes[arm].kind == AST_MATCH_ARM_EXT {
+        return flowc_cgen_pat_binds(arena, src, arena.nodes[arm].a, vt, ns, ne, 0)
+    }
+    let mut st: i32 = AST_NONE
+    if arena.nodes[arm].ival == 5 {
+        st = flowc_cgen_find_struct(arena, src, arena.nodes[arm].name_start, arena.nodes[arm].name_end)
+        if st == AST_NONE {
+            return AST_NONE
+        }
+    }
+    return flowc_cgen_parts_bind(arena, src, arena.nodes[arm].a, st, vt, ns, ne, 0)
+}
+
+# True for an arm that binds the whole value to a bare name.
+function flowc_cgen_arm_is_bare(arena: AstArena, arm: i32) -> bool {
+    return arena.nodes[arm].kind == AST_MATCH_ARM and arena.nodes[arm].ival == 2
+}
+
+# The innermost arm with a guard or a pattern of parts that binds the name at
+# `id` and starts after `after`, or AST_NONE. The guard reads the name too.
+function flowc_cgen_pattern_arm(arena: AstArena, src: ptr<u8>, id: i32, after: i32) -> i32 {
+    let ix: ptr<AstIndex> = flowc_ast_ix(arena, src)
+    if ix == null or ix[0].arm_count == 0 or arena.nodes[id].kind != AST_IDENT {
+        return AST_NONE
+    }
+    let ns: i32 = arena.nodes[id].name_start
+    let ne: i32 = arena.nodes[id].name_end
+    let mut best: i32 = AST_NONE
+    let mut from: i32 = after
+    for k in 0..ix[0].arm_count {
+        let arm: i32 = ix[0].arms[k]
+        let reads: i32 = if arena.nodes[arm].c == AST_NONE { arena.nodes[arm].b } else { arena.nodes[arm].c }
+        if ns >= arena.nodes[reads].start and ns < arena.nodes[arm].end and arena.nodes[arm].start > from and flowc_cgen_arm_binds(arena, src, arm, AST_NONE, ns, ne) != AST_NONE {
+            best = arm
+            from = arena.nodes[arm].start
+        }
+    }
+    return best
+}
+
+# What the arm `by` binds to the name src[ns..ne], as flowc_cgen_pat_binds says.
+function flowc_cgen_arm_part(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, by: i32, ns: i32, ne: i32) -> i32 {
+    if flowc_cgen_arm_is_bare(arena, by) {
+        return PAT_WHOLE
+    }
+    let vt: i32 = flowc_cgen_expr_type_node(w, arena, src, flowc_cgen_arm_scrutinee(arena, by))
+    return flowc_cgen_arm_binds(arena, src, by, vt, ns, ne)
+}
+
+# The type of the name at `id` when the pattern of an arm binds it, AST_NONE
+# when that type is not known, and PAT_UNTYPED when no such arm binds it.
+function flowc_cgen_pattern_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, decl: i32) -> i32 {
+    let ix: ptr<AstIndex> = flowc_ast_ix(arena, src)
+    if ix == null or ix[0].arm_count == 0 {
+        return PAT_UNTYPED
+    }
+    let by: i32 = flowc_cgen_inner_binder(arena, src, id, decl)
+    if by == AST_NONE or arena.nodes[by].kind == AST_FOR or flowc_cgen_arm_is_bare(arena, by) {
+        return PAT_UNTYPED
+    }
+    let part: i32 = flowc_cgen_arm_part(w, arena, src, by, arena.nodes[id].name_start, arena.nodes[id].name_end)
+    if part == PAT_WHOLE {
+        return flowc_cgen_expr_type_node(w, arena, src, flowc_cgen_arm_scrutinee(arena, by))
+    }
+    return if part < 0 { AST_NONE } else { part }
 }
 
 # The AST_LET or AST_PARAM an identifier refers to inside the function being
@@ -5494,6 +5627,10 @@ function flowc_cgen_expr_type_node(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
     let kind: i32 = arena.nodes[id].kind
     if kind == AST_IDENT {
         let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
+        let bound: i32 = flowc_cgen_pattern_type(w, arena, src, id, decl)
+        if bound != PAT_UNTYPED {
+            return bound
+        }
         if decl != AST_NONE {
             let dt: i32 = flowc_cgen_decl_type(arena, decl)
             # `let m = make()` then `m.field`: an unannotated let bound to a
@@ -5759,7 +5896,10 @@ function flowc_cgen_infer_value_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
     let mut ty: i32 = AST_NONE
     if kind == AST_IDENT {
         let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
-        if decl != AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
+        let bound: i32 = flowc_cgen_pattern_type(w, arena, src, id, decl)
+        if bound != PAT_UNTYPED {
+            ty = bound
+        } elif decl != AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
             ty = flowc_cgen_infer_type_node(w, arena, src, arena.nodes[decl].b)
             if ty == AST_NONE {
                 ty = flowc_cgen_infer_value_type(w, arena, src, arena.nodes[decl].b, depth + 1)
@@ -5852,7 +5992,7 @@ function flowc_cgen_is_float_val(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>,
         if flowc_cgen_is_loop_name(arena, src, id, decl) {
             return false
         }
-        if decl != AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
+        if decl != AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE and flowc_cgen_pattern_type(w, arena, src, id, decl) == PAT_UNTYPED {
             return flowc_cgen_is_float_val(w, arena, src, arena.nodes[decl].b, depth + 1)
         }
     }
@@ -6160,7 +6300,11 @@ function flowc_cgen_ident_is_string(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u
     let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
     let by: i32 = flowc_cgen_inner_binder(arena, src, id, decl)
     if by != AST_NONE {
-        let value: i32 = if arena.nodes[by].kind == AST_FOR { AST_NONE } else { flowc_cgen_arm_scrutinee(arena, by) }
+        let part: i32 = if arena.nodes[by].kind == AST_FOR { AST_NONE } else { flowc_cgen_arm_part(w, arena, src, by, arena.nodes[id].name_start, arena.nodes[id].name_end) }
+        if part >= 0 {
+            return flowc_cgen_type_is_string(arena, src, part)
+        }
+        let value: i32 = if part == PAT_WHOLE { flowc_cgen_arm_scrutinee(arena, by) } else { AST_NONE }
         return if value == AST_NONE { 0 } else { flowc_cgen_expr_is_string(w, arena, src, value) }
     }
     if decl != AST_NONE {
@@ -6354,7 +6498,11 @@ function flowc_cgen_ident_prim(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, i
         if arena.nodes[by].kind == AST_FOR {
             return if flowc_cgen_for_is_wide(w, arena, src, by) == 1 { FLOWC_PRIM_I64 } else { FLOWC_PRIM_I32 }
         }
-        return flowc_cgen_expr_prim(w, arena, src, flowc_cgen_arm_scrutinee(arena, by))
+        let part: i32 = flowc_cgen_arm_part(w, arena, src, by, arena.nodes[id].name_start, arena.nodes[id].name_end)
+        if part >= 0 {
+            return flowc_cgen_prim_of_type(arena, src, part)
+        }
+        return if part == PAT_WHOLE { flowc_cgen_expr_prim(w, arena, src, flowc_cgen_arm_scrutinee(arena, by)) } else { FLOWC_PRIM_UNKNOWN }
     }
     if decl != AST_NONE {
         if arena.nodes[decl].a != AST_NONE {
@@ -8821,6 +8969,10 @@ function flowc_cgen_is_span_var(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
     if flowc_cgen_is_loop_name(arena, src, id, decl) {
         return 0
     }
+    let bound: i32 = flowc_cgen_pattern_type(w, arena, src, id, decl)
+    if bound != PAT_UNTYPED {
+        return if bound == AST_NONE { 0 } else { flowc_cgen_type_is_span(arena, src, bound) }
+    }
     if decl != AST_NONE {
         let mut ty: i32 = flowc_cgen_var_decl_ty(arena, decl)
         # `let s = f()` has the type `f` returns.
@@ -8902,6 +9054,11 @@ function flowc_cgen_var_elem_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
     let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
     if flowc_cgen_is_loop_name(arena, src, id, decl) {
         return AST_NONE
+    }
+    let bound: i32 = flowc_cgen_pattern_type(w, arena, src, id, decl)
+    if bound != PAT_UNTYPED {
+        let holds: bool = bound != AST_NONE and (flowc_cgen_span_is(src, arena.nodes[bound].name_start, arena.nodes[bound].name_end, "ptr") == 1 or flowc_cgen_ty_is_array(arena, src, bound) == 1 or flowc_cgen_type_is_span(arena, src, bound) == 1)
+        return if holds { arena.nodes[bound].a } else { AST_NONE }
     }
     if decl != AST_NONE {
         let held: i32 = flowc_cgen_binding_elem_type(arena, src, decl)
@@ -15463,6 +15620,12 @@ function flowc_cgen_mp_field(arena: AstArena, st: i32, k: i32) -> i32 {
     return AST_NONE
 }
 
+# The C type of a name bound to a part of type `ty`, with its indent.
+function flowc_cgen_put_part_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, ty: i32) {
+    let narrow: bool = ty != AST_NONE and flowc_cgen_prim_of_type(arena, src, ty) == FLOWC_PRIM_I32
+    flowc_cgen_puts(w, if narrow { "  int32_t " } else { "  __auto_type " })
+}
+
 function flowc_cgen_mp_and(w: ptr<CgenBuf>, n: i32) {
     if n > 0 {
         flowc_cgen_puts(w, " && ")
@@ -18966,14 +19129,18 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                         field = arena.nodes[struct_def].a
                     }
                     while bind != AST_NONE {
-                        flowc_cgen_puts(w, "  int32_t ")
-                        flowc_cgen_put_ident(w, src, arena.nodes[bind].name_start, arena.nodes[bind].name_end)
-                        flowc_cgen_puts(w, " = __flowc_match.")
+                        if flowc_cgen_mp_is_wild(arena, src, bind) == 0 {
+                            flowc_cgen_put_part_type(w, arena, src, if field == AST_NONE { AST_NONE } else { arena.nodes[field].a })
+                            flowc_cgen_put_ident(w, src, arena.nodes[bind].name_start, arena.nodes[bind].name_end)
+                            flowc_cgen_puts(w, " = __flowc_match.")
+                            if field != AST_NONE {
+                                flowc_cgen_put_field(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
+                            }
+                            flowc_cgen_puts(w, ";\n")
+                        }
                         if field != AST_NONE {
-                            flowc_cgen_put_field(w, src, arena.nodes[field].name_start, arena.nodes[field].name_end)
                             field = arena.nodes[field].next
                         }
-                        flowc_cgen_puts(w, ";\n")
                         bind = arena.nodes[bind].next
                     }
                     chain_open = 0
@@ -18994,7 +19161,13 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         if first_kind == 6 {
             # List pattern: [1, c, d] => check elements and bind.
             # arm.a = chain of sub-patterns (AST_INT or AST_IDENT)
-            flowc_cgen_puts(w, "  { int32_t* __flowc_match = ")
+            let list_ty: i32 = flowc_cgen_expr_type_node(w, arena, src, match_expr)
+            let elem_ty: i32 = if list_ty == AST_NONE { AST_NONE } else { arena.nodes[list_ty].a }
+            if elem_ty != AST_NONE and flowc_cgen_prim_of_type(arena, src, elem_ty) == FLOWC_PRIM_I32 {
+                flowc_cgen_puts(w, "  { int32_t* __flowc_match = ")
+            } else {
+                flowc_cgen_puts(w, "  { __auto_type __flowc_match = ")
+            }
             flowc_cgen_emit_expr(w, arena, src, match_expr)
             flowc_cgen_puts(w, ";\n")
             let mut arm: i32 = arm0
@@ -19033,8 +19206,8 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                     elem = arena.nodes[arm].a
                     idx = 0
                     while elem != AST_NONE {
-                        if arena.nodes[elem].kind == AST_IDENT {
-                            flowc_cgen_puts(w, "  int32_t ")
+                        if arena.nodes[elem].kind == AST_IDENT and flowc_cgen_mp_is_wild(arena, src, elem) == 0 {
+                            flowc_cgen_put_part_type(w, arena, src, elem_ty)
                             flowc_cgen_put_ident(w, src, arena.nodes[elem].name_start, arena.nodes[elem].name_end)
                             flowc_cgen_puts(w, " = __flowc_match[")
                             flowc_cgen_put_i32(w, idx)
@@ -19062,7 +19235,10 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
             flowc_cgen_puts(w, "  }\n")
             return
         }
-        flowc_cgen_puts(w, "  { int32_t __flowc_match = ")
+        # The value keeps its own type: an i64 cut to 32 bits took the wrong arm.
+        let value_prim: i32 = flowc_cgen_expr_prim(w, arena, src, match_expr)
+        let narrow: bool = value_prim == FLOWC_PRIM_I32 or value_prim == FLOWC_PRIM_BOOL
+        flowc_cgen_puts(w, if narrow { "  { int32_t __flowc_match = " } else { "  { __auto_type __flowc_match = " })
         flowc_cgen_emit_expr(w, arena, src, match_expr)
         flowc_cgen_puts(w, ";\n")
         let exhaustive: i32 = flowc_cgen_match_is_exhaustive(w, arena, src, id)
@@ -19100,7 +19276,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                     flowc_cgen_puts(w, "} else {\n")
                 }
                 if arena.nodes[arm].ival == 2 {
-                    flowc_cgen_puts(w, "  int32_t ")
+                    flowc_cgen_puts(w, if narrow { "  int32_t " } else { "  __auto_type " })
                     flowc_cgen_put_ident(w, src, arena.nodes[arm].name_start, arena.nodes[arm].name_end)
                     flowc_cgen_puts(w, " = __flowc_match;\n")
                 }
@@ -23207,6 +23383,32 @@ function flowc_cgen_emit_lambda_types(w: ptr<CgenBuf>, arena: AstArena, src: ptr
                     }
                     w[0].cur_fn = held
                 }
+            }
+            if decl != AST_NONE and wrote == 0 and vty == AST_NONE {
+                # A loop variable or a name of a `match` arm.
+                let held: i32 = w[0].cur_fn
+                w[0].cur_fn = flowc_cgen_enclosing_fn(arena, vns)
+                if arena.nodes[decl].kind == AST_FOR {
+                    if flowc_cgen_for_is_wide(w, arena, src, decl) == 1 {
+                        flowc_cgen_puts(w, "int64_t")
+                        wrote = 1
+                    }
+                } elif arena.nodes[decl].kind == AST_MATCH_ARM or arena.nodes[decl].kind == AST_MATCH_ARM_EXT {
+                    let value: i32 = flowc_cgen_arm_scrutinee(arena, decl)
+                    vty = flowc_cgen_arm_part(w, arena, src, decl, vns, vne)
+                    if vty == PAT_WHOLE {
+                        vty = flowc_cgen_expr_type_node(w, arena, src, value)
+                        if vty == AST_NONE {
+                            vty = flowc_cgen_infer_value_type(w, arena, src, value, 0)
+                        }
+                        if vty == AST_NONE {
+                            wrote = flowc_cgen_write_lit_type(w, arena, src, value)
+                        }
+                    } elif vty < 0 {
+                        vty = AST_NONE
+                    }
+                }
+                w[0].cur_fn = held
             }
             if vty != AST_NONE {
                 flowc_cgen_emit_type(w, arena, src, vty)
