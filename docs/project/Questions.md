@@ -83,6 +83,19 @@ way. A build without the bundle is unchanged.
 
 **Resolved:** 2026-12-31.
 
+### 2027-01-02: An exact overload wins in a one-file build (#2842)
+
+**Context:** a build without the bundle called the first overload that fitted,
+so an `i64` argument could be cut to `i32` on C while MLIR kept it.
+
+**Decision:** the owner asked for #2842 to be fixed, which takes the answer
+the issue recommended: an exact match wins in a one-file build too. A
+conditional, an integer under 32 bits and an operator under 64 bits keep the
+first candidate, because the checker's type for them is not the width they are
+computed in.
+
+**Resolved:** 2027-01-02.
+
 ### 2026-12-31: What does `u16 - 1` mean when it wraps? (#2541)
 
 **Context:** with `let z: u16 = 0`, `z - 1` was 65535 through C when stored
