@@ -1,0 +1,58 @@
+# A `let` in a match arm may take a name the pattern binds, and its value reads
+# the pattern's name.
+struct P { x: i32, y: f64 }
+
+function parts(p: P) {
+    match p {
+        P(a, b) => {
+            let b = b + 0.5
+            println(b)
+            let a = "a is ${a}"
+            println(a)
+        }
+    }
+}
+
+function guarded(n: i32) -> i32 {
+    match n {
+        v if v > 5 => {
+            let v = v * 2
+            return v
+        }
+        v => {
+            let v = v + 1
+            return v
+        }
+    }
+    return 0
+}
+
+function bare(n: i64) {
+    match n {
+        1 => println("one")
+        v => {
+            let v = v + 1
+            println(v)
+        }
+    }
+}
+
+function list(xs: array<i32, 2>) {
+    match xs {
+        [1, q] => {
+            let q = q as f64 / 2.0
+            println(q)
+        }
+        _ => println("none")
+    }
+}
+
+function main() -> i32 {
+    parts(P { x: 3, y: 1.5 })
+    println(guarded(9))
+    println(guarded(2))
+    bare(1)
+    bare(5000000000)
+    list([1, 5])
+    return 0
+}

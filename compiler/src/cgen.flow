@@ -4834,6 +4834,50 @@ function flowc_cgen_put_struct_lit_name(w: ptr<CgenBuf>, arena: AstArena, src: p
     }
 }
 
+# True when the value of a `let` has no type node here and is not known to be
+# an i32 or a bool. C then takes the type from the value: written as int32_t,
+# an i64 or an f64 was cut without a word.
+function flowc_cgen_type_is_left_to_c(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, init: i32) -> bool {
+    if init == AST_NONE {
+        return false
+    }
+    let k: i32 = arena.nodes[init].kind
+    if k != AST_IDENT and k != AST_BINOP and k != AST_UNARY and k != AST_CALL and k != AST_INDEX and k != AST_FIELD_ACCESS and k != AST_IF_EXPR {
+        return false
+    }
+    # Such a call fills the local through a pointer, so there is no value.
+    if k == AST_CALL and flowc_cgen_call_sret_fn(w, arena, src, init) != AST_NONE {
+        return false
+    }
+    let p: i32 = flowc_cgen_expr_prim(w, arena, src, init)
+    # An `if` over two kinds of number stays an i32, as it is through MLIR
+    # (#2138), unless both backends see a wide or a float value.
+    if k == AST_IF_EXPR {
+        return p == FLOWC_PRIM_I64 or p == FLOWC_PRIM_U64 or p == FLOWC_PRIM_F64
+    }
+    return p != FLOWC_PRIM_I32 and p != FLOWC_PRIM_BOOL
+}
+
+# The C type of a value whose kind of number is known though its type node is
+# not. Returns 0 when it is an i32, a bool or not known.
+function flowc_cgen_write_prim_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, init: i32) -> i32 {
+    let p: i32 = flowc_cgen_expr_prim(w, arena, src, init)
+    if p == FLOWC_PRIM_F64 {
+        flowc_cgen_puts(w, "double")
+    } elif p == FLOWC_PRIM_I64 {
+        flowc_cgen_puts(w, "int64_t")
+    } elif p == FLOWC_PRIM_U64 {
+        flowc_cgen_puts(w, "uint64_t")
+    } elif p == FLOWC_PRIM_U32 {
+        flowc_cgen_puts(w, "uint32_t")
+    } elif p == FLOWC_PRIM_STRING {
+        flowc_cgen_puts(w, "const char*")
+    } else {
+        return 0
+    }
+    return 1
+}
+
 # Write a C type for initialisers with no AST_TYPE node. 1 if written, else 0.
 function flowc_cgen_write_lit_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, init: i32) -> i32 {
     if init == AST_NONE {
@@ -5277,12 +5321,8 @@ function flowc_cgen_arm_part(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, by:
 # The type of the name at `id` when the pattern of an arm binds it, AST_NONE
 # when that type is not known, and PAT_UNTYPED when no such arm binds it.
 function flowc_cgen_pattern_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32, decl: i32) -> i32 {
-    let ix: ptr<AstIndex> = flowc_ast_ix(arena, src)
-    if ix == null or ix[0].arm_count == 0 {
-        return PAT_UNTYPED
-    }
     let by: i32 = flowc_cgen_inner_binder(arena, src, id, decl)
-    if by == AST_NONE or arena.nodes[by].kind == AST_FOR or flowc_cgen_arm_is_bare(arena, by) {
+    if by == AST_NONE or arena.nodes[by].kind == AST_FOR {
         return PAT_UNTYPED
     }
     let part: i32 = flowc_cgen_arm_part(w, arena, src, by, arena.nodes[id].name_start, arena.nodes[id].name_end)
@@ -6571,6 +6611,11 @@ function flowc_cgen_expr_prim(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         let y: i32 = flowc_cgen_expr_prim(w, arena, src, arena.nodes[id].c)
         if x == FLOWC_PRIM_F64 or y == FLOWC_PRIM_F64 {
             return FLOWC_PRIM_F64
+        }
+        # A loop variable has no type node, so its kind decides.
+        let wide: bool = x == FLOWC_PRIM_I64 or y == FLOWC_PRIM_I64
+        if wide and (x == y or x == FLOWC_PRIM_I32 or y == FLOWC_PRIM_I32) {
+            return FLOWC_PRIM_I64
         }
         return FLOWC_PRIM_UNKNOWN
     }
@@ -15974,16 +16019,44 @@ function flowc_cgen_emit_match_general(w: ptr<CgenBuf>, arena: AstArena, src: pt
         } else {
             flowc_cgen_mp_simple_arm(w, arena, src, arm, path, tagsel)
         }
-        let body: i32 = arena.nodes[arm].b
-        if body != AST_NONE {
-            flowc_cgen_emit_scoped_stmts(w, arena, src, arena.nodes[body].a)
-        }
+        flowc_cgen_emit_arm_body(w, arena, src, arm)
         arm = arena.nodes[arm].next
     }
     if first == 0 {
         flowc_cgen_puts(w, "}\n")
     }
     flowc_cgen_puts(w, "  }\n")
+}
+
+# The statements of an arm. A `let` among them that takes a name the pattern
+# binds needs a block of its own, as one that takes a parameter's name does.
+function flowc_cgen_emit_arm_body(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, arm: i32) {
+    let body: i32 = arena.nodes[arm].b
+    if body == AST_NONE {
+        return
+    }
+    let parts: bool = arena.nodes[arm].kind == AST_MATCH_ARM_EXT or arena.nodes[arm].ival >= 5
+    let mut hides: bool = false
+    let mut st: i32 = arena.nodes[body].a
+    while st != AST_NONE and not hides {
+        if arena.nodes[st].kind == AST_LET {
+            let ns: i32 = arena.nodes[st].name_start
+            let ne: i32 = arena.nodes[st].name_end
+            if parts {
+                hides = flowc_cgen_arm_binds(arena, src, arm, AST_NONE, ns, ne) != AST_NONE
+            } elif flowc_cgen_arm_is_bare(arena, arm) {
+                hides = flowc_cgen_span_eq(src, ns, ne, arena.nodes[arm].name_start, arena.nodes[arm].name_end) == 1
+            }
+        }
+        st = arena.nodes[st].next
+    }
+    if hides {
+        flowc_cgen_puts(w, "  {\n")
+    }
+    flowc_cgen_emit_scoped_stmts(w, arena, src, arena.nodes[body].a)
+    if hides {
+        flowc_cgen_puts(w, "  }\n")
+    }
 }
 
 # --- for loop forms -------------------------------------------------------
@@ -18472,6 +18545,10 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
             let mut wrote: i32 = 0
             if ty == AST_NONE {
                 wrote = flowc_cgen_write_lit_type(w, arena, src, init)
+                if wrote == 0 and flowc_cgen_type_is_left_to_c(w, arena, src, init) {
+                    flowc_cgen_puts(w, "__auto_type")
+                    wrote = 1
+                }
             }
             if wrote == 0 {
                 # A function-typed local is a closure value.
@@ -19039,10 +19116,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                         flowc_cgen_puts(w, " = __flowc_match;\n")
                     }
                 }
-                let body: i32 = arena.nodes[arm].b
-                if body != AST_NONE {
-                    flowc_cgen_emit_scoped_stmts(w, arena, src, arena.nodes[body].a)
-                }
+                flowc_cgen_emit_arm_body(w, arena, src, arm)
                 arm = arena.nodes[arm].next
             }
             if chain_open == 1 {
@@ -19079,10 +19153,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                         flowc_cgen_puts(w, " = __flowc_match;\n")
                     }
                 }
-                let body: i32 = arena.nodes[arm].b
-                if body != AST_NONE {
-                    flowc_cgen_emit_scoped_stmts(w, arena, src, arena.nodes[body].a)
-                }
+                flowc_cgen_emit_arm_body(w, arena, src, arm)
                 arm = arena.nodes[arm].next
             }
             if chain_open == 1 {
@@ -19149,10 +19220,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                         flowc_cgen_puts(w, "} else {\n")
                     }
                 }
-                let body: i32 = arena.nodes[arm].b
-                if body != AST_NONE {
-                    flowc_cgen_emit_scoped_stmts(w, arena, src, arena.nodes[body].a)
-                }
+                flowc_cgen_emit_arm_body(w, arena, src, arm)
                 arm = arena.nodes[arm].next
             }
             flowc_cgen_puts(w, "  }\n")
@@ -19223,10 +19291,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                         flowc_cgen_puts(w, "} else {\n")
                     }
                 }
-                let body: i32 = arena.nodes[arm].b
-                if body != AST_NONE {
-                    flowc_cgen_emit_scoped_stmts(w, arena, src, arena.nodes[body].a)
-                }
+                flowc_cgen_emit_arm_body(w, arena, src, arm)
                 arm = arena.nodes[arm].next
             }
             if chain_open == 1 {
@@ -19281,10 +19346,7 @@ function flowc_cgen_emit_stmt(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
                     flowc_cgen_puts(w, " = __flowc_match;\n")
                 }
             }
-            let body: i32 = arena.nodes[arm].b
-            if body != AST_NONE {
-                flowc_cgen_emit_scoped_stmts(w, arena, src, arena.nodes[body].a)
-            }
+            flowc_cgen_emit_arm_body(w, arena, src, arm)
             arm = arena.nodes[arm].next
         }
         if chain_open == 1 {
@@ -23380,6 +23442,9 @@ function flowc_cgen_emit_lambda_types(w: ptr<CgenBuf>, arena: AstArena, src: ptr
                     }
                     if vty == AST_NONE {
                         wrote = flowc_cgen_write_lit_type(w, arena, src, dinit)
+                        if wrote == 0 {
+                            wrote = flowc_cgen_write_prim_type(w, arena, src, dinit)
+                        }
                     }
                     w[0].cur_fn = held
                 }
@@ -23403,6 +23468,9 @@ function flowc_cgen_emit_lambda_types(w: ptr<CgenBuf>, arena: AstArena, src: ptr
                         }
                         if vty == AST_NONE {
                             wrote = flowc_cgen_write_lit_type(w, arena, src, value)
+                            if wrote == 0 {
+                                wrote = flowc_cgen_write_prim_type(w, arena, src, value)
+                            }
                         }
                     } elif vty < 0 {
                         vty = AST_NONE

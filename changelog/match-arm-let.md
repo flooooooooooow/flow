@@ -1,0 +1,1 @@
+- A `let` directly in a `match` arm may take a name the pattern binds. It was a C error.
