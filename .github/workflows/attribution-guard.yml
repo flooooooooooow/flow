@@ -21,24 +21,23 @@ jobs:
       - name: Reject misattributed Git identities
         shell: bash
         env:
-          FORBIDDEN_EMAIL: abhishek@users.noreply.github.com
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            git fetch origin "${{ github.base_ref }}"
-            range="origin/${{ github.base_ref }}...HEAD"
-          else
-            before="${{ github.event.before }}"
-            if [[ -z "$before" || "$before" =~ ^0+$ ]]; then
-              range="HEAD"
-            else
-              range="$before..HEAD"
-            fi
+          range="$BASE_SHA..$HEAD_SHA"
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            range="$HEAD_SHA^!"
           fi
 
-          if git log "$range" --format='%ae%n%ce%n%B' | grep -F "$FORBIDDEN_EMAIL"; then
-            echo "::error::Forbidden Git identity found: $FORBIDDEN_EMAIL"
-            echo "Use abhishek.shivakumar@gmail.com or 11516291+godofecht@users.noreply.github.com."
+          identities=$(mktemp)
+          trap 'rm -f "$identities"' EXIT
+          git log "$range" --format='%ae%n%ce%n%(trailers:key=Co-authored-by,valueonly,unfold)' > "$identities"
+          forbidden='^(.*<)?(abhishek|steward|flow-steward|flow-pr-integration)@users[.]noreply[.]github[.]com>?[[:space:]]*$'
+          if grep -Ei "$forbidden" "$identities"; then
+            echo "::error::Misattributed Git identity. Use the verified account address or automation@flow.invalid for synthetic agents."
             exit 1
+          else
+            status=$?
+            [[ "$status" == 1 ]] || exit "$status"
           fi
