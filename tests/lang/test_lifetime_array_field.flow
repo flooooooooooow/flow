@@ -1,0 +1,19 @@
+# A struct holds its own copy of a fixed array, so returning one from a
+# `@lifetime` function borrows nothing. It was refused as an escape.
+struct Plan {
+    n: i32,
+    schedule: array<i32, 4>
+}
+
+@lifetime(session)
+function build() -> Plan {
+    let mut schedule: array<i32, 4> = [0; 4]
+    schedule[1] = 7
+    return Plan { n: 1, schedule: schedule }
+}
+
+function main() -> i32 {
+    let p: Plan = build()
+    if p.schedule[1] != 7 { return 1 }
+    return 0
+}
