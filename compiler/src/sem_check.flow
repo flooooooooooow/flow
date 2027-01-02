@@ -5730,10 +5730,7 @@ function sem_check_interpolation(c: ptr<Sem>, e: i32) -> i32 {
                     have = true
                 }
             }
-            let mut j: i32 = i + 2
-            while j < t and c.src[j] != 125 {
-                j = j + 1
-            }
+            let j: i32 = flowc_interp_close(c.src, i + 2, t)
             let part: i32 = sem_check_embedded_expr(c, i + 2, j)
             if have {
                 result = sem_binary_types(c, 0 - 1, "+", result, part)
@@ -5776,10 +5773,7 @@ function sem_interp_parts_ok(c: ptr<Sem>, s: i32, t: i32) -> bool {
             continue
         }
         if c.src[i] == 36 and i + 1 < t and c.src[i + 1] == 123 {
-            let mut j: i32 = i + 2
-            while j < t and c.src[j] != 125 {
-                j = j + 1
-            }
+            let j: i32 = flowc_interp_close(c.src, i + 2, t)
             if j >= t or j == i + 2 {
                 return false
             }
