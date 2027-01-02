@@ -1,6 +1,6 @@
 # FLOW Language Specification
 
-> **Version**: 2.2.0
+> **Version**: 3.0.0
 > **Last Updated**: 2027-01-02
 
 ## Overview

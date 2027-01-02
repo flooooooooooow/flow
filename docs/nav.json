@@ -908,6 +908,10 @@
           "path": "project/release-outlook.md"
         },
         {
+          "label": "Moving from 2.1 to 3.0",
+          "path": "project/migrating-to-3.0.md"
+        },
+        {
           "label": "Version index",
           "path": "releases.md"
         },

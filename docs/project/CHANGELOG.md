@@ -6,10 +6,11 @@ Changes since the last release are also in `changelog/` in the repository, one f
 
 ## Unreleased
 
-## [2.2.0] - 2027-01-02
+## [3.0.0] - 2027-01-02
 
-Flow 2.2.0, with compiler 0.13.0. Read the next section before you upgrade. Some programs that
+Flow 3.0.0, with compiler 0.13.0. Read the next section before you upgrade. Some programs that
 built with 2.1 now stop at an error, and some compute or print something else.
+[Moving from 2.1 to 3.0](migrating-to-3.0.md) shows each change.
 
 ### What may need a change in a program
 

@@ -1,6 +1,6 @@
-flow (2.2.0-1) unstable; urgency=medium
+flow (3.0.0-1) unstable; urgency=medium
 
-  * Package the Flow 2.2.0 source tree and self-hosted bootstrap.
+  * Package the Flow 3.0.0 source tree and self-hosted bootstrap.
 
  -- Flow Language Team <team@flow-lang.org>  Sat, 02 Jan 2027 00:00:00 +0000
 

@@ -1,4 +1,4 @@
-Flow Programming Language v2.2.0
+Flow Programming Language v3.0.0
 
 Usage: flow [OPTIONS] <program.flow>
 
@@ -114,7 +114,7 @@ Project / packages:
   examples run NAME Run a packaged project example from the current root
   playground        Start native-local compile API + open playground docs
   dap <file>        Debug Adapter (IDE) / opens flow debug on TTY
-  version           Print Flow version (2.2.0)
+  version           Print Flow version (3.0.0)
   help              Show this help
 
 Environment:

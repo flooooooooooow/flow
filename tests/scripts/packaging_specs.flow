@@ -98,7 +98,7 @@ function check_debian_specs() -> i32 {
         outln("Debian install rules do not match the Flow repository layout")
         return T_FAIL
     }
-    if not s_contains(changelog, "flow (2.2.0-1)") {
+    if not s_contains(changelog, "flow (3.0.0-1)") {
         outln("Debian package version is not aligned with VERSION")
         return T_FAIL
     }
