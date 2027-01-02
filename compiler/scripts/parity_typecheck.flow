@@ -318,6 +318,9 @@ function build_inputs(root: string, work: string, only: string, keys: string) ->
     sl_push(dargv, "dump")
     let dc: ptr<ProcCmd> = gl_cmd(dargv)
     cmd_env(dc, "FLOW_DOC_DUMP", dump)
+    # The dump runs for under a second. Optimising the program took most of a
+    # minute, before any check had started.
+    cmd_env(dc, "FLOW_TOOL_QUICK", "1")
     if gl_run_log(dc, work + "/docdump.log", 0) != 0 {
         errs(read_text(work + "/docdump.log"))
         errln("parity_typecheck: the doc block dump failed")
