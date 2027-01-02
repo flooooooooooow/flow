@@ -17484,6 +17484,593 @@ int32_t flowc_proof_erase(AstArena arena, int32_t root) {
 }
 
 
+typedef struct CgenBuf CgenBuf;
+typedef struct CgenBuf {
+  uint8_t* out;
+  int32_t cap;
+  int32_t len;
+  int32_t err;
+  uint8_t* sigs;
+  int32_t sigs_len;
+  uint8_t* cembed_names;
+  int32_t* cembed_offs;
+  int32_t* cembed_lens;
+  int32_t cembed_count;
+  int32_t* cap_starts;
+  int32_t* cap_ends;
+  int32_t cap_count;
+  int32_t in_lambda;
+  int32_t* lambda_cap_lambda;
+  int32_t* lambda_cap_start;
+  int32_t* lambda_cap_end;
+  int32_t lambda_cap_count;
+  int32_t* mono_tp_starts;
+  int32_t* mono_tp_ends;
+  int32_t* mono_tp_concrete;
+  int32_t mono_ntp;
+  int32_t cur_fn;
+  int32_t* defer_ids;
+  int32_t defer_len;
+  int32_t loop_defer_base;
+  int32_t tail_fn;
+  uint8_t* eff;
+  int32_t eff_len;
+  int32_t fiber_main;
+  int32_t checks;
+  int32_t safety;
+  int32_t lval;
+  const char* dbg_file;
+  int32_t dbg_pos;
+  int32_t dbg_line;
+  int32_t* plan_order;
+  int32_t* plan_has;
+  int64_t* plan_lo;
+  int64_t* plan_hi;
+  int32_t* plan_seen;
+  int32_t explain;
+  int32_t perf_report;
+  int32_t* handle_ids;
+  int32_t handle_len;
+  int32_t bounds_loop_start;
+  int32_t bounds_loop_end;
+  int32_t bounds_span_start;
+  int32_t bounds_span_end;
+  int32_t len_hoist_span_start;
+  int32_t len_hoist_span_end;
+  int32_t len_hoist_id;
+  int32_t bounds_hi_val;
+  int32_t bounds_hi_body;
+  int32_t root;
+  int32_t na_clone;
+  int32_t deploy_blocks;
+  int32_t sret;
+  int32_t* sig_head;
+  int32_t* sig_next;
+  int32_t* sig_off;
+  int32_t sig_mask;
+  int32_t once_id[64];
+  int32_t once_ptr[64];
+  int32_t once_to[64];
+  int32_t once_n;
+  int32_t wide_lit;
+  int32_t own_macros;
+  int32_t* cc_mark;
+  int32_t* cc_owner;
+} CgenBuf;
+
+CgenBuf flowc_cgen_buf_init(uint8_t* out, int32_t cap);
+void flowc_cgen_putc(CgenBuf* w, int32_t c);
+void flowc_cgen_puts(CgenBuf* w, const char* s);
+void flowc_cgen_put_span(CgenBuf* w, uint8_t* src, int32_t start, int32_t end);
+void flowc_cgen_put_i32(CgenBuf* w, int32_t val);
+CgenBuf flowc_cgen_buf_init(uint8_t* out, int32_t cap) {
+  CgenBuf __flowc_sret_slot;
+  CgenBuf* __flowc_sret = &__flowc_sret_slot;
+  flow_mem_note_copy(sizeof(*__flowc_sret));
+  *__flowc_sret = (CgenBuf){ .out = out, .cap = cap, .len = 0, .err = 0, .sigs = NULL, .sigs_len = 0, .cembed_names = NULL, .cembed_offs = NULL, .cembed_lens = NULL, .cembed_count = 0, .cap_starts = NULL, .cap_ends = NULL, .cap_count = 0, .in_lambda = 0, .lambda_cap_lambda = NULL, .lambda_cap_start = NULL, .lambda_cap_end = NULL, .lambda_cap_count = 0, .mono_tp_starts = NULL, .mono_tp_ends = NULL, .mono_tp_concrete = NULL, .mono_ntp = 0, .cur_fn = AST_NONE, .defer_ids = NULL, .defer_len = 0, .loop_defer_base = 0, .tail_fn = AST_NONE, .eff = NULL, .eff_len = 0, .fiber_main = 0, .checks = 0, .safety = 0, .lval = 0, .dbg_file = (const char*)(NULL), .dbg_pos = 0, .dbg_line = 1, .plan_order = NULL, .plan_has = NULL, .plan_lo = NULL, .plan_hi = NULL, .plan_seen = NULL, .explain = 0, .perf_report = 0, .handle_ids = NULL, .handle_len = 0, .bounds_loop_start = (-1), .bounds_loop_end = (-1), .bounds_span_start = (-1), .bounds_span_end = (-1), .len_hoist_span_start = (-1), .len_hoist_span_end = (-1), .len_hoist_id = AST_NONE, .bounds_hi_val = (-1), .bounds_hi_body = AST_NONE, .root = AST_NONE, .na_clone = 0, .deploy_blocks = 0, .sret = 0, .sig_head = NULL, .sig_next = NULL, .sig_off = NULL, .sig_mask = 0, .once_id = { [0 ... (64) - 1] = (0) }, .once_ptr = { [0 ... (64) - 1] = (0) }, .once_to = { [0 ... (64) - 1] = (0) }, .once_n = 0, .wide_lit = 0, .own_macros = 0, .cc_mark = NULL, .cc_owner = NULL };
+  return *__flowc_sret;
+}
+
+void flowc_cgen_putc(CgenBuf* w, int32_t c) {
+  if ((w[0]).err != 0) {
+  return;
+}
+  if ((w[0]).len >= (w[0]).cap) {
+  (w[0]).err = 1;
+  return;
+}
+  (w[0]).out[(w[0]).len] = c;
+  (w[0]).len = ((w[0]).len + 1);
+}
+
+void flowc_cgen_puts(CgenBuf* w, const char* s) {
+  uint8_t* p = (uint8_t*)(s);
+  int32_t n = (int32_t)(strlen(s));
+  int32_t i = 0;
+  for (; i < (n); i = i + 1) {
+  flowc_cgen_putc(w, p[i]);
+}
+}
+
+void flowc_cgen_put_span(CgenBuf* w, uint8_t* src, int32_t start, int32_t end) {
+  int32_t i = start;
+  for (; i < (end); i = i + 1) {
+  flowc_cgen_putc(w, src[i]);
+}
+}
+
+void flowc_cgen_put_i32(CgenBuf* w, int32_t val) {
+  int32_t v = val;
+  if (v < 0) {
+  flowc_cgen_putc(w, 45);
+  v = (0 - v);
+}
+  if (v == 0) {
+  flowc_cgen_putc(w, 48);
+  return;
+}
+  uint8_t digits[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+  flow_mem_note_stack(sizeof(digits));
+  int32_t n = 0;
+  while (v > 0) {
+  digits[n] = ((v % 10) + 48);
+  v = (v / 10);
+  n = (n + 1);
+}
+  int32_t i = n;
+  while (i > 0) {
+  i = (i - 1);
+  flowc_cgen_putc(w, digits[i]);
+}
+}
+
+
+void flowc_cgen_emit_mem_profile(CgenBuf* w);
+void flowc_c_runtime(CgenBuf* w);
+void flowc_cgen_emit_mem_profile(CgenBuf* w) {
+  flowc_cgen_puts(w, "#if defined(_WIN32)\n#include <windows.h>\n#include <psapi.h>\n#undef cdecl\n#else\n#include <sys/resource.h>\n#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_MEM_PROFILE\n#define FLOWC_MEM_PROFILE\n");
+  flowc_cgen_puts(w, "static int flow_mem_profile_on = 0;\n");
+  flowc_cgen_puts(w, "static int flow_mem_inited = 0;\n");
+  flowc_cgen_puts(w, "static int flow_mem_off = 0;\n");
+  flowc_cgen_puts(w, "static int flow_mem_report_set = 0;\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_alloc_count = 0ULL;\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_alloc_bytes = 0ULL;\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_temp_bytes = 0ULL;\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_copy_bytes = 0ULL;\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_copy_count = 0ULL;\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_stack_bytes = 0ULL;\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_arena_bytes = 0ULL;\n");
+  flowc_cgen_puts(w, "static long long flow_mem_live_bytes = 0;\n");
+  flowc_cgen_puts(w, "static long long flow_mem_peak_live = 0;\n");
+  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_HEAP 0\n");
+  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_TEMP 1\n");
+  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_CONCAT 2\n");
+  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_SORT 3\n");
+  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_ARRAY 4\n");
+  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_COPY 5\n");
+  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_STACK 6\n");
+  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_ARENA 7\n");
+  flowc_cgen_puts(w, "#define FLOW_MEM_NSITE 8\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_site_bytes[FLOW_MEM_NSITE];\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_site_count[FLOW_MEM_NSITE];\n");
+  flowc_cgen_puts(w, "static const char* flow_mem_site_nm[FLOW_MEM_NSITE] = {\n");
+  flowc_cgen_puts(w, "  \"heap\", \"temp\", \"concat\", \"sort\", \"array\", \"copy\", \"stack\", \"arena\"\n};\n");
+  flowc_cgen_puts(w, "#define FLOW_MEM_MAP 4096\n");
+  flowc_cgen_puts(w, "static void* flow_mem_ptrs[FLOW_MEM_MAP];\n");
+  flowc_cgen_puts(w, "static size_t flow_mem_sz[FLOW_MEM_MAP];\n");
+  flowc_cgen_puts(w, "static unsigned char flow_mem_st[FLOW_MEM_MAP];\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_map_used = 0ULL;\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_map_overflow = 0ULL;\n");
+  flowc_cgen_puts(w, "#define FLOW_MEM_SRC 128\n");
+  flowc_cgen_puts(w, "static const char* flow_mem_src_file[FLOW_MEM_SRC];\n");
+  flowc_cgen_puts(w, "static unsigned char flow_mem_src_st[FLOW_MEM_SRC];\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_src_bytes[FLOW_MEM_SRC];\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_src_count[FLOW_MEM_SRC];\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_src_used = 0ULL;\n");
+  flowc_cgen_puts(w, "static unsigned long long flow_mem_src_overflow = 0ULL;\n");
+  flowc_cgen_puts(w, "static inline unsigned flow_mem_hash(void* p) {\n");
+  flowc_cgen_puts(w, "  unsigned long long x = (unsigned long long)(uintptr_t)p;\n");
+  flowc_cgen_puts(w, "  x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33;\n");
+  flowc_cgen_puts(w, "  return (unsigned)x & (FLOW_MEM_MAP - 1);\n}\n");
+  flowc_cgen_puts(w, "static inline void flow_mem_map_put(void* p, size_t n) {\n");
+  flowc_cgen_puts(w, "  unsigned h, i; if (!flow_mem_profile_on || p == 0) return;\n");
+  flowc_cgen_puts(w, "  h = flow_mem_hash(p);\n");
+  flowc_cgen_puts(w, "  for (i = 0; i < FLOW_MEM_MAP; i++) {\n");
+  flowc_cgen_puts(w, "    unsigned k = (h + i) & (FLOW_MEM_MAP - 1);\n");
+  flowc_cgen_puts(w, "    if (flow_mem_st[k] != 1) {\n");
+  flowc_cgen_puts(w, "      flow_mem_ptrs[k] = p; flow_mem_sz[k] = n; flow_mem_st[k] = 1;\n");
+  flowc_cgen_puts(w, "      flow_mem_map_used++; return;\n");
+  flowc_cgen_puts(w, "    }\n  }\n");
+  flowc_cgen_puts(w, "  flow_mem_map_overflow++;\n}\n");
+  flowc_cgen_puts(w, "static inline size_t flow_mem_map_take(void* p) {\n");
+  flowc_cgen_puts(w, "  unsigned h, i; if (!flow_mem_profile_on || p == 0) return 0;\n");
+  flowc_cgen_puts(w, "  h = flow_mem_hash(p);\n");
+  flowc_cgen_puts(w, "  for (i = 0; i < FLOW_MEM_MAP; i++) {\n");
+  flowc_cgen_puts(w, "    unsigned k = (h + i) & (FLOW_MEM_MAP - 1);\n");
+  flowc_cgen_puts(w, "    if (flow_mem_st[k] == 0) return 0;\n");
+  flowc_cgen_puts(w, "    if (flow_mem_st[k] == 1 && flow_mem_ptrs[k] == p) {\n");
+  flowc_cgen_puts(w, "      size_t n = flow_mem_sz[k]; flow_mem_ptrs[k] = 0; flow_mem_st[k] = 2;\n");
+  flowc_cgen_puts(w, "      if (flow_mem_map_used) flow_mem_map_used--; return n;\n");
+  flowc_cgen_puts(w, "    }\n  }\n");
+  flowc_cgen_puts(w, "  return 0;\n}\n");
+  flowc_cgen_puts(w, "static inline unsigned flow_mem_src_hash(const char* f) {\n");
+  flowc_cgen_puts(w, "  unsigned long long x = 1ULL;\n");
+  flowc_cgen_puts(w, "  const unsigned char* p = (const unsigned char*)f;\n");
+  flowc_cgen_puts(w, "  while (p && p[0]) { x = x * 131ULL + (unsigned long long)p[0]; p++; }\n");
+  flowc_cgen_puts(w, "  x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33;\n");
+  flowc_cgen_puts(w, "  return (unsigned)x & (FLOW_MEM_SRC - 1);\n}\n");
+  flowc_cgen_puts(w, "static inline void flow_mem_note_src(const char* file, size_t n) {\n");
+  flowc_cgen_puts(w, "  unsigned h, i; if (!flow_mem_profile_on || file == 0 || file[0] == 0) return;\n");
+  flowc_cgen_puts(w, "  h = flow_mem_src_hash(file);\n");
+  flowc_cgen_puts(w, "  for (i = 0; i < FLOW_MEM_SRC; i++) {\n");
+  flowc_cgen_puts(w, "    unsigned k = (h + i) & (FLOW_MEM_SRC - 1);\n");
+  flowc_cgen_puts(w, "    if (flow_mem_src_st[k] == 0) {\n");
+  flowc_cgen_puts(w, "      flow_mem_src_file[k] = file; flow_mem_src_st[k] = 1;\n");
+  flowc_cgen_puts(w, "      flow_mem_src_count[k] = 1ULL; flow_mem_src_bytes[k] = (unsigned long long)n;\n");
+  flowc_cgen_puts(w, "      flow_mem_src_used++; return;\n");
+  flowc_cgen_puts(w, "    }\n");
+  flowc_cgen_puts(w, "    if (strcmp(flow_mem_src_file[k], file) == 0) {\n");
+  flowc_cgen_puts(w, "      flow_mem_src_count[k]++; flow_mem_src_bytes[k] += (unsigned long long)n; return;\n");
+  flowc_cgen_puts(w, "    }\n  }\n");
+  flowc_cgen_puts(w, "  flow_mem_src_overflow++;\n}\n");
+  flowc_cgen_puts(w, "static void flow_mem_profile_init(void);\n");
+  flowc_cgen_puts(w, "static inline void flow_mem_note_site(int site, size_t n) {\n");
+  flowc_cgen_puts(w, "  if (flow_mem_off) return;\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_profile_on || site < 0 || site >= FLOW_MEM_NSITE) return;\n");
+  flowc_cgen_puts(w, "  flow_mem_site_count[site]++; flow_mem_site_bytes[site] += (unsigned long long)n;\n}\n");
+  flowc_cgen_puts(w, "static inline void flow_mem_note_alloc(size_t n) {\n");
+  flowc_cgen_puts(w, "  if (flow_mem_off) return;\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
+  flowc_cgen_puts(w, "  flow_mem_alloc_count++; flow_mem_alloc_bytes += (unsigned long long)n;\n");
+  flowc_cgen_puts(w, "  flow_mem_live_bytes += (long long)n;\n");
+  flowc_cgen_puts(w, "  if (flow_mem_live_bytes > flow_mem_peak_live) flow_mem_peak_live = flow_mem_live_bytes;\n");
+  flowc_cgen_puts(w, "  flow_mem_note_site(FLOW_MEM_SITE_HEAP, n);\n}\n");
+  flowc_cgen_puts(w, "static inline void flow_mem_note_free(size_t n) {\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
+  flowc_cgen_puts(w, "  flow_mem_live_bytes -= (long long)n; if (flow_mem_live_bytes < 0) flow_mem_live_bytes = 0;\n}\n");
+  flowc_cgen_puts(w, "static inline void flow_mem_note_temp(size_t n) {\n");
+  flowc_cgen_puts(w, "  if (flow_mem_off) return;\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
+  flowc_cgen_puts(w, "  flow_mem_temp_bytes += (unsigned long long)n;\n");
+  flowc_cgen_puts(w, "  flow_mem_note_site(FLOW_MEM_SITE_TEMP, n);\n}\n");
+  flowc_cgen_puts(w, "static inline void flow_mem_note_copy(size_t n) {\n");
+  flowc_cgen_puts(w, "  if (n <= 64 || flow_mem_off) return;\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
+  flowc_cgen_puts(w, "  flow_mem_copy_count++; flow_mem_copy_bytes += (unsigned long long)n;\n");
+  flowc_cgen_puts(w, "  flow_mem_note_site(FLOW_MEM_SITE_COPY, n);\n}\n");
+  flowc_cgen_puts(w, "static inline void flow_mem_note_copy_site(int site, size_t n) {\n");
+  flowc_cgen_puts(w, "  if (flow_mem_off) return;\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
+  flowc_cgen_puts(w, "  flow_mem_copy_count++; flow_mem_copy_bytes += (unsigned long long)n;\n");
+  flowc_cgen_puts(w, "  flow_mem_note_site(site, n);\n}\n");
+  flowc_cgen_puts(w, "static inline void flow_mem_note_stack(size_t n) {\n");
+  flowc_cgen_puts(w, "  if (flow_mem_off) return;\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
+  flowc_cgen_puts(w, "  flow_mem_stack_bytes += (unsigned long long)n;\n");
+  flowc_cgen_puts(w, "  flow_mem_note_site(FLOW_MEM_SITE_STACK, n);\n}\n");
+  flowc_cgen_puts(w, "static inline void flow_mem_note_arena(size_t n) {\n");
+  flowc_cgen_puts(w, "  if (flow_mem_off) return;\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
+  flowc_cgen_puts(w, "  flow_mem_arena_bytes += (unsigned long long)n;\n");
+  flowc_cgen_puts(w, "  flow_mem_note_site(FLOW_MEM_SITE_ARENA, n);\n}\n");
+  flowc_cgen_puts(w, "static inline void* flow_mem_malloc_at(size_t n, const char* file) {\n");
+  flowc_cgen_puts(w, "  void* p = malloc(n); if (p) { flow_mem_note_alloc(n); flow_mem_map_put(p, n); flow_mem_note_src(file, n); } return p;\n}\n");
+  flowc_cgen_puts(w, "static inline void* flow_mem_malloc(size_t n) {\n");
+  flowc_cgen_puts(w, "  return flow_mem_malloc_at(n, 0);\n}\n");
+  flowc_cgen_puts(w, "static inline void* flow_mem_calloc_at(size_t c, size_t s, const char* file) {\n");
+  flowc_cgen_puts(w, "  void* p = calloc(c, s); if (p) { size_t n = c * s; flow_mem_note_alloc(n); flow_mem_map_put(p, n); flow_mem_note_src(file, n); } return p;\n}\n");
+  flowc_cgen_puts(w, "static inline void* flow_mem_calloc(size_t c, size_t s) {\n");
+  flowc_cgen_puts(w, "  return flow_mem_calloc_at(c, s, 0);\n}\n");
+  flowc_cgen_puts(w, "static inline void* flow_mem_realloc_at(void* p, size_t n, const char* file) {\n");
+  flowc_cgen_puts(w, "  size_t old = flow_mem_map_take(p); void* q = realloc(p, n);\n");
+  flowc_cgen_puts(w, "  if (q) { if (old) flow_mem_note_free(old); flow_mem_note_alloc(n); flow_mem_map_put(q, n); flow_mem_note_src(file, n); }\n");
+  flowc_cgen_puts(w, "  else if (old) flow_mem_map_put(p, old); return q;\n}\n");
+  flowc_cgen_puts(w, "static inline void* flow_mem_realloc(void* p, size_t n) {\n");
+  flowc_cgen_puts(w, "  return flow_mem_realloc_at(p, n, 0);\n}\n");
+  flowc_cgen_puts(w, "static inline void flow_mem_free(void* p) {\n");
+  flowc_cgen_puts(w, "  size_t n; if (p == 0) return; n = flow_mem_map_take(p); if (n) flow_mem_note_free(n); free(p);\n}\n");
+  flowc_cgen_puts(w, "static inline void* flow_mem_memcpy_site(void* d, const void* s, size_t n, int site) {\n");
+  flowc_cgen_puts(w, "  if (flow_mem_off) return memcpy(d, s, n);\n");
+  flowc_cgen_puts(w, "  flow_mem_note_copy_site(site, n); return memcpy(d, s, n);\n}\n");
+  flowc_cgen_puts(w, "static inline void* flow_mem_memcpy_at(void* d, const void* s, size_t n, const char* file) {\n");
+  flowc_cgen_puts(w, "  if (flow_mem_off) return memcpy(d, s, n);\n");
+  flowc_cgen_puts(w, "  flow_mem_note_copy_site(FLOW_MEM_SITE_COPY, n); flow_mem_note_src(file, n); return memcpy(d, s, n);\n}\n");
+  flowc_cgen_puts(w, "static inline void* flow_mem_memcpy(void* d, const void* s, size_t n) {\n");
+  flowc_cgen_puts(w, "  return flow_mem_memcpy_site(d, s, n, FLOW_MEM_SITE_COPY);\n}\n");
+  flowc_cgen_puts(w, "static void flow_mem_report(void) {\n");
+  flowc_cgen_puts(w, "  FILE* fp; const char* path; long long peak_rss_kb; int si;\n");
+  flowc_cgen_puts(w, "  unsigned long long promo;\n");
+  flowc_cgen_puts(w, "  int sj;\n");
+  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
+  flowc_cgen_puts(w, "  peak_rss_kb = 0;\n#if defined(_WIN32)\n");
+  flowc_cgen_puts(w, "  PROCESS_MEMORY_COUNTERS counters;\n");
+  flowc_cgen_puts(w, "  if (K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {\n");
+  flowc_cgen_puts(w, "    peak_rss_kb = (long long)(counters.PeakWorkingSetSize / 1024);\n  }\n#else\n");
+  flowc_cgen_puts(w, "  struct rusage ru; if (getrusage(0, &ru) == 0) {\n");
+  flowc_cgen_puts(w, "#if defined(__APPLE__)\n");
+  flowc_cgen_puts(w, "    peak_rss_kb = (long long)ru.ru_maxrss / 1024;\n");
+  flowc_cgen_puts(w, "#else\n");
+  flowc_cgen_puts(w, "    peak_rss_kb = (long long)ru.ru_maxrss;\n");
+  flowc_cgen_puts(w, "#endif\n  }\n#endif\n");
+  flowc_cgen_puts(w, "  promo = flow_mem_stack_bytes + flow_mem_arena_bytes;\n");
+  flowc_cgen_puts(w, "  path = getenv(\"FLOW_MEM_PROFILE_OUT\"); fp = stderr;\n");
+  flowc_cgen_puts(w, "  if (path != 0 && path[0] != 0) { FILE* out = fopen(path, \"w\"); if (out) fp = out; }\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"\\n=== Flow memory profile (#740) ===\\n\");\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"heap allocations      : %llu\\n\", flow_mem_alloc_count);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"heap bytes requested  : %llu\\n\", flow_mem_alloc_bytes);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"peak live heap (bytes): %lld\\n\", flow_mem_peak_live);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"peak RSS (kB)         : %lld\\n\", peak_rss_kb);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"temp lifetime bytes   : %llu\\n\", flow_mem_temp_bytes);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"copy volume (bytes)   : %llu\\n\", flow_mem_copy_bytes);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"copy operations       : %llu\\n\", flow_mem_copy_count);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"stack/arena promotion : %llu\\n\", promo);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"  stack bytes         : %llu\\n\", flow_mem_stack_bytes);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"  arena bytes         : %llu\\n\", flow_mem_arena_bytes);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"live map used         : %llu / %d\\n\", flow_mem_map_used, FLOW_MEM_MAP);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"live map overflow     : %llu\\n\", flow_mem_map_overflow);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"source sites          : %llu / %d\\n\", flow_mem_src_used, FLOW_MEM_SRC);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"source map overflow   : %llu\\n\", flow_mem_src_overflow);\n");
+  flowc_cgen_puts(w, "  for (sj = 0; sj < FLOW_MEM_SRC; sj++) {\n");
+  flowc_cgen_puts(w, "    if (flow_mem_src_st[sj] == 1) {\n");
+  flowc_cgen_puts(w, "      fprintf(fp, \"  %s : %llu bytes in %llu events\\n\", flow_mem_src_file[sj], flow_mem_src_bytes[sj], flow_mem_src_count[sj]);\n");
+  flowc_cgen_puts(w, "    }\n  }\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"copy volume by site   :\\n\");\n");
+  flowc_cgen_puts(w, "  for (si = 0; si < FLOW_MEM_NSITE; si++) {\n");
+  flowc_cgen_puts(w, "    fprintf(fp, \"  %-6s : %llu bytes in %llu events\\n\", flow_mem_site_nm[si], flow_mem_site_bytes[si], flow_mem_site_count[si]);\n");
+  flowc_cgen_puts(w, "  }\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"==================================\\n\");\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"allocations: %llu\\n\", flow_mem_alloc_count);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"heap_bytes: %llu\\n\", flow_mem_alloc_bytes);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"peak_live_heap: %lld\\n\", flow_mem_peak_live);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"peak_rss_kb: %lld\\n\", peak_rss_kb);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"temp_bytes: %llu\\n\", flow_mem_temp_bytes);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"copies: %llu\\n\", flow_mem_copy_bytes);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"copy_count: %llu\\n\", flow_mem_copy_count);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"stack_bytes: %llu\\n\", flow_mem_stack_bytes);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"arena_bytes: %llu\\n\", flow_mem_arena_bytes);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"promotion_bytes: %llu\\n\", promo);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"live_map_used: %llu\\n\", flow_mem_map_used);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"live_map_overflow: %llu\\n\", flow_mem_map_overflow);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"site_heap: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_HEAP]);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"site_temp: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_TEMP]);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"site_concat: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_CONCAT]);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"site_sort: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_SORT]);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"site_array: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_ARRAY]);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"site_copy: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_COPY]);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"site_stack: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_STACK]);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"site_arena: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_ARENA]);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"src_map_used: %llu\\n\", flow_mem_src_used);\n");
+  flowc_cgen_puts(w, "  fprintf(fp, \"src_map_overflow: %llu\\n\", flow_mem_src_overflow);\n");
+  flowc_cgen_puts(w, "  for (sj = 0; sj < FLOW_MEM_SRC; sj++) {\n");
+  flowc_cgen_puts(w, "    if (flow_mem_src_st[sj] == 1) {\n");
+  flowc_cgen_puts(w, "      fprintf(fp, \"src: %s:%llu\\n\", flow_mem_src_file[sj], flow_mem_src_bytes[sj]);\n");
+  flowc_cgen_puts(w, "    }\n  }\n");
+  flowc_cgen_puts(w, "  if (fp != stderr) fclose(fp);\n}\n");
+  flowc_cgen_puts(w, "static void flow_mem_profile_init(void) {\n");
+  flowc_cgen_puts(w, "  const char* e; if (flow_mem_inited) return; flow_mem_inited = 1;\n");
+  flowc_cgen_puts(w, "  e = getenv(\"FLOW_MEM_PROFILE\");\n");
+  flowc_cgen_puts(w, "  flow_mem_profile_on = (e != 0 && e[0] != 0 && !(e[0] == '0' && e[1] == 0));\n");
+  flowc_cgen_puts(w, "  flow_mem_off = !flow_mem_profile_on;\n");
+  flowc_cgen_puts(w, "  if (flow_mem_profile_on && !flow_mem_report_set) { flow_mem_report_set = 1; atexit(flow_mem_report); }\n}\n");
+  flowc_cgen_puts(w, "#endif\n");
+}
+
+void flowc_c_runtime(CgenBuf* w) {
+  flowc_cgen_puts(w, "#include <stdint.h>\n");
+  flowc_cgen_puts(w, "#include <stdbool.h>\n");
+  flowc_cgen_puts(w, "#include <stdlib.h>\n");
+  flowc_cgen_puts(w, "#include <stdio.h>\n");
+  flowc_cgen_puts(w, "#include <string.h>\n");
+  flowc_cgen_puts(w, "#include <stdarg.h>\n");
+  flowc_cgen_puts(w, "#include <math.h>\n");
+  flowc_cgen_puts(w, "#include <complex.h>\n");
+  flowc_cgen_puts(w, "#undef I\n");
+  flowc_cgen_puts(w, "#undef linux\n");
+  flowc_cgen_puts(w, "#undef unix\n");
+  flowc_cgen_puts(w, "#undef i386\n");
+  flowc_cgen_puts(w, "#include <time.h>\n");
+  flowc_cgen_puts(w, "#if defined(__SSE2__) || defined(__AVX__) || defined(__AVX2__) || defined(__ARM_NEON) || defined(__aarch64__)\n");
+  flowc_cgen_puts(w, "typedef float flowc_v4f32 __attribute__((vector_size(16)));\n");
+  flowc_cgen_puts(w, "typedef double flowc_v2f64 __attribute__((vector_size(16)));\n");
+  flowc_cgen_puts(w, "#define FLOWC_HAS_V128 1\n");
+  flowc_cgen_puts(w, "#else\n");
+  flowc_cgen_puts(w, "#define FLOWC_HAS_V128 0\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#pragma clang diagnostic ignored \"-Wint-conversion\"\n");
+  flowc_cgen_puts(w, "#pragma clang diagnostic ignored \"-Wincompatible-pointer-types\"\n");
+  flowc_cgen_puts(w, "#if defined(__GNUC__) && !defined(__clang__)\n");
+  flowc_cgen_puts(w, "#pragma GCC diagnostic ignored \"-Wint-conversion\"\n");
+  flowc_cgen_puts(w, "#pragma GCC diagnostic ignored \"-Wincompatible-pointer-types\"\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "typedef float complex c64;\n");
+  flowc_cgen_puts(w, "typedef double complex c128;\n");
+  flowc_cgen_putc(w, 10);
+  flowc_cgen_emit_mem_profile(w);
+  flowc_cgen_puts(w, "static inline const char* __flowc_str_concat(const char* a, const char* b) {\n");
+  flowc_cgen_puts(w, "  size_t la; size_t lb; char* r;\n");
+  flowc_cgen_puts(w, "  if (a == 0) { a = \"\"; }\n");
+  flowc_cgen_puts(w, "  if (b == 0) { b = \"\"; }\n");
+  flowc_cgen_puts(w, "  la = strlen(a); lb = strlen(b);\n");
+  flowc_cgen_puts(w, "  r = (char*)flow_mem_malloc(la + lb + 1);\n");
+  flowc_cgen_puts(w, "  if (r == 0) { return \"\"; }\n");
+  flowc_cgen_puts(w, "  flow_mem_note_temp(la + lb + 1); flow_mem_note_copy_site(FLOW_MEM_SITE_CONCAT, la + lb);\n");
+  flowc_cgen_puts(w, "  memcpy(r, a, la); memcpy(r + la, b, lb); r[la + lb] = 0;\n");
+  flowc_cgen_puts(w, "  return r;\n");
+  flowc_cgen_puts(w, "}\n");
+  flowc_cgen_putc(w, 10);
+  flowc_cgen_puts(w, "__attribute__((unused, always_inline)) static inline const char* __flowc_str_concatn_into(char* local, size_t cap, int n, const char* const* parts) {\n");
+  flowc_cgen_puts(w, "  size_t lens[32]; size_t total = 0; int i; const char* s; char* r; size_t off; size_t l;\n");
+  flowc_cgen_puts(w, "  if (n < 0 || n > 32) { return \"\"; }\n");
+  flowc_cgen_puts(w, "  for (i = 0; i < n; i++) { s = parts[i]; l = s != 0 ? strlen(s) : 0; lens[i] = l; total += l; }\n");
+  flowc_cgen_puts(w, "  if (local != 0 && total < cap) { r = local; } else { r = (char*)flow_mem_malloc(total + 1); if (r == 0) { return \"\"; } flow_mem_note_temp(total + 1); }\n");
+  flowc_cgen_puts(w, "  flow_mem_note_copy_site(FLOW_MEM_SITE_CONCAT, total); off = 0;\n");
+  flowc_cgen_puts(w, "  for (i = 0; i < n; i++) { l = lens[i]; if (l != 0) { memcpy(r + off, parts[i], l); off += l; } }\n");
+  flowc_cgen_puts(w, "  r[off] = 0; return r;\n");
+  flowc_cgen_puts(w, "}\n");
+  flowc_cgen_putc(w, 10);
+  flowc_cgen_puts(w, "__attribute__((unused)) static const char* __flowc_str_concatn(int n, ...) {\n");
+  flowc_cgen_puts(w, "  va_list ap; size_t total = 0; int i; const char* s; char* r; size_t off; size_t l;\n");
+  flowc_cgen_puts(w, "  va_start(ap, n);\n");
+  flowc_cgen_puts(w, "  for (i = 0; i < n; i++) { s = va_arg(ap, const char*); if (s != 0) { total += strlen(s); } }\n");
+  flowc_cgen_puts(w, "  va_end(ap);\n");
+  flowc_cgen_puts(w, "  r = (char*)flow_mem_malloc(total + 1);\n");
+  flowc_cgen_puts(w, "  if (r == 0) { return \"\"; }\n");
+  flowc_cgen_puts(w, "  flow_mem_note_temp(total + 1); flow_mem_note_copy_site(FLOW_MEM_SITE_CONCAT, total);\n");
+  flowc_cgen_puts(w, "  off = 0;\n");
+  flowc_cgen_puts(w, "  va_start(ap, n);\n");
+  flowc_cgen_puts(w, "  for (i = 0; i < n; i++) {\n");
+  flowc_cgen_puts(w, "    s = va_arg(ap, const char*);\n");
+  flowc_cgen_puts(w, "    if (s != 0) { l = strlen(s); if (l != 0) { memcpy(r + off, s, l); off += l; } }\n");
+  flowc_cgen_puts(w, "  }\n");
+  flowc_cgen_puts(w, "  va_end(ap);\n");
+  flowc_cgen_puts(w, "  r[off] = 0;\n");
+  flowc_cgen_puts(w, "  return r;\n");
+  flowc_cgen_puts(w, "}\n");
+  flowc_cgen_putc(w, 10);
+  flowc_cgen_puts(w, "static inline int __flowc_str_eq(const char* a, const char* b) {\n");
+  flowc_cgen_puts(w, "  if (a == b) { return 1; }\n");
+  flowc_cgen_puts(w, "  if (a == 0 || b == 0) { return 0; }\n");
+  flowc_cgen_puts(w, "  return strcmp(a, b) == 0;\n");
+  flowc_cgen_puts(w, "}\n");
+  flowc_cgen_putc(w, 10);
+  flowc_cgen_puts(w, "static inline int64_t __flowc_range_count(int64_t s, int64_t e, int64_t d) {\n");
+  flowc_cgen_puts(w, "  if (d > 0 && e > s) { return (e - s + d - 1) / d; }\n");
+  flowc_cgen_puts(w, "  if (d < 0 && e < s) { return (s - e - d - 1) / (0 - d); }\n");
+  flowc_cgen_puts(w, "  return 0;\n");
+  flowc_cgen_puts(w, "}\n");
+  flowc_cgen_puts(w, "static inline int64_t __flowc_range_sum(int64_t s, int64_t e, int64_t d) {\n");
+  flowc_cgen_puts(w, "  int64_t n = __flowc_range_count(s, e, d);\n");
+  flowc_cgen_puts(w, "  return n * s + d * ((n * (n - 1)) / 2);\n");
+  flowc_cgen_puts(w, "}\n");
+  flowc_cgen_puts(w, "static inline int64_t __flowc_floordiv(int64_t a, int64_t b) {\n");
+  flowc_cgen_puts(w, "  int64_t q = a / b; if ((a % b != 0) && ((a < 0) != (b < 0))) { q = q - 1; } return q;\n");
+  flowc_cgen_puts(w, "}\n");
+  flowc_cgen_puts(w, "static inline int64_t __flowc_range_sum_isect(int64_t s1, int64_t e1, int64_t d1, int64_t s2, int64_t e2, int64_t d2) {\n");
+  flowc_cgen_puts(w, "  int64_t n1 = __flowc_range_count(s1, e1, d1); int64_t n2 = __flowc_range_count(s2, e2, d2);\n");
+  flowc_cgen_puts(w, "  if (n1 == 0 || n2 == 0) { return 0; }\n");
+  flowc_cgen_puts(w, "  int64_t p1 = d1 < 0 ? 0 - d1 : d1; int64_t p2 = d2 < 0 ? 0 - d2 : d2;\n");
+  flowc_cgen_puts(w, "  int64_t lo1 = d1 > 0 ? s1 : s1 + d1 * (n1 - 1); int64_t lo2 = d2 > 0 ? s2 : s2 + d2 * (n2 - 1);\n");
+  flowc_cgen_puts(w, "  int64_t hi1 = lo1 + p1 * (n1 - 1); int64_t hi2 = lo2 + p2 * (n2 - 1);\n");
+  flowc_cgen_puts(w, "  int64_t a = p1; int64_t b = p2; int64_t x0 = 1; int64_t x1 = 0;\n");
+  flowc_cgen_puts(w, "  while (b != 0) { int64_t q = a / b; int64_t t = a - q * b; a = b; b = t; t = x0 - q * x1; x0 = x1; x1 = t; }\n");
+  flowc_cgen_puts(w, "  int64_t g = a; int64_t diff = lo2 - lo1;\n");
+  flowc_cgen_puts(w, "  if (diff % g != 0) { return 0; }\n");
+  flowc_cgen_puts(w, "  int64_t m = p2 / g; int64_t lcm = p1 * m;\n");
+  flowc_cgen_puts(w, "  int64_t t = (int64_t)(((__int128)(diff / g) * (__int128)x0) % (__int128)m); if (t < 0) { t = t + m; }\n");
+  flowc_cgen_puts(w, "  int64_t x = lo1 + p1 * t;\n");
+  flowc_cgen_puts(w, "  int64_t lower = lo1 > lo2 ? lo1 : lo2; int64_t upper = hi1 < hi2 ? hi1 : hi2;\n");
+  flowc_cgen_puts(w, "  if (lower > upper) { return 0; }\n");
+  flowc_cgen_puts(w, "  int64_t first = x - __flowc_floordiv(x - lower, lcm) * lcm;\n");
+  flowc_cgen_puts(w, "  if (first > upper) { return 0; }\n");
+  flowc_cgen_puts(w, "  int64_t cnt = (upper - first) / lcm + 1;\n");
+  flowc_cgen_puts(w, "  return cnt * first + lcm * ((cnt * (cnt - 1)) / 2);\n");
+  flowc_cgen_puts(w, "}\n");
+  flowc_cgen_puts(w, "static inline int64_t __flowc_range_sum_union(int64_t s1, int64_t e1, int64_t d1, int64_t s2, int64_t e2, int64_t d2) {\n");
+  flowc_cgen_puts(w, "  return __flowc_range_sum(s1, e1, d1) + __flowc_range_sum(s2, e2, d2) - __flowc_range_sum_isect(s1, e1, d1, s2, e2, d2);\n");
+  flowc_cgen_puts(w, "}\n");
+  flowc_cgen_puts(w, "static inline const char* __flowc_str_of_i64(int64_t v) {\n");
+  flowc_cgen_puts(w, "  char* r = (char*)flow_mem_malloc(32); if (r == 0) { return \"\"; }\n");
+  flowc_cgen_puts(w, "  flow_mem_note_temp(32); snprintf(r, 32, \"%lld\", (long long)v); return r;\n");
+  flowc_cgen_puts(w, "}\n");
+  flowc_cgen_puts(w, "static inline const char* __flowc_str_of_u64(uint64_t v) {\n");
+  flowc_cgen_puts(w, "  char* r = (char*)flow_mem_malloc(32); if (r == 0) { return \"\"; }\n");
+  flowc_cgen_puts(w, "  flow_mem_note_temp(32); snprintf(r, 32, \"%llu\", (unsigned long long)v); return r;\n");
+  flowc_cgen_puts(w, "}\n");
+  flowc_cgen_puts(w, "static inline const char* __flowc_str_of_f64(double v) {\n");
+  flowc_cgen_puts(w, "  char* r = (char*)flow_mem_malloc(64); if (r == 0) { return \"\"; }\n");
+  flowc_cgen_puts(w, "  flow_mem_note_temp(64); snprintf(r, 64, \"%f\", v); return r;\n");
+  flowc_cgen_puts(w, "}\n");
+  flowc_cgen_puts(w, "static inline const char* __flowc_str_of_bool(int v) { return v ? \"true\" : \"false\"; }\n");
+  flowc_cgen_puts(w, "static inline const char* __flowc_str_as_is(const void* v) { return (const char*)v; }\n");
+  flowc_cgen_puts(w, "#define __flowc_str_any(x) _Generic((x), _Bool: __flowc_str_of_bool, char: __flowc_str_of_i64, signed char: __flowc_str_of_i64, unsigned char: __flowc_str_of_i64, short: __flowc_str_of_i64, unsigned short: __flowc_str_of_i64, int: __flowc_str_of_i64, long: __flowc_str_of_i64, long long: __flowc_str_of_i64, unsigned int: __flowc_str_of_u64, unsigned long: __flowc_str_of_u64, unsigned long long: __flowc_str_of_u64, float: __flowc_str_of_f64, double: __flowc_str_of_f64, default: __flowc_str_as_is)(x)\n");
+  flowc_cgen_putc(w, 10);
+  flowc_cgen_puts(w, "#define __flow_in_arr(arr, val) __extension__ ({ \\\n");
+  flowc_cgen_puts(w, "    int _found = 0; \\\n");
+  flowc_cgen_puts(w, "    size_t _n = sizeof(arr)/sizeof((arr)[0]); \\\n");
+  flowc_cgen_puts(w, "    for (size_t _i = 0; _i < _n; _i++) { \\\n");
+  flowc_cgen_puts(w, "        if ((arr)[_i] == (val)) { _found = 1; break; } \\\n");
+  flowc_cgen_puts(w, "    } _found; })\n");
+  flowc_cgen_putc(w, 10);
+  flowc_cgen_puts(w, "#define __flow_dbg(x) (__extension__ ({ int32_t __flow_dbg_v = (x); fprintf(stderr, \"dbg: %s = %d\\n\", #x, __flow_dbg_v); __flow_dbg_v; }))\n");
+  flowc_cgen_puts(w, "#include <stdarg.h>\nstatic void __flowc_pr_i(const char* e, ...) { va_list ap; va_start(ap, e); int v = va_arg(ap, int); va_end(ap); printf(\"%d%s\", v, e); }\nstatic void __flowc_pr_l(const char* e, long long v) { printf(\"%lld%s\", v, e); }\n");
+  flowc_cgen_puts(w, "static void __flowc_pr_u(const char* e, unsigned long long v) { printf(\"%llu%s\", v, e); }\n");
+  flowc_cgen_puts(w, "static void __flowc_pr_f(const char* e, double v) { printf(\"%f%s\", v, e); }\n");
+  flowc_cgen_puts(w, "static void __flowc_pr_s(const char* e, const char* v) { printf(\"%s%s\", v, e); }\n");
+  flowc_cgen_puts(w, "static void __flowc_pr_c64(const char* e, float complex v) { printf(\"(%f + %f j)%s\", crealf(v), cimagf(v), e); }\n");
+  flowc_cgen_puts(w, "static void __flowc_pr_c128(const char* e, double complex v) { printf(\"(%f + %f j)%s\", creal(v), cimag(v), e); }\n");
+  flowc_cgen_puts(w, "#define __flowc_print_any(x, e) _Generic((x), float complex: __flowc_pr_c64, double complex: __flowc_pr_c128, float: __flowc_pr_f, double: __flowc_pr_f, char*: __flowc_pr_s, const char*: __flowc_pr_s, unsigned int: __flowc_pr_u, unsigned long: __flowc_pr_u, unsigned long long: __flowc_pr_u, long: __flowc_pr_l, long long: __flowc_pr_l, default: __flowc_pr_i)((e), (x))\n");
+  flowc_cgen_putc(w, 10);
+  flowc_cgen_puts(w, "#include <sys/stat.h>\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_HOST_IO\n#define FLOWC_HOST_IO\n");
+  flowc_cgen_puts(w, "static inline int32_t flowc_env_replace(const char* name, const char* value) {\n");
+  flowc_cgen_puts(w, "#if defined(_WIN32)\n  return _putenv_s(name, value) == 0 ? 0 : -1;\n#else\n  return setenv(name, value, 1);\n#endif\n}\n");
+  flowc_cgen_puts(w, "static inline int64_t flowc_stderr_write(const char* text, int64_t size) {\n  if (size < 0) return -1;\n  size_t written = fwrite(text, 1, (size_t)size, stderr);\n  fflush(stderr);\n  return (int64_t)written;\n}\n#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_IO_FOPEN\n#define FLOWC_IO_FOPEN\n");
+  flowc_cgen_puts(w, "static inline void* flowc_io_fopen(const char* path, const char* mode) { return fopen(path, mode); }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_IO_FCLOSE\n#define FLOWC_IO_FCLOSE\n");
+  flowc_cgen_puts(w, "static inline int32_t flowc_io_fclose(void* fp) { return fclose(fp); }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_IO_FREAD\n#define FLOWC_IO_FREAD\n");
+  flowc_cgen_puts(w, "static inline int32_t flowc_io_fread(uint8_t* buf, int32_t size, int32_t n, void* fp) { return fread(buf, size, n, fp); }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_IO_FWRITE\n#define FLOWC_IO_FWRITE\n");
+  flowc_cgen_puts(w, "static inline int32_t flowc_io_fwrite(uint8_t* buf, int32_t size, int32_t n, void* fp) { return fwrite(buf, size, n, fp); }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_IO_FSEEK\n#define FLOWC_IO_FSEEK\n");
+  flowc_cgen_puts(w, "static inline int32_t flowc_io_fseek(void* fp, int64_t offset, int32_t whence) { return fseek(fp, offset, whence); }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_IO_FTELL\n#define FLOWC_IO_FTELL\n");
+  flowc_cgen_puts(w, "static inline int64_t flowc_io_ftell(void* fp) { return ftell(fp); }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_READ_FILE\n#define FLOWC_READ_FILE\n");
+  flowc_cgen_puts(w, "static inline int32_t flowc_read_file(const char* path, uint8_t* buf, int32_t cap) { void* fp = fopen(path, \"rb\"); if (fp == 0) { return -1; } if (cap <= 0) { fclose(fp); return 0; } int32_t n = fread(buf, 1, cap, fp); fclose(fp); return n < 0 ? -1 : n; }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_WRITE_FILE\n#define FLOWC_WRITE_FILE\n");
+  flowc_cgen_puts(w, "static inline int32_t flowc_write_file(const char* path, uint8_t* buf, int32_t n) { void* fp = fopen(path, \"wb\"); if (fp == 0) { return -1; } if (n <= 0) { fclose(fp); return 0; } int32_t w = fwrite(buf, 1, n, fp); fclose(fp); return w != n ? -1 : 0; }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_IO_REMOVE\n#define FLOWC_IO_REMOVE\n");
+  flowc_cgen_puts(w, "static inline int32_t flowc_io_remove(const char* path) { return remove(path); }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_IO_MKDIR\n#define FLOWC_IO_MKDIR\n");
+  flowc_cgen_puts(w, "#if defined(_WIN32)\n#include <direct.h>\n");
+  flowc_cgen_puts(w, "static inline int32_t flowc_io_mkdir(const char* path) { return _mkdir(path); }\n#else\n");
+  flowc_cgen_puts(w, "static inline int32_t flowc_io_mkdir(const char* path) { return mkdir(path, 493); }\n");
+  flowc_cgen_puts(w, "#endif\n#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_IO_EXISTS\n#define FLOWC_IO_EXISTS\n");
+  flowc_cgen_puts(w, "static inline int32_t flowc_io_exists(const char* path) { struct stat st; return stat(path, &st) == 0 ? 1 : 0; }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_IO_FILE_SIZE\n#define FLOWC_IO_FILE_SIZE\n");
+  flowc_cgen_puts(w, "static inline int64_t flowc_io_file_size(const char* path) { void* fp = fopen(path, \"rb\"); if (fp == 0) { return -1; } fseek(fp, 0, 2); int64_t sz = ftell(fp); fclose(fp); return sz; }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_IO_POPEN_READ\n#define FLOWC_IO_POPEN_READ\n");
+  flowc_cgen_puts(w, "static inline int32_t flowc_io_popen_read(const char* cmd, uint8_t* buf, int32_t cap) { void* fp = popen(cmd, \"r\"); if (fp == 0) { return -1; } if (cap <= 0) { pclose(fp); return 0; } int32_t n = fread(buf, 1, cap, fp); pclose(fp); return n < 0 ? -1 : n; }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_IO_SYSTEM\n#define FLOWC_IO_SYSTEM\n");
+  flowc_cgen_puts(w, "static inline int32_t flowc_io_system(const char* cmd) { return system(cmd); }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_puts(w, "#ifndef FLOWC_SORT\n#define FLOWC_SORT\n");
+  flowc_cgen_puts(w, "#include <stdlib.h>\n");
+  flowc_cgen_puts(w, "static int flowc_cmp_i32(const void* a, const void* b) { int32_t x = *(const int32_t*)a; int32_t y = *(const int32_t*)b; return (x > y) - (x < y); }\n");
+  flowc_cgen_puts(w, "static int flowc_cmp_u8(const void* a, const void* b) { uint8_t x = *(const uint8_t*)a; uint8_t y = *(const uint8_t*)b; return (x > y) - (x < y); }\n");
+  flowc_cgen_puts(w, "static int flowc_cmp_f64(const void* a, const void* b) { double x = *(const double*)a; double y = *(const double*)b; int xu = (x != x), yu = (y != y); if (xu && yu) { union { double d; uint64_t u; } ux, uy; ux.d = x; uy.d = y; return (ux.u < uy.u) - (ux.u > uy.u); } if (xu) { union { double d; uint64_t u; } ux; ux.d = x; return (ux.u >> 63) ? -1 : 1; } if (yu) { union { double d; uint64_t u; } uy; uy.d = y; return (uy.u >> 63) ? 1 : -1; } if (x == y) { union { double d; uint64_t u; } ux, uy; ux.d = x; uy.d = y; return (ux.u < uy.u) - (ux.u > uy.u); } return (x > y) - (x < y); }\n");
+  flowc_cgen_puts(w, "static int flowc_cmp_f32(const void* a, const void* b) { float x = *(const float*)a; float y = *(const float*)b; if (x != x) return 1; if (y != y) return -1; return (x > y) - (x < y); }\n");
+  flowc_cgen_puts(w, "static int32_t flowc_sort_dispatch(void* a, int32_t n, int32_t sz, int32_t desc) { if (sz == 1) qsort(a, n, 1, flowc_cmp_u8); else if (sz == 4) qsort(a, n, 4, flowc_cmp_i32); else if (sz == 8) qsort(a, n, 8, flowc_cmp_f64); else qsort(a, n, sz, flowc_cmp_i32); if (desc) { int32_t i = 0, j = n - 1; while (i < j) { char tmp[8]; flow_mem_note_stack(sizeof(tmp)); flow_mem_memcpy_site(tmp, (char*)a + i * sz, sz, FLOW_MEM_SITE_SORT); flow_mem_memcpy_site((char*)a + i * sz, (char*)a + j * sz, sz, FLOW_MEM_SITE_SORT); flow_mem_memcpy_site((char*)a + j * sz, tmp, sz, FLOW_MEM_SITE_SORT); i++; j--; } } return 0; }\n");
+  flowc_cgen_puts(w, "static int32_t flowc_find_i32(int32_t* a, int32_t n, int32_t target) { for (int32_t i = 0; i < n; i++) { if (a[i] == target) return i; } return -1; }\n");
+  flowc_cgen_puts(w, "static int32_t flowc_sort_struct(void* a, int32_t n, int32_t sz, int32_t desc) { char* base = (char*)a; char* tmp = (char*)flow_mem_malloc(sz); flow_mem_note_site(FLOW_MEM_SITE_SORT, (size_t)sz); for (int32_t i = 1; i < n; i++) { flow_mem_memcpy_site(tmp, base + i * sz, sz, FLOW_MEM_SITE_SORT); int32_t j = i; while (j > 0) { int32_t cmp = *(int32_t*)(base + (j-1) * sz) - *(int32_t*)tmp; if (desc ? (cmp <= 0) : (cmp > 0)) { flow_mem_memcpy_site(base + j * sz, base + (j-1) * sz, sz, FLOW_MEM_SITE_SORT); j--; } else break; } flow_mem_memcpy_site(base + j * sz, tmp, sz, FLOW_MEM_SITE_SORT); } flow_mem_free(tmp); return 0; }\n");
+  flowc_cgen_puts(w, "#endif\n");
+  flowc_cgen_putc(w, 10);
+}
+
+
 int32_t flowc_cgen_span_is(uint8_t* src, int32_t start, int32_t end, const char* lit);
 int32_t flowc_cgen_is_libc_clash(uint8_t* src, int32_t s, int32_t e);
 int32_t flowc_cgen_is_libc_symbol(uint8_t* src, int32_t s, int32_t e);
@@ -71253,21 +71840,9 @@ static int32_t __flowc_impadapt_fir_param_named(void* _env, FirGen* g, int32_t s
 #define __FLOWC_IMP_fir_ptr_elem
 static int32_t __flowc_impadapt_fir_ptr_elem(void* _env, FirGen* g, int32_t p) { (void)_env; return fir_ptr_elem(g, p); }
 #endif
-#ifndef __FLOWC_IMP_fir_header
-#define __FLOWC_IMP_fir_header
-static int32_t __flowc_impadapt_fir_header(void* _env, FirGen* g, int32_t at, int32_t head, const char* attr) { (void)_env; return fir_header(g, at, head, attr); }
-#endif
-#ifndef __FLOWC_IMP_fir_newlines
-#define __FLOWC_IMP_fir_newlines
-static void __flowc_impadapt_fir_newlines(void* _env, FirGen* g, int32_t s, int32_t e) { (void)_env; fir_newlines(g, s, e); }
-#endif
 #ifndef __FLOWC_IMP_fir_swap
 #define __FLOWC_IMP_fir_swap
 static void __flowc_impadapt_fir_swap(void* _env, FirGen* g) { (void)_env; fir_swap(g); }
-#endif
-#ifndef __FLOWC_IMP_fir_fail
-#define __FLOWC_IMP_fir_fail
-static void __flowc_impadapt_fir_fail(void* _env, FirGen* g, int32_t at, const char* attr, const char* why) { (void)_env; fir_fail(g, at, attr, why); }
 #endif
 #ifndef __FLOWC_IMP_fir_remarks_on
 #define __FLOWC_IMP_fir_remarks_on
@@ -72432,18 +73007,6 @@ static int32_t __flowc_impadapt_fir_items(void* _env, FirGen* g, int32_t i, cons
 #ifndef __FLOWC_IMP_fir_ptr_elem
 #define __FLOWC_IMP_fir_ptr_elem
 static int32_t __flowc_impadapt_fir_ptr_elem(void* _env, FirGen* g, int32_t p) { (void)_env; return fir_ptr_elem(g, p); }
-#endif
-#ifndef __FLOWC_IMP_fir_header
-#define __FLOWC_IMP_fir_header
-static int32_t __flowc_impadapt_fir_header(void* _env, FirGen* g, int32_t at, int32_t head, const char* attr) { (void)_env; return fir_header(g, at, head, attr); }
-#endif
-#ifndef __FLOWC_IMP_fir_newlines
-#define __FLOWC_IMP_fir_newlines
-static void __flowc_impadapt_fir_newlines(void* _env, FirGen* g, int32_t s, int32_t e) { (void)_env; fir_newlines(g, s, e); }
-#endif
-#ifndef __FLOWC_IMP_fir_fail
-#define __FLOWC_IMP_fir_fail
-static void __flowc_impadapt_fir_fail(void* _env, FirGen* g, int32_t at, const char* attr, const char* why) { (void)_env; fir_fail(g, at, attr, why); }
 #endif
 #ifndef __FLOWC_IMP_fir_swap
 #define __FLOWC_IMP_fir_swap
@@ -76394,83 +76957,9 @@ int32_t flowc_overload_classify_args(AstArena arena, uint8_t* src, int32_t first
 }
 
 
-typedef struct CgenBuf CgenBuf;
 typedef struct CcSeen CcSeen;
 typedef struct CcScan CcScan;
 typedef struct CcState CcState;
-typedef struct CgenBuf {
-  uint8_t* out;
-  int32_t cap;
-  int32_t len;
-  int32_t err;
-  uint8_t* sigs;
-  int32_t sigs_len;
-  uint8_t* cembed_names;
-  int32_t* cembed_offs;
-  int32_t* cembed_lens;
-  int32_t cembed_count;
-  int32_t* cap_starts;
-  int32_t* cap_ends;
-  int32_t cap_count;
-  int32_t in_lambda;
-  int32_t* lambda_cap_lambda;
-  int32_t* lambda_cap_start;
-  int32_t* lambda_cap_end;
-  int32_t lambda_cap_count;
-  int32_t* mono_tp_starts;
-  int32_t* mono_tp_ends;
-  int32_t* mono_tp_concrete;
-  int32_t mono_ntp;
-  int32_t cur_fn;
-  int32_t* defer_ids;
-  int32_t defer_len;
-  int32_t loop_defer_base;
-  int32_t tail_fn;
-  uint8_t* eff;
-  int32_t eff_len;
-  int32_t fiber_main;
-  int32_t checks;
-  int32_t safety;
-  int32_t lval;
-  const char* dbg_file;
-  int32_t dbg_pos;
-  int32_t dbg_line;
-  int32_t* plan_order;
-  int32_t* plan_has;
-  int64_t* plan_lo;
-  int64_t* plan_hi;
-  int32_t* plan_seen;
-  int32_t explain;
-  int32_t perf_report;
-  int32_t* handle_ids;
-  int32_t handle_len;
-  int32_t bounds_loop_start;
-  int32_t bounds_loop_end;
-  int32_t bounds_span_start;
-  int32_t bounds_span_end;
-  int32_t len_hoist_span_start;
-  int32_t len_hoist_span_end;
-  int32_t len_hoist_id;
-  int32_t bounds_hi_val;
-  int32_t bounds_hi_body;
-  int32_t root;
-  int32_t na_clone;
-  int32_t deploy_blocks;
-  int32_t sret;
-  int32_t* sig_head;
-  int32_t* sig_next;
-  int32_t* sig_off;
-  int32_t sig_mask;
-  int32_t once_id[64];
-  int32_t once_ptr[64];
-  int32_t once_to[64];
-  int32_t once_n;
-  int32_t wide_lit;
-  int32_t own_macros;
-  int32_t* cc_mark;
-  int32_t* cc_owner;
-} CgenBuf;
-
 typedef struct CcSeen {
   int32_t len;
   int32_t at[1280];
@@ -76545,12 +77034,7 @@ int64_t flowc_prof_now_raw();
 void flowc_prof_add_raw(int32_t id, int64_t ns);
 int64_t flowc_cgen_prof_begin();
 void flowc_cgen_prof_end(int32_t id, int64_t start);
-CgenBuf flowc_cgen_buf_init(uint8_t* out, int32_t cap);
-void flowc_cgen_putc(CgenBuf* w, int32_t c);
 void flowc_cgen_perf_remark(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, const char* remark, const char* detail, int32_t fact);
-void flowc_cgen_puts(CgenBuf* w, const char* s);
-void flowc_cgen_put_span(CgenBuf* w, uint8_t* src, int32_t start, int32_t end);
-void flowc_cgen_put_i32(CgenBuf* w, int32_t val);
 void flowc_cgen_put_u64_hex(CgenBuf* w, uint64_t val);
 void flowc_cgen_emit_int_literal(CgenBuf* w, uint8_t* src, int32_t start, int32_t end);
 int32_t flowc_cgen_try_type(CgenBuf* w, AstArena arena, uint8_t* src, int32_t ty);
@@ -77122,7 +77606,6 @@ void flowc_cgen_emit_handle(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id
 int32_t flowc_cgen_lambda_has_caps(CgenBuf* w, int32_t lam_id);
 int32_t flowc_cgen_library_mode();
 int32_t flowc_cgen_bundle_mode();
-void flowc_cgen_emit_mem_profile(CgenBuf* w);
 int32_t flowc_cgen_is_word_memcpy(AstArena arena, uint8_t* src, int32_t id);
 int32_t flowc_cgen_emit_mem_name(CgenBuf* w, uint8_t* src, int32_t ns, int32_t ne);
 void flowc_cgen_emit_mem_loc(CgenBuf* w, uint8_t* src, int32_t pos);
@@ -77340,6 +77823,30 @@ static int32_t __flowc_impadapt_flowc_proof_erase(void* _env, AstArena arena, in
 #define __FLOWC_IMP_flowc_deploy_member_where
 static int32_t __flowc_impadapt_flowc_deploy_member_where(void* _env, AstArena arena, uint8_t* src, int32_t fn, uint8_t* out, int32_t cap) { (void)_env; return flowc_deploy_member_where(arena, src, fn, out, cap); }
 #endif
+#ifndef __FLOWC_IMP_flowc_cgen_buf_init
+#define __FLOWC_IMP_flowc_cgen_buf_init
+static CgenBuf __flowc_impadapt_flowc_cgen_buf_init(void* _env, uint8_t* out, int32_t cap) { (void)_env; return flowc_cgen_buf_init(out, cap); }
+#endif
+#ifndef __FLOWC_IMP_flowc_cgen_putc
+#define __FLOWC_IMP_flowc_cgen_putc
+static void __flowc_impadapt_flowc_cgen_putc(void* _env, CgenBuf* w, int32_t c) { (void)_env; flowc_cgen_putc(w, c); }
+#endif
+#ifndef __FLOWC_IMP_flowc_cgen_puts
+#define __FLOWC_IMP_flowc_cgen_puts
+static void __flowc_impadapt_flowc_cgen_puts(void* _env, CgenBuf* w, const char* s) { (void)_env; flowc_cgen_puts(w, s); }
+#endif
+#ifndef __FLOWC_IMP_flowc_cgen_put_span
+#define __FLOWC_IMP_flowc_cgen_put_span
+static void __flowc_impadapt_flowc_cgen_put_span(void* _env, CgenBuf* w, uint8_t* src, int32_t start, int32_t end) { (void)_env; flowc_cgen_put_span(w, src, start, end); }
+#endif
+#ifndef __FLOWC_IMP_flowc_cgen_put_i32
+#define __FLOWC_IMP_flowc_cgen_put_i32
+static void __flowc_impadapt_flowc_cgen_put_i32(void* _env, CgenBuf* w, int32_t val) { (void)_env; flowc_cgen_put_i32(w, val); }
+#endif
+#ifndef __FLOWC_IMP_flowc_c_runtime
+#define __FLOWC_IMP_flowc_c_runtime
+static void __flowc_impadapt_flowc_c_runtime(void* _env, CgenBuf* w) { (void)_env; flowc_c_runtime(w); }
+#endif
 #ifndef __FLOWC_IMP_flowc_cgen_span_is
 #define __FLOWC_IMP_flowc_cgen_span_is
 static int32_t __flowc_impadapt_flowc_cgen_span_is(void* _env, uint8_t* src, int32_t start, int32_t end, const char* lit) { (void)_env; return flowc_cgen_span_is(src, start, end, lit); }
@@ -77478,26 +77985,6 @@ void flowc_cgen_prof_end(int32_t id, int64_t start) {
   flowc_prof_add_raw(id, (flowc_prof_now_raw() - start));
 }
 
-CgenBuf flowc_cgen_buf_init(uint8_t* out, int32_t cap) {
-  CgenBuf __flowc_sret_slot;
-  CgenBuf* __flowc_sret = &__flowc_sret_slot;
-  flow_mem_note_copy(sizeof(*__flowc_sret));
-  *__flowc_sret = (CgenBuf){ .out = out, .cap = cap, .len = 0, .err = 0, .sigs = NULL, .sigs_len = 0, .cembed_names = NULL, .cembed_offs = NULL, .cembed_lens = NULL, .cembed_count = 0, .cap_starts = NULL, .cap_ends = NULL, .cap_count = 0, .in_lambda = 0, .lambda_cap_lambda = NULL, .lambda_cap_start = NULL, .lambda_cap_end = NULL, .lambda_cap_count = 0, .mono_tp_starts = NULL, .mono_tp_ends = NULL, .mono_tp_concrete = NULL, .mono_ntp = 0, .cur_fn = AST_NONE, .defer_ids = NULL, .defer_len = 0, .loop_defer_base = 0, .tail_fn = AST_NONE, .eff = NULL, .eff_len = 0, .fiber_main = 0, .checks = 0, .safety = 0, .lval = 0, .dbg_file = (const char*)(NULL), .dbg_pos = 0, .dbg_line = 1, .plan_order = NULL, .plan_has = NULL, .plan_lo = NULL, .plan_hi = NULL, .plan_seen = NULL, .explain = 0, .perf_report = 0, .handle_ids = NULL, .handle_len = 0, .bounds_loop_start = (-1), .bounds_loop_end = (-1), .bounds_span_start = (-1), .bounds_span_end = (-1), .len_hoist_span_start = (-1), .len_hoist_span_end = (-1), .len_hoist_id = AST_NONE, .bounds_hi_val = (-1), .bounds_hi_body = AST_NONE, .root = AST_NONE, .na_clone = 0, .deploy_blocks = 0, .sret = 0, .sig_head = NULL, .sig_next = NULL, .sig_off = NULL, .sig_mask = 0, .once_id = { [0 ... (64) - 1] = (0) }, .once_ptr = { [0 ... (64) - 1] = (0) }, .once_to = { [0 ... (64) - 1] = (0) }, .once_n = 0, .wide_lit = 0, .own_macros = 0, .cc_mark = NULL, .cc_owner = NULL };
-  return *__flowc_sret;
-}
-
-void flowc_cgen_putc(CgenBuf* w, int32_t c) {
-  if ((w[0]).err != 0) {
-  return;
-}
-  if ((w[0]).len >= (w[0]).cap) {
-  (w[0]).err = 1;
-  return;
-}
-  (w[0]).out[(w[0]).len] = c;
-  (w[0]).len = ((w[0]).len + 1);
-}
-
 void flowc_cgen_perf_remark(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id, const char* remark, const char* detail, int32_t fact) {
   if ((w[0]).perf_report == 0) {
   return;
@@ -77517,47 +78004,6 @@ void flowc_cgen_perf_remark(CgenBuf* w, AstArena arena, uint8_t* src, int32_t id
   flowc_cgen_puts(w, " (heuristic)");
 }
   flowc_cgen_puts(w, " */\n");
-}
-
-void flowc_cgen_puts(CgenBuf* w, const char* s) {
-  uint8_t* p = (uint8_t*)(s);
-  int32_t n = (int32_t)(strlen(s));
-  int32_t i = 0;
-  for (; i < (n); i = i + 1) {
-  flowc_cgen_putc(w, p[i]);
-}
-}
-
-void flowc_cgen_put_span(CgenBuf* w, uint8_t* src, int32_t start, int32_t end) {
-  int32_t i = start;
-  for (; i < (end); i = i + 1) {
-  flowc_cgen_putc(w, src[i]);
-}
-}
-
-void flowc_cgen_put_i32(CgenBuf* w, int32_t val) {
-  int32_t v = val;
-  if (v < 0) {
-  flowc_cgen_putc(w, 45);
-  v = (0 - v);
-}
-  if (v == 0) {
-  flowc_cgen_putc(w, 48);
-  return;
-}
-  uint8_t digits[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-  flow_mem_note_stack(sizeof(digits));
-  int32_t n = 0;
-  while (v > 0) {
-  digits[n] = ((v % 10) + 48);
-  v = (v / 10);
-  n = (n + 1);
-}
-  int32_t i = n;
-  while (i > 0) {
-  i = (i - 1);
-  flowc_cgen_putc(w, digits[i]);
-}
 }
 
 void flowc_cgen_put_u64_hex(CgenBuf* w, uint64_t val) {
@@ -81687,7 +82133,7 @@ void flowc_cgen_bind_methods(CgenBuf* w, AstArena arena, uint8_t* src, int32_t n
   int32_t id = 0;
   for (; id < ((arena).len); id = id + 1) {
   if (((arena).nodes[id]).kind == AST_CALL && flowc_cgen_is_dot_call(arena, src, id) == 1) {
-  { __typeof__((w[0]).cur_fn) __flowc_st20970 = flowc_cgen_enclosing_fn(arena, ((arena).nodes[id]).start); (w[0]).cur_fn = __flowc_st20970; }
+  { __typeof__((w[0]).cur_fn) __flowc_st20416 = flowc_cgen_enclosing_fn(arena, ((arena).nodes[id]).start); (w[0]).cur_fn = __flowc_st20416; }
   int32_t known = flowc_cgen_recv_struct(w, arena, src, ((arena).nodes[id]).a, (&st[0]));
   int32_t found = 0;
   int32_t fs = 0;
@@ -85139,7 +85585,7 @@ int32_t flowc_cgen_cc_target(CgenBuf* w, AstArena arena, uint8_t* src, int32_t e
 void flowc_cgen_cc_mark(CgenBuf* w, AstArena arena, int32_t f, int32_t t, int32_t c, int32_t typed) {
   if ((c & CC_WRITES) != 0) {
   (w[0]).cc_mark[t] = (c + typed);
-  { __typeof__((w[0]).cc_owner[t]) __flowc_st39067 = ((c == CC_WRITES) ? (((arena).nodes[((arena).nodes[f]).c]).a) : (AST_NONE)); (w[0]).cc_owner[t] = __flowc_st39067; }
+  { __typeof__((w[0]).cc_owner[t]) __flowc_st38513 = ((c == CC_WRITES) ? (((arena).nodes[((arena).nodes[f]).c]).a) : (AST_NONE)); (w[0]).cc_owner[t] = __flowc_st38513; }
 }
 }
 
@@ -85238,7 +85684,7 @@ void flowc_cgen_cc_plan(CgenBuf* w, AstArena arena, uint8_t* src) {
   i = 0;
   for (; i < ((arena).len); i = i + 1) {
   if ((((arena).nodes[i]).kind == AST_FN || ((arena).nodes[i]).kind == AST_CAP_METHOD) && ((arena).nodes[i]).c != AST_NONE && ((arena).nodes[((arena).nodes[i]).c]).kind == AST_BLOCK) {
-  { __typeof__((w[0]).cur_fn) __flowc_st39750 = ((((arena).nodes[i]).name_start >= 0) ? (i) : (flowc_cgen_enclosing_fn(arena, ((arena).nodes[i]).start))); (w[0]).cur_fn = __flowc_st39750; }
+  { __typeof__((w[0]).cur_fn) __flowc_st39196 = ((((arena).nodes[i]).name_start >= 0) ? (i) : (flowc_cgen_enclosing_fn(arena, ((arena).nodes[i]).start))); (w[0]).cur_fn = __flowc_st39196; }
   flowc_cgen_cc_walk(w, (&st), arena, src, i, ((arena).nodes[((arena).nodes[i]).c]).a);
 }
 }
@@ -86561,11 +87007,11 @@ void flowc_cgen_plan_init(CgenBuf* w, AstArena arena, uint8_t* src) {
   return;
 }
   int32_t n = (arena).len;
-  { __typeof__((w[0]).plan_order) __flowc_st46007 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_order = __flowc_st46007; }
-  { __typeof__((w[0]).plan_has) __flowc_st46019 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_has = __flowc_st46019; }
-  { __typeof__((w[0]).plan_seen) __flowc_st46031 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_seen = __flowc_st46031; }
-  { __typeof__((w[0]).plan_lo) __flowc_st46043 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_lo = __flowc_st46043; }
-  { __typeof__((w[0]).plan_hi) __flowc_st46055 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_hi = __flowc_st46055; }
+  { __typeof__((w[0]).plan_order) __flowc_st45453 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_order = __flowc_st45453; }
+  { __typeof__((w[0]).plan_has) __flowc_st45465 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_has = __flowc_st45465; }
+  { __typeof__((w[0]).plan_seen) __flowc_st45477 = (int32_t*)(flow_mem_malloc_at((n * 4), "compiler/src/cgen.flow")); (w[0]).plan_seen = __flowc_st45477; }
+  { __typeof__((w[0]).plan_lo) __flowc_st45489 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_lo = __flowc_st45489; }
+  { __typeof__((w[0]).plan_hi) __flowc_st45501 = (int64_t*)(flow_mem_malloc_at((n * 8), "compiler/src/cgen.flow")); (w[0]).plan_hi = __flowc_st45501; }
   if ((w[0]).plan_order == NULL || (w[0]).plan_has == NULL || (w[0]).plan_seen == NULL || (w[0]).plan_lo == NULL || (w[0]).plan_hi == NULL) {
   (w[0]).plan_order = NULL;
   (w[0]).plan_has = NULL;
@@ -86823,6 +87269,8 @@ void flowc_cgen_plan_put_policies(PlanText* t, AstArena arena, uint8_t* src, int
 }
 
 PlanFacts flowc_cgen_plan_facts(CgenBuf* w, AstArena arena, uint8_t* src, int32_t site, int32_t elem, int32_t n, int32_t search) {
+  PlanFacts __flowc_sret_slot;
+  PlanFacts* __flowc_sret = &__flowc_sret_slot;
   int32_t es = ((arena).nodes[elem]).name_start;
   int32_t ee = ((arena).nodes[elem]).name_end;
   PlanFacts f = (PlanFacts){ .search = search, .n = n, .elem = flowc_cgen_plan_span_str(src, es, ee), .elem_kind = flowc_cgen_plan_elem_kind(src, es, ee), .elem_bytes = flowc_cgen_plan_elem_bytes(arena, src, es, ee), .keys = 0, .stable = 1, .unique = 0, .desc = 0, .order = 0, .has_range = 0, .lo = 0, .hi = 0, .hi_u64max = 0, .adaptive = 0, .general = 0 };
@@ -86830,7 +87278,9 @@ PlanFacts flowc_cgen_plan_facts(CgenBuf* w, AstArena arena, uint8_t* src, int32_
   (f).order = (w[0]).plan_order[site];
 }
   if (search == 1) {
-  return f;
+  flow_mem_note_copy(sizeof(*__flowc_sret));
+  *__flowc_sret = f;
+  return *__flowc_sret;
 }
   int32_t flags = ((arena).nodes[site]).ival;
   (f).desc = (flags % 2);
@@ -86840,7 +87290,9 @@ PlanFacts flowc_cgen_plan_facts(CgenBuf* w, AstArena arena, uint8_t* src, int32_
   (f).general = ((flags / AST_SORT_GENERAL) % 2);
   (f).keys = flowc_ast_chain_len(arena, ((arena).nodes[site]).b);
   if ((f).keys > 0) {
-  return f;
+  flow_mem_note_copy(sizeof(*__flowc_sret));
+  *__flowc_sret = f;
+  return *__flowc_sret;
 }
   int64_t lo[1] = { 0 };
   flow_mem_note_stack(sizeof(lo));
@@ -86861,7 +87313,9 @@ PlanFacts flowc_cgen_plan_facts(CgenBuf* w, AstArena arena, uint8_t* src, int32_
   (f).hi = hi[0];
 }
 }
-  return f;
+  flow_mem_note_copy(sizeof(*__flowc_sret));
+  *__flowc_sret = f;
+  return *__flowc_sret;
 }
   if (typed == 1) {
   (f).has_range = 1;
@@ -86869,10 +87323,14 @@ PlanFacts flowc_cgen_plan_facts(CgenBuf* w, AstArena arena, uint8_t* src, int32_
   (f).hi = hi[0];
   (f).hi_u64max = hm[0];
 }
-  return f;
+  flow_mem_note_copy(sizeof(*__flowc_sret));
+  *__flowc_sret = f;
+  return *__flowc_sret;
 }
 
 PlanChoice flowc_cgen_plan_choose(CgenBuf* w, AstArena arena, uint8_t* src, int32_t site, PlanFacts f) {
+  PlanChoice __flowc_sret_slot;
+  PlanChoice* __flowc_sret = &__flowc_sret_slot;
   PlanText* report = (PlanText*)(NULL);
   PlanText rep = flowc_plan_text_new();
   PlanText loc = flowc_plan_text_new();
@@ -86943,7 +87401,9 @@ PlanChoice flowc_cgen_plan_choose(CgenBuf* w, AstArena arena, uint8_t* src, int3
   flowc_plan_puts((&et), "\n");
   int64_t _we = flowc_stderr_write((const char*)((et).buf), (int64_t)((et).len));
   (w[0]).err = 1;
-  return (PlanChoice){ .plan = FLOWC_PLAN_INSERTION, .reason = (choice).reason };
+  flow_mem_note_copy(sizeof(*__flowc_sret));
+  *__flowc_sret = (PlanChoice){ .plan = FLOWC_PLAN_INSERTION, .reason = (choice).reason };
+  return *__flowc_sret;
 }
   if (report != NULL) {
   int64_t _wr = flowc_stderr_write((const char*)((rep).buf), (int64_t)((rep).len));
@@ -86952,7 +87412,9 @@ PlanChoice flowc_cgen_plan_choose(CgenBuf* w, AstArena arena, uint8_t* src, int3
   int32_t _sn = snprintf((&nb[0]), 16, "%d", index);
   int32_t _se = flowc_env_replace("FLOWC_EXPLAIN_SITES", (const char*)((&nb[0])));
 }
-  return choice;
+  flow_mem_note_copy(sizeof(*__flowc_sret));
+  *__flowc_sret = choice;
+  return *__flowc_sret;
 }
 
 int32_t flowc_cgen_plan_array_n(CgenBuf* w, AstArena arena, uint8_t* src, int32_t arr, int32_t* elem_out) {
@@ -89378,7 +89840,7 @@ int32_t flowc_cgen_operands(AstArena arena, int32_t id, int32_t* out, int32_t n)
   if (k == AST_CALL || k == AST_STRUCT_LIT) {
   int32_t el = ((arena).nodes[id]).a;
   while (el != AST_NONE && count < 32) {
-  { __typeof__(out[count]) __flowc_st60626 = ((k == AST_STRUCT_LIT) ? (((arena).nodes[el]).a) : (el)); out[count] = __flowc_st60626; }
+  { __typeof__(out[count]) __flowc_st60072 = ((k == AST_STRUCT_LIT) ? (((arena).nodes[el]).a) : (el)); out[count] = __flowc_st60072; }
   count = (count + 1);
   el = ((arena).nodes[el]).next;
 }
@@ -89484,7 +89946,7 @@ int32_t flowc_cgen_lit_value(AstArena arena, uint8_t* src, int32_t id, int32_t* 
 }
   int32_t k = ((arena).nodes[id]).kind;
   if (k == AST_INT) {
-  { __typeof__(out[0]) __flowc_st61013 = flowc_cgen_int_value(arena, src, id); out[0] = __flowc_st61013; }
+  { __typeof__(out[0]) __flowc_st60459 = flowc_cgen_int_value(arena, src, id); out[0] = __flowc_st60459; }
   return 1;
 }
   if (k == AST_UNARY && ((arena).nodes[id]).ival == TOK_MINUS) {
@@ -90151,7 +90613,7 @@ int32_t flowc_cgen_uint_bits(CgenBuf* w, AstArena arena, uint8_t* src, int32_t i
   return 0;
 }
   if (kind == AST_IF_EXPR) {
-  return __extension__ ({ __auto_type __flowc_s63913 = flowc_cgen_uint_bits(w, arena, src, ((arena).nodes[id]).b, lets, (depth + 1)); __auto_type __flowc_s63926 = flowc_cgen_uint_bits(w, arena, src, ((arena).nodes[id]).c, lets, (depth + 1)); flowc_cgen_join_uint_bits(__flowc_s63913, __flowc_s63926); });
+  return __extension__ ({ __auto_type __flowc_s63359 = flowc_cgen_uint_bits(w, arena, src, ((arena).nodes[id]).b, lets, (depth + 1)); __auto_type __flowc_s63372 = flowc_cgen_uint_bits(w, arena, src, ((arena).nodes[id]).c, lets, (depth + 1)); flowc_cgen_join_uint_bits(__flowc_s63359, __flowc_s63372); });
 }
   if (kind == AST_INDEX && ((arena).nodes[id]).ival != 1 && flowc_cgen_expr_is_string(w, arena, src, ((arena).nodes[id]).a) == 1) {
   return 8;
@@ -91386,7 +91848,7 @@ void flowc_cgen_emit_expr_inner(CgenBuf* w, AstArena arena, uint8_t* src, int32_
   flowc_cgen_putc(w, 41);
 } else {
   if (((arena).nodes[id]).ival == TOK_AMP) {
-  { __typeof__((w[0]).lval) __flowc_st70118 = ((uk == AST_INDEX) ? (2) : (1)); (w[0]).lval = __flowc_st70118; }
+  { __typeof__((w[0]).lval) __flowc_st69564 = ((uk == AST_INDEX) ? (2) : (1)); (w[0]).lval = __flowc_st69564; }
 }
   if (((arena).nodes[id]).ival == TOK_STAR && (w[0]).safety == 1) {
   flowc_cgen_puts(w, "FLOW_NONNULL(");
@@ -92445,7 +92907,7 @@ void flowc_cgen_emit_expr_inner(CgenBuf* w, AstArena arena, uint8_t* src, int32_
   int32_t fscan = ((arena).nodes[id]).a;
   while (fscan != AST_NONE) {
   if (flowc_cgen_sl_span_type(w, arena, src, id, fscan) == AST_NONE) {
-  copies = __extension__ ({ __auto_type __flowc_s76290 = flowc_cgen_sl_array_copy(w, arena, src, ((arena).nodes[fscan]).a); __auto_type __flowc_s76300 = flowc_cgen_lit_has_array_elem(w, arena, src, ((arena).nodes[fscan]).a); ((copies + __flowc_s76290) + __flowc_s76300); });
+  copies = __extension__ ({ __auto_type __flowc_s75736 = flowc_cgen_sl_array_copy(w, arena, src, ((arena).nodes[fscan]).a); __auto_type __flowc_s75746 = flowc_cgen_lit_has_array_elem(w, arena, src, ((arena).nodes[fscan]).a); ((copies + __flowc_s75736) + __flowc_s75746); });
 }
   fscan = ((arena).nodes[fscan]).next;
 }
@@ -93151,13 +93613,13 @@ int32_t flowc_cgen_int_literal(AstArena arena, uint8_t* src, int32_t e, int64_t*
 }
   int32_t k = ((arena).nodes[e]).kind;
   if (k == AST_INT) {
-  { __typeof__(out[0]) __flowc_st79663 = flowc_cgen_int_value(arena, src, e); out[0] = __flowc_st79663; }
+  { __typeof__(out[0]) __flowc_st79109 = flowc_cgen_int_value(arena, src, e); out[0] = __flowc_st79109; }
   return 1;
 }
   if (k == AST_UNARY && ((arena).nodes[e]).ival == TOK_MINUS) {
   int32_t op = ((arena).nodes[e]).a;
   if (op != AST_NONE && ((arena).nodes[op]).kind == AST_INT) {
-  { __typeof__(out[0]) __flowc_st79708 = ((int64_t)(0) - flowc_cgen_int_value(arena, src, op)); out[0] = __flowc_st79708; }
+  { __typeof__(out[0]) __flowc_st79154 = ((int64_t)(0) - flowc_cgen_int_value(arena, src, op)); out[0] = __flowc_st79154; }
   return 1;
 }
 }
@@ -98059,242 +98521,6 @@ int32_t flowc_cgen_bundle_mode() {
   return 0;
 }
 
-void flowc_cgen_emit_mem_profile(CgenBuf* w) {
-  flowc_cgen_puts(w, "#if defined(_WIN32)\n#include <windows.h>\n#include <psapi.h>\n#undef cdecl\n#else\n#include <sys/resource.h>\n#endif\n");
-  flowc_cgen_puts(w, "#ifndef FLOWC_MEM_PROFILE\n#define FLOWC_MEM_PROFILE\n");
-  flowc_cgen_puts(w, "static int flow_mem_profile_on = 0;\n");
-  flowc_cgen_puts(w, "static int flow_mem_inited = 0;\n");
-  flowc_cgen_puts(w, "static int flow_mem_off = 0;\n");
-  flowc_cgen_puts(w, "static int flow_mem_report_set = 0;\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_alloc_count = 0ULL;\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_alloc_bytes = 0ULL;\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_temp_bytes = 0ULL;\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_copy_bytes = 0ULL;\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_copy_count = 0ULL;\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_stack_bytes = 0ULL;\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_arena_bytes = 0ULL;\n");
-  flowc_cgen_puts(w, "static long long flow_mem_live_bytes = 0;\n");
-  flowc_cgen_puts(w, "static long long flow_mem_peak_live = 0;\n");
-  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_HEAP 0\n");
-  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_TEMP 1\n");
-  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_CONCAT 2\n");
-  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_SORT 3\n");
-  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_ARRAY 4\n");
-  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_COPY 5\n");
-  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_STACK 6\n");
-  flowc_cgen_puts(w, "#define FLOW_MEM_SITE_ARENA 7\n");
-  flowc_cgen_puts(w, "#define FLOW_MEM_NSITE 8\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_site_bytes[FLOW_MEM_NSITE];\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_site_count[FLOW_MEM_NSITE];\n");
-  flowc_cgen_puts(w, "static const char* flow_mem_site_nm[FLOW_MEM_NSITE] = {\n");
-  flowc_cgen_puts(w, "  \"heap\", \"temp\", \"concat\", \"sort\", \"array\", \"copy\", \"stack\", \"arena\"\n};\n");
-  flowc_cgen_puts(w, "#define FLOW_MEM_MAP 4096\n");
-  flowc_cgen_puts(w, "static void* flow_mem_ptrs[FLOW_MEM_MAP];\n");
-  flowc_cgen_puts(w, "static size_t flow_mem_sz[FLOW_MEM_MAP];\n");
-  flowc_cgen_puts(w, "static unsigned char flow_mem_st[FLOW_MEM_MAP];\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_map_used = 0ULL;\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_map_overflow = 0ULL;\n");
-  flowc_cgen_puts(w, "#define FLOW_MEM_SRC 128\n");
-  flowc_cgen_puts(w, "static const char* flow_mem_src_file[FLOW_MEM_SRC];\n");
-  flowc_cgen_puts(w, "static unsigned char flow_mem_src_st[FLOW_MEM_SRC];\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_src_bytes[FLOW_MEM_SRC];\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_src_count[FLOW_MEM_SRC];\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_src_used = 0ULL;\n");
-  flowc_cgen_puts(w, "static unsigned long long flow_mem_src_overflow = 0ULL;\n");
-  flowc_cgen_puts(w, "static inline unsigned flow_mem_hash(void* p) {\n");
-  flowc_cgen_puts(w, "  unsigned long long x = (unsigned long long)(uintptr_t)p;\n");
-  flowc_cgen_puts(w, "  x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33;\n");
-  flowc_cgen_puts(w, "  return (unsigned)x & (FLOW_MEM_MAP - 1);\n}\n");
-  flowc_cgen_puts(w, "static inline void flow_mem_map_put(void* p, size_t n) {\n");
-  flowc_cgen_puts(w, "  unsigned h, i; if (!flow_mem_profile_on || p == 0) return;\n");
-  flowc_cgen_puts(w, "  h = flow_mem_hash(p);\n");
-  flowc_cgen_puts(w, "  for (i = 0; i < FLOW_MEM_MAP; i++) {\n");
-  flowc_cgen_puts(w, "    unsigned k = (h + i) & (FLOW_MEM_MAP - 1);\n");
-  flowc_cgen_puts(w, "    if (flow_mem_st[k] != 1) {\n");
-  flowc_cgen_puts(w, "      flow_mem_ptrs[k] = p; flow_mem_sz[k] = n; flow_mem_st[k] = 1;\n");
-  flowc_cgen_puts(w, "      flow_mem_map_used++; return;\n");
-  flowc_cgen_puts(w, "    }\n  }\n");
-  flowc_cgen_puts(w, "  flow_mem_map_overflow++;\n}\n");
-  flowc_cgen_puts(w, "static inline size_t flow_mem_map_take(void* p) {\n");
-  flowc_cgen_puts(w, "  unsigned h, i; if (!flow_mem_profile_on || p == 0) return 0;\n");
-  flowc_cgen_puts(w, "  h = flow_mem_hash(p);\n");
-  flowc_cgen_puts(w, "  for (i = 0; i < FLOW_MEM_MAP; i++) {\n");
-  flowc_cgen_puts(w, "    unsigned k = (h + i) & (FLOW_MEM_MAP - 1);\n");
-  flowc_cgen_puts(w, "    if (flow_mem_st[k] == 0) return 0;\n");
-  flowc_cgen_puts(w, "    if (flow_mem_st[k] == 1 && flow_mem_ptrs[k] == p) {\n");
-  flowc_cgen_puts(w, "      size_t n = flow_mem_sz[k]; flow_mem_ptrs[k] = 0; flow_mem_st[k] = 2;\n");
-  flowc_cgen_puts(w, "      if (flow_mem_map_used) flow_mem_map_used--; return n;\n");
-  flowc_cgen_puts(w, "    }\n  }\n");
-  flowc_cgen_puts(w, "  return 0;\n}\n");
-  flowc_cgen_puts(w, "static inline unsigned flow_mem_src_hash(const char* f) {\n");
-  flowc_cgen_puts(w, "  unsigned long long x = 1ULL;\n");
-  flowc_cgen_puts(w, "  const unsigned char* p = (const unsigned char*)f;\n");
-  flowc_cgen_puts(w, "  while (p && p[0]) { x = x * 131ULL + (unsigned long long)p[0]; p++; }\n");
-  flowc_cgen_puts(w, "  x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33;\n");
-  flowc_cgen_puts(w, "  return (unsigned)x & (FLOW_MEM_SRC - 1);\n}\n");
-  flowc_cgen_puts(w, "static inline void flow_mem_note_src(const char* file, size_t n) {\n");
-  flowc_cgen_puts(w, "  unsigned h, i; if (!flow_mem_profile_on || file == 0 || file[0] == 0) return;\n");
-  flowc_cgen_puts(w, "  h = flow_mem_src_hash(file);\n");
-  flowc_cgen_puts(w, "  for (i = 0; i < FLOW_MEM_SRC; i++) {\n");
-  flowc_cgen_puts(w, "    unsigned k = (h + i) & (FLOW_MEM_SRC - 1);\n");
-  flowc_cgen_puts(w, "    if (flow_mem_src_st[k] == 0) {\n");
-  flowc_cgen_puts(w, "      flow_mem_src_file[k] = file; flow_mem_src_st[k] = 1;\n");
-  flowc_cgen_puts(w, "      flow_mem_src_count[k] = 1ULL; flow_mem_src_bytes[k] = (unsigned long long)n;\n");
-  flowc_cgen_puts(w, "      flow_mem_src_used++; return;\n");
-  flowc_cgen_puts(w, "    }\n");
-  flowc_cgen_puts(w, "    if (strcmp(flow_mem_src_file[k], file) == 0) {\n");
-  flowc_cgen_puts(w, "      flow_mem_src_count[k]++; flow_mem_src_bytes[k] += (unsigned long long)n; return;\n");
-  flowc_cgen_puts(w, "    }\n  }\n");
-  flowc_cgen_puts(w, "  flow_mem_src_overflow++;\n}\n");
-  flowc_cgen_puts(w, "static void flow_mem_profile_init(void);\n");
-  flowc_cgen_puts(w, "static inline void flow_mem_note_site(int site, size_t n) {\n");
-  flowc_cgen_puts(w, "  if (flow_mem_off) return;\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_profile_on || site < 0 || site >= FLOW_MEM_NSITE) return;\n");
-  flowc_cgen_puts(w, "  flow_mem_site_count[site]++; flow_mem_site_bytes[site] += (unsigned long long)n;\n}\n");
-  flowc_cgen_puts(w, "static inline void flow_mem_note_alloc(size_t n) {\n");
-  flowc_cgen_puts(w, "  if (flow_mem_off) return;\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
-  flowc_cgen_puts(w, "  flow_mem_alloc_count++; flow_mem_alloc_bytes += (unsigned long long)n;\n");
-  flowc_cgen_puts(w, "  flow_mem_live_bytes += (long long)n;\n");
-  flowc_cgen_puts(w, "  if (flow_mem_live_bytes > flow_mem_peak_live) flow_mem_peak_live = flow_mem_live_bytes;\n");
-  flowc_cgen_puts(w, "  flow_mem_note_site(FLOW_MEM_SITE_HEAP, n);\n}\n");
-  flowc_cgen_puts(w, "static inline void flow_mem_note_free(size_t n) {\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
-  flowc_cgen_puts(w, "  flow_mem_live_bytes -= (long long)n; if (flow_mem_live_bytes < 0) flow_mem_live_bytes = 0;\n}\n");
-  flowc_cgen_puts(w, "static inline void flow_mem_note_temp(size_t n) {\n");
-  flowc_cgen_puts(w, "  if (flow_mem_off) return;\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
-  flowc_cgen_puts(w, "  flow_mem_temp_bytes += (unsigned long long)n;\n");
-  flowc_cgen_puts(w, "  flow_mem_note_site(FLOW_MEM_SITE_TEMP, n);\n}\n");
-  flowc_cgen_puts(w, "static inline void flow_mem_note_copy(size_t n) {\n");
-  flowc_cgen_puts(w, "  if (n <= 64 || flow_mem_off) return;\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
-  flowc_cgen_puts(w, "  flow_mem_copy_count++; flow_mem_copy_bytes += (unsigned long long)n;\n");
-  flowc_cgen_puts(w, "  flow_mem_note_site(FLOW_MEM_SITE_COPY, n);\n}\n");
-  flowc_cgen_puts(w, "static inline void flow_mem_note_copy_site(int site, size_t n) {\n");
-  flowc_cgen_puts(w, "  if (flow_mem_off) return;\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
-  flowc_cgen_puts(w, "  flow_mem_copy_count++; flow_mem_copy_bytes += (unsigned long long)n;\n");
-  flowc_cgen_puts(w, "  flow_mem_note_site(site, n);\n}\n");
-  flowc_cgen_puts(w, "static inline void flow_mem_note_stack(size_t n) {\n");
-  flowc_cgen_puts(w, "  if (flow_mem_off) return;\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
-  flowc_cgen_puts(w, "  flow_mem_stack_bytes += (unsigned long long)n;\n");
-  flowc_cgen_puts(w, "  flow_mem_note_site(FLOW_MEM_SITE_STACK, n);\n}\n");
-  flowc_cgen_puts(w, "static inline void flow_mem_note_arena(size_t n) {\n");
-  flowc_cgen_puts(w, "  if (flow_mem_off) return;\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_inited) flow_mem_profile_init();\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
-  flowc_cgen_puts(w, "  flow_mem_arena_bytes += (unsigned long long)n;\n");
-  flowc_cgen_puts(w, "  flow_mem_note_site(FLOW_MEM_SITE_ARENA, n);\n}\n");
-  flowc_cgen_puts(w, "static inline void* flow_mem_malloc_at(size_t n, const char* file) {\n");
-  flowc_cgen_puts(w, "  void* p = malloc(n); if (p) { flow_mem_note_alloc(n); flow_mem_map_put(p, n); flow_mem_note_src(file, n); } return p;\n}\n");
-  flowc_cgen_puts(w, "static inline void* flow_mem_malloc(size_t n) {\n");
-  flowc_cgen_puts(w, "  return flow_mem_malloc_at(n, 0);\n}\n");
-  flowc_cgen_puts(w, "static inline void* flow_mem_calloc_at(size_t c, size_t s, const char* file) {\n");
-  flowc_cgen_puts(w, "  void* p = calloc(c, s); if (p) { size_t n = c * s; flow_mem_note_alloc(n); flow_mem_map_put(p, n); flow_mem_note_src(file, n); } return p;\n}\n");
-  flowc_cgen_puts(w, "static inline void* flow_mem_calloc(size_t c, size_t s) {\n");
-  flowc_cgen_puts(w, "  return flow_mem_calloc_at(c, s, 0);\n}\n");
-  flowc_cgen_puts(w, "static inline void* flow_mem_realloc_at(void* p, size_t n, const char* file) {\n");
-  flowc_cgen_puts(w, "  size_t old = flow_mem_map_take(p); void* q = realloc(p, n);\n");
-  flowc_cgen_puts(w, "  if (q) { if (old) flow_mem_note_free(old); flow_mem_note_alloc(n); flow_mem_map_put(q, n); flow_mem_note_src(file, n); }\n");
-  flowc_cgen_puts(w, "  else if (old) flow_mem_map_put(p, old); return q;\n}\n");
-  flowc_cgen_puts(w, "static inline void* flow_mem_realloc(void* p, size_t n) {\n");
-  flowc_cgen_puts(w, "  return flow_mem_realloc_at(p, n, 0);\n}\n");
-  flowc_cgen_puts(w, "static inline void flow_mem_free(void* p) {\n");
-  flowc_cgen_puts(w, "  size_t n; if (p == 0) return; n = flow_mem_map_take(p); if (n) flow_mem_note_free(n); free(p);\n}\n");
-  flowc_cgen_puts(w, "static inline void* flow_mem_memcpy_site(void* d, const void* s, size_t n, int site) {\n");
-  flowc_cgen_puts(w, "  if (flow_mem_off) return memcpy(d, s, n);\n");
-  flowc_cgen_puts(w, "  flow_mem_note_copy_site(site, n); return memcpy(d, s, n);\n}\n");
-  flowc_cgen_puts(w, "static inline void* flow_mem_memcpy_at(void* d, const void* s, size_t n, const char* file) {\n");
-  flowc_cgen_puts(w, "  if (flow_mem_off) return memcpy(d, s, n);\n");
-  flowc_cgen_puts(w, "  flow_mem_note_copy_site(FLOW_MEM_SITE_COPY, n); flow_mem_note_src(file, n); return memcpy(d, s, n);\n}\n");
-  flowc_cgen_puts(w, "static inline void* flow_mem_memcpy(void* d, const void* s, size_t n) {\n");
-  flowc_cgen_puts(w, "  return flow_mem_memcpy_site(d, s, n, FLOW_MEM_SITE_COPY);\n}\n");
-  flowc_cgen_puts(w, "static void flow_mem_report(void) {\n");
-  flowc_cgen_puts(w, "  FILE* fp; const char* path; long long peak_rss_kb; int si;\n");
-  flowc_cgen_puts(w, "  unsigned long long promo;\n");
-  flowc_cgen_puts(w, "  int sj;\n");
-  flowc_cgen_puts(w, "  if (!flow_mem_profile_on) return;\n");
-  flowc_cgen_puts(w, "  peak_rss_kb = 0;\n#if defined(_WIN32)\n");
-  flowc_cgen_puts(w, "  PROCESS_MEMORY_COUNTERS counters;\n");
-  flowc_cgen_puts(w, "  if (K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {\n");
-  flowc_cgen_puts(w, "    peak_rss_kb = (long long)(counters.PeakWorkingSetSize / 1024);\n  }\n#else\n");
-  flowc_cgen_puts(w, "  struct rusage ru; if (getrusage(0, &ru) == 0) {\n");
-  flowc_cgen_puts(w, "#if defined(__APPLE__)\n");
-  flowc_cgen_puts(w, "    peak_rss_kb = (long long)ru.ru_maxrss / 1024;\n");
-  flowc_cgen_puts(w, "#else\n");
-  flowc_cgen_puts(w, "    peak_rss_kb = (long long)ru.ru_maxrss;\n");
-  flowc_cgen_puts(w, "#endif\n  }\n#endif\n");
-  flowc_cgen_puts(w, "  promo = flow_mem_stack_bytes + flow_mem_arena_bytes;\n");
-  flowc_cgen_puts(w, "  path = getenv(\"FLOW_MEM_PROFILE_OUT\"); fp = stderr;\n");
-  flowc_cgen_puts(w, "  if (path != 0 && path[0] != 0) { FILE* out = fopen(path, \"w\"); if (out) fp = out; }\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"\\n=== Flow memory profile (#740) ===\\n\");\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"heap allocations      : %llu\\n\", flow_mem_alloc_count);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"heap bytes requested  : %llu\\n\", flow_mem_alloc_bytes);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"peak live heap (bytes): %lld\\n\", flow_mem_peak_live);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"peak RSS (kB)         : %lld\\n\", peak_rss_kb);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"temp lifetime bytes   : %llu\\n\", flow_mem_temp_bytes);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"copy volume (bytes)   : %llu\\n\", flow_mem_copy_bytes);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"copy operations       : %llu\\n\", flow_mem_copy_count);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"stack/arena promotion : %llu\\n\", promo);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"  stack bytes         : %llu\\n\", flow_mem_stack_bytes);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"  arena bytes         : %llu\\n\", flow_mem_arena_bytes);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"live map used         : %llu / %d\\n\", flow_mem_map_used, FLOW_MEM_MAP);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"live map overflow     : %llu\\n\", flow_mem_map_overflow);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"source sites          : %llu / %d\\n\", flow_mem_src_used, FLOW_MEM_SRC);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"source map overflow   : %llu\\n\", flow_mem_src_overflow);\n");
-  flowc_cgen_puts(w, "  for (sj = 0; sj < FLOW_MEM_SRC; sj++) {\n");
-  flowc_cgen_puts(w, "    if (flow_mem_src_st[sj] == 1) {\n");
-  flowc_cgen_puts(w, "      fprintf(fp, \"  %s : %llu bytes in %llu events\\n\", flow_mem_src_file[sj], flow_mem_src_bytes[sj], flow_mem_src_count[sj]);\n");
-  flowc_cgen_puts(w, "    }\n  }\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"copy volume by site   :\\n\");\n");
-  flowc_cgen_puts(w, "  for (si = 0; si < FLOW_MEM_NSITE; si++) {\n");
-  flowc_cgen_puts(w, "    fprintf(fp, \"  %-6s : %llu bytes in %llu events\\n\", flow_mem_site_nm[si], flow_mem_site_bytes[si], flow_mem_site_count[si]);\n");
-  flowc_cgen_puts(w, "  }\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"==================================\\n\");\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"allocations: %llu\\n\", flow_mem_alloc_count);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"heap_bytes: %llu\\n\", flow_mem_alloc_bytes);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"peak_live_heap: %lld\\n\", flow_mem_peak_live);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"peak_rss_kb: %lld\\n\", peak_rss_kb);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"temp_bytes: %llu\\n\", flow_mem_temp_bytes);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"copies: %llu\\n\", flow_mem_copy_bytes);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"copy_count: %llu\\n\", flow_mem_copy_count);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"stack_bytes: %llu\\n\", flow_mem_stack_bytes);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"arena_bytes: %llu\\n\", flow_mem_arena_bytes);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"promotion_bytes: %llu\\n\", promo);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"live_map_used: %llu\\n\", flow_mem_map_used);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"live_map_overflow: %llu\\n\", flow_mem_map_overflow);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"site_heap: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_HEAP]);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"site_temp: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_TEMP]);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"site_concat: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_CONCAT]);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"site_sort: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_SORT]);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"site_array: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_ARRAY]);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"site_copy: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_COPY]);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"site_stack: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_STACK]);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"site_arena: %llu\\n\", flow_mem_site_bytes[FLOW_MEM_SITE_ARENA]);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"src_map_used: %llu\\n\", flow_mem_src_used);\n");
-  flowc_cgen_puts(w, "  fprintf(fp, \"src_map_overflow: %llu\\n\", flow_mem_src_overflow);\n");
-  flowc_cgen_puts(w, "  for (sj = 0; sj < FLOW_MEM_SRC; sj++) {\n");
-  flowc_cgen_puts(w, "    if (flow_mem_src_st[sj] == 1) {\n");
-  flowc_cgen_puts(w, "      fprintf(fp, \"src: %s:%llu\\n\", flow_mem_src_file[sj], flow_mem_src_bytes[sj]);\n");
-  flowc_cgen_puts(w, "    }\n  }\n");
-  flowc_cgen_puts(w, "  if (fp != stderr) fclose(fp);\n}\n");
-  flowc_cgen_puts(w, "static void flow_mem_profile_init(void) {\n");
-  flowc_cgen_puts(w, "  const char* e; if (flow_mem_inited) return; flow_mem_inited = 1;\n");
-  flowc_cgen_puts(w, "  e = getenv(\"FLOW_MEM_PROFILE\");\n");
-  flowc_cgen_puts(w, "  flow_mem_profile_on = (e != 0 && e[0] != 0 && !(e[0] == '0' && e[1] == 0));\n");
-  flowc_cgen_puts(w, "  flow_mem_off = !flow_mem_profile_on;\n");
-  flowc_cgen_puts(w, "  if (flow_mem_profile_on && !flow_mem_report_set) { flow_mem_report_set = 1; atexit(flow_mem_report); }\n}\n");
-  flowc_cgen_puts(w, "#endif\n");
-}
-
 int32_t flowc_cgen_is_word_memcpy(AstArena arena, uint8_t* src, int32_t id) {
   if (flowc_cgen_span_is(src, ((arena).nodes[id]).name_start, ((arena).nodes[id]).name_end, "memcpy") == 0) {
   return 0;
@@ -99097,210 +99323,7 @@ int32_t flowc_cgen_emit_module(AstArena arena, int32_t root, uint8_t* src, uint8
   flowc_cgen_plan_init((&w), arena, src);
   flowc_cgen_prof_end(CGEN_PROF_LOWERING, t_plan);
   if ((flags % 2) == 0) {
-  flowc_cgen_puts((&w), "#include <stdint.h>\n");
-  flowc_cgen_puts((&w), "#include <stdbool.h>\n");
-  flowc_cgen_puts((&w), "#include <stdlib.h>\n");
-  flowc_cgen_puts((&w), "#include <stdio.h>\n");
-  flowc_cgen_puts((&w), "#include <string.h>\n");
-  flowc_cgen_puts((&w), "#include <stdarg.h>\n");
-  flowc_cgen_puts((&w), "#include <math.h>\n");
-  flowc_cgen_puts((&w), "#include <complex.h>\n");
-  flowc_cgen_puts((&w), "#undef I\n");
-  flowc_cgen_puts((&w), "#undef linux\n");
-  flowc_cgen_puts((&w), "#undef unix\n");
-  flowc_cgen_puts((&w), "#undef i386\n");
-  flowc_cgen_puts((&w), "#include <time.h>\n");
-  flowc_cgen_puts((&w), "#if defined(__SSE2__) || defined(__AVX__) || defined(__AVX2__) || defined(__ARM_NEON) || defined(__aarch64__)\n");
-  flowc_cgen_puts((&w), "typedef float flowc_v4f32 __attribute__((vector_size(16)));\n");
-  flowc_cgen_puts((&w), "typedef double flowc_v2f64 __attribute__((vector_size(16)));\n");
-  flowc_cgen_puts((&w), "#define FLOWC_HAS_V128 1\n");
-  flowc_cgen_puts((&w), "#else\n");
-  flowc_cgen_puts((&w), "#define FLOWC_HAS_V128 0\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#pragma clang diagnostic ignored \"-Wint-conversion\"\n");
-  flowc_cgen_puts((&w), "#pragma clang diagnostic ignored \"-Wincompatible-pointer-types\"\n");
-  flowc_cgen_puts((&w), "#if defined(__GNUC__) && !defined(__clang__)\n");
-  flowc_cgen_puts((&w), "#pragma GCC diagnostic ignored \"-Wint-conversion\"\n");
-  flowc_cgen_puts((&w), "#pragma GCC diagnostic ignored \"-Wincompatible-pointer-types\"\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "typedef float complex c64;\n");
-  flowc_cgen_puts((&w), "typedef double complex c128;\n");
-  flowc_cgen_putc((&w), 10);
-  flowc_cgen_emit_mem_profile((&w));
-  flowc_cgen_puts((&w), "static inline const char* __flowc_str_concat(const char* a, const char* b) {\n");
-  flowc_cgen_puts((&w), "  size_t la; size_t lb; char* r;\n");
-  flowc_cgen_puts((&w), "  if (a == 0) { a = \"\"; }\n");
-  flowc_cgen_puts((&w), "  if (b == 0) { b = \"\"; }\n");
-  flowc_cgen_puts((&w), "  la = strlen(a); lb = strlen(b);\n");
-  flowc_cgen_puts((&w), "  r = (char*)flow_mem_malloc(la + lb + 1);\n");
-  flowc_cgen_puts((&w), "  if (r == 0) { return \"\"; }\n");
-  flowc_cgen_puts((&w), "  flow_mem_note_temp(la + lb + 1); flow_mem_note_copy_site(FLOW_MEM_SITE_CONCAT, la + lb);\n");
-  flowc_cgen_puts((&w), "  memcpy(r, a, la); memcpy(r + la, b, lb); r[la + lb] = 0;\n");
-  flowc_cgen_puts((&w), "  return r;\n");
-  flowc_cgen_puts((&w), "}\n");
-  flowc_cgen_putc((&w), 10);
-  flowc_cgen_puts((&w), "__attribute__((unused, always_inline)) static inline const char* __flowc_str_concatn_into(char* local, size_t cap, int n, const char* const* parts) {\n");
-  flowc_cgen_puts((&w), "  size_t lens[32]; size_t total = 0; int i; const char* s; char* r; size_t off; size_t l;\n");
-  flowc_cgen_puts((&w), "  if (n < 0 || n > 32) { return \"\"; }\n");
-  flowc_cgen_puts((&w), "  for (i = 0; i < n; i++) { s = parts[i]; l = s != 0 ? strlen(s) : 0; lens[i] = l; total += l; }\n");
-  flowc_cgen_puts((&w), "  if (local != 0 && total < cap) { r = local; } else { r = (char*)flow_mem_malloc(total + 1); if (r == 0) { return \"\"; } flow_mem_note_temp(total + 1); }\n");
-  flowc_cgen_puts((&w), "  flow_mem_note_copy_site(FLOW_MEM_SITE_CONCAT, total); off = 0;\n");
-  flowc_cgen_puts((&w), "  for (i = 0; i < n; i++) { l = lens[i]; if (l != 0) { memcpy(r + off, parts[i], l); off += l; } }\n");
-  flowc_cgen_puts((&w), "  r[off] = 0; return r;\n");
-  flowc_cgen_puts((&w), "}\n");
-  flowc_cgen_putc((&w), 10);
-  flowc_cgen_puts((&w), "__attribute__((unused)) static const char* __flowc_str_concatn(int n, ...) {\n");
-  flowc_cgen_puts((&w), "  va_list ap; size_t total = 0; int i; const char* s; char* r; size_t off; size_t l;\n");
-  flowc_cgen_puts((&w), "  va_start(ap, n);\n");
-  flowc_cgen_puts((&w), "  for (i = 0; i < n; i++) { s = va_arg(ap, const char*); if (s != 0) { total += strlen(s); } }\n");
-  flowc_cgen_puts((&w), "  va_end(ap);\n");
-  flowc_cgen_puts((&w), "  r = (char*)flow_mem_malloc(total + 1);\n");
-  flowc_cgen_puts((&w), "  if (r == 0) { return \"\"; }\n");
-  flowc_cgen_puts((&w), "  flow_mem_note_temp(total + 1); flow_mem_note_copy_site(FLOW_MEM_SITE_CONCAT, total);\n");
-  flowc_cgen_puts((&w), "  off = 0;\n");
-  flowc_cgen_puts((&w), "  va_start(ap, n);\n");
-  flowc_cgen_puts((&w), "  for (i = 0; i < n; i++) {\n");
-  flowc_cgen_puts((&w), "    s = va_arg(ap, const char*);\n");
-  flowc_cgen_puts((&w), "    if (s != 0) { l = strlen(s); if (l != 0) { memcpy(r + off, s, l); off += l; } }\n");
-  flowc_cgen_puts((&w), "  }\n");
-  flowc_cgen_puts((&w), "  va_end(ap);\n");
-  flowc_cgen_puts((&w), "  r[off] = 0;\n");
-  flowc_cgen_puts((&w), "  return r;\n");
-  flowc_cgen_puts((&w), "}\n");
-  flowc_cgen_putc((&w), 10);
-  flowc_cgen_puts((&w), "static inline int __flowc_str_eq(const char* a, const char* b) {\n");
-  flowc_cgen_puts((&w), "  if (a == b) { return 1; }\n");
-  flowc_cgen_puts((&w), "  if (a == 0 || b == 0) { return 0; }\n");
-  flowc_cgen_puts((&w), "  return strcmp(a, b) == 0;\n");
-  flowc_cgen_puts((&w), "}\n");
-  flowc_cgen_putc((&w), 10);
-  flowc_cgen_puts((&w), "static inline int64_t __flowc_range_count(int64_t s, int64_t e, int64_t d) {\n");
-  flowc_cgen_puts((&w), "  if (d > 0 && e > s) { return (e - s + d - 1) / d; }\n");
-  flowc_cgen_puts((&w), "  if (d < 0 && e < s) { return (s - e - d - 1) / (0 - d); }\n");
-  flowc_cgen_puts((&w), "  return 0;\n");
-  flowc_cgen_puts((&w), "}\n");
-  flowc_cgen_puts((&w), "static inline int64_t __flowc_range_sum(int64_t s, int64_t e, int64_t d) {\n");
-  flowc_cgen_puts((&w), "  int64_t n = __flowc_range_count(s, e, d);\n");
-  flowc_cgen_puts((&w), "  return n * s + d * ((n * (n - 1)) / 2);\n");
-  flowc_cgen_puts((&w), "}\n");
-  flowc_cgen_puts((&w), "static inline int64_t __flowc_floordiv(int64_t a, int64_t b) {\n");
-  flowc_cgen_puts((&w), "  int64_t q = a / b; if ((a % b != 0) && ((a < 0) != (b < 0))) { q = q - 1; } return q;\n");
-  flowc_cgen_puts((&w), "}\n");
-  flowc_cgen_puts((&w), "static inline int64_t __flowc_range_sum_isect(int64_t s1, int64_t e1, int64_t d1, int64_t s2, int64_t e2, int64_t d2) {\n");
-  flowc_cgen_puts((&w), "  int64_t n1 = __flowc_range_count(s1, e1, d1); int64_t n2 = __flowc_range_count(s2, e2, d2);\n");
-  flowc_cgen_puts((&w), "  if (n1 == 0 || n2 == 0) { return 0; }\n");
-  flowc_cgen_puts((&w), "  int64_t p1 = d1 < 0 ? 0 - d1 : d1; int64_t p2 = d2 < 0 ? 0 - d2 : d2;\n");
-  flowc_cgen_puts((&w), "  int64_t lo1 = d1 > 0 ? s1 : s1 + d1 * (n1 - 1); int64_t lo2 = d2 > 0 ? s2 : s2 + d2 * (n2 - 1);\n");
-  flowc_cgen_puts((&w), "  int64_t hi1 = lo1 + p1 * (n1 - 1); int64_t hi2 = lo2 + p2 * (n2 - 1);\n");
-  flowc_cgen_puts((&w), "  int64_t a = p1; int64_t b = p2; int64_t x0 = 1; int64_t x1 = 0;\n");
-  flowc_cgen_puts((&w), "  while (b != 0) { int64_t q = a / b; int64_t t = a - q * b; a = b; b = t; t = x0 - q * x1; x0 = x1; x1 = t; }\n");
-  flowc_cgen_puts((&w), "  int64_t g = a; int64_t diff = lo2 - lo1;\n");
-  flowc_cgen_puts((&w), "  if (diff % g != 0) { return 0; }\n");
-  flowc_cgen_puts((&w), "  int64_t m = p2 / g; int64_t lcm = p1 * m;\n");
-  flowc_cgen_puts((&w), "  int64_t t = (int64_t)(((__int128)(diff / g) * (__int128)x0) % (__int128)m); if (t < 0) { t = t + m; }\n");
-  flowc_cgen_puts((&w), "  int64_t x = lo1 + p1 * t;\n");
-  flowc_cgen_puts((&w), "  int64_t lower = lo1 > lo2 ? lo1 : lo2; int64_t upper = hi1 < hi2 ? hi1 : hi2;\n");
-  flowc_cgen_puts((&w), "  if (lower > upper) { return 0; }\n");
-  flowc_cgen_puts((&w), "  int64_t first = x - __flowc_floordiv(x - lower, lcm) * lcm;\n");
-  flowc_cgen_puts((&w), "  if (first > upper) { return 0; }\n");
-  flowc_cgen_puts((&w), "  int64_t cnt = (upper - first) / lcm + 1;\n");
-  flowc_cgen_puts((&w), "  return cnt * first + lcm * ((cnt * (cnt - 1)) / 2);\n");
-  flowc_cgen_puts((&w), "}\n");
-  flowc_cgen_puts((&w), "static inline int64_t __flowc_range_sum_union(int64_t s1, int64_t e1, int64_t d1, int64_t s2, int64_t e2, int64_t d2) {\n");
-  flowc_cgen_puts((&w), "  return __flowc_range_sum(s1, e1, d1) + __flowc_range_sum(s2, e2, d2) - __flowc_range_sum_isect(s1, e1, d1, s2, e2, d2);\n");
-  flowc_cgen_puts((&w), "}\n");
-  flowc_cgen_puts((&w), "static inline const char* __flowc_str_of_i64(int64_t v) {\n");
-  flowc_cgen_puts((&w), "  char* r = (char*)flow_mem_malloc(32); if (r == 0) { return \"\"; }\n");
-  flowc_cgen_puts((&w), "  flow_mem_note_temp(32); snprintf(r, 32, \"%lld\", (long long)v); return r;\n");
-  flowc_cgen_puts((&w), "}\n");
-  flowc_cgen_puts((&w), "static inline const char* __flowc_str_of_u64(uint64_t v) {\n");
-  flowc_cgen_puts((&w), "  char* r = (char*)flow_mem_malloc(32); if (r == 0) { return \"\"; }\n");
-  flowc_cgen_puts((&w), "  flow_mem_note_temp(32); snprintf(r, 32, \"%llu\", (unsigned long long)v); return r;\n");
-  flowc_cgen_puts((&w), "}\n");
-  flowc_cgen_puts((&w), "static inline const char* __flowc_str_of_f64(double v) {\n");
-  flowc_cgen_puts((&w), "  char* r = (char*)flow_mem_malloc(64); if (r == 0) { return \"\"; }\n");
-  flowc_cgen_puts((&w), "  flow_mem_note_temp(64); snprintf(r, 64, \"%f\", v); return r;\n");
-  flowc_cgen_puts((&w), "}\n");
-  flowc_cgen_puts((&w), "static inline const char* __flowc_str_of_bool(int v) { return v ? \"true\" : \"false\"; }\n");
-  flowc_cgen_puts((&w), "static inline const char* __flowc_str_as_is(const void* v) { return (const char*)v; }\n");
-  flowc_cgen_puts((&w), "#define __flowc_str_any(x) _Generic((x), _Bool: __flowc_str_of_bool, char: __flowc_str_of_i64, signed char: __flowc_str_of_i64, unsigned char: __flowc_str_of_i64, short: __flowc_str_of_i64, unsigned short: __flowc_str_of_i64, int: __flowc_str_of_i64, long: __flowc_str_of_i64, long long: __flowc_str_of_i64, unsigned int: __flowc_str_of_u64, unsigned long: __flowc_str_of_u64, unsigned long long: __flowc_str_of_u64, float: __flowc_str_of_f64, double: __flowc_str_of_f64, default: __flowc_str_as_is)(x)\n");
-  flowc_cgen_putc((&w), 10);
-  flowc_cgen_puts((&w), "#define __flow_in_arr(arr, val) __extension__ ({ \\\n");
-  flowc_cgen_puts((&w), "    int _found = 0; \\\n");
-  flowc_cgen_puts((&w), "    size_t _n = sizeof(arr)/sizeof((arr)[0]); \\\n");
-  flowc_cgen_puts((&w), "    for (size_t _i = 0; _i < _n; _i++) { \\\n");
-  flowc_cgen_puts((&w), "        if ((arr)[_i] == (val)) { _found = 1; break; } \\\n");
-  flowc_cgen_puts((&w), "    } _found; })\n");
-  flowc_cgen_putc((&w), 10);
-  flowc_cgen_puts((&w), "#define __flow_dbg(x) (__extension__ ({ int32_t __flow_dbg_v = (x); fprintf(stderr, \"dbg: %s = %d\\n\", #x, __flow_dbg_v); __flow_dbg_v; }))\n");
-  flowc_cgen_puts((&w), "#include <stdarg.h>\nstatic void __flowc_pr_i(const char* e, ...) { va_list ap; va_start(ap, e); int v = va_arg(ap, int); va_end(ap); printf(\"%d%s\", v, e); }\nstatic void __flowc_pr_l(const char* e, long long v) { printf(\"%lld%s\", v, e); }\n");
-  flowc_cgen_puts((&w), "static void __flowc_pr_u(const char* e, unsigned long long v) { printf(\"%llu%s\", v, e); }\n");
-  flowc_cgen_puts((&w), "static void __flowc_pr_f(const char* e, double v) { printf(\"%f%s\", v, e); }\n");
-  flowc_cgen_puts((&w), "static void __flowc_pr_s(const char* e, const char* v) { printf(\"%s%s\", v, e); }\n");
-  flowc_cgen_puts((&w), "static void __flowc_pr_c64(const char* e, float complex v) { printf(\"(%f + %f j)%s\", crealf(v), cimagf(v), e); }\n");
-  flowc_cgen_puts((&w), "static void __flowc_pr_c128(const char* e, double complex v) { printf(\"(%f + %f j)%s\", creal(v), cimag(v), e); }\n");
-  flowc_cgen_puts((&w), "#define __flowc_print_any(x, e) _Generic((x), float complex: __flowc_pr_c64, double complex: __flowc_pr_c128, float: __flowc_pr_f, double: __flowc_pr_f, char*: __flowc_pr_s, const char*: __flowc_pr_s, unsigned int: __flowc_pr_u, unsigned long: __flowc_pr_u, unsigned long long: __flowc_pr_u, long: __flowc_pr_l, long long: __flowc_pr_l, default: __flowc_pr_i)((e), (x))\n");
-  flowc_cgen_putc((&w), 10);
-  flowc_cgen_puts((&w), "#include <sys/stat.h>\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_HOST_IO\n#define FLOWC_HOST_IO\n");
-  flowc_cgen_puts((&w), "static inline int32_t flowc_env_replace(const char* name, const char* value) {\n");
-  flowc_cgen_puts((&w), "#if defined(_WIN32)\n  return _putenv_s(name, value) == 0 ? 0 : -1;\n#else\n  return setenv(name, value, 1);\n#endif\n}\n");
-  flowc_cgen_puts((&w), "static inline int64_t flowc_stderr_write(const char* text, int64_t size) {\n  if (size < 0) return -1;\n  size_t written = fwrite(text, 1, (size_t)size, stderr);\n  fflush(stderr);\n  return (int64_t)written;\n}\n#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_IO_FOPEN\n#define FLOWC_IO_FOPEN\n");
-  flowc_cgen_puts((&w), "static inline void* flowc_io_fopen(const char* path, const char* mode) { return fopen(path, mode); }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_IO_FCLOSE\n#define FLOWC_IO_FCLOSE\n");
-  flowc_cgen_puts((&w), "static inline int32_t flowc_io_fclose(void* fp) { return fclose(fp); }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_IO_FREAD\n#define FLOWC_IO_FREAD\n");
-  flowc_cgen_puts((&w), "static inline int32_t flowc_io_fread(uint8_t* buf, int32_t size, int32_t n, void* fp) { return fread(buf, size, n, fp); }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_IO_FWRITE\n#define FLOWC_IO_FWRITE\n");
-  flowc_cgen_puts((&w), "static inline int32_t flowc_io_fwrite(uint8_t* buf, int32_t size, int32_t n, void* fp) { return fwrite(buf, size, n, fp); }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_IO_FSEEK\n#define FLOWC_IO_FSEEK\n");
-  flowc_cgen_puts((&w), "static inline int32_t flowc_io_fseek(void* fp, int64_t offset, int32_t whence) { return fseek(fp, offset, whence); }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_IO_FTELL\n#define FLOWC_IO_FTELL\n");
-  flowc_cgen_puts((&w), "static inline int64_t flowc_io_ftell(void* fp) { return ftell(fp); }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_READ_FILE\n#define FLOWC_READ_FILE\n");
-  flowc_cgen_puts((&w), "static inline int32_t flowc_read_file(const char* path, uint8_t* buf, int32_t cap) { void* fp = fopen(path, \"rb\"); if (fp == 0) { return -1; } if (cap <= 0) { fclose(fp); return 0; } int32_t n = fread(buf, 1, cap, fp); fclose(fp); return n < 0 ? -1 : n; }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_WRITE_FILE\n#define FLOWC_WRITE_FILE\n");
-  flowc_cgen_puts((&w), "static inline int32_t flowc_write_file(const char* path, uint8_t* buf, int32_t n) { void* fp = fopen(path, \"wb\"); if (fp == 0) { return -1; } if (n <= 0) { fclose(fp); return 0; } int32_t w = fwrite(buf, 1, n, fp); fclose(fp); return w != n ? -1 : 0; }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_IO_REMOVE\n#define FLOWC_IO_REMOVE\n");
-  flowc_cgen_puts((&w), "static inline int32_t flowc_io_remove(const char* path) { return remove(path); }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_IO_MKDIR\n#define FLOWC_IO_MKDIR\n");
-  flowc_cgen_puts((&w), "#if defined(_WIN32)\n#include <direct.h>\n");
-  flowc_cgen_puts((&w), "static inline int32_t flowc_io_mkdir(const char* path) { return _mkdir(path); }\n#else\n");
-  flowc_cgen_puts((&w), "static inline int32_t flowc_io_mkdir(const char* path) { return mkdir(path, 493); }\n");
-  flowc_cgen_puts((&w), "#endif\n#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_IO_EXISTS\n#define FLOWC_IO_EXISTS\n");
-  flowc_cgen_puts((&w), "static inline int32_t flowc_io_exists(const char* path) { struct stat st; return stat(path, &st) == 0 ? 1 : 0; }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_IO_FILE_SIZE\n#define FLOWC_IO_FILE_SIZE\n");
-  flowc_cgen_puts((&w), "static inline int64_t flowc_io_file_size(const char* path) { void* fp = fopen(path, \"rb\"); if (fp == 0) { return -1; } fseek(fp, 0, 2); int64_t sz = ftell(fp); fclose(fp); return sz; }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_IO_POPEN_READ\n#define FLOWC_IO_POPEN_READ\n");
-  flowc_cgen_puts((&w), "static inline int32_t flowc_io_popen_read(const char* cmd, uint8_t* buf, int32_t cap) { void* fp = popen(cmd, \"r\"); if (fp == 0) { return -1; } if (cap <= 0) { pclose(fp); return 0; } int32_t n = fread(buf, 1, cap, fp); pclose(fp); return n < 0 ? -1 : n; }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_IO_SYSTEM\n#define FLOWC_IO_SYSTEM\n");
-  flowc_cgen_puts((&w), "static inline int32_t flowc_io_system(const char* cmd) { return system(cmd); }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_puts((&w), "#ifndef FLOWC_SORT\n#define FLOWC_SORT\n");
-  flowc_cgen_puts((&w), "#include <stdlib.h>\n");
-  flowc_cgen_puts((&w), "static int flowc_cmp_i32(const void* a, const void* b) { int32_t x = *(const int32_t*)a; int32_t y = *(const int32_t*)b; return (x > y) - (x < y); }\n");
-  flowc_cgen_puts((&w), "static int flowc_cmp_u8(const void* a, const void* b) { uint8_t x = *(const uint8_t*)a; uint8_t y = *(const uint8_t*)b; return (x > y) - (x < y); }\n");
-  flowc_cgen_puts((&w), "static int flowc_cmp_f64(const void* a, const void* b) { double x = *(const double*)a; double y = *(const double*)b; int xu = (x != x), yu = (y != y); if (xu && yu) { union { double d; uint64_t u; } ux, uy; ux.d = x; uy.d = y; return (ux.u < uy.u) - (ux.u > uy.u); } if (xu) { union { double d; uint64_t u; } ux; ux.d = x; return (ux.u >> 63) ? -1 : 1; } if (yu) { union { double d; uint64_t u; } uy; uy.d = y; return (uy.u >> 63) ? 1 : -1; } if (x == y) { union { double d; uint64_t u; } ux, uy; ux.d = x; uy.d = y; return (ux.u < uy.u) - (ux.u > uy.u); } return (x > y) - (x < y); }\n");
-  flowc_cgen_puts((&w), "static int flowc_cmp_f32(const void* a, const void* b) { float x = *(const float*)a; float y = *(const float*)b; if (x != x) return 1; if (y != y) return -1; return (x > y) - (x < y); }\n");
-  flowc_cgen_puts((&w), "static int32_t flowc_sort_dispatch(void* a, int32_t n, int32_t sz, int32_t desc) { if (sz == 1) qsort(a, n, 1, flowc_cmp_u8); else if (sz == 4) qsort(a, n, 4, flowc_cmp_i32); else if (sz == 8) qsort(a, n, 8, flowc_cmp_f64); else qsort(a, n, sz, flowc_cmp_i32); if (desc) { int32_t i = 0, j = n - 1; while (i < j) { char tmp[8]; flow_mem_note_stack(sizeof(tmp)); flow_mem_memcpy_site(tmp, (char*)a + i * sz, sz, FLOW_MEM_SITE_SORT); flow_mem_memcpy_site((char*)a + i * sz, (char*)a + j * sz, sz, FLOW_MEM_SITE_SORT); flow_mem_memcpy_site((char*)a + j * sz, tmp, sz, FLOW_MEM_SITE_SORT); i++; j--; } } return 0; }\n");
-  flowc_cgen_puts((&w), "static int32_t flowc_find_i32(int32_t* a, int32_t n, int32_t target) { for (int32_t i = 0; i < n; i++) { if (a[i] == target) return i; } return -1; }\n");
-  flowc_cgen_puts((&w), "static int32_t flowc_sort_struct(void* a, int32_t n, int32_t sz, int32_t desc) { char* base = (char*)a; char* tmp = (char*)flow_mem_malloc(sz); flow_mem_note_site(FLOW_MEM_SITE_SORT, (size_t)sz); for (int32_t i = 1; i < n; i++) { flow_mem_memcpy_site(tmp, base + i * sz, sz, FLOW_MEM_SITE_SORT); int32_t j = i; while (j > 0) { int32_t cmp = *(int32_t*)(base + (j-1) * sz) - *(int32_t*)tmp; if (desc ? (cmp <= 0) : (cmp > 0)) { flow_mem_memcpy_site(base + j * sz, base + (j-1) * sz, sz, FLOW_MEM_SITE_SORT); j--; } else break; } flow_mem_memcpy_site(base + j * sz, tmp, sz, FLOW_MEM_SITE_SORT); } flow_mem_free(tmp); return 0; }\n");
-  flowc_cgen_puts((&w), "#endif\n");
-  flowc_cgen_putc((&w), 10);
+  flowc_c_runtime((&w));
 }
   if (flowc_cgen_uses_sort_by(arena) == 1) {
   flowc_cgen_puts((&w), "#ifndef FLOWC_ORD\n#define FLOWC_ORD\n");
@@ -100371,7 +100394,7 @@ void flowc_cgen_emit_lambda_types(CgenBuf* w, AstArena arena, uint8_t* src, int3
   if (vty == AST_NONE && ((arena).nodes[decl]).kind == AST_LET) {
   int32_t dinit = ((arena).nodes[decl]).b;
   int32_t held = (w[0]).cur_fn;
-  { __typeof__((w[0]).cur_fn) __flowc_st116122 = flowc_cgen_enclosing_fn(arena, vns); (w[0]).cur_fn = __flowc_st116122; }
+  { __typeof__((w[0]).cur_fn) __flowc_st113616 = flowc_cgen_enclosing_fn(arena, vns); (w[0]).cur_fn = __flowc_st113616; }
   vty = flowc_cgen_infer_type_node(w, arena, src, dinit);
   if (vty == AST_NONE) {
   vty = flowc_cgen_infer_value_type(w, arena, src, dinit, 0);
@@ -158875,15 +158898,15 @@ uint8_t* flowc_opaque_apply(const char* in_path, const char* out_path, uint8_t* 
 }
 
 
-#define rf_puts __flowc_m91_rf_puts
-#define __flowc_fnadapt_rf_puts __flowc_m91___flowc_fnadapt_rf_puts
-#define __flowc_na_rf_puts __flowc_m91___flowc_na_rf_puts
-#define rf_span_is __flowc_m91_rf_span_is
-#define __flowc_fnadapt_rf_span_is __flowc_m91___flowc_fnadapt_rf_span_is
-#define __flowc_na_rf_span_is __flowc_m91___flowc_na_rf_span_is
-#define rf_span_eq __flowc_m91_rf_span_eq
-#define __flowc_fnadapt_rf_span_eq __flowc_m91___flowc_fnadapt_rf_span_eq
-#define __flowc_na_rf_span_eq __flowc_m91___flowc_na_rf_span_eq
+#define rf_puts __flowc_m93_rf_puts
+#define __flowc_fnadapt_rf_puts __flowc_m93___flowc_fnadapt_rf_puts
+#define __flowc_na_rf_puts __flowc_m93___flowc_na_rf_puts
+#define rf_span_is __flowc_m93_rf_span_is
+#define __flowc_fnadapt_rf_span_is __flowc_m93___flowc_fnadapt_rf_span_is
+#define __flowc_na_rf_span_is __flowc_m93___flowc_na_rf_span_is
+#define rf_span_eq __flowc_m93_rf_span_eq
+#define __flowc_fnadapt_rf_span_eq __flowc_m93___flowc_fnadapt_rf_span_eq
+#define __flowc_na_rf_span_eq __flowc_m93___flowc_na_rf_span_eq
 typedef struct RfBuf RfBuf;
 typedef struct RfBuf {
   uint8_t* out;

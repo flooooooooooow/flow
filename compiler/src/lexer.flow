@@ -536,3 +536,18 @@ export function flowc_token_is_kw(tok: Token, kw: i32) -> i32 {
     }
     return 0
 }
+# The `}` that closes a `${` whose expression starts at `from`, or `t` when
+# there is none before it. Braces inside the expression nest.
+export function flowc_interp_close(src: ptr<u8>, from: i32, t: i32) -> i32 {
+    let mut j: i32 = from
+    let mut depth: i32 = 0
+    while j < t and (src[j] != 125 or depth > 0) {
+        if src[j] == 123 {
+            depth = depth + 1
+        } elif src[j] == 125 {
+            depth = depth - 1
+        }
+        j = j + 1
+    }
+    return j
+}

@@ -106,10 +106,7 @@ function sg_interp_ok(src: ptr<u8>, s: i32, t: i32) -> i32 {
             continue
         }
         if src[i] == 36 and i + 1 < t and src[i + 1] == 123 {
-            let mut j: i32 = i + 2
-            while j < t and src[j] != 125 {
-                j = j + 1
-            }
+            let j: i32 = flowc_interp_close(src, i + 2, t)
             if j >= t or j == i + 2 {
                 return 0
             }
@@ -164,10 +161,7 @@ function sg_interp(s: ptr<Sg>, a: i32, t: i32) {
             i = i + 1
             continue
         }
-        let mut j: i32 = i + 2
-        while j < t and src[j] != 125 {
-            j = j + 1
-        }
+        let j: i32 = flowc_interp_close(src, i + 2, t)
         if i > cursor {
             if not first { sg_puts(s, " + ") }
             sg_piece(s, cursor, i)
