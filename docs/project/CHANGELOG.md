@@ -441,6 +441,12 @@ built with 2.1 now stop at an error, and some compute or print something else.
 - C backend: a range loop over 64-bit bounds has a 64-bit counter (#2667). The counter was 32 bits, so
   `for i in 5000000000 to n` ran over the wrong numbers. This covers bounds such as `xs.len` and `u64`
   values. A literal bound above 32 bits is read whole.
+- Checker: a function with `@lifetime` may return a struct that holds a copy of a local fixed array
+  of numbers or bools. It was refused as a lifetime escape.
+- MLIR backend: a span or pointer whose elements are fixed arrays, such as `span<array<i32, 2>>`, is refused with the line. It gave an LLVM parse error.
+- MLIR backend: a refusal about an index or a slice names its line and its file. It said line 1.
+- CI: the merge queue runs the same jobs as `main`, so a change that breaks
+  them does not land. A queue run takes about as long as a `main` run.
 
 ## [2.1.2] - 2027-01-01
 

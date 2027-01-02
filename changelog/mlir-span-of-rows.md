@@ -1,2 +1,0 @@
-- MLIR backend: a span or pointer whose elements are fixed arrays, such as `span<array<i32, 2>>`, is refused with the line. It gave an LLVM parse error.
-- MLIR backend: a refusal about an index or a slice names its line and its file. It said line 1.
