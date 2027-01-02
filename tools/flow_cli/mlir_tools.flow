@@ -506,6 +506,25 @@ export function flow_emit_mlir(args: ptr<ProcStrs>) -> i32 {
 # ---------------------------------------------------------------------------
 
 # Lower IN.mlir to OUT.ll. `args` are mlir-lower's arguments.
+# `passes` as mlir-opt arguments for `input`. The two vector passes walk the
+# whole module even when it has no vector, and took a quarter of the lowering
+# of the compiler's driver, so a build runs them only for a module that names
+# one. `flow mlir-lower` keeps its fixed list: its goldens and the translation
+# checks compare its exact output.
+export function mlir_passes_for(input: string, passes: string) -> ptr<ProcStrs> {
+    let text: string = read_text(input)
+    let vectors: bool = s_contains(text, "vector.") or s_contains(text, "vector<")
+    let all: ptr<ProcStrs> = s_words(passes)
+    let kept: ptr<ProcStrs> = sl_new()
+    for i in 0..sl_len(all) {
+        let p: string = sl_get(all, i)
+        if vectors or not (s_eq(p, "--convert-vector-to-scf") or s_eq(p, "--convert-vector-to-llvm")) {
+            sl_push(kept, p)
+        }
+    }
+    return kept
+}
+
 export function mlir_lower(args: ptr<ProcStrs>) -> i32 {
     let opt: string = llvm_tool("mlir-opt", env("MLIR_OPT"))
     if s_len(opt) == 0 {
@@ -537,6 +556,37 @@ export function mlir_lower(args: ptr<ProcStrs>) -> i32 {
     # and convert-vector-to-llvm before func-to-llvm (the mlir_jit.py order).
     let o: ptr<ProcStrs> = sl_of1(opt)
     sl_extend(o, s_words("--convert-linalg-to-loops --convert-vector-to-scf --convert-math-to-llvm --convert-scf-to-cf --memref-expand --convert-vector-to-llvm --convert-arith-to-llvm --convert-index-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --finalize-memref-to-llvm --reconcile-unrealized-casts"))
+    sl_push(o, input)
+    sl_push2(o, "-o", lowered)
+    let rc1: i32 = run_quiet_in(cmd(o))
+    if rc1 != 0 {
+        return rc1
+    }
+    let t: ptr<ProcStrs> = sl_of3(translate, "--mlir-to-llvmir", lowered)
+    sl_push2(t, "-o", output)
+    let rc2: i32 = run_quiet_in(cmd(t))
+    if rc2 != 0 {
+        return rc2
+    }
+    rm_f(lowered)
+    return 0
+}
+
+# `mlir_lower` for `flow run` and `flow build`, which keep nothing of the LLVM
+# IR. A module without vectors is lowered without the vector passes.
+export function mlir_lower_for_build(args: ptr<ProcStrs>) -> i32 {
+    let input: string = sl_get(args, 0)
+    let output: string = sl_get(args, 1)
+    let opt: string = llvm_tool("mlir-opt", env("MLIR_OPT"))
+    let translate: string = llvm_tool("mlir-translate", env("MLIR_TRANSLATE"))
+    let text: string = read_text(input)
+    # With vectors, or a missing tool to report, the full command does it.
+    if s_len(opt) == 0 or s_len(translate) == 0 or s_contains(text, "vector.") or s_contains(text, "vector<") {
+        return mlir_lower(args)
+    }
+    let lowered: string = output + ".lowered.mlir"
+    let o: ptr<ProcStrs> = sl_of1(opt)
+    sl_extend(o, mlir_passes_for(input, "--convert-linalg-to-loops --convert-vector-to-scf --convert-math-to-llvm --convert-scf-to-cf --memref-expand --convert-vector-to-llvm --convert-arith-to-llvm --convert-index-to-llvm --convert-cf-to-llvm --convert-func-to-llvm --finalize-memref-to-llvm --reconcile-unrealized-casts"))
     sl_push(o, input)
     sl_push2(o, "-o", lowered)
     let rc1: i32 = run_quiet_in(cmd(o))
@@ -945,7 +995,7 @@ export function compile_program_mlir(program: string) -> i32 {
     if s_eq(env("FLOW_EMIT_ONLY"), "1") {
         return 0
     }
-    if mlir_lower(sl_of2(build_dir + "/" + basename + ".mlir", build_dir + "/" + basename + ".ll")) != 0 {
+    if mlir_lower_for_build(sl_of2(build_dir + "/" + basename + ".mlir", build_dir + "/" + basename + ".ll")) != 0 {
         error("MLIR lowering failed (mlir-opt / mlir-translate)")
         cli_exit(1)
     }
