@@ -1,0 +1,4 @@
+- The type checker reads the variable of a `for` over `i64`, `u64` or `u32` bounds as an `i64`.
+- A generic function called with no type arguments takes them from a loop variable or an array element. Both were refused.
+- `same(small + big)` with an `i32` and an `i64` calls `same<i64>`. It called `same<i32>` and cut the value. The same holds for an integer beside a float.
+- C backend: an overloaded function can be called with a loop variable or with arithmetic such as `a + 1`. The C compiler refused the call in a bundle build.
