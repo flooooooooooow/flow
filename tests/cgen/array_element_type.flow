@@ -1,0 +1,2 @@
+function main() -> i32 { let a: [i32; 2] = [1, "x"]
+    return a[0] }

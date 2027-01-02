@@ -5674,8 +5674,25 @@ function sem_check_array_literal(c: ptr<Sem>, e: i32) -> i32 {
     }
     if sem_tkind(c, el) == TK_ARRAY {
         el = sem_check_literal_rows(c, e, el)
+    } elif first != AST_NONE {
+        sem_check_literal_elems(c, first, el)
     }
     return sem_ty_array_literal(c.t, el, sem_array_lit_len(c, e))
+}
+
+# The elements after the first, which gave the literal its element type. Each
+# converts to it or it to them: `[1, 2.5]` is taken, `[1, "x"]` is not.
+function sem_check_literal_elems(c: ptr<Sem>, first: i32, el: i32) {
+    let mut x: i32 = sem_nnext(c, first)
+    let mut at: i32 = 1
+    while x != AST_NONE {
+        let t: i32 = sem_check_expression(c, x)
+        if sem_can_coerce(c, t, el) == false and sem_can_coerce(c, el, t) == false {
+            sem_err(c, "array element " + sem_s_itoa(at as i64) + " is " + sem_tstr(c, t) + ", but the array holds " + sem_tstr(c, el))
+        }
+        at = at + 1
+        x = sem_nnext(c, x)
+    }
 }
 
 function sem_check_vector_literal(c: ptr<Sem>, e: i32) -> i32 {
