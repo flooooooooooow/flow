@@ -1,0 +1,11 @@
+# expect: enum 'Color' has no variant 'Blue'
+# An arm with a guard reached the C compiler.
+enum Color { Red, Green }
+function main() -> i32 {
+    let c: Color = Color.Green
+    let n: i32 = 1
+    match c {
+        Color.Blue if n > 0 => { return 2 }
+        _ => { return 0 }
+    }
+}
