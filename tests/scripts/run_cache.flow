@@ -1,0 +1,46 @@
+# `flow run` runs the kept executable while a program emits the same C, and
+# builds again after an edit (#2593).
+# @shared-build
+
+import "tools/flow_cli/sys.flow"
+import "tests/scripts/harness.flow"
+
+# The program says which executable it is and prints `word`.
+function source(word: string) -> string {
+    return "function main(argc: i32, argv: ptr<string>) -> i32 {\n    println(argv[0])\n    println(\"" + word + "\")\n    return 0\n}\n"
+}
+
+# The executable's path that the run printed, or "" when the run failed or did
+# not print `word`.
+function ran(src: string, word: string) -> string {
+    let c: ptr<ProcCmd> = cmd(sl_of3("./flow", "run", src))
+    let lines: ptr<ProcStrs> = s_lines(capture(c))
+    let mut i: i32 = 0
+    while i + 1 < sl_len(lines) {
+        if s_eq(sl_get(lines, i + 1), word) {
+            return sl_get(lines, i)
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+function checks() -> i32 {
+    let src: string = t_tmp() + "/kept.flow"
+    if not write_text(src, source("one")) { return T_FAIL }
+    let first: string = ran(src, "one")
+    let second: string = ran(src, "one")
+    if s_len(first) == 0 or not s_eq(first, second) or not s_contains(first, "/run-bin/") { return T_FAIL }
+    if not write_text(src, source("two")) { return T_FAIL }
+    let edited: string = ran(src, "two")
+    if s_len(edited) == 0 or s_eq(edited, first) { return T_FAIL }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("run_cache")
+    t_start()
+    t_end("reused_until_edited", checks())
+    t_done()
+    return 0
+}
