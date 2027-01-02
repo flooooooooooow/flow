@@ -4029,10 +4029,26 @@ function sem_exact_candidate(c: ptr<Sem>, candidate: i32, args: ptr<SemIntVec>) 
     return true
 }
 
+# Whether a lone module may choose by these argument types. A conditional
+# keeps the first candidate, which must not change how its branches are
+# computed. So do an integer narrower than 32 bits and an operator under 64
+# bits: this checker's type for such a sum is not the width it is computed in.
+function sem_types_are_final(c: ptr<Sem>, args: ptr<SemIntVec>, types: ptr<SemIntVec>) -> bool {
+    let mut i: i32 = 0
+    while i < args.len and i < types.len {
+        let bits: i32 = sem_integer_bit_width(c, types.data[i])
+        let k: i32 = sem_nk(c, args.data[i])
+        if k == AST_IF_EXPR or (bits > 0 and bits < 32) or ((k == AST_BINOP or k == AST_UNARY) and bits != 64) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
 # One list holds the overloads of every module, so `first`, the first
-# candidate that fits, can be another module's. In a program of several
-# modules each backend chooses for itself: this module's own exact match,
-# else an exact match. The call is typed by that choice.
+# candidate that fits, can be another module's. The choice is this module's
+# own exact match, else an exact match, else `first`. The call is typed by it.
 function sem_prefer_exact_candidate(c: ptr<Sem>, cands: ptr<SemIntVec>, args: ptr<SemIntVec>, first: i32) -> i32 {
     let mut other: i32 = 0 - 1
     let mut i: i32 = 0
@@ -4444,9 +4460,9 @@ function sem_check_function_call(c: ptr<Sem>, called: string, args: ptr<SemIntVe
         pass = pass + 1
     }
     c.relax_c_strings = false
-    # A lone module is left alone: there the C backend calls the choice made
-    # here.
-    if matching >= 0 and c.nm > 1 and cands.len > 1 and variadic == false and through_local == false {
+    # An exact match wins over an earlier candidate that only fits, so an
+    # i64 is not cut to i32 and the order of declarations does not matter.
+    if matching >= 0 and (c.nm > 1 or sem_types_are_final(c, args, arg_types)) and cands.len > 1 and variadic == false and through_local == false {
         matching = sem_prefer_exact_candidate(c, cands, arg_types, matching)
     }
     if matching >= 0 {

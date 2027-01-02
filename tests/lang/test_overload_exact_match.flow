@@ -1,0 +1,25 @@
+# A call takes the overload whose parameters are exactly its argument types
+# (#2842). A one-file build on C took the first that fitted: an i64 was cut to
+# i32, and declaring the overloads in another order changed the answer.
+function wide_last(x: i32) -> i32 { return 32 }
+function wide_last(x: i64) -> i32 { return 64 }
+
+function wide_first(x: i64) -> i32 { return 64 }
+function wide_first(x: i32) -> i32 { return 32 }
+
+function keep(x: i32) -> i64 { return x as i64 }
+function keep(x: i64) -> i64 { return x }
+
+function main() -> i32 {
+    let wide: i64 = 5000000000
+    let narrow: i32 = 5
+    if wide_last(wide) != 64 { return 1 }
+    if wide_last(narrow) != 32 { return 2 }
+    if wide_first(wide) != 64 { return 3 }
+    if wide_first(narrow) != 32 { return 4 }
+    # The value arrives whole.
+    if keep(wide) != wide { return 5 }
+    if keep(wide + 1) != wide + 1 { return 6 }
+    if wide_last(wide * 2) != 64 { return 7 }
+    return 0
+}
