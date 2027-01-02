@@ -1,1 +1,0 @@
-- A `for` over `i64` or `u32` bounds has a 64-bit variable on both backends. Through MLIR, `i + 1` was cut to `i32`. Through C, a `u32` bound over 2147483647 counted in negative numbers.

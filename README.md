@@ -64,7 +64,7 @@ The `flow` block is the model. The compiler generates `Pendulum_new` and `Pendul
 
 | | |
 |--|--|
-| Version | 2.1.2 |
+| Version | 3.0.0 |
 | Platforms | Linux x86-64 and macOS arm64 are Tier 1 |
 | Stability | Stable core, Experimental extensions. See [STABILITY.md](STABILITY.md). |
 | License | [PolyForm Perimeter 1.0.0](LICENSE). The programs you compile [belong to you](#license). |

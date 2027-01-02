@@ -59,6 +59,7 @@ Check the issue against the [roadmap](../../ROADMAP.md). Reproduce the failure o
 <summary>Releases and packages</summary>
 
 - [Changelog](CHANGELOG.md)
+- [Moving from 2.1 to 3.0](migrating-to-3.0.md)
 - [Release Process](RELEASING.md)
 - [Release Qualification](release-qualification.md)
 - [Package Registry](package-registry.md)

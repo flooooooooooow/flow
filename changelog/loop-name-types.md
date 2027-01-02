@@ -1,1 +1,0 @@
-- `println`, `+` and `${...}` of a loop variable or a name bound by a `match` arm use its own type. A variable of the same name in another function could decide it, and a number was then printed as text and crashed.

@@ -1,1 +1,0 @@
-- C backend: `%` of integers stays an integer when a float elsewhere in the file has the same name (#2808).

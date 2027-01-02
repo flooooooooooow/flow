@@ -1,1 +1,0 @@
-- A `let` with no annotation keeps the type of its value. Inside a `for` over `i64` bounds or a `match` arm, `let next = i + 1` was stored as an `i32`, and an `f64` became 0.

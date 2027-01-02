@@ -1,2 +1,0 @@
-- `tools/build_trials` times a build on two trees and records commits, machine and every row (#2593).
-- The job counts of the runtime and split builds never exceed the cores, and drop when memory is short (#2593).
