@@ -112,14 +112,16 @@ export function cl_default_jobs() -> i32 {
     return j
 }
 
-# Deal the files round-robin to `jobs` chunk files in `work` and start
-# one worker per chunk: this program with `worker_args` and the chunk's
-# path. Waits for all of them.
+# Chunks for each worker place in cl_run_workers.
+const CHUNKS_PER_JOB: i32 = 16
+
+# Deal the files round-robin to chunk files in `work` and start one worker per
+# chunk: this program with `worker_args` and the chunk's path. At most `jobs`
+# run at once. The next chunk starts when any worker ends, so a few slow files
+# hold up their own chunk and no other. Waits for all of them.
 export function cl_run_workers(files: ptr<ProcStrs>, jobs: i32, work: string, worker_args: ptr<ProcStrs>) {
-    let mut n: i32 = jobs
-    if n < 1 {
-        n = 1
-    }
+    let limit: i32 = if jobs < 1 { 1 } else { jobs }
+    let n: i32 = limit * CHUNKS_PER_JOB
     let chunks: ptr<ProcStrs> = sl_new()
     let mut c: i32 = 0
     while c < n {
@@ -132,25 +134,28 @@ export function cl_run_workers(files: ptr<ProcStrs>, jobs: i32, work: string, wo
         chunks.items[k] = chunks.items[k] + sl_get(files, i) + "\n"
         i = i + 1
     }
-    let pids: ptr<i32> = malloc((n as i64) * 4) as ptr<i32>
-    let mut started: i32 = 0
+    let mut running: i32 = 0
     let mut w: i32 = 0
     while w < n {
         if s_len(sl_get(chunks, w)) > 0 {
+            if running == limit {
+                let _a: i32 = gl_wait_any()
+                running = running - 1
+            }
             let path: string = work + "/chunk." + s_itoa(w)
             let _ok: bool = write_text(path, sl_get(chunks, w))
             let argv: ptr<ProcStrs> = sl_of1(gl_self())
             sl_extend(argv, worker_args)
             sl_push(argv, path)
-            pids[started] = gl_spawn(argv)
-            started = started + 1
+            if gl_spawn(argv) >= 0 {
+                running = running + 1
+            }
         }
         w = w + 1
     }
-    let mut j: i32 = 0
-    while j < started {
-        let _s: i32 = gl_wait(pids[j])
-        j = j + 1
+    while running > 0 {
+        let _z: i32 = gl_wait_any()
+        running = running - 1
     }
 }
 

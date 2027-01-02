@@ -550,6 +550,12 @@ static int32_t gate_lib_wait(int32_t pid) {
   if (WIFSIGNALED(st)) { return 128 + (int32_t)WTERMSIG(st); }
   return 1;
 }
+static int32_t gate_lib_wait_any(void) {
+  int st = 0;
+  pid_t r;
+  for (;;) { r = waitpid(-1, &st, 0); if (r >= 0 || errno != EINTR) { break; } }
+  return (int32_t)r;
+}
 static int32_t gate_lib_ncpu(void) {
   long n = sysconf(_SC_NPROCESSORS_ONLN);
   return n > 0 ? (int32_t)n : 4;
@@ -645,6 +651,7 @@ static int32_t gate_lib_spawn_io(const char **argv, const char *out, const char 
 extern {
     function gate_lib_spawn(argv: ptr<string>) -> i32
     function gate_lib_wait(pid: i32) -> i32
+    function gate_lib_wait_any() -> i32
     function gate_lib_ncpu() -> i32
     function gate_lib_pct(v: f64) -> string
     function gate_lib_symlink(target: string, link: string) -> i32
@@ -723,6 +730,11 @@ export function gl_wait(pid: i32) -> i32 {
         return 127
     }
     return gate_lib_wait(pid)
+}
+
+# Wait for whichever child ends first; its pid, or -1 when there is none.
+export function gl_wait_any() -> i32 {
+    return gate_lib_wait_any()
 }
 
 # ---------------------------------------------------------------------------

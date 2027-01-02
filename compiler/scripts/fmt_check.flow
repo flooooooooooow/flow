@@ -10,6 +10,8 @@
 #                 FLOWC_DIR = the file's directory), the formatted file
 #                 compiles to the same C, byte for byte.
 #
+# A file that formats to itself passes all three without the second runs.
+#
 #   ./flow tool compiler/scripts/fmt_check.flow                 # report
 #   ./flow tool compiler/scripts/fmt_check.flow --check         # fail on any miss
 #   ./flow tool compiler/scripts/fmt_check.flow --update-floor  # record the counts
@@ -65,6 +67,17 @@ function check_one(flowc: string, f: string, work: string, seq: i32) -> string {
     let mut sem: string = "skip"
     if not flowc_backend(flowc, "fmt", f, d + "/once.flow") {
         parse = "fail"
+    } elif same_bytes(f, d + "/once.flow") {
+        # Already formatted. The result is the source, so its tokens, a second
+        # format and its C are the source's own. Only whether it compiles to C
+        # is still open, for the count of files compared.
+        tok = "ok"
+        idem = "ok"
+        mkdir_p_or_exit(d + "/a")
+        let _s: bool = copy_file(f, d + "/a/" + base)
+        if flowc_bundle(flowc, path_dirname(f), d + "/a/" + base, d + "/a.c") and nonempty(d + "/a.c") {
+            sem = "ok"
+        }
     } else {
         let _a: bool = flowc_backend(flowc, "tokens", f, d + "/src.tok")
         let _b: bool = flowc_backend(flowc, "tokens", d + "/once.flow", d + "/once.tok")
