@@ -13,6 +13,14 @@ function arm_number(n: i32) {
     }
 }
 
+# `t` is a float in `other` and a number in `arm_number`.
+function arm_text(name: string) {
+    match name {
+        "a" => println("first")
+        t => println("hi " + t)
+    }
+}
+
 function outer_hidden() {
     let k: f64 = 2.5
     for k in 0..2 {
@@ -50,6 +58,8 @@ function main() -> i32 {
     }
     arm_number(0)
     arm_number(7)
+    arm_text("a")
+    arm_text("bob")
     outer_hidden()
     return 0
 }
