@@ -5313,6 +5313,46 @@ function flowc_cgen_captured_decl(arena: AstArena, src: ptr<u8>, ns: i32, ne: i3
     return best
 }
 
+# The `for` or `match` arm that binds the name at `id`, or AST_NONE. `decl` is
+# the let or param of that name in scope: a loop or an arm that starts after
+# it hides it. Neither has a type node, and a variable of the same name in
+# another function says nothing about it (#2808).
+function flowc_cgen_inner_binder(arena: AstArena, src: ptr<u8>, id: i32, decl: i32) -> i32 {
+    let ns: i32 = arena.nodes[id].name_start
+    let ne: i32 = arena.nodes[id].name_end
+    let ix: ptr<AstIndex> = flowc_ast_ix(arena, src)
+    if ix == null or arena.nodes[id].kind != AST_IDENT or ns < 0 or ne <= ns {
+        return AST_NONE
+    }
+    let mut best: i32 = AST_NONE
+    let mut after: i32 = if decl == AST_NONE { 0 - 1 } else { arena.nodes[decl].start }
+    for pass in 0..2 {
+        let kind: i32 = if pass == 0 { AST_FOR } else { AST_MATCH_ARM }
+        let mut at: i32 = flowc_ast_ix_find(ix, arena, kind, ns, ne)
+        while at != AST_NONE {
+            # A loop binds in its body: the bounds read the outer name.
+            let body: i32 = if pass == 0 { arena.nodes[at].c } else { arena.nodes[at].b }
+            if body != AST_NONE and (pass == 0 or arena.nodes[at].ival == 2) and ns >= arena.nodes[body].start and ns < arena.nodes[at].end and arena.nodes[at].start > after {
+                best = at
+                after = arena.nodes[at].start
+            }
+            at = flowc_ast_ix_find_next(ix, arena, at)
+        }
+    }
+    return best
+}
+
+# The value a `name =>` arm binds: the scrutinee of its match.
+function flowc_cgen_arm_scrutinee(arena: AstArena, arm: i32) -> i32 {
+    let mut best: i32 = AST_NONE
+    for m in 0..arena.len {
+        if arena.nodes[m].kind == AST_MATCH and arena.nodes[m].start <= arena.nodes[arm].start and arena.nodes[m].end >= arena.nodes[arm].end and (best == AST_NONE or arena.nodes[m].start > arena.nodes[best].start) {
+            best = m
+        }
+    }
+    return if best == AST_NONE { AST_NONE } else { arena.nodes[best].a }
+}
+
 # The AST_LET or AST_PARAM an identifier refers to inside the function being
 # emitted, or AST_NONE when the use lies outside it or nothing matches.
 function flowc_cgen_scoped_decl(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
@@ -5981,13 +6021,8 @@ function flowc_cgen_infer_value_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<
 # True when the name at `id` is the variable of a `for` around it. `decl` is
 # the let or param of that name in scope; a later loop hides it.
 function flowc_cgen_is_loop_name(arena: AstArena, src: ptr<u8>, id: i32, decl: i32) -> bool {
-    let at: i32 = arena.nodes[id].name_start
-    for f in 0..arena.len {
-        if arena.nodes[f].kind == AST_FOR and at >= arena.nodes[f].start and at < arena.nodes[f].end and (decl == AST_NONE or arena.nodes[f].start > arena.nodes[decl].start) and flowc_cgen_span_eq(src, at, arena.nodes[id].name_end, arena.nodes[f].name_start, arena.nodes[f].name_end) == 1 {
-            return true
-        }
-    }
-    return false
+    let by: i32 = flowc_cgen_inner_binder(arena, src, id, decl)
+    return by != AST_NONE and arena.nodes[by].kind == AST_FOR
 }
 
 # True when the value is known to be a float from its own scope. A variable
@@ -6317,6 +6352,11 @@ function flowc_cgen_expr_is_string(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
 # AST_PARAM and AST_LET of that name must have type string.
 function flowc_cgen_ident_is_string(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
+    let by: i32 = flowc_cgen_inner_binder(arena, src, id, decl)
+    if by != AST_NONE {
+        let value: i32 = if arena.nodes[by].kind == AST_FOR { AST_NONE } else { flowc_cgen_arm_scrutinee(arena, by) }
+        return if value == AST_NONE { 0 } else { flowc_cgen_expr_is_string(w, arena, src, value) }
+    }
     if decl != AST_NONE {
         if arena.nodes[decl].a != AST_NONE {
             return flowc_cgen_type_is_string(arena, src, arena.nodes[decl].a)
@@ -6503,10 +6543,14 @@ function flowc_cgen_for_is_wide(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
 # then a module const; otherwise every PARAM/LET of that name must agree.
 function flowc_cgen_ident_prim(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
-    if decl != AST_NONE {
-        if arena.nodes[decl].kind == AST_FOR {
-            return if flowc_cgen_for_is_wide(w, arena, src, decl) == 1 { FLOWC_PRIM_I64 } else { FLOWC_PRIM_I32 }
+    let by: i32 = flowc_cgen_inner_binder(arena, src, id, decl)
+    if by != AST_NONE {
+        if arena.nodes[by].kind == AST_FOR {
+            return if flowc_cgen_for_is_wide(w, arena, src, by) == 1 { FLOWC_PRIM_I64 } else { FLOWC_PRIM_I32 }
         }
+        return flowc_cgen_expr_prim(w, arena, src, flowc_cgen_arm_scrutinee(arena, by))
+    }
+    if decl != AST_NONE {
         if arena.nodes[decl].a != AST_NONE {
             return flowc_cgen_prim_of_type(arena, src, arena.nodes[decl].a)
         }
@@ -8966,6 +9010,9 @@ function flowc_cgen_binding_is_span(arena: AstArena, src: ptr<u8>, i: i32) -> i3
 # pointer in another function cannot be mistaken for a span (#1443).
 function flowc_cgen_is_span_var(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
+    if flowc_cgen_is_loop_name(arena, src, id, decl) {
+        return 0
+    }
     if decl != AST_NONE {
         let mut ty: i32 = flowc_cgen_var_decl_ty(arena, decl)
         # `let s = f()` has the type `f` returns.
@@ -9045,6 +9092,9 @@ function flowc_cgen_binding_elem_type(arena: AstArena, src: ptr<u8>, i: i32) -> 
 
 function flowc_cgen_var_elem_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     let decl: i32 = flowc_cgen_scoped_decl(w, arena, src, id)
+    if flowc_cgen_is_loop_name(arena, src, id, decl) {
+        return AST_NONE
+    }
     if decl != AST_NONE {
         let held: i32 = flowc_cgen_binding_elem_type(arena, src, decl)
         if held == AST_NONE and arena.nodes[decl].kind == AST_LET and arena.nodes[decl].a == AST_NONE {
