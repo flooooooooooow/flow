@@ -20,6 +20,10 @@
 # build/flow-tools and rebuilt when the bootstrap C, the program, or any
 # module it imports (followed transitively) changes.
 #
+# FLOW_TOOL_QUICK=1 compiles the program at -O0, for a large program that runs
+# for less time than the C compiler takes to optimise it. That copy is cached
+# beside the optimised one, which is used instead when it is up to date.
+#
 # The program runs in the caller's working directory with FLOW_REPO_ROOT
 # set to the repository root. Exit status is the program's own.
 
@@ -286,12 +290,20 @@ export function tool_build(spec: string) -> string {
     if s_len(dir) == 0 {
         return ""
     }
-    let bin: string = dir + "/" + t.name
+    let mut bin: string = dir + "/" + t.name
     # Rebuilt when the bootstrap flowc, the program or any module it imports
     # (followed through every import, as flowc's bundle does) changed.
     let stale: bool = not is_exec(bin) or newer(flowc, bin) or deps_newer(t.src, t.lib, bin)
     if not stale {
         return bin
+    }
+    let mut level: string = "-O2"
+    if s_eq(env("FLOW_TOOL_QUICK"), "1") {
+        level = "-O0"
+        bin = bin + ".quick"
+        if is_exec(bin) and not newer(flowc, bin) and not deps_newer(t.src, t.lib, bin) {
+            return bin
+        }
     }
     if not mkdir_p(dir) {
         errln("flow tool: cannot create " + dir)
@@ -316,7 +328,7 @@ export function tool_build(spec: string) -> string {
         rm_f(tmp + ".c")
         return ""
     }
-    let cc: ptr<ProcCmd> = cmd(sl_of3(cc_default(), "-O2", "-w"))
+    let cc: ptr<ProcCmd> = cmd(sl_of3(cc_default(), level, "-w"))
     proc_arg(cc, "-fwrapv")
     proc_arg(cc, "-o")
     proc_arg(cc, tmp)
