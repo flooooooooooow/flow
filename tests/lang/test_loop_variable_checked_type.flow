@@ -11,16 +11,16 @@ function show(x: string) -> string {
     return x
 }
 
-function show(x: i64) -> i64 {
-    return x + 10
+function show(x: i64) -> string {
+    return "i64"
 }
 
 function tell(x: string) -> string {
     return x
 }
 
-function tell(x: i32) -> i32 {
-    return x + 20
+function tell(x: i32) -> string {
+    return "i32"
 }
 
 function narrow(x: i32) -> i32 {
