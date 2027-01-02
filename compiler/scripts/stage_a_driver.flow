@@ -22,7 +22,7 @@ function main() -> i32 {
 
     # Make sure the generated headers exist (parser/cgen may not have been
     # derived yet).
-    let mods: ptr<ProcStrs> = s_words("token ast lexer parser cgen typecheck resolve")
+    let mods: ptr<ProcStrs> = s_words("token ast lexer parser c_buf cgen typecheck resolve")
     let mut i: i32 = 0
     while i < sl_len(mods) {
         let base: string = "compiler/build/" + sl_get(mods, i) + "_flowc"
