@@ -264,7 +264,7 @@ function print_head(text: string, n: i32) {
 }
 
 # The first `n` lines of `text`, as `head -n N` writes them.
-export function head_text(text: string, n: i32) -> string {
+export function t_head_text(text: string, n: i32) -> string {
     let tp: ptr<u8> = text as ptr<u8>
     let len: i32 = s_len(text)
     let mut seen: i32 = 0
@@ -321,7 +321,7 @@ function od_head(path: string, text: string) {
     proc_stdout(c, PROC_CAPTURE)
     proc_stderr(c, PROC_INHERIT)
     let r: ptr<ProcResult> = run_result(c)
-    out(head_text(r.stdout, 10))
+    out(t_head_text(r.stdout, 10))
 }
 
 # The file holds exactly `text` (bytes).
@@ -361,7 +361,7 @@ export function a_file_contains(path: string, needle: string) -> bool {
         return true
     }
     outln("expected to find [" + needle + "] in " + path + ":")
-    out(head_text(text, 20))
+    out(t_head_text(text, 20))
     return false
 }
 
