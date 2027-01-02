@@ -7133,9 +7133,35 @@ function sem_variable_pattern(c: ptr<Sem>, name: string, value_type: i32) {
                 sem_err(c, "Match pattern '" + name + "' has type " + sem_tstr(c, pt) + " incompatible with value type " + sem_tstr(c, value_type))
             }
         }
-    } elif sem_s_eq(name, "_") == false {
+    } elif sem_unknown_variant_pattern(c, name, value_type) == false and sem_s_eq(name, "_") == false {
         sem_define_var(c, name, value_type, false)
     }
+}
+
+# `Color.Blue =>` over a Color that has no Blue. The parser rewrites the path
+# to `Color_Blue` in the source text, and the next parse reads a binding, which
+# would match every value. Reports it and returns true. An enum whose name
+# starts with a small letter is left alone: `state_now` may be a binding.
+function sem_unknown_variant_pattern(c: ptr<Sem>, name: string, value_type: i32) -> bool {
+    if name[0] < 65 or name[0] > 90 or sem_lookup_const_symbol(c, name) >= 0 {
+        return false
+    }
+    let of_enum: bool = sem_tkind(c, value_type) == TK_STRUCT
+    let mut n: i32 = sem_s_len(name) - 2
+    while n > 0 {
+        if name[n] == 95 {
+            let owner: string = sem_s_span(name, 0, n)
+            # A match over an enum whose variants carry values compares its
+            # integer tag, declared as `Color__Tag`.
+            let plain: bool = of_enum and sem_s_eq(owner, sem_tname(c, value_type)) and sem_sm_has(c.enum_decls, owner)
+            if plain or (not of_enum and sem_sm_has(c.enum_decls, owner + "__Tag")) {
+                sem_err(c, "enum '" + owner + "' has no variant '" + sem_s_from(name, n + 1) + "'")
+                return true
+            }
+        }
+        n = n - 1
+    }
+    return false
 }
 
 # One arm: the Python MatchCase. Fills pattern-kind info for exhaustiveness.
@@ -7232,11 +7258,25 @@ function sem_bind_arm(c: ptr<Sem>, arm: i32, value_type: i32) {
         return
     }
     let pats: i32 = sem_na(c, arm)
+    # With a guard or `|`, a path that names no variant stays a field access.
+    let mut path: i32 = pats
+    while path != AST_NONE {
+        if sem_nk(c, path) == AST_FIELD_ACCESS {
+            let base: i32 = sem_na(c, path)
+            let tagged: bool = sem_is_variable(c, base) and sem_sm_has(c.enum_decls, sem_nname(c, base) + "__Tag")
+            if not tagged or sem_unknown_variant_pattern(c, sem_nname(c, base) + "_" + sem_nname(c, path), value_type) == false {
+                let _t: i32 = sem_check_expression(c, path)
+            }
+        }
+        path = sem_nnext(c, path)
+    }
     if pk == PAT_OR {
         let mut x: i32 = pats
         while x != AST_NONE {
             if sem_is_literal(c, x) {
                 sem_literal_pattern_check(c, x, value_type)
+            } elif sem_nk(c, x) == AST_IDENT {
+                let _bad: bool = sem_unknown_variant_pattern(c, sem_nname(c, x), value_type)
             }
             x = sem_nnext(c, x)
         }

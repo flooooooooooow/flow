@@ -1,0 +1,1 @@
+- A `match` arm that names a variant the enum does not have is an error. It matched every value.
