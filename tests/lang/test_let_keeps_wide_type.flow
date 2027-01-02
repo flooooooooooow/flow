@@ -1,0 +1,60 @@
+# A `let` with no annotation keeps the type of its value when that value reads
+# a loop variable or a name of a match arm. It was stored as an i32.
+struct P { w: f64, n: i64 }
+
+function arm(n: i64, f: f64, p: P) {
+    match n {
+        v => {
+            let next = v + 1
+            println(next)
+            let same = v
+            println(same)
+            let add = |x: i64| -> i64 { return x + next }
+            println(add(1))
+        }
+    }
+    match f {
+        v => {
+            let twice = v * 2.0
+            println(twice)
+            let same = v
+            println(same)
+        }
+    }
+    match p {
+        q => {
+            let sum = q.w + 1.0
+            println(sum)
+            println(q.n)
+        }
+    }
+}
+
+function loop(a: i64) {
+    for i in a..a + 1 {
+        let next = i + 1
+        println(next)
+        let same = i
+        println(same)
+        let twice = i * 2
+        println(twice)
+        let low = -i
+        println(low)
+        let pick = if i > 0 { i } else { 0 as i64 }
+        println(pick)
+    }
+}
+
+function small() {
+    for i in 0..1 {
+        let next = i + 1
+        println(next)
+    }
+}
+
+function main() -> i32 {
+    arm(5000000000, 1.25, P { w: 0.5, n: 6000000000 })
+    loop(5000000000)
+    small()
+    return 0
+}
