@@ -1,0 +1,1 @@
+- A function that `fails` and lacks its closing `}` is a parse error. The compiler did not finish.
