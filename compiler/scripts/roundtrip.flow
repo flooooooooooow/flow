@@ -433,8 +433,8 @@ function main() -> i32 {
     compile_module(host, "rt_summary", "ast effects")
     hdrs(hdr, "rt_summary")
 
-    # Seventh module: typecheck.flow (imports ast and the overload modules).
-    compile_module(host, "typecheck", "ast attributes effects proof_lower overload_table overload_call overload_registry overload_select rt_summary")
+    # Seventh module: typecheck.flow (imports ast, parser and the overload modules).
+    compile_module(host, "typecheck", "token ast lexer parser attributes effects proof_lower overload_table overload_call overload_registry overload_select rt_summary")
     let tc: ptr<ProcStrs> = sl_of3("flowc_typecheck", "flowc_tc_init", "flowc_tc_seed_export")
     sl_push(tc, "flowc_tc_check_program")
     sl_push2(tc, "typedef struct TcCtx", "seed_nlen")

@@ -1,0 +1,1 @@
+- A `match` arm that names a variant the enum does not have is an error when the name of the enum starts with a small letter too. It matched every value. An arm like that before the last one is named, where the message was "catch-all match arm must be last".

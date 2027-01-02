@@ -1,0 +1,20 @@
+# A name that starts like an enum is a binding in a match arm. Only a path
+# written with a dot has to name a variant.
+enum color {
+    red,
+    green
+}
+
+function code(c: color) -> i32 {
+    match c {
+        color.red => { return 1 }
+        color_now => { return if color_now == color.green { 11 } else { 12 } }
+    }
+    return 0
+}
+
+function main() -> i32 {
+    if code(color.red) != 1 { return 1 }
+    if code(color.green) != 11 { return 2 }
+    return 0
+}

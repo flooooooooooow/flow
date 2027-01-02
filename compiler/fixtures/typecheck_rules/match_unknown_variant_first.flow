@@ -1,0 +1,12 @@
+# expect: enum 'color' has no variant 'blue'
+# An arm that is not the last one was called a catch-all.
+enum color { red, green }
+function main() -> i32 {
+    let c: color = color.green
+    match c {
+        color.blue => { return 2 }
+        color.red => { return 1 }
+        _ => { return 3 }
+    }
+    return 0
+}

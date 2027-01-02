@@ -34,7 +34,7 @@ import .token {
     TOK_SLASH, TOK_AMPAMP, TOK_BARBAR, TOK_BANG, TOK_AMP, TOK_PERCENT, TOK_TILDE,
     TOK_BAR, TOK_CARET, TOK_SHL, TOK_SHR, TOK_IN, KW_DBG, KW_EXPECT
 }
-import .parser { Parser, flowc_parser_new, flowc_parse_expr }
+import .parser { Parser, flowc_parser_new, flowc_parse_expr, flowc_parse_was_path }
 import .fileio { flowc_read_file, flowc_source_file, flowc_src_cap }
 import .sem_lint { sem_lint_on, sem_lint_program }
 import .sem_cheader { sem_header_names }
@@ -7159,12 +7159,14 @@ function sem_variable_pattern(c: ptr<Sem>, name: string, value_type: i32) {
 
 # `Color.Blue =>` over a Color that has no Blue. The parser rewrites the path
 # to `Color_Blue` in the source text, and the next parse reads a binding, which
-# would match every value. Reports it and returns true. An enum whose name
-# starts with a small letter is left alone: `state_now` may be a binding.
+# would match every value. Reports it and returns true. `state_now` may be a
+# binding, so an enum whose name starts with a small letter counts only when
+# the parser read the dot.
 function sem_unknown_variant_pattern(c: ptr<Sem>, name: string, value_type: i32) -> bool {
-    if name[0] < 65 or name[0] > 90 or sem_lookup_const_symbol(c, name) >= 0 {
+    if sem_lookup_const_symbol(c, name) >= 0 {
         return false
     }
+    let capital: bool = name[0] >= 65 and name[0] <= 90
     let of_enum: bool = sem_tkind(c, value_type) == TK_STRUCT
     let mut n: i32 = sem_s_len(name) - 2
     while n > 0 {
@@ -7173,7 +7175,9 @@ function sem_unknown_variant_pattern(c: ptr<Sem>, name: string, value_type: i32)
             # A match over an enum whose variants carry values compares its
             # integer tag, declared as `Color__Tag`.
             let plain: bool = of_enum and sem_s_eq(owner, sem_tname(c, value_type)) and sem_sm_has(c.enum_decls, owner)
-            if plain or (not of_enum and sem_sm_has(c.enum_decls, owner + "__Tag")) {
+            let tagged: bool = not of_enum and sem_sm_has(c.enum_decls, owner + "__Tag")
+            let dotted: bool = flowc_parse_was_path(name as ptr<u8>, 0, n, sem_s_len(name)) == 1
+            if (capital and (plain or tagged)) or (dotted and (plain or tagged or sem_sm_has(c.enum_decls, owner))) {
                 sem_err(c, "enum '" + owner + "' has no variant '" + sem_s_from(name, n + 1) + "'")
                 return true
             }
