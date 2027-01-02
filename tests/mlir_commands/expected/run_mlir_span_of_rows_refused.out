@@ -1,0 +1,2 @@
+flowc mlir: unsupported: span or pointer whose elements are fixed arrays (build with the C backend) at line 7
+❌ MLIR generation failed

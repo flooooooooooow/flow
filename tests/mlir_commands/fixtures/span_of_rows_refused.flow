@@ -1,0 +1,16 @@
+# A span whose elements are fixed arrays. The MLIR backend keeps each row of a
+# local array of arrays apart, so it names the line here. It used to write
+# LLVM code that mlir-opt could not read.
+function total(rows: span<array<i32, 2>>) -> i32 {
+    let mut sum: i32 = 0
+    for i in 0..rows.len {
+        sum = sum + rows[i][0] + rows[i][1]
+    }
+    return sum
+}
+
+function main() -> i32 {
+    let m: array<array<i32, 2>, 3> = [[1, 2], [3, 4], [5, 6]]
+    println(total(m[0..3]))
+    return 0
+}

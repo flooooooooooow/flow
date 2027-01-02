@@ -130,3 +130,4 @@ wasm32_increment out tool tests/mlir_commands/wasm32_increment.flow --evidence @
 run_mlir_sizeof_alias out mlir-run tests/mlir_commands/fixtures/sizeof_alias.flow
 run_mlir_cmacro out mlir-run tests/mlir_commands/fixtures/c_macro.flow
 run_mlir_cmacro_refused out mlir-run tests/mlir_commands/fixtures/c_macro_refused.flow
+run_mlir_span_of_rows_refused out mlir-run tests/mlir_commands/fixtures/span_of_rows_refused.flow
