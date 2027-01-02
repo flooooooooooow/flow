@@ -28191,6 +28191,11 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         puts("flowc mlir: output buffer overflow")
     }
     if mg.err == 2 {
+        # The parser gives an index or a slice no position of its own: take
+        # that of its base, or the message names line 1 of the first file.
+        while mg.why_node >= 0 and mg.arena.nodes[mg.why_node].end == 0 and mg.arena.nodes[mg.why_node].a != AST_NONE {
+            mg.why_node = mg.arena.nodes[mg.why_node].a
+        }
         let mut mi: i32 = 0
         if nmods > 0 and mg.why_node >= 0 {
             mi = mlg_module_of(m, mg.arena.nodes[mg.why_node].start)
