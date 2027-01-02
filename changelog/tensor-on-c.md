@@ -1,0 +1,1 @@
+- A `tensor_f32` in a program built with the C backend is an error from flowc that names the MLIR backend. It was an error from the C compiler.

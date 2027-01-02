@@ -1,0 +1,39 @@
+# `v in xs` looks at every item and compares strings by their text (#2517).
+const DAYS: array<i32, 3> = [1, 3, 5]
+
+function has(a: array<i32, 5>, x: i32) -> bool { return x in a }
+function lent(a: &[i32], x: i32) -> bool { return x in a }
+function second(ys: &[f64]) -> f64 {
+    let e = ys
+    return e[1]
+}
+
+function main() -> i32 {
+    # An array parameter: the last item counts too.
+    let a: array<i32, 5> = [1, 2, 3, 4, 5]
+    if not has(a, 5) or has(a, 6) { return 1 }
+    if not lent(a, 5) or lent(a, 6) { return 2 }
+
+    # A string built while the program runs.
+    let ws: array<string, 2> = ["if", "else"]
+    let w = "el" + "se"
+    if not (w in ws) or "elsewhere" in ws { return 3 }
+
+    if not (3 in DAYS) or 4 in DAYS { return 4 }
+    if not (2 in [1, 2]) or 3 in [1, 2] { return 5 }
+    if 5 in a[0..4] or not (4 in a[0..4]) { return 6 }
+
+    let mut n = 0
+    while n in [0, 1, 2] { n += 1 }
+    if n != 3 { return 7 }
+
+    # A 64-bit value keeps its high half, and a byte its sign.
+    let big: i64 = 4294967297
+    if big in a { return 8 }
+    let bytes: array<u8, 2> = [200, 97]
+    if not (200 in bytes) or -56 in bytes { return 9 }
+
+    let f: array<f64, 2> = [0.5, 3.0]
+    if second(f) != 3.0 { return 10 }
+    return 0
+}

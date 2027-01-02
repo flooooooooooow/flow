@@ -1,0 +1,11 @@
+# expect: enum 'Load' has no variant 'Gone'
+# The same with a guard, over variants that carry values.
+enum Load { Got(i64), Missing }
+function main() -> i32 {
+    let l: Load = Load.Missing
+    match l {
+        Load.Got(v) => { return 1 }
+        Load.Gone if 1 > 0 => { return 2 }
+    }
+    return 0
+}

@@ -1,0 +1,10 @@
+# expect: enum 'Color' has no variant 'Blue'
+# So did an arm with two patterns.
+enum Color { Red, Green }
+function main() -> i32 {
+    let c: Color = Color.Green
+    match c {
+        Color.Red | Color.Blue => { return 2 }
+        _ => { return 0 }
+    }
+}

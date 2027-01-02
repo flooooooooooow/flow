@@ -412,7 +412,7 @@ function ir_from_mlir(r: JitRequest, work: string, t: ptr<Timings>) -> string {
 
     sink_push(SINK_FD, SINK_BUF)
     let t2: i64 = proc_now_ms()
-    let lowered: i32 = mlir_lower(sl_of2(module, work + "/program.ll"))
+    let lowered: i32 = mlir_lower_for_build(sl_of2(module, work + "/program.ll"))
     t.lower_ms = proc_now_ms() - t2
     let _l: string = sink_pop()
     if lowered != 0 {
