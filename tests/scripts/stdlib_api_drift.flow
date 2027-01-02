@@ -41,7 +41,7 @@ function check_a_stale_page_fails() -> i32 {
 
 # The page carries no date, so regenerating it on another day is not drift.
 function check_the_page_has_no_date() -> i32 {
-    let head: string = head_text(read_text("docs/library/stdlib-api.md"), 3)
+    let head: string = t_head_text(read_text("docs/library/stdlib-api.md"), 3)
     if s_contains(head, " on 20") {
         outln("the generated header names a date: " + head)
         return T_FAIL
@@ -53,7 +53,7 @@ function check_the_page_has_no_date() -> i32 {
 # would write the same number, merge without a conflict, and leave the page
 # one short of the library.
 function check_the_page_has_no_module_count() -> i32 {
-    let head: string = head_text(read_text("docs/library/stdlib-api.md"), 8)
+    let head: string = t_head_text(read_text("docs/library/stdlib-api.md"), 8)
     if s_contains(head, "modules scanned") {
         outln("the generated header counts the modules: " + head)
         return T_FAIL

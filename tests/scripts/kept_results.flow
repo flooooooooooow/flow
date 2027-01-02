@@ -1,0 +1,83 @@
+# Which stored results mlir_vs_c.flow carries on to the next run.
+import "tools/flow_cli/sys.flow"
+import "compiler/scripts/corpus_lib.flow"
+import "tests/scripts/harness.flow"
+
+function row(key: string, file: string) -> string {
+    return key + "\t" + file + "\tsame"
+}
+
+function has(rows: ptr<ProcStrs>, key: string) -> bool {
+    let mut i: i32 = 0
+    while i < sl_len(rows) {
+        if s_starts(sl_get(rows, i), key + "\t") {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+# The other runner's row stays. This run's own row, a repeated row, a row of a
+# program that is gone and a damaged row do not come back.
+function check_other_keys_stay() -> i32 {
+    let files: ptr<ProcStrs> = sl_of2("a.flow", "b.flow")
+    let fresh: ptr<ProcStrs> = sl_of1(row("k1", "a.flow"))
+    let old: ptr<ProcStrs> = sl_of3(row("k1", "a.flow"), row("k2", "a.flow"), row("k3", "gone.flow"))
+    sl_push(old, row("k4", "b.flow"))
+    sl_push(old, row("k4", "b.flow"))
+    sl_push(old, "")
+    let kept: ptr<ProcStrs> = cl_carry_rows(old, fresh, files, 6, 41)
+    if sl_len(kept) == 2 and has(kept, "k2") and has(kept, "k4") {
+        return T_PASS
+    }
+    outln("kept " + s_itoa(sl_len(kept)) + " rows:\n" + sl_join(kept, "\n"))
+    return T_FAIL
+}
+
+# Never more than the cap, never one row twice, and every row has its turn.
+function check_cap_rotates() -> i32 {
+    let files: ptr<ProcStrs> = sl_of1("a.flow")
+    let old: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < 5 {
+        sl_push(old, row("k" + s_itoa(i), "a.flow"))
+        i = i + 1
+    }
+    let mut dropped: i32 = 0
+    let mut seed: i32 = 0
+    while seed < 5 {
+        let kept: ptr<ProcStrs> = cl_carry_rows(old, sl_new(), files, 4, seed)
+        let mut found: i32 = 0
+        i = 0
+        while i < 5 {
+            if has(kept, "k" + s_itoa(i)) {
+                found = found + 1
+            } else {
+                dropped = dropped + i + 1
+            }
+            i = i + 1
+        }
+        if sl_len(kept) != 4 or found != 4 {
+            outln("seed " + s_itoa(seed) + " kept " + s_itoa(sl_len(kept)) + " rows, " + s_itoa(found) + " different")
+            return T_FAIL
+        }
+        seed = seed + 1
+    }
+    # 1 + 2 + 3 + 4 + 5: each row was the one left out exactly once.
+    if dropped != 15 {
+        outln("the same row is always left out")
+        return T_FAIL
+    }
+    return T_PASS
+}
+
+function main() -> i32 {
+    t_begin("kept_results")
+    t_start()
+    t_end("results_under_other_keys_stay", check_other_keys_stay())
+    t_start()
+    t_end("the_cap_drops_each_row_in_turn", check_cap_rotates())
+    t_done()
+    return 0
+}

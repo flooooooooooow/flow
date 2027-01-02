@@ -45,7 +45,7 @@
 # The key of a program is the SHA-256 of its source, the C and the MLIR that
 # flowc emits for it, the files beside it, and everything shared: runtime/,
 # lib/ without its .flow files, the C emitted for lib/runtime, third_party/,
-# tools/flow_cli, this runner, the C and MLIR tool versions and the machine
+# tools/flow_cli but for a few commands, this runner, the C and MLIR tool versions and the machine
 # image. Only "same" is ever reused. A program can still read a file the key
 # does not name, so one program in ten runs again whatever its key says. Which
 # ones depends on FLOW_REUSE_SEED, and a result that moved is reported.
@@ -76,6 +76,13 @@ const SELF_SRC: string = "compiler/scripts/mlir_vs_c.flow"
 const RUNTIME_MODULES: string = "lib/runtime"
 # Inputs shared by every program, as git names them.
 const SHARED_INPUTS: string = "flow runtime lib third_party include tools/flow_cli compiler/mlir_vs_c/nondet.txt compiler/scripts/mlir_vs_c.flow compiler/scripts/corpus_lib.flow compiler/scripts/gate_lib.flow"
+
+# Commands that neither compile nor lower a program. An edit to one of them
+# used to throw every result away.
+const UNRELATED_COMMANDS: string = "help.flow lint.flow tests.flow gpu_sim.flow gpu_model.flow gpu_report.flow gpu_report_out.flow gpu_tune.flow"
+
+# Results kept for each program under keys other than this run's.
+const KEPT_KEYS: i32 = 6
 
 let mut SECS: i32 = 10
 let mut BUILD_SECS: i32 = 300
@@ -231,10 +238,33 @@ function text_of(argv: ptr<ProcStrs>, work: string) -> string {
     return read_text(work + "/text")
 }
 
+# `tracked` without the lines of UNRELATED_COMMANDS.
+function related_inputs(tracked: string) -> string {
+    let names: ptr<ProcStrs> = s_words(UNRELATED_COMMANDS)
+    let lines: ptr<ProcStrs> = s_lines(tracked)
+    let kept: ptr<ProcStrs> = sl_new()
+    let mut i: i32 = 0
+    while i < sl_len(lines) {
+        let mut drop: bool = false
+        let mut k: i32 = 0
+        while k < sl_len(names) {
+            if s_ends(sl_get(lines, i), "\ttools/flow_cli/" + sl_get(names, k)) {
+                drop = true
+            }
+            k = k + 1
+        }
+        if not drop {
+            sl_push(kept, sl_get(lines, i))
+        }
+        i = i + 1
+    }
+    return gl_join_lines(kept)
+}
+
 # The key part that every program shares, or "" when a piece of it cannot be
 # read. Without it nothing is reused.
 function shared_key(flowc: string, work: string) -> string {
-    let tracked: string = tracked_inputs(s_words(SHARED_INPUTS), work)
+    let tracked: string = related_inputs(tracked_inputs(s_words(SHARED_INPUTS), work))
     # Uncommitted edits are not in the index. The compiler is left out: what it
     # emits is in the key already, and on CI the build cache puts the C of the
     # current sources in compiler/bootstrap, which changed every key.
@@ -243,7 +273,9 @@ function shared_key(flowc: string, work: string) -> string {
     if gl_run_file(edits, work + "/edits", GL_ERR_NULL, 0) != 0 or s_empty(tracked) {
         return ""
     }
-    let mut text: string = tracked + gl_sha256_text(read_text(work + "/edits")) + "\n"
+    let edited: string = gl_sha256_text(read_text(work + "/edits"))
+    let mut text: string = tracked + edited + "\n"
+    let sources: string = gl_cksum_text(text)
     # The runtime archive, through the C this compiler writes for it. The same
     # variables as flowc_emit_runtime_module in tools/flow_cli/toolchain.flow.
     let modules: ptr<ProcStrs> = glob_suffix(RUNTIME_MODULES, ".flow")
@@ -261,6 +293,7 @@ function shared_key(flowc: string, work: string) -> string {
         text = text + sl_get(modules, i) + " " + s_itoa(rc) + " " + gl_sha256_text(read_text(work + "/rt.c")) + "\n"
         i = i + 1
     }
+    let archive: string = gl_cksum_text(text)
     let cc: string = text_of(sl_of2(env_or("CC", "cc"), "--version"), work)
     let clang: string = text_of(sl_of2("clang", "--version"), work)
     let lower: string = text_of(sl_of3("./flow", "mlir-lower", "--tools"), work)
@@ -276,8 +309,12 @@ function shared_key(flowc: string, work: string) -> string {
         }
         i = i + 1
     }
+    let versions: string = gl_cksum_text(text)
     text = text + text_of(sl_of2("uname", "-srm"), work) + env("ImageOS") + " " + env("ImageVersion") + "\n"
     text = text + env("CFLAGS") + "|" + env("FLOW_OPT_LEVEL") + "|" + s_itoa(SECS) + "|" + s_itoa(BUILD_SECS) + "\n"
+    # Each checksum covers the text so far. The first one that differs between
+    # two logs names the part that kept them from sharing results.
+    errln("mlir_vs_c: shared key: sources " + sources + ", edits " + s_slice(edited, 0, 8) + ", runtime " + archive + ", tools " + versions + ", machine " + gl_cksum_text(text))
     return gl_sha256_text(text)
 }
 
@@ -642,6 +679,10 @@ function main() -> i32 {
         }
         if not s_empty(record) {
             let keyed: ptr<ProcStrs> = cl_collect(work, "keyed.")
+            # Results under other keys stay for later runs. Runners differ, and
+            # two kinds used to replace each other's results on every run.
+            let past: ptr<ProcStrs> = cl_carry_rows(gl_file_lines(work + "/reuse"), keyed, files, KEPT_KEYS, s_atoi(env("FLOW_REUSE_SEED"), 0))
+            sl_extend(keyed, past)
             gl_sort(keyed)
             let _w: bool = write_text(record, gl_join_lines(keyed))
         }

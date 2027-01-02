@@ -175,6 +175,57 @@ export function cl_collect(work: string, prefix: string) -> ptr<ProcStrs> {
 }
 
 # ---------------------------------------------------------------------------
+# Kept results
+# ---------------------------------------------------------------------------
+
+# Rows of `old` worth keeping beside `fresh`, the rows of this run. A row is
+# `key TAB file TAB ...`. A row is kept when its file is in `files` and its key
+# is not in `fresh`, at most `cap` for each file. Rows carry no age, so with
+# more than that `seed` picks where to start. A different seed on each run
+# keeps a row that is no longer used from holding a place for ever.
+export function cl_carry_rows(old: ptr<ProcStrs>, fresh: ptr<ProcStrs>, files: ptr<ProcStrs>, cap: i32, seed: i32) -> ptr<ProcStrs> {
+    let seen: ptr<GlMap> = gl_map_new()
+    let mut i: i32 = 0
+    while i < sl_len(fresh) {
+        gl_map_put(seen, gl_field(sl_get(fresh, i), 0), "1")
+        i = i + 1
+    }
+    let slot: ptr<GlMap> = gl_map_new()
+    let groups: ptr<ptr<ProcStrs>> = malloc((sl_len(files) as i64) * 8 + 8) as ptr<ptr<ProcStrs>>
+    i = 0
+    while i < sl_len(files) {
+        groups[i] = sl_new()
+        gl_map_put(slot, sl_get(files, i), s_itoa(i))
+        i = i + 1
+    }
+    i = 0
+    while i < sl_len(old) {
+        let row: string = sl_get(old, i)
+        let key: string = gl_field(row, 0)
+        let file: string = gl_field(row, 1)
+        if not s_empty(key) and gl_map_has(slot, file) and not gl_map_has(seen, key) {
+            gl_map_put(seen, key, "1")
+            sl_push(groups[s_atoi(gl_map_get(slot, file), 0)], row)
+        }
+        i = i + 1
+    }
+    let out: ptr<ProcStrs> = sl_new()
+    let start: i32 = if seed < 0 { 0 } else { seed }
+    i = 0
+    while i < sl_len(files) {
+        let n: i32 = sl_len(groups[i])
+        let take: i32 = if n < cap { n } else { cap }
+        let mut k: i32 = 0
+        while k < take {
+            sl_push(out, sl_get(groups[i], (start % n + k) % n))
+            k = k + 1
+        }
+        i = i + 1
+    }
+    return out
+}
+
+# ---------------------------------------------------------------------------
 # Failure causes
 # ---------------------------------------------------------------------------
 
