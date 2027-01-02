@@ -1,0 +1,65 @@
+# `flow run` skips the C compiler when a program emits the same C as before
+# (#2593). For hello world `clang -O2` and the link take most of a run, and on
+# macOS a new executable is also inspected the first time it starts.
+#
+# Flow to C still runs every time, so edits to any imported file are seen.
+# An executable is kept with the C and the link description it was built
+# from, and reused only when both are byte for byte the same.
+
+import "tools/flow_cli/sys.flow"
+import "tools/flow_cli/toolchain.flow"
+import "tools/flow_cli/flowc_build.flow"
+import std.process { ProcStrs }
+
+# Executables kept before the directory is emptied.
+const RUN_CACHE_LIMIT: i32 = 64
+
+function same_file(a: string, b: string) -> bool {
+    let argv: ptr<ProcStrs> = sl_of3("cmp", "-s", a)
+    sl_push(argv, b)
+    return is_file(a) and is_file(b) and run_argv(argv) == 0
+}
+
+# The executable to run for `program`, built or kept; "" when the build fails.
+# FLOW_RUN_CACHE=0 always builds.
+export function build_for_run(program: string) -> string {
+    if emit_program_c(program) != 0 {
+        return ""
+    }
+    let basename: string = path_stem(program, ".flow")
+    let built: string = build_root() + "/" + basename
+    let c_file: string = built + ".c"
+    let mut slot: string = ""
+    let link_file: string = built + ".link"
+    if not s_eq(env("FLOW_RUN_CACHE"), "0") {
+        let about: string = link_reuse_description(c_file, program)
+        let dir: string = cache_dir("run-bin")
+        if s_len(about) > 0 and s_len(dir) > 0 and write_text(link_file, about) {
+            let key: string = cksum_key(sl_of2(link_file, c_file))
+            if s_len(key) > 0 {
+                slot = dir + "/" + key
+            }
+        }
+    }
+    let kept: string = slot + "/" + basename
+    if s_len(slot) > 0 and is_file(kept) and same_file(c_file, slot + "/c") and same_file(link_file, slot + "/link") {
+        success("C → Executable: " + basename)
+        success("🚀 Ready to run: " + built)
+        return kept
+    }
+    if link_program_c(program) != 0 {
+        return ""
+    }
+    if s_len(slot) == 0 or is_file(kept) {
+        return built
+    }
+    let dir: string = path_dirname(slot)
+    if sl_len(list_dir(dir)) >= RUN_CACHE_LIMIT {
+        rm_rf(dir)
+    }
+    # The executable goes in last, so a slot that has one is complete.
+    if mkdir_p(slot) and copy_file(c_file, slot + "/c") and copy_file(link_file, slot + "/link") and move_file(built, kept) {
+        return kept
+    }
+    return built
+}

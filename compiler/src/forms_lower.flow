@@ -1736,6 +1736,28 @@ function fl_lit_is_all(src: ptr<u8>, i: i32, n: i32) -> bool {
     return next >= n or (src[next] != 124 and src[next] != 46)
 }
 
+# `: array<T, N>` for the literal that fl_lit_array read into shape.
+function fl_put_lit_type(out: ptr<ByteBuf>, shape: ptr<i32>) {
+    bb_puts(out, if shape[2] > 0 { ": array<array<" } else { ": array<" })
+    if shape[0] == FL_LIT_I32 {
+        bb_puts(out, "i32")
+    } elif shape[0] == FL_LIT_F64 {
+        bb_puts(out, "f64")
+    } elif shape[0] == FL_LIT_STRING {
+        bb_puts(out, "string")
+    } else {
+        bb_puts(out, "bool")
+    }
+    if shape[2] > 0 {
+        bb_puts(out, ", ")
+        bb_put_i32(out, shape[2])
+        bb_putc(out, 62)
+    }
+    bb_puts(out, ", ")
+    bb_put_i32(out, shape[1])
+    bb_putc(out, 62)
+}
+
 function fl_lit_types(src: ptr<u8>, n: i32, cap: i32) -> i32 {
     let mut out: ptr<ByteBuf> = null
     let mut shape: array<i32, 3> = [0, 0, 0]
@@ -1784,24 +1806,7 @@ function fl_lit_types(src: ptr<u8>, n: i32, cap: i32) -> i32 {
             out = bb_new(n + 4096)
         }
         bb_put_span(out, src, done, name_e)
-        bb_puts(out, if shape[2] > 0 { ": array<array<" } else { ": array<" })
-        if shape[0] == FL_LIT_I32 {
-            bb_puts(out, "i32")
-        } elif shape[0] == FL_LIT_F64 {
-            bb_puts(out, "f64")
-        } elif shape[0] == FL_LIT_STRING {
-            bb_puts(out, "string")
-        } else {
-            bb_puts(out, "bool")
-        }
-        if shape[2] > 0 {
-            bb_puts(out, ", ")
-            bb_put_i32(out, shape[2])
-            bb_putc(out, 62)
-        }
-        bb_puts(out, ", ")
-        bb_put_i32(out, shape[1])
-        bb_putc(out, 62)
+        fl_put_lit_type(out, &shape[0])
         done = name_e
         i = end
     }
@@ -1940,6 +1945,13 @@ export function flowc_forms_expand_in_place(src: ptr<u8>, n0: i32, cap: i32) -> 
                 bb_puts(out, ": &[")
                 bb_put_span(out, src, elem[0], elem[1])
                 bb_putc(out, 93)
+            } elif src[h.s] == 91 {
+                # `for n in [3, 42]`: the literal is the whole head.
+                let mut shape: array<i32, 3> = [0, 0, 0]
+                let lit_e: i32 = fl_lit_array(src, h.s, n, &shape[0], true)
+                if lit_e > 0 and fl_skip(src, lit_e, n) >= h.e {
+                    fl_put_lit_type(out, &shape[0])
+                }
             }
             bb_puts(out, " = ")
             fl_put_expr(out, src, h.s, h.e)

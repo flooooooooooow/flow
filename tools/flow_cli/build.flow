@@ -9,6 +9,7 @@ import "tools/flow_cli/tool.flow"
 import "tools/flow_cli/mlir_tools.flow"
 import "tools/flow_cli/jit.flow"
 import "tools/flow_cli/tune.flow"
+import "tools/flow_cli/run_cache.flow"
 import std.process { ProcCmd, ProcResult, ProcStrs, proc_arg, proc_input, proc_now_ms }
 import std.os { os_signal_watch, os_signal_take, SIGINT, SIGTERM }
 
@@ -241,11 +242,14 @@ export function run_program(args: ptr<ProcStrs>) -> i32 {
     }
     on_exit_remove(run_root)
     set_build_root(run_root)
-    let executable: string = run_root + "/" + basename
+    let mut executable: string = run_root + "/" + basename
     if s_eq(p.backend, "mlir") {
         check(compile_program_mlir(program))
     } else {
-        check(compile_program(program))
+        executable = build_for_run(program)
+        if s_len(executable) == 0 {
+            check(1)
+        }
     }
     info("Running " + basename + "...")
     outln("----------------------------------------")
