@@ -13,7 +13,7 @@ import .ast {
     AST_PARAM, AST_LET, AST_FIELD, AST_STRUCT_LIT, AST_TYPE, AST_INT,
     AST_FLOAT, AST_STRING, AST_BOOL, AST_CAST, AST_CALL, AST_IDENT,
     AST_UNARY, AST_CONST, FLOWC_AST_NODE_SIZE, AST_FIELD_ACCESS, AST_ASSIGN,
-    AST_RETURN, AST_BINOP, AST_ENUM, AST_IF_EXPR, flowc_ast_enum_of_const, AST_DEPLOY
+    AST_RETURN, AST_BINOP, AST_ENUM, AST_IF_EXPR, AST_FOR, flowc_ast_enum_of_const, AST_DEPLOY
 }
 import .proof_lower { flowc_proof_erase }
 import .jobs { flowc_jobs_budget, flowc_jobs_done }
@@ -2302,8 +2302,18 @@ function mli_enclosing_fn(arena: AstArena, pos: i32) -> i32 {
     return best
 }
 
-# The parameter or `let` named [ns, ne) declared last before `pos` inside
-# function `fn`, else a module constant of that name, else AST_NONE.
+# 1 when node `i` is a `for` whose body holds position `pos`.
+function mli_for_holds(arena: AstArena, i: i32, pos: i32) -> i32 {
+    if arena.nodes[i].kind != AST_FOR or arena.nodes[i].c == AST_NONE {
+        return 0
+    }
+    let body: i32 = arena.nodes[i].c
+    return if arena.nodes[body].start <= pos and pos < arena.nodes[body].end { 1 } else { 0 }
+}
+
+# The parameter, `let` or `for` named [ns, ne) declared last before `pos`
+# inside function `fn`, else a module constant of that name, else AST_NONE. A
+# `for` counts only from inside its body.
 function mli_find_decl(arena: AstArena, src: ptr<u8>, fn: i32, ns: i32, ne: i32, pos: i32) -> i32 {
     let mut best: i32 = AST_NONE
     if fn != AST_NONE {
@@ -2311,7 +2321,7 @@ function mli_find_decl(arena: AstArena, src: ptr<u8>, fn: i32, ns: i32, ne: i32,
         let mut i: i32 = 0
         while i < arena.len {
             let k: i32 = arena.nodes[i].kind
-            if (k == AST_LET or k == AST_PARAM) and arena.nodes[i].start >= lo and arena.nodes[i].start < pos {
+            if (k == AST_LET or k == AST_PARAM or mli_for_holds(arena, i, pos) == 1) and arena.nodes[i].start >= lo and arena.nodes[i].start < pos {
                 if mli_span_eq(src, ns, ne, arena.nodes[i].name_start, arena.nodes[i].name_end) == 1 {
                     if best == AST_NONE or arena.nodes[i].start > arena.nodes[best].start {
                         best = i
@@ -2364,10 +2374,56 @@ function mli_pool_span(pool: ptr<u8>, len: i32, src: ptr<u8>, s: i32, e: i32) ->
     return o
 }
 
+function mli_expr_type_node(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, depth: i32) -> i32
+function mli_expr_type(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, pool: ptr<u8>, len: i32, depth: i32) -> i32
+
+# Where the number type written in pool[s, e) stands when two are mixed in
+# arithmetic: the result has the type that stands higher. 0 for a type that is
+# no number, and for the small integers.
+function mli_number_rank(pool: ptr<u8>, s: i32, e: i32) -> i32 {
+    if mli_span_is(pool, s, e, "i32") == 1 { return 1 }
+    if mli_span_is(pool, s, e, "u32") == 1 { return 2 }
+    if mli_span_is(pool, s, e, "i64") == 1 { return 3 }
+    if mli_span_is(pool, s, e, "u64") == 1 { return 4 }
+    if mli_span_is(pool, s, e, "f32") == 1 { return 5 }
+    if mli_span_is(pool, s, e, "f64") == 1 { return 6 }
+    return 0
+}
+
+# 1 when loop bound `e` is an i64, a u64, a u32 or a length, 0 when it is some
+# other known type, -1 when its type is not known here.
+function mli_bound_is_wide(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, pool: ptr<u8>, len: i32, depth: i32) -> i32 {
+    if e != AST_NONE and arena.nodes[e].kind == AST_FIELD_ACCESS and mli_span_is(src, arena.nodes[e].name_start, arena.nodes[e].name_end, "len") == 1 {
+        let t: i32 = mli_expr_type_node(arena, src, fn, arena.nodes[e].a, depth + 1)
+        if t != AST_NONE and arena.nodes[t].kind == AST_TYPE and mli_span_is(src, arena.nodes[t].name_start, arena.nodes[t].name_end, "span") == 1 {
+            return 1
+        }
+    }
+    let end: i32 = mli_expr_type(arena, src, fn, e, pool, len, depth + 1)
+    if end < 0 {
+        return 0 - 1
+    }
+    let rank: i32 = mli_number_rank(pool, len, end)
+    return if rank >= 2 and rank <= 4 { 1 } else { 0 }
+}
+
+# The type of the variable of the `for` at `decl`: i64 when a bound is wide,
+# as both backends and sem_check_for_stmt have it, else i32. Not known when a
+# bound is not known: a guess of i32 would cut the value.
+function mli_loop_name_type(arena: AstArena, src: ptr<u8>, fn: i32, decl: i32, pool: ptr<u8>, len: i32, depth: i32) -> i32 {
+    let lo: i32 = mli_bound_is_wide(arena, src, fn, arena.nodes[decl].a, pool, len, depth)
+    let hi: i32 = mli_bound_is_wide(arena, src, fn, arena.nodes[decl].b, pool, len, depth)
+    if lo == 1 or hi == 1 {
+        return mli_pool_str(pool, len, "i64")
+    }
+    if lo < 0 or hi < 0 {
+        return 0 - 1
+    }
+    return mli_pool_str(pool, len, "i32")
+}
+
 # Append the type name of expression `e` (inside function `fn`) to the pool.
 # Returns the new pool length, or -1 when the type is not known here.
-function mli_expr_type_node(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, depth: i32) -> i32
-
 function mli_expr_type(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, pool: ptr<u8>, len: i32, depth: i32) -> i32 {
     if e == AST_NONE or e < 0 or e >= arena.len or depth > 6 or len < 0 {
         return 0 - 1
@@ -2397,10 +2453,19 @@ function mli_expr_type(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, pool: ptr
                 second = arena.nodes[e].a
             }
             let got: i32 = mli_expr_type(arena, src, fn, first, pool, len, depth + 1)
-            if got >= 0 {
+            if got < 0 {
+                return mli_expr_type(arena, src, fn, second, pool, len, depth + 1)
+            }
+            # A literal takes the type beside it: `x * 2.5` is an f32 when x is.
+            if arena.nodes[second].kind == AST_INT or (arena.nodes[second].kind == AST_FLOAT and mli_number_rank(pool, len, got) == 5) {
                 return got
             }
-            return mli_expr_type(arena, src, fn, second, pool, len, depth + 1)
+            # `small + big`, `count * 2.5`: the wider side names the type.
+            let other: i32 = mli_expr_type(arena, src, fn, second, pool, got, depth + 1)
+            if other >= 0 and mli_number_rank(pool, len, got) > 0 and mli_number_rank(pool, got, other) > mli_number_rank(pool, len, got) {
+                return mli_expr_type(arena, src, fn, second, pool, len, depth + 1)
+            }
+            return got
         }
     }
     if k == AST_UNARY and arena.nodes[e].ival == TOK_MINUS {
@@ -2440,9 +2505,9 @@ function mli_expr_type(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, pool: ptr
         }
         return 0 - 1
     }
-    if k == AST_FIELD_ACCESS {
+    if k == AST_FIELD_ACCESS or k == AST_INDEX {
         # A field of a struct, or of a generic one: `let (a, b) = f()` reads
-        # its names from fields (#2199).
+        # its names from fields (#2199). Or an element of an array or span.
         let t: i32 = mli_expr_type_node(arena, src, fn, e, depth + 1)
         if t != AST_NONE and mli_plain_type(arena, t) == 1 {
             return mli_pool_span(pool, len, src, arena.nodes[t].name_start, arena.nodes[t].name_end)
@@ -2453,6 +2518,9 @@ function mli_expr_type(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, pool: ptr
         let decl: i32 = mli_find_decl(arena, src, fn, arena.nodes[e].name_start, arena.nodes[e].name_end, arena.nodes[e].start)
         if decl == AST_NONE {
             return 0 - 1
+        }
+        if arena.nodes[decl].kind == AST_FOR {
+            return mli_loop_name_type(arena, src, fn, decl, pool, len, depth)
         }
         let mut ty: i32 = arena.nodes[decl].a
         if arena.nodes[decl].kind == AST_PARAM and ty == AST_NONE {
@@ -2711,7 +2779,7 @@ function mli_expr_type_node(arena: AstArena, src: ptr<u8>, fn: i32, e: i32, dept
     }
     if k == AST_IDENT {
         let decl: i32 = mli_find_decl(arena, src, fn, arena.nodes[e].name_start, arena.nodes[e].name_end, arena.nodes[e].start)
-        if decl == AST_NONE {
+        if decl == AST_NONE or arena.nodes[decl].kind == AST_FOR {
             return AST_NONE
         }
         let mut ty: i32 = arena.nodes[decl].a

@@ -3711,6 +3711,12 @@ function flowc_cgen_infer_arg_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         # The declaration in scope first: parameters named alike in other
         # functions must not pick the overload.
         let sdecl: i32 = flowc_cgen_scoped_decl(w, arena, src, arg_id)
+        # A loop variable has no type node of its own.
+        let binder: i32 = flowc_cgen_inner_binder(arena, src, arg_id, sdecl)
+        if binder != AST_NONE and arena.nodes[binder].kind == AST_FOR {
+            let name: string = if flowc_cgen_for_is_wide(w, arena, src, binder) == 1 { "i64" } else { "i32" }
+            return flowc_cgen_find_type_by_name(arena, src, name as ptr<u8>)
+        }
         if sdecl != AST_NONE {
             let sty: i32 = arena.nodes[sdecl].a
             if sty != AST_NONE and arena.nodes[sty].kind == AST_TYPE {
@@ -3740,6 +3746,13 @@ function flowc_cgen_infer_arg_type(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
         if ety != AST_NONE and arena.nodes[ety].kind == AST_TYPE {
             return ety
         }
+    }
+    # Arithmetic on numbers: `width(i + 1)`.
+    if kind == AST_BINOP {
+        let p: i32 = flowc_cgen_expr_prim(w, arena, src, arg_id)
+        if p == FLOWC_PRIM_I32 { return flowc_cgen_find_type_by_name(arena, src, "i32" as ptr<u8>) }
+        if p == FLOWC_PRIM_I64 { return flowc_cgen_find_type_by_name(arena, src, "i64" as ptr<u8>) }
+        if p == FLOWC_PRIM_F64 { return flowc_cgen_find_type_by_name(arena, src, "f64" as ptr<u8>) }
     }
     # -x has the type of x, and !x is a bool.
     if kind == AST_UNARY {

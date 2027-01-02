@@ -6902,9 +6902,17 @@ function sem_check_while_stmt(c: ptr<Sem>, s: i32) -> i32 {
     return sem_tmk(c, TK_VOID)
 }
 
+# True for a loop bound whose range can leave i32. Both backends then count in
+# an i64 (#2667).
+function sem_bound_is_wide(c: ptr<Sem>, t: i32) -> bool {
+    let k: i32 = sem_tkind(c, t)
+    return k == TK_I64 or k == TK_U64 or k == TK_U32
+}
+
 function sem_check_for_stmt(c: ptr<Sem>, s: i32) -> i32 {
-    sem_check_expression(c, sem_na(c, s))
-    sem_check_expression(c, sem_nb(c, s))
+    let lo: i32 = sem_check_expression(c, sem_na(c, s))
+    let hi: i32 = sem_check_expression(c, sem_nb(c, s))
+    let wide: bool = sem_bound_is_wide(c, lo) or sem_bound_is_wide(c, hi)
     let step: i32 = sem_nival(c, s)
     if step > 0 {
         sem_check_expression(c, step)
@@ -6918,7 +6926,7 @@ function sem_check_for_stmt(c: ptr<Sem>, s: i32) -> i32 {
         }
     }
     sem_push_scope(c)
-    sem_define_var(c, sem_nname(c, s), sem_tmk(c, TK_I32), true)
+    sem_define_var(c, sem_nname(c, s), sem_tmk(c, if wide { TK_I64 } else { TK_I32 }), true)
     sem_check_block(c, sem_ncc(c, s))
     sem_pop_scope(c)
     return sem_tmk(c, TK_VOID)

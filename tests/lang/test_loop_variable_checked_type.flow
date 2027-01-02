@@ -1,0 +1,76 @@
+# The type checker gives a loop variable the type it has when the program
+# runs: i64 when a bound is i64, u64 or u32, else i32. A call to a generic
+# function with no type arguments takes them from such a variable, from an
+# array element, and from the wider side of mixed arithmetic.
+function same<T>(x: T) -> T {
+    return x
+}
+
+# Two overloads, one of which takes each loop variable below.
+function show(x: string) -> string {
+    return x
+}
+
+function show(x: i64) -> string {
+    return "i64"
+}
+
+function tell(x: string) -> string {
+    return x
+}
+
+function tell(x: i32) -> string {
+    return "i32"
+}
+
+function narrow(x: i32) -> i32 {
+    return x + 1
+}
+
+function main() -> i32 {
+    let a: i64 = 5000000000
+    for i in a..a + 1 {
+        println(same(i))
+        let k = same(i) + 1
+        println(k)
+        println(same(i + 1))
+        println(show(i))
+    }
+    # A literal beside a wide bound.
+    let n: u64 = 2
+    for i in 1..n {
+        println(same(i))
+        println(show(i))
+        println(narrow(i))
+    }
+    let m: u32 = 4000000000
+    for i in m..m + 1 {
+        println(same(i))
+        println(show(i))
+    }
+    # Small ranges stay i32.
+    let xs: array<i32, 2> = [7, 8]
+    for i in 0..2 {
+        println(tell(i))
+        println(same(i))
+        println(same(xs[i]))
+    }
+    println(show(a + 1))
+    # A loop name hides an outer one in its body only.
+    let j: string = "outer"
+    for j in 0..1 {
+        println(same(j))
+    }
+    println(same(j))
+    let small: i32 = 3
+    println(same(small + a))
+    println(same(a + small))
+    println(same(small * 2.5))
+    let half: f32 = 0.5
+    println(same(half * 2.5))
+    let view: span<i32> = xs
+    for i in 1..view.len {
+        println(same(i))
+    }
+    return 0
+}
