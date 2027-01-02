@@ -7000,6 +7000,15 @@ function mlg_llarr_gep(m: ptr<Mlg>, p: i32, iv: i32, it: i32, la: i32) -> i32 {
     return mlg_pointer_array_elem(m, p, iv, it, la)
 }
 
+# 1, with the program refused, when an element of type et is a row of an array
+# of arrays. A local one holds each row as a memref of its own, so a span or a
+# pointer over it has no address to give for a row.
+function mlg_refuse_row(m: ptr<Mlg>, at: i32, et: i32) -> i32 {
+    if mlg_is_memref_mt(et) == 0 { return 0 }
+    mlg_refuse(m, at, "span or pointer whose elements are fixed arrays (build with the C backend)")
+    return 1
+}
+
 function mlg_ptr_gep(m: ptr<Mlg>, p: i32, iv: i32, it: i32, et: i32) -> i32 {
     mlg_type_prepare(m, et)
     return mlg_pointer_offset(m, p, iv, it, et)
@@ -7232,6 +7241,7 @@ function mlg_emit_slice(m: ptr<Mlg>, e: i32) -> i32 {
     if eft != AST_NONE {
         et = mlg_ft_to_mt(m, eft, e)
     }
+    if mlg_refuse_row(m, e, et) == 1 { return V_NONE }
     let dp: i32 = mlg_ptr_gep(m, bp, s64, MT_I64, et)
     let ln: i32 = mlg_new_val(m, MT_I64)
     mlg_line(m)
@@ -8201,6 +8211,7 @@ function mlg_emit_index_place(m: ptr<Mlg>, e: i32) -> i32 {
     if mlg_ft_is_span(m, aft) == 1 {
         let sp_et: i32 = mlg_ft_to_mt(m, m[0].arena.nodes[aft].a, e)
         let dp: i32 = mlg_span_data(m, av, e)
+        if mlg_refuse_row(m, e, sp_et) == 1 { return V_NONE }
         let sg: i32 = mlg_ptr_gep(m, dp, iv, it, sp_et)
         # Python marks no span element unsigned.
         return mlg_load(m, sg, sp_et)
@@ -8231,6 +8242,7 @@ function mlg_emit_index_place(m: ptr<Mlg>, e: i32) -> i32 {
             return V_NONE
         }
         let et2: i32 = mlg_ft_to_mt(m, ef, e)
+        if mlg_refuse_row(m, e, et2) == 1 { return V_NONE }
         let g2: i32 = mlg_ptr_gep(m, av, iv, it, et2)
         let r2: i32 = mlg_load(m, g2, et2)
         if mlg_ft_unsigned(m, ef) == 1 {
@@ -10062,6 +10074,7 @@ function mlg_addr_place(m: ptr<Mlg>, e: i32, past: i32) -> i32 {
             # `xs.data` is a pointer, which has no length.
             if span_e == arr { mlg_check_index(m, span_ft, sv, ie, siv, sit, past) }
             let sdp: i32 = mlg_span_data(m, sv, e)
+            if mlg_refuse_row(m, e, set) == 1 { return V_NONE }
             return mlg_ptr_gep(m, sdp, siv, sit, set)
         }
         if mlg_ft_is_pointer(m, arr_ft) == 1 {
@@ -10070,6 +10083,7 @@ function mlg_addr_place(m: ptr<Mlg>, e: i32, past: i32) -> i32 {
             mlg_mark_index(m, ie, iv)
             let it: i32 = mlg_index_type(m, ie, iv)
             let et: i32 = mlg_ft_to_mt(m, m[0].arena.nodes[arr_ft].a, e)
+            if mlg_refuse_row(m, e, et) == 1 { return V_NONE }
             return mlg_ptr_gep(m, av, iv, it, et)
         }
         let mut av2: i32 = V_NONE
@@ -13786,6 +13800,7 @@ function mlg_emit_assign_inner(m: ptr<Mlg>, st: i32) {
             if vt5 != spt {
                 v = mlg_cast(m, v, vt5, spt)
             }
+            if mlg_refuse_row(m, st, spt) == 1 { return }
             let sg: i32 = mlg_ptr_gep(m, dp, iv, it, spt)
             mlg_store(m, v, sg, spt)
             return
@@ -13816,6 +13831,7 @@ function mlg_emit_assign_inner(m: ptr<Mlg>, st: i32) {
             if la != MT_NONE {
                 g = mlg_llarr_gep(m, av, iv, it, la)
             } else {
+                if mlg_refuse_row(m, st, et) == 1 { return }
                 g = mlg_ptr_gep(m, av, iv, it, et)
             }
             mlg_store(m, v, g, et)
@@ -28175,6 +28191,11 @@ export function flowc_mlirgen_emit_modules(arena: AstArena, root: i32, src: ptr<
         puts("flowc mlir: output buffer overflow")
     }
     if mg.err == 2 {
+        # The parser gives an index or a slice no position of its own: take
+        # that of its base, or the message names line 1 of the first file.
+        while mg.why_node >= 0 and mg.arena.nodes[mg.why_node].end == 0 and mg.arena.nodes[mg.why_node].a != AST_NONE {
+            mg.why_node = mg.arena.nodes[mg.why_node].a
+        }
         let mut mi: i32 = 0
         if nmods > 0 and mg.why_node >= 0 {
             mi = mlg_module_of(m, mg.arena.nodes[mg.why_node].start)
