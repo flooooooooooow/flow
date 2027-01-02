@@ -434,6 +434,7 @@ function main() -> i32 {
     hdrs(hdr, "rt_summary")
 
     # Seventh module: typecheck.flow (imports ast, parser and the overload modules).
+    hdrs(hdr, "parser")
     compile_module(host, "typecheck", "token ast lexer parser attributes effects proof_lower overload_table overload_call overload_registry overload_select rt_summary")
     let tc: ptr<ProcStrs> = sl_of3("flowc_typecheck", "flowc_tc_init", "flowc_tc_seed_export")
     sl_push(tc, "flowc_tc_check_program")
@@ -442,7 +443,7 @@ function main() -> i32 {
     outln("PASS compile_module typecheck greps")
 
     # Eighth module: resolve.flow (imports ast/parser/fileio/cgen/typecheck).
-    hdrs(hdr, "parser fileio cgen typecheck")
+    hdrs(hdr, "fileio cgen typecheck")
     # String interpolation and tuples, which resolve calls. It parses the
     # text of a `${...}`.
     compile_module(host, "sugar", "token ast lexer parser bytebuf")

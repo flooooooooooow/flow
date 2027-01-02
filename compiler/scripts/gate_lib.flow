@@ -393,8 +393,8 @@ export function self_emit_plan() -> ptr<ProcStrs> {
     sl_push(p, "H overload_call")
     sl_push(p, "E rt_summary ast effects")
     sl_push(p, "H rt_summary")
-    sl_push(p, "E typecheck token ast lexer parser attributes effects proof_lower overload_table overload_call overload_registry overload_select rt_summary")
     sl_push(p, "H parser")
+    sl_push(p, "E typecheck token ast lexer parser attributes effects proof_lower overload_table overload_call overload_registry overload_select rt_summary")
     sl_push(p, "H cgen")
     sl_push(p, "H typecheck")
     # derive runs `derive function`s through derive_fn, which parses them:
