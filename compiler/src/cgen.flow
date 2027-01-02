@@ -16170,8 +16170,8 @@ function flowc_cgen_int_literal(arena: AstArena, src: ptr<u8>, e: i32, out: ptr<
 
 # Direction of a stepless `for i in lo to hi` when both bounds are integer
 # literals: 1 up, -1 down, 0 when only the run time can tell.
-# 1 when a range loop needs a 64-bit counter: a bound is a 64-bit value or a
-# literal outside 32 bits (#2667). The counter is signed either way.
+# 1 when a range loop needs a 64-bit counter: a bound is a 64-bit value, a u32
+# or a literal outside 32 bits (#2667). The counter is signed either way.
 function flowc_cgen_for_is_wide(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id: i32) -> i32 {
     let lo: i32 = arena.nodes[id].a
     let hi: i32 = arena.nodes[id].b
@@ -16185,7 +16185,7 @@ function flowc_cgen_for_is_wide(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
             }
         } else {
             let p: i32 = flowc_cgen_expr_prim(w, arena, src, e)
-            if p == FLOWC_PRIM_I64 or p == FLOWC_PRIM_U64 {
+            if p == FLOWC_PRIM_I64 or p == FLOWC_PRIM_U64 or p == FLOWC_PRIM_U32 {
                 return 1
             }
         }
