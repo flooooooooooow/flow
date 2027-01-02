@@ -1,0 +1,11 @@
+# A function that `fails` and has no closing brace: the expansion started
+# the file again without end.
+import std.sum
+
+struct IoError { code: i32 }
+
+function read(n: i32) -> i32 fails { IoError } {
+    if n < 0 { fail IoError { code: n } }
+    return n * 2
+
+function main() -> i32 { return 0 }

@@ -681,7 +681,10 @@ function fl_function(f: ptr<Fl>, k: i32, g: i32) -> i32 {
     let s: ptr<Sg> = f.s
     let lo: i32 = f.fns[g * FL_W + 1]
     let open: i32 = f.fns[g * FL_W + 12]
-    let close: i32 = f.fns[g * FL_W + 13]
+    # With no closing `}` the body runs to the end of the file, and the parser
+    # reports the brace.
+    let ends: bool = f.fns[g * FL_W + 13] > open
+    let close: i32 = if ends { f.fns[g * FL_W + 13] } else { s.count }
     let word: i32 = f.fns[g * FL_W + 14]
     # Up to the parameters' `)`.
     let mut params: i32 = k + 2
@@ -712,6 +715,9 @@ function fl_function(f: ptr<Fl>, k: i32, g: i32) -> i32 {
     }
     sg_puts(s, " {")
     fl_emit(f, open + 1, close, g)
+    if not ends {
+        return s.count
+    }
     if lo < 0 {
         sg_puts(s, " return ")
         fl_result_type(f, g)
