@@ -15,6 +15,8 @@
 #   flags       AST_FN -> AST_IX_EXPORTED | AST_IX_FLOW_API
 #   by_start    every node id, sorted by (start, id)
 #   fns         AST_FN ids in arena order
+#   arms        ids of the match arms with a pattern that can bind parts
+#               (AST_MATCH_ARM_EXT, and AST_MATCH_ARM of kind 5 or 6)
 #   fa_of       node -> the AST_FIELD_ACCESS whose base it is
 #   attr_first  node -> first AST_ATTR whose b is that node; attr_next
 #               links the rest, ascending id
@@ -28,7 +30,8 @@
 
 import .ast {
     AstArena, AstIndex, AST_NONE, AST_ENUM, AST_ENUM_VARIANT,
-    AST_EXPORT, AST_ATTR, AST_FN, AST_FIELD_ACCESS, AST_EFFECT_ROW
+    AST_EXPORT, AST_ATTR, AST_FN, AST_FIELD_ACCESS, AST_EFFECT_ROW,
+    AST_MATCH_ARM, AST_MATCH_ARM_EXT
 }
 
 extern {
@@ -115,6 +118,7 @@ export function flowc_ast_index_free(ix: ptr<AstIndex>) {
     ix_free_ints(ix[0].flags)
     ix_free_ints(ix[0].by_start)
     ix_free_ints(ix[0].fns)
+    ix_free_ints(ix[0].arms)
     ix_free_ints(ix[0].fa_of)
     ix_free_ints(ix[0].attr_first)
     ix_free_ints(ix[0].attr_next)
@@ -131,7 +135,7 @@ export function flowc_ast_index_build(arena: AstArena, src: ptr<u8>) -> ptr<AstI
     if n <= 0 or src == null {
         return null
     }
-    # AstIndex is 136 bytes on LP64 (17 eight-byte slots). This module
+    # AstIndex is 152 bytes on LP64 (19 eight-byte slots). This module
     # keeps to the Stage-A subset, which has no sizeof, so allocate with
     # headroom the way other passes do.
     let ix: ptr<AstIndex> = malloc(AST_IX_STRUCT_BYTES) as ptr<AstIndex>
@@ -153,13 +157,15 @@ export function flowc_ast_index_build(arena: AstArena, src: ptr<u8>) -> ptr<AstI
     ix[0].by_start = ix_ints(n, 0)
     ix[0].fns = ix_ints(n, 0)
     ix[0].fn_count = 0
+    ix[0].arms = ix_ints(n, 0)
+    ix[0].arm_count = 0
     ix[0].fa_of = ix_ints(n, AST_NONE)
     ix[0].fa_exact = 1
     ix[0].attr_first = ix_ints(n, AST_NONE)
     ix[0].attr_next = ix_ints(n, AST_NONE)
     ix[0].row_of = ix_ints(n, AST_NONE)
     ix[0].memo = ix_ints(n * AST_IX_MEMO_SLOTS, 0 - 1)
-    if ix[0].head == null or ix[0].next == null or ix[0].enum_of == null or ix[0].flags == null or ix[0].by_start == null or ix[0].fns == null or ix[0].fa_of == null or ix[0].attr_first == null or ix[0].attr_next == null or ix[0].row_of == null or ix[0].memo == null {
+    if ix[0].head == null or ix[0].next == null or ix[0].enum_of == null or ix[0].flags == null or ix[0].by_start == null or ix[0].fns == null or ix[0].arms == null or ix[0].fa_of == null or ix[0].attr_first == null or ix[0].attr_next == null or ix[0].row_of == null or ix[0].memo == null {
         flowc_ast_index_free(ix)
         return null
     }
@@ -226,6 +232,10 @@ export function flowc_ast_index_build(arena: AstArena, src: ptr<u8>) -> ptr<AstI
                     ix[0].flags[t] = ix[0].flags[t] | AST_IX_FLOW_API
                 }
             }
+        }
+        if k == AST_MATCH_ARM_EXT or (k == AST_MATCH_ARM and arena.nodes[i].ival >= 5) {
+            ix[0].arms[ix[0].arm_count] = i
+            ix[0].arm_count = ix[0].arm_count + 1
         }
         if k == AST_FN {
             ix[0].fns[ix[0].fn_count] = i

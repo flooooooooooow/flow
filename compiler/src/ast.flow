@@ -221,8 +221,9 @@ export const AST_IDENT_FORK_SRC: i32 = 2
 # AST_C_EMBED: name_* = raw C code span (string literal content). Emits verbatim C.
 # AST_C_IMPORT: name_* = header path span. Calls c_parser to generate externs.
 # AST_MATCH_ARM: ival = pattern kind (0 int literal, 1 `_` wildcard, 2 binding
-# ident), a = pattern expr (AST_INT for kind 0, else AST_NONE), b = arm block,
-# name_start/name_end = binding name span for kind 2.
+# ident, 3 float, 4 string, 5 `P(a, b)`, 6 `[a, 1]`), a = pattern expr (the
+# literal, or the chain of parts for kinds 5 and 6, else AST_NONE), b = arm
+# block, name_start/name_end = binding name for kind 2, struct name for 5.
 export struct AstNode {
     kind: i32,
     start: i32,
@@ -270,6 +271,8 @@ export struct AstIndex {
     by_start: ptr<i32>,
     fns: ptr<i32>,
     fn_count: i32,
+    arms: ptr<i32>,
+    arm_count: i32,
     fa_of: ptr<i32>,
     fa_exact: i32,
     attr_first: ptr<i32>,
