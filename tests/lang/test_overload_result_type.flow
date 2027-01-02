@@ -1,0 +1,40 @@
+# The result of an overloaded call has the type of the function it calls. It
+# had the type of the first one declared, so a number was read as a string
+# and the program crashed (#2842).
+function show(x: string) -> string {
+    return x
+}
+
+function show(x: i64) -> i64 {
+    return x + 10
+}
+
+function show(x: f64) -> f64 {
+    return x * 2.0
+}
+
+struct Point {
+    x: i32,
+    y: i32
+}
+
+function show(p: Point) -> Point {
+    return Point { x: p.y, y: p.x }
+}
+
+function main() -> i32 {
+    let a: i64 = 5000000000
+    println(show(a))
+    println("value " + show(a))
+    println("${show(a)} ${show(1.5)}")
+    let b = show(a)
+    println(b)
+    println(b + 1)
+    println(show(a) + 1)
+    println(show(1.5))
+    println(show("text"))
+    println("say " + show("text"))
+    let p = show(Point { x: 1, y: 2 })
+    println(p.x)
+    return 0
+}

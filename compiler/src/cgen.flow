@@ -789,7 +789,7 @@ function flowc_cgen_expr_is_named(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>
         return 0
     }
     if k == AST_CALL {
-        let fn: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+        let fn: i32 = flowc_cgen_called_fn(w, arena, src, id, flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end))
         if fn != AST_NONE {
             let rt: i32 = arena.nodes[fn].b
             if rt != AST_NONE and arena.nodes[rt].kind == AST_TYPE and arena.nodes[rt].a == AST_NONE {
@@ -4565,23 +4565,36 @@ function flowc_cgen_put_imported_overload(w: ptr<CgenBuf>, arena: AstArena, src:
     return 1
 }
 
-# The function whose result types the call `call`, where `first` is the first
-# function declared under its name. A module of a bundle has no overload bound
-# by the type checker, so the one ranked here is the one called (#2636).
-function flowc_cgen_typing_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32, first: i32) -> i32 {
+# The function that the call `call` calls: the overload the type checker
+# bound, or in a bundle, which has none bound, the one ranked here (#2636,
+# #2842). `first` is the first function declared under its name.
+function flowc_cgen_called_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32, first: i32) -> i32 {
+    if first == AST_NONE {
+        return first
+    }
     let ns: i32 = arena.nodes[call].name_start
     let ne: i32 = arena.nodes[call].name_end
-    if first != AST_NONE and flowc_cgen_means_builtin(w, arena, src, call) == 1 {
-        return AST_NONE
-    }
-    if first == AST_NONE or flowc_cgen_count_overloads(arena, src, ns, ne) <= 1 or flowc_cgen_bound_call_fn(w, arena, src, call) != AST_NONE {
+    if flowc_cgen_count_overloads(arena, src, ns, ne) <= 1 {
         return first
+    }
+    let bound: i32 = flowc_cgen_bound_call_fn(w, arena, src, call)
+    if bound != AST_NONE {
+        return bound
     }
     let ranked: i32 = flowc_cgen_resolve_overload(w, arena, src, ns, ne, call)
     if ranked == AST_NONE or flowc_ast_chain_len(arena, arena.nodes[ranked].a) != flowc_ast_chain_len(arena, arena.nodes[first].a) {
         return first
     }
     return ranked
+}
+
+# The function whose result types the call `call`, or AST_NONE when the call
+# means the C function of that name.
+function flowc_cgen_typing_fn(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, call: i32, first: i32) -> i32 {
+    if first != AST_NONE and flowc_cgen_means_builtin(w, arena, src, call) == 1 {
+        return AST_NONE
+    }
+    return flowc_cgen_called_fn(w, arena, src, call, first)
 }
 
 # AST_TYPE node describing `init`, or AST_NONE when no node applies.
@@ -6066,7 +6079,7 @@ function flowc_cgen_base_is_ptr(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
         if k == AST_CAST {
             ty = arena.nodes[id].b
         } elif k == AST_CALL {
-            let fn: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+            let fn: i32 = flowc_cgen_called_fn(w, arena, src, id, flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end))
             if fn != AST_NONE {
                 ty = arena.nodes[fn].b
             } elif flowc_cgen_sig_returns_ptr(w, src, arena.nodes[id].name_start, arena.nodes[id].name_end) == 1 {
@@ -6318,7 +6331,7 @@ function flowc_cgen_expr_is_string(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8
             }
             return 0
         }
-        let fn: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+        let fn: i32 = flowc_cgen_called_fn(w, arena, src, id, flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end))
         if fn != AST_NONE {
             return flowc_cgen_type_is_string(arena, src, arena.nodes[fn].b)
         }
@@ -6658,7 +6671,7 @@ function flowc_cgen_expr_prim(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, id
         if ek >= 0 {
             return ek
         }
-        let fn: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end)
+        let fn: i32 = flowc_cgen_called_fn(w, arena, src, id, flowc_cgen_find_fn(arena, src, arena.nodes[id].name_start, arena.nodes[id].name_end))
         if fn != AST_NONE {
             return flowc_cgen_prim_of_type(arena, src, arena.nodes[fn].b)
         }
@@ -10273,7 +10286,7 @@ function flowc_cgen_fat_decl_ty(w: ptr<CgenBuf>, arena: AstArena, src: ptr<u8>, 
         if ty == AST_NONE and arena.nodes[decl].kind == AST_LET {
             let init: i32 = arena.nodes[decl].b
             if init != AST_NONE and arena.nodes[init].kind == AST_CALL {
-                let f: i32 = flowc_cgen_find_fn(arena, src, arena.nodes[init].name_start, arena.nodes[init].name_end)
+                let f: i32 = flowc_cgen_called_fn(w, arena, src, init, flowc_cgen_find_fn(arena, src, arena.nodes[init].name_start, arena.nodes[init].name_end))
                 if f != AST_NONE and flowc_cgen_is_fat_ty(arena, arena.nodes[f].b) == 1 {
                     return arena.nodes[f].b
                 }
