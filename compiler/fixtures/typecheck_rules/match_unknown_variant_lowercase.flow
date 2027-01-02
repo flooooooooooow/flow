@@ -1,0 +1,11 @@
+# expect: enum 'color' has no variant 'blue'
+# The arm was a binding and took every other value.
+enum color { red, green }
+function main() -> i32 {
+    let c: color = color.green
+    match c {
+        color.red => { return 1 }
+        color.blue => { return 2 }
+    }
+    return 0
+}

@@ -14,6 +14,7 @@ import .ast {
     AST_ATTR, AST_ATTR_HAS_ARGS,
     flowc_ast_chain_len, flowc_ast_reject_unsupported, flowc_ast_reject_unsupported_but, flowc_ast_reject_unsupported_with_deploy, flowc_ast_enum_of_const, AST_RECORD_UPDATE, AST_GPU_FRAME
 }
+import .parser { flowc_parse_was_path }
 import .attributes {
     flowc_attr_args_from_span, flowc_attr_span_is, flowc_is_known_attr,
     flowc_attr_takes_args, flowc_validate_target_spec
@@ -252,6 +253,18 @@ function flowc_tc_pop_mark(ctx: ptr<TcCtx>) {
         ctx[0].mlen = ctx[0].mlen - 1
         ctx[0].nlen = ctx[0].marks[ctx[0].mlen]
     }
+}
+
+# 1 when the name pattern of match arm `arm` was written `enum.variant`.
+function flowc_tc_arm_was_path(ctx: ptr<TcCtx>, arena: AstArena, arm: i32) -> i32 {
+    let ns: i32 = arena.nodes[arm].name_start
+    let ne: i32 = arena.nodes[arm].name_end
+    for k in ns..ne step 1 {
+        if ctx[0].src[k] == 95 and flowc_parse_was_path(ctx[0].src, ns, k, ne) == 1 {
+            return 1
+        }
+    }
+    return 0
 }
 
 function flowc_tc_bind(ctx: ptr<TcCtx>, start: i32, end: i32, kind: i32, arity: i32) {
@@ -1978,7 +1991,10 @@ function flowc_tc_check_stmt(ctx: ptr<TcCtx>, arena: AstArena, id: i32) {
                 continue
             }
             # Wildcard / binding arm is a catch-all — must be the last arm.
-            if (arena.nodes[arm].ival == 1 or arena.nodes[arm].ival == 2) and arena.nodes[arm].next != AST_NONE {
+            # A path to a variant the enum does not have reads as a binding here;
+            # sem_unknown_variant_pattern names it.
+            let typo: bool = ctx[0].sem_on == 1 and arena.nodes[arm].ival == 2 and flowc_tc_arm_was_path(ctx, arena, arm) == 1
+            if (arena.nodes[arm].ival == 1 or arena.nodes[arm].ival == 2) and arena.nodes[arm].next != AST_NONE and not typo {
                 flowc_tc_note(ctx, "flowc tc: catch-all match arm must be last", arena.nodes[arm].start, arena.nodes[arm].end)
                 flowc_tc_err(ctx)
             }

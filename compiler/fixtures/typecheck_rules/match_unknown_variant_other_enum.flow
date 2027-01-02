@@ -1,0 +1,12 @@
+# expect: enum 'size' has no variant 'green'
+# A path to another enum, which has no such variant either.
+enum color { red, green }
+enum size { small, large }
+function main() -> i32 {
+    let c: color = color.green
+    match c {
+        color.red => { return 1 }
+        size.green => { return 2 }
+    }
+    return 0
+}

@@ -2792,6 +2792,7 @@ function flowc_parse_stmt_inner(p: ptr<Parser>) -> i32 {
                                 flowc_parser_fail(p)
                                 return AST_NONE
                             }
+                            flowc_parse_note_path(p[0].lex.input, bind_s, bind_e, p[0].cur.end)
                             if p[0].keep_source == 0 {
                                 p[0].lex.input[bind_e] = 95
                             }
@@ -6451,6 +6452,48 @@ function flowc_parse_span_eq(src: ptr<u8>, x0: i32, x1: i32, y0: i32, y1: i32) -
     return 1
 }
 
+# The match patterns written `enum.variant` in this compile, each as its text
+# with a zero byte after it. The dot becomes `_` in the source text, and a
+# later parse would take `color_gren` for a name that matches every value.
+const FLOWC_PATHS_CAP: i32 = 65536
+let mut flowc_paths: ptr<u8> = null
+let mut flowc_paths_len: i32 = 0
+
+# 1 when the pattern src[s, e), with its dot at `dot`, was written as a path.
+# src has the dot or the `_` it became.
+export function flowc_parse_was_path(src: ptr<u8>, s: i32, dot: i32, e: i32) -> i32 {
+    let mut at: i32 = 0
+    while at < flowc_paths_len {
+        let mut k: i32 = 0
+        while s + k < e and (flowc_paths[at + k] == src[s + k] or (s + k == dot and flowc_paths[at + k] == 46)) {
+            k = k + 1
+        }
+        if s + k == e and flowc_paths[at + k] == 0 and flowc_paths[at + dot - s] == 46 {
+            return 1
+        }
+        while flowc_paths[at] != 0 {
+            at = at + 1
+        }
+        at = at + 1
+    }
+    return 0
+}
+
+function flowc_parse_note_path(src: ptr<u8>, s: i32, dot: i32, e: i32) {
+    if flowc_parse_was_path(src, s, dot, e) == 1 or flowc_paths_len + (e - s) + 1 >= FLOWC_PATHS_CAP {
+        return
+    }
+    if flowc_paths == null {
+        flowc_paths = malloc(FLOWC_PATHS_CAP as i64) as ptr<u8>
+        if flowc_paths == null { return }
+    }
+    for k in s..e step 1 {
+        flowc_paths[flowc_paths_len + k - s] = if k == dot { 46 as u8 } else { src[k] }
+    }
+    flowc_paths[flowc_paths_len + e - s] = 0
+    flowc_paths_len = flowc_paths_len + (e - s) + 1
+}
+
 # An identifier whose span holds a dot is an `Enum.Variant` path that
 # flowc_parse_program read as `Enum_Variant`, and a call whose name span
 # holds one is a `Type.fn(args)` path read as `Type_fn(args)`. A syntax tree
@@ -6472,6 +6515,9 @@ export function flowc_parse_patch_paths(arena: AstArena, src: ptr<u8>) {
             let mut k: i32 = arena.nodes[i].name_start
             while k >= 0 and k < arena.nodes[i].name_end {
                 if src[k] == 46 {
+                    if k0 == AST_IDENT {
+                        flowc_parse_note_path(src, arena.nodes[i].name_start, k, arena.nodes[i].name_end)
+                    }
                     src[k] = 95
                 }
                 k = k + 1
