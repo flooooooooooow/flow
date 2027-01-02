@@ -162,6 +162,25 @@ export function cksum_text(text: string) -> string {
     return s_replace(cksum_mem(crc_table(), text as ptr<u8>, s_len(text) as i64), " ", "-")
 }
 
+# One command asks for these checksums several times, and each reads every
+# compiler source. An answer is reused while no file has changed its name,
+# size or modification time.
+let mut SRC_MARK: string = ""
+let mut SRC_SEEN: string = ""
+let mut KEY_MARK: string = ""
+let mut KEY_SEEN: string = ""
+
+function files_mark(files: ptr<ProcStrs>) -> string {
+    let mut mark: string = ""
+    let mut i: i32 = 0
+    while i < sl_len(files) {
+        let one: string = sl_get(files, i)
+        mark = mark + "${one} ${file_size(one)} ${mtime(one)}\n"
+        i = i + 1
+    }
+    return mark
+}
+
 # The hash of the compiler/src tree, as the stamp records it:
 #   (cd compiler/src && LC_ALL=C && cksum *.flow) | cksum
 # One "CRC LEN NAME" line for each compiler/src/*.flow in byte order of
@@ -169,8 +188,12 @@ export function cksum_text(text: string) -> string {
 # only, so it is the same in a clone, a tarball and a copied tree. ""
 # when a file is unreadable.
 export function flowc_src_hash(root: string) -> string {
-    let t: ptr<i64> = crc_table()
     let files: ptr<ProcStrs> = glob_suffix(root + "/compiler/src", ".flow")
+    let mark: string = files_mark(files)
+    if s_eq(mark, SRC_MARK) {
+        return SRC_SEEN
+    }
+    let t: ptr<i64> = crc_table()
     let mut lines: string = ""
     let mut f: i32 = 0
     while f < sl_len(files) {
@@ -181,7 +204,9 @@ export function flowc_src_hash(root: string) -> string {
         lines = lines + cksum_mem(t, d.data, d.len) + " " + path_basename(sl_get(files, f)) + "\n"
         f = f + 1
     }
-    return cksum_mem(t, lines as ptr<u8>, s_len(lines) as i64)
+    SRC_SEEN = cksum_mem(t, lines as ptr<u8>, s_len(lines) as i64)
+    SRC_MARK = mark
+    return SRC_SEEN
 }
 
 function i64_text(v: i64) -> string {
@@ -360,7 +385,12 @@ export function flowc_host(root: string) -> string {
     }
     let files: ptr<ProcStrs> = sl_of1(root + "/" + BOOT_C)
     sl_extend(files, glob_sorted(root + "/compiler/src", ".flow"))
-    let key: string = cksum_key(files)
+    let mark: string = files_mark(files)
+    if not s_eq(mark, KEY_MARK) {
+        KEY_SEEN = cksum_key(files)
+        KEY_MARK = mark
+    }
+    let key: string = KEY_SEEN
     let dir: string = "compiler/build/flowc_host/" + key
     let bin: string = dir + "/flowc"
     if is_exec(root + "/" + bin) {
